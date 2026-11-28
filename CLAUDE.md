@@ -483,8 +483,11 @@ Vi du:
   2026-11-28 (sau): C6 Bảng công tháng (chốt / khoá cả nhà máy, quyền attendance.close_month, mở lại chỉ admin, Excel 3 sheet) +
   Thi đua năm công nhân (migration 20261226) — test PASS 1–7. C8 bổ sung (migration 20261227: B1 nhật ký thiết bị + máy dùng
   chung + nghi vấn, B2 phân tích thao tác dồn cuối tháng / nhập trễ, B3 độ khó việc KPI, quyền attendance.audit) — test PASS
-  B1–B3. ĐÃ commit chung C6 + C8 (CHƯA push). Production PHẢI chạy 20261224 → 20261225 → 20261226 → 20261227 TRƯỚC deploy.
-  Kế tiếp theo thứ tự người dùng chốt: C (U11 giao diện KPI) → D (rà soát Đề nghị mua — chờ file quyết định).
+  B1–B3. ĐÃ commit chung C6 + C8.
+  2026-11-28 (sau): U11 KPI code xong 3 đợt — kết quả ở `.claude/plans/ban-giao-u11-kpi-2026-11-28.md` mục cuối; rule 27 mục
+  UI, rule 29 mục F.
+  2026-11-29: U11 cả 3 đợt test PASS. Production ĐÃ chạy 20261224 → 20261225 → 20261226 → 20261227; C6 + C8 + U11 ĐÃ push main.
+  Kế tiếp: D (rà soát Đề nghị mua ↔ Biên bản) — CHỈ khi người dùng gửi file quyết định.
 
 ## Nhật ký các phiên cũ
 
@@ -493,4 +496,4 @@ Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguy�
 
 ## Prompt mở đầu phiên sau
 
-Dùng prompt trong `.claude/plans/ban-giao-u11-kpi-2026-11-28.md` (C = U11 giao diện KPI, sau khi C6 + C8 đã commit).
+Dùng "Prompt phiên sau (D)" trong `.claude/plans/ban-giao-u11-kpi-2026-11-28.md` (chỉ khi đã có file quyết định rà soát).

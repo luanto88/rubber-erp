@@ -5,10 +5,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { AlertCircle, AlertTriangle, Bell, History, MapPin, Settings, Shuffle, Sparkles, Users } from "lucide-react"
+import { AlertTriangle, Bell, CheckCircle2, History, ListChecks, MapPin, Search, Settings, Shuffle, Sparkles, X } from "lucide-react"
 import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { formatWeekRangeLabel, getIsoWeekStart } from "@/lib/date-utils"
-import { useScrollReveal } from "@/lib/useScrollReveal"
+import { normalizeSearchText } from "@/lib/text-normalize"
+import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
+import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
+import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
+import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
+import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
+import { RowAction } from "@/app/dashboard/_components/doc-ui/row-action"
+import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action"
+import { QrScanButton, QrScanPortal } from "@/app/dashboard/_components/qr-scan-portal"
 import { KpiShell } from "../_components/kpi-shell"
 import { Kpi5sAutoAssignModal } from "../_components/kpi-5s-auto-assign-modal"
 import { resolveMyLeaderDepartmentId } from "@/lib/kpi-department-leaders"
@@ -24,8 +32,6 @@ import {
   getKpi5sErrorMessage,
   isKpi5sDeadlineDueSoon,
   isKpi5sDeadlineOverdue,
-  KPI_5S_RESULT_BADGE_CLASS,
-  KPI_5S_RESULT_LABEL,
   type Kpi5sEvaluation,
   type Kpi5sLocation,
 } from "@/lib/kpi-5s"
@@ -39,7 +45,6 @@ const KPI_5S_HIGHLIGHT_LABEL: Record<string, string> = {
 }
 
 export default function Kpi5sLocationListPage() {
-  const revealRef = useScrollReveal()
   const router = useRouter()
   const searchParams = useSearchParams()
   const highlight = searchParams.get("highlight") // "overdue" | "dueSoon" | null — từ Bell
@@ -63,6 +68,9 @@ export default function Kpi5sLocationListPage() {
   // Nút "Nhắc nhở" thủ công inline trên từng thẻ — chỉ Telegram, khoá tạm 45s/vị trí sau khi
   // bấm (state cục bộ, không ghi DB) để tránh gửi trùng do double-click.
   const [remindCooldownIds, setRemindCooldownIds] = useState<Set<string>>(new Set())
+  // Chỉ trình bày (U11): ô tìm lọc phía máy + Quét QR tem vị trí.
+  const [search, setSearch] = useState("")
+  const [scanning, setScanning] = useState(false)
 
   useEffect(() => {
     const bootstrap = async () => {
@@ -227,41 +235,115 @@ export default function Kpi5sLocationListPage() {
     router.replace("/dashboard/kpi/5s")
   }
 
-  return (
-    <KpiShell>
-      <div className="space-y-4">
-        <div ref={revealRef} className="scroll-reveal flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="hover-lift shrink-0 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-200 via-orange-100 to-amber-100 shadow-sm">
-              <Sparkles size={20} className="text-amber-700" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-extrabold text-slate-800">Đánh giá 5S</h1>
-              <p className="text-sm text-slate-500 mt-0.5">
-                Mỗi vị trí có 1 QR cố định — quét để xem lịch sử và chấm điểm Đạt/Không đạt hàng tuần.
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-            {canManageAnyLocation && visibleLocations.length > 0 && (
-              <button
-                onClick={() => { setAssignSummary(null); setShowAutoAssign(true) }}
-                className="flex w-full items-center justify-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-sm text-sm sm:w-auto"
-              >
-                <Shuffle size={15} /> Phân công thông minh
-              </button>
-            )}
-            {canManageLocations && (
-              <Link
-                href="/dashboard/settings?tab=kpi_5s"
-                className="flex w-full items-center justify-center gap-2 px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold rounded-xl shadow-sm text-sm sm:w-auto"
-              >
-                <Settings size={15} /> Quản lý vị trí
-              </Link>
-            )}
-          </div>
-        </div>
+  const searchKey = normalizeSearchText(search)
+  const matchesSearch = (loc: Kpi5sLocation | undefined) =>
+    !searchKey || (!!loc && normalizeSearchText(`${loc.ma_vi_tri} ${loc.ten_vi_tri} ${loc.mo_ta || ""}`).includes(searchKey))
+  const listLocations = shownLocations.filter((l) => matchesSearch(l))
+  const listHistory = scopedHistoryEvals.filter((e) => matchesSearch(locationById[e.location_id]))
+  // Tem QR vị trí = URL /dashboard/kpi/5s/location/{id} (buildKpi5sLocationUrl) ⇒ mở thẳng trang vị trí.
+  const handleDecoded = (text: string) => {
+    setScanning(false)
+    const m = text.match(/\/dashboard\/kpi\/5s\/location\/([0-9a-f-]{36})/i)
+    if (m) {
+      router.push(`/dashboard/kpi/5s/location/${m[1]}`)
+      return
+    }
+    setSearch(text.trim())
+  }
+  const bannerBtn = "flex h-9 items-center gap-1.5 rounded-xl bg-white px-3.5 text-[13px] font-bold text-mod-800 shadow-sm hover:bg-mod-50"
+  const isTodayView = !highlight && subTab === "today"
 
+  const resultBadge = (latest: Kpi5sEvaluation | undefined, size: "xs" | "sm" = "sm") =>
+    latest ? (
+      <span className="inline-flex flex-wrap items-center gap-1.5">
+        <StatusBadge domain="kpi_result" status={latest.ket_qua} size={size} />
+        <span className="text-[11px] text-slate-400">tuần {latest.tuan_bat_dau}</span>
+      </span>
+    ) : (
+      <StatusBadge tone="draft" label="Chưa chấm" size={size} />
+    )
+
+  const deadlineCell = (loc: Kpi5sLocation, hasEvaluatedThisWeek: boolean) => {
+    const deadline = computeKpi5sNextDeadline(loc)
+    if (!deadline) return <span className="text-xs text-slate-400">Chưa cấu hình</span>
+    if (hasEvaluatedThisWeek) return <span className="text-xs text-slate-400">Đã chấm tuần này</span>
+    const overdue = isKpi5sDeadlineOverdue(deadline, hasEvaluatedThisWeek)
+    const dueSoon = isKpi5sDeadlineDueSoon(deadline, hasEvaluatedThisWeek)
+    return (
+      <span className={`inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold ${overdue ? "text-red-600" : dueSoon ? "text-amber-700" : "text-slate-600"}`}>
+        {(overdue || dueSoon) && <AlertTriangle size={12} />}
+        {overdue ? "Quá hạn — " : ""}
+        {formatKpi5sNextDeadlineLabel(loc)}
+      </span>
+    )
+  }
+
+  const rowInfo = (loc: Kpi5sLocation) => {
+    const latest = latestByLocation.get(loc.id)
+    const hasEvaluatedThisWeek = latest?.tuan_bat_dau === currentWeekStart
+    const cleanerIds = getEffectiveCleanerIds(loc, cleanersByLocation)
+    const canRemindLocation = (isAdmin || user?.id === loc.assigned_by) && !!computeKpi5sNextDeadline(loc) && !hasEvaluatedThisWeek
+    return {
+      latest,
+      hasEvaluatedThisWeek,
+      cleanerIds,
+      needsMyEvaluation: user?.id === loc.nguoi_cham_id && !hasEvaluatedThisWeek,
+      iAmCleaner: !!user && cleanerIds.includes(user.id),
+      iAmScorer: !!user && user.id === loc.nguoi_cham_id,
+      canRemindLocation,
+      remindSent: remindCooldownIds.has(loc.id),
+    }
+  }
+
+  const rowActions = (loc: Kpi5sLocation, info: ReturnType<typeof rowInfo>) => (
+    <IconActionGroup>
+      <RowAction kind="view" label="Xem vị trí" href={`/dashboard/kpi/5s/location/${loc.id}`} />
+      {info.canRemindLocation && (
+        <IconAction
+          icon={Bell}
+          label={info.remindSent ? "Đã gửi nhắc nhở" : "Nhắc nhở ngay"}
+          tone="amber"
+          disabled={info.remindSent}
+          onClick={() => handleRemindLocation(loc)}
+        />
+      )}
+    </IconActionGroup>
+  )
+
+  return (
+    <KpiShell
+      banner={
+        <PageHeaderBanner
+          title="Đánh giá 5S"
+          subtitle="Mỗi vị trí có 1 QR cố định — quét để xem lịch sử và chấm điểm hằng tuần"
+          theme="violet"
+          icon={Sparkles}
+          action={
+            canManageAnyLocation || canManageLocations ? (
+              <>
+                {canManageAnyLocation && visibleLocations.length > 0 && (
+                  <button onClick={() => { setAssignSummary(null); setShowAutoAssign(true) }} className={bannerBtn}>
+                    <Shuffle size={14} /> Phân công thông minh
+                  </button>
+                )}
+                {canManageLocations && (
+                  <Link href="/dashboard/settings?tab=kpi_5s" className={bannerBtn}>
+                    <Settings size={14} /> Quản lý vị trí
+                  </Link>
+                )}
+              </>
+            ) : undefined
+          }
+        />
+      }
+    >
+      <QrScanPortal
+        open={scanning}
+        onClose={() => setScanning(false)}
+        onDecoded={handleDecoded}
+        hintText="Đưa tem QR vị trí 5S vào khung để mở trang vị trí"
+      />
+      <div className="space-y-4">
         {assignSummary && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
             <div className="font-bold mb-1">Đã giao xong:</div>
@@ -277,164 +359,223 @@ export default function Kpi5sLocationListPage() {
           </div>
         )}
 
-        {highlight && highlight in KPI_5S_HIGHLIGHT_LABEL ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-violet-300 bg-violet-50 px-4 py-3">
-            <span className="text-sm font-bold text-violet-800">
-              Đang lọc: {KPI_5S_HIGHLIGHT_LABEL[highlight]} ({shownLocations.length})
-            </span>
-            <button onClick={clearHighlight} className="text-xs font-bold text-violet-600 hover:text-violet-800 underline">
-              Xóa lọc — xem theo tab
-            </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {highlight && highlight in KPI_5S_HIGHLIGHT_LABEL ? (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-mod-200 bg-mod-50 px-3.5 py-2">
+              <span className="text-[13px] font-bold text-mod-800">
+                Đang lọc: {KPI_5S_HIGHLIGHT_LABEL[highlight]} ({shownLocations.length})
+              </span>
+              <button onClick={clearHighlight} className="text-xs font-bold text-mod-600 underline hover:text-mod-800">
+                Xóa lọc — xem theo tab
+              </button>
+            </div>
+          ) : (
+            <SegmentedTabs
+              ariaLabel="Chọn danh sách 5S"
+              value={subTab}
+              onChange={goToSubTab}
+              size="sm"
+              items={[
+                { key: "today", label: "Việc hôm nay", icon: ListChecks, count: todayLocations.length, alertCount: true },
+                { key: "all", label: "Tất cả vị trí", icon: MapPin },
+                { key: "history", label: "Lịch sử", icon: History },
+              ]}
+            />
+          )}
+          <div className="flex h-10 w-full items-center gap-2 rounded-xl border border-slate-300 bg-white pl-3 pr-1 focus-within:border-mod-600 sm:w-80">
+            <Search size={15} className="shrink-0 text-slate-400" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Tìm mã / tên vị trí..."
+              className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none"
+              aria-label="Tìm vị trí 5S"
+            />
+            {search && (
+              <button type="button" onClick={() => setSearch("")} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Xoá từ khoá">
+                <X size={14} />
+              </button>
+            )}
+            <QrScanButton onClick={() => setScanning(true)} title="Quét tem QR vị trí 5S" />
           </div>
-        ) : (
-          <div className="flex gap-1 bg-white rounded-xl border border-slate-200 p-1 w-fit">
-            <button
-              onClick={() => goToSubTab("today")}
-              className={`px-4 py-1.5 rounded-lg text-sm font-bold ${subTab === "today" ? "bg-amber-500 text-white" : "text-slate-600"}`}
-            >
-              Việc hôm nay{todayLocations.length > 0 ? ` (${todayLocations.length})` : ""}
-            </button>
-            <button
-              onClick={() => goToSubTab("all")}
-              className={`px-4 py-1.5 rounded-lg text-sm font-bold ${subTab === "all" ? "bg-amber-500 text-white" : "text-slate-600"}`}
-            >
-              Tất cả vị trí
-            </button>
-            <button
-              onClick={() => goToSubTab("history")}
-              className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-bold ${subTab === "history" ? "bg-amber-500 text-white" : "text-slate-600"}`}
-            >
-              <History size={13} /> Lịch sử
-            </button>
-          </div>
-        )}
+        </div>
 
         {!highlight && subTab === "history" ? (
           historyLoading ? (
-            <div className="p-12 text-center text-slate-400">Đang tải...</div>
-          ) : scopedHistoryEvals.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
-              Chưa có lần chấm điểm nào trong phạm vi bạn xem được.
-            </div>
+            <ListState kind="loading" message="Đang tải lịch sử chấm điểm..." />
+          ) : listHistory.length === 0 ? (
+            <ListState kind="empty" message={searchKey ? "Không có lần chấm nào khớp từ khoá." : "Chưa có lần chấm điểm nào trong phạm vi bạn xem được."} />
           ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
-              {scopedHistoryEvals.map((e) => {
-                const loc = locationById[e.location_id]
+            <ResponsiveTableWrapper>
+              <table className="enterprise-table dense min-w-[640px]">
+                <thead>
+                  <tr>
+                    <th>Vị trí</th>
+                    <th>Tuần</th>
+                    <th>Kết quả</th>
+                    <th>Người chấm</th>
+                    <th className="text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {listHistory.map((e) => {
+                    const loc = locationById[e.location_id]
+                    return (
+                      <tr key={e.id}>
+                        <td>
+                          <span className="font-code text-xs font-bold text-mod-800">{loc?.ma_vi_tri || "—"}</span>{" "}
+                          <span className="font-semibold text-slate-800">{loc?.ten_vi_tri || e.location_id}</span>
+                        </td>
+                        <td className="whitespace-nowrap">{e.tuan_bat_dau}</td>
+                        <td><StatusBadge domain="kpi_result" status={e.ket_qua} /></td>
+                        <td className="whitespace-nowrap">{resolveName(e.nguoi_cham_id)}</td>
+                        <td className="w-px text-right">
+                          <IconActionGroup>
+                            <RowAction kind="view" label="Xem vị trí" href={`/dashboard/kpi/5s/location/${e.location_id}`} />
+                          </IconActionGroup>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </ResponsiveTableWrapper>
+          )
+        ) : dataLoading ? (
+          <ListState kind="loading" message="Đang tải vị trí 5S..." />
+        ) : dataError ? (
+          <ListState kind="error" message={dataError} onRetry={() => { if (factoryId && user) void loadData(factoryId, user.id) }} />
+        ) : listLocations.length === 0 ? (
+          <ListState
+            kind="empty"
+            message={
+              searchKey
+                ? "Không có vị trí nào khớp từ khoá."
+                : highlight
+                  ? "Không có vị trí nào khớp bộ lọc này."
+                  : subTab === "today"
+                    ? "Không có vị trí nào cần bạn chấm điểm tuần này."
+                    : `Chưa có vị trí 5S nào. ${canManageLocations ? "Vào \"Quản lý vị trí\" để thêm." : ""}`
+            }
+          />
+        ) : isTodayView ? (
+          // "Việc hôm nay" — hàng hành động, nút "Chấm ngay" nổi bật (máy tính + điện thoại).
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="divide-y divide-slate-100">
+              {listLocations.map((loc) => {
+                const info = rowInfo(loc)
                 return (
-                  <Link
-                    key={e.id}
-                    href={`/dashboard/kpi/5s/location/${e.location_id}`}
-                    className="row-hover flex flex-wrap items-center justify-between gap-2 px-4 py-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-slate-800 truncate">{loc ? `${loc.ma_vi_tri} — ${loc.ten_vi_tri}` : e.location_id}</div>
-                      <div className="text-xs text-slate-500">
-                        Tuần {e.tuan_bat_dau} · Người chấm: {resolveName(e.nguoi_cham_id)}
+                  <div key={loc.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+                    <span className="rounded-lg bg-mod-50 px-2 py-1 font-code text-xs font-bold text-mod-800">{loc.ma_vi_tri}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-slate-800">{loc.ten_vi_tri}</div>
+                      <div className="text-[11.5px] text-slate-500">
+                        Dọn: {info.cleanerIds.length > 0 ? info.cleanerIds.map((uid) => resolveName(uid)).join(", ") : "— Chưa gán —"}
                       </div>
                     </div>
-                    <span className={`shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-lg ${KPI_5S_RESULT_BADGE_CLASS[e.ket_qua]}`}>
-                      {KPI_5S_RESULT_LABEL[e.ket_qua]}
-                    </span>
-                  </Link>
+                    {deadlineCell(loc, info.hasEvaluatedThisWeek)}
+                    <div className="flex items-center gap-1">
+                      {info.canRemindLocation && (
+                        <IconAction
+                          icon={Bell}
+                          label={info.remindSent ? "Đã gửi nhắc nhở" : "Nhắc nhở ngay"}
+                          tone="amber"
+                          disabled={info.remindSent}
+                          onClick={() => handleRemindLocation(loc)}
+                        />
+                      )}
+                      <Link
+                        href={`/dashboard/kpi/5s/location/${loc.id}`}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-[12.5px] font-bold text-white hover:bg-brand-700"
+                      >
+                        <CheckCircle2 size={14} /> Chấm ngay
+                      </Link>
+                    </div>
+                  </div>
                 )
               })}
             </div>
-          )
-        ) : dataLoading ? (
-          <div className="p-12 text-center text-slate-400">Đang tải...</div>
-        ) : dataError ? (
-          <div className="bg-white rounded-2xl border border-red-200 p-8 text-center text-red-600">{dataError}</div>
-        ) : shownLocations.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
-            {highlight
-              ? "Không có vị trí nào khớp bộ lọc này."
-              : subTab === "today"
-                ? "Không có vị trí nào cần bạn chấm điểm tuần này."
-                : `Chưa có vị trí 5S nào. ${canManageLocations ? "Vào \"Quản lý vị trí\" để thêm." : ""}`}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {shownLocations.map((loc) => {
-              const latest = latestByLocation.get(loc.id)
-              const hasEvaluatedThisWeek = latest?.tuan_bat_dau === currentWeekStart
-              const needsMyEvaluation = user?.id === loc.nguoi_cham_id && !hasEvaluatedThisWeek
-              const cleanerIds = getEffectiveCleanerIds(loc, cleanersByLocation)
-              const iAmCleaner = !!user && cleanerIds.includes(user.id)
-              const iAmScorer = !!user && user.id === loc.nguoi_cham_id
-              const deadline = computeKpi5sNextDeadline(loc)
-              const overdue = isKpi5sDeadlineOverdue(deadline, hasEvaluatedThisWeek)
-              const dueSoon = isKpi5sDeadlineDueSoon(deadline, hasEvaluatedThisWeek)
-              const canRemindLocation = (isAdmin || user?.id === loc.assigned_by) && !!deadline && !hasEvaluatedThisWeek
-              const remindSent = remindCooldownIds.has(loc.id)
-              return (
-                // Bọc ngoài KHÔNG còn là <Link> (tránh lồng <button> "Nhắc nhở" bên trong <a>) —
-                // Link chỉ bọc phần nội dung chính có thể bấm để mở chi tiết, nút Nhắc nhở là
-                // phần tử độc lập nằm ngoài Link, không cần stopPropagation vì không lồng nhau.
-                <div
-                  key={loc.id}
-                  className={
-                    "hover-lift rounded-2xl p-4 shadow-sm " +
-                    (needsMyEvaluation
-                      ? "border-2 border-amber-400 bg-amber-50"
-                      : "border border-slate-200 bg-white hover:border-amber-200")
-                  }
-                >
-                <Link href={`/dashboard/kpi/5s/location/${loc.id}`} className="block">
-                  {needsMyEvaluation && (
-                    <div className="mb-2 flex items-center gap-1.5 rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-extrabold text-white shadow-sm">
-                      <AlertCircle size={13} className="animate-pulse" /> Cần bạn chấm điểm tuần này
+          <>
+            {/* Máy tính: bảng vị trí */}
+            <div className="hidden md:block">
+              <ResponsiveTableWrapper>
+                <table className="enterprise-table dense min-w-[960px]">
+                  <thead>
+                    <tr>
+                      <th>Mã</th>
+                      <th>Vị trí</th>
+                      <th>Đội dọn</th>
+                      <th>Người chấm</th>
+                      <th>Kết quả gần nhất</th>
+                      <th>Hạn chấm</th>
+                      <th className="text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {listLocations.map((loc) => {
+                      const info = rowInfo(loc)
+                      return (
+                        <tr key={loc.id} className={info.needsMyEvaluation ? "bg-amber-50/50" : undefined}>
+                          <td className="whitespace-nowrap font-code text-xs font-bold text-mod-800">{loc.ma_vi_tri}</td>
+                          <td className="min-w-[200px]">
+                            <div className="font-semibold text-slate-800">{loc.ten_vi_tri}</div>
+                            <div className="text-[11.5px] text-slate-500">
+                              {[info.iAmCleaner ? "Bạn thuộc đội dọn" : null, info.iAmScorer ? "Bạn là người chấm" : null, loc.mo_ta || null]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </div>
+                          </td>
+                          <td className="max-w-[220px]">
+                            {info.cleanerIds.length > 0 ? info.cleanerIds.map((uid) => resolveName(uid)).join(", ") : <span className="text-slate-400">— Chưa gán —</span>}
+                          </td>
+                          <td className="whitespace-nowrap">{resolveName(loc.nguoi_cham_id)}</td>
+                          <td>{resultBadge(info.latest)}</td>
+                          <td>{deadlineCell(loc, info.hasEvaluatedThisWeek)}</td>
+                          <td className="w-px whitespace-nowrap text-right">{rowActions(loc, info)}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </ResponsiveTableWrapper>
+            </div>
+            {/* Điện thoại: hàng gọn */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:hidden">
+              <div className="divide-y divide-slate-100">
+                {listLocations.map((loc) => {
+                  const info = rowInfo(loc)
+                  return (
+                    <div key={loc.id} className={`px-3 py-2.5 ${info.needsMyEvaluation ? "bg-amber-50/50" : ""}`}>
+                      <Link href={`/dashboard/kpi/5s/location/${loc.id}`} className="block">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-code text-[11px] font-bold text-mod-800">{loc.ma_vi_tri}</span>
+                            <div className="text-[13.5px] font-semibold text-slate-800">{loc.ten_vi_tri}</div>
+                          </div>
+                          {resultBadge(info.latest, "xs")}
+                        </div>
+                        <div className="mt-1 text-[11.5px] text-slate-500">Chấm: {resolveName(loc.nguoi_cham_id)}</div>
+                      </Link>
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        {deadlineCell(loc, info.hasEvaluatedThisWeek)}
+                        {info.canRemindLocation && (
+                          <IconAction
+                            icon={Bell}
+                            label={info.remindSent ? "Đã gửi nhắc nhở" : "Nhắc nhở ngay"}
+                            tone="amber"
+                            disabled={info.remindSent}
+                            onClick={() => handleRemindLocation(loc)}
+                          />
+                        )}
+                      </div>
                     </div>
-                  )}
-                  <div className="flex items-start justify-between gap-2 mb-1.5">
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-violet-50 text-violet-700">{loc.ma_vi_tri}</span>
-                    {latest ? (
-                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-lg ${KPI_5S_RESULT_BADGE_CLASS[latest.ket_qua]}`}>
-                        {KPI_5S_RESULT_LABEL[latest.ket_qua]} ({latest.tuan_bat_dau})
-                      </span>
-                    ) : (
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-500">Chưa chấm</span>
-                    )}
-                  </div>
-                  {deadline && !hasEvaluatedThisWeek && (
-                    <div className={`mb-1.5 flex items-center gap-1 text-xs font-semibold ${overdue ? "text-red-600" : dueSoon ? "text-amber-600" : "text-slate-500"}`}>
-                      {(overdue || dueSoon) && <AlertTriangle size={12} />}
-                      {overdue ? "Quá hạn — " : ""}Hạn: {formatKpi5sNextDeadlineLabel(loc)}
-                    </div>
-                  )}
-                  <div className="text-sm font-extrabold text-slate-800">{loc.ten_vi_tri}</div>
-                  {loc.mo_ta && (
-                    <div className="mt-1 flex items-start gap-1 text-xs text-slate-500">
-                      <MapPin size={12} className="mt-0.5 shrink-0" /> {loc.mo_ta}
-                    </div>
-                  )}
-                  {(iAmCleaner || iAmScorer) && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {iAmCleaner && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700">Bạn thuộc đội dọn dẹp</span>}
-                      {iAmScorer && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">Bạn là người chấm</span>}
-                    </div>
-                  )}
-                  <div className="mt-2.5 space-y-0.5 text-xs text-slate-600">
-                    <div className="flex items-start gap-1">
-                      <Users size={11} className="mt-0.5 shrink-0 text-slate-400" />
-                      Đội ngũ dọn: <strong className="text-slate-800">{cleanerIds.length > 0 ? cleanerIds.map((uid) => resolveName(uid)).join(", ") : "— Chưa gán —"}</strong>
-                    </div>
-                    <div>Người chấm: <strong className="text-slate-800">{resolveName(loc.nguoi_cham_id)}</strong></div>
-                  </div>
-                </Link>
-                {canRemindLocation && (
-                  <button
-                    type="button"
-                    onClick={() => handleRemindLocation(loc)}
-                    disabled={remindSent}
-                    className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-700 hover:bg-amber-200 disabled:opacity-50"
-                  >
-                    <Bell size={11} /> {remindSent ? "Đã gửi nhắc nhở" : "Nhắc nhở ngay"}
-                  </button>
-                )}
-                </div>
-              )
-            })}
-          </div>
+                  )
+                })}
+              </div>
+            </div>
+          </>
         )}
       </div>
 

@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { AlertTriangle, ArrowRightLeft, Bell, CalendarDays, List, Plus } from "lucide-react"
+import { ArrowRightLeft, Bell, CalendarDays, ClipboardList, List, Plus, Search, X } from "lucide-react"
 import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { supabase } from "@/lib/supabase"
 import { getTodayISODate } from "@/lib/date-utils"
@@ -13,7 +13,15 @@ import { FilterBar } from "@/app/dashboard/_components/filter-bar"
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select"
 import { KpiShell } from "@/app/dashboard/kpi/_components/kpi-shell"
 import { KpiProgressBar } from "@/app/dashboard/kpi/_components/kpi-progress-bar"
-import { useScrollReveal } from "@/lib/useScrollReveal"
+import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
+import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
+import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
+import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
+import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
+import { RowAction } from "@/app/dashboard/_components/doc-ui/row-action"
+import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action"
+import { ExpandAllToggle, ExpandHeaderCell, ExpandableRow } from "@/app/dashboard/_components/doc-ui/expandable-row"
+import { normalizeSearchText } from "@/lib/text-normalize"
 import { fetchDepartmentOptions, resolveMyLeaderDepartmentId, type DepartmentOption } from "@/lib/kpi-department-leaders"
 import { fetchKpi5sLocations, type Kpi5sLocation } from "@/lib/kpi-5s"
 import {
@@ -27,7 +35,6 @@ import {
   isTaskDueSoon,
   isTaskOverdue,
   matchesKpiTaskHighlight,
-  KPI_STATUS_BADGE_CLASS,
   KPI_STATUS_LABEL,
   KPI_TASK_HIGHLIGHT_LABEL,
   loadKpiTaskCandidates,
@@ -45,6 +52,49 @@ import { KpiDoKhoBadge } from "@/app/dashboard/kpi/_components/kpi-do-kho-picker
 
 const STATUS_OPTIONS: KpiTaskStatus[] = ["moi_giao", "dang_thuc_hien", "cho_nghiem_thu", "tra_ve", "hoan_thanh", "huy"]
 
+// Avatar chữ cái đầu tên (chồng nhau) cho cột "Thực hiện" — chỉ trình bày.
+const AVATAR_COLORS = ["#6b5fb3", "#0284c7", "#059669", "#d97706", "#db2777"]
+function MemberAvatars({ names }: { names: string[] }) {
+  if (names.length === 0) return <span className="text-xs text-slate-400">Chưa gán</span>
+  const shown = names.slice(0, 4)
+  return (
+    <span className="inline-flex -space-x-1.5" title={names.join(", ")}>
+      {shown.map((n, i) => (
+        <span
+          key={`${n}-${i}`}
+          className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-white text-[10px] font-extrabold text-white"
+          style={{ background: AVATAR_COLORS[i % AVATAR_COLORS.length] }}
+        >
+          {(n.trim().split(/\s+/).pop() || "?").charAt(0).toUpperCase()}
+        </span>
+      ))}
+      {names.length > shown.length && (
+        <span className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-slate-200 text-[10px] font-extrabold text-slate-600">
+          +{names.length - shown.length}
+        </span>
+      )}
+    </span>
+  )
+}
+
+function DueCell({ task }: { task: KpiTask }) {
+  const overdue = isTaskOverdue(task)
+  const dueSoon = isTaskDueSoon(task)
+  const days = daysOverdue(task)
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <span className={`whitespace-nowrap text-xs font-semibold ${overdue ? "text-red-600" : dueSoon ? "text-amber-700" : "text-slate-600"}`}>
+        {formatKpiDateTime(task.han_hoan_thanh)}
+      </span>
+      {days !== null && days > 0 ? (
+        <StatusBadge tone="danger" label={`Quá hạn ${days} ngày`} size="xs" />
+      ) : dueSoon ? (
+        <StatusBadge tone="warn" label="Sắp hạn" size="xs" />
+      ) : null}
+    </span>
+  )
+}
+
 type PrimaryGroupRow = {
   group_id: string
   personnel_groups: Array<{ name: string | null }> | null
@@ -53,7 +103,6 @@ type PrimaryGroupRow = {
 export default function KpiTasksPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const revealRef = useScrollReveal()
 
   const [factoryId, setFactoryId] = useState<string | null>(null)
   const [user, setUser] = useState<SessionUser | null>(null)
@@ -91,6 +140,9 @@ export default function KpiTasksPage() {
   // Nút "Nhắc nhở" thủ công inline trên từng thẻ — chỉ Telegram, khoá tạm 45s/việc sau khi bấm
   // (state cục bộ, không ghi DB) để tránh gửi trùng do double-click.
   const [remindCooldownIds, setRemindCooldownIds] = useState<Set<string>>(new Set())
+  // Chỉ trình bày (U11): ô tìm lọc phía máy + dòng đang xổ.
+  const [search, setSearch] = useState("")
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     const bootstrap = async () => {
@@ -252,7 +304,7 @@ export default function KpiTasksPage() {
     )
   }, [highlight, tasks, user, isAdmin, myActiveTaskIds, pendingIncomingTaskIds])
 
-  const visibleTasks = highlight
+  const tabTasks = highlight
     ? highlightedTasks
     : tab === "all"
       ? tasks
@@ -261,6 +313,18 @@ export default function KpiTasksPage() {
         : tab === "history"
           ? historyTasks
           : myTasks
+
+  const searchKey = normalizeSearchText(search)
+  const visibleTasks = searchKey
+    ? tabTasks.filter((t) => normalizeSearchText(`${t.ma_cong_viec || ""} ${t.tieu_de}`).includes(searchKey))
+    : tabTasks
+  const toggleExpanded = (id: string) =>
+    setExpandedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
 
   const clearHighlight = () => router.replace("/dashboard/kpi/tasks?tab=mine")
   // Đổi tab BẰNG TAY phải đồng thời xoá `?highlight=` khỏi URL — nếu không, view lọc highlight sẽ
@@ -293,94 +357,99 @@ export default function KpiTasksPage() {
 
   if (loading) return <div className="p-12 text-center text-slate-400">Đang tải...</div>
 
+  const filterCount = statusFilter.length + (search.trim() ? 1 : 0)
+  const emptyText = searchKey
+    ? "Không có việc nào khớp từ khoá tìm."
+    : highlight
+      ? "Không có việc nào khớp bộ lọc này."
+      : tab === "today"
+        ? "Không có việc nào cần chú ý hôm nay — đã xong hoặc chưa tới hạn."
+        : tab === "history"
+          ? "Chưa có việc nào Hoàn thành/Đã hủy."
+          : "Không có công việc nào."
+
   return (
-    <KpiShell>
-      <div className="space-y-4">
-        <div ref={revealRef} className="scroll-reveal flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-extrabold text-slate-800">Công việc</h1>
-            <p className="text-sm text-slate-500 mt-0.5">Giao việc, theo dõi tiến độ và nghiệm thu.</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-xl border border-slate-200 bg-white p-1">
-              <button
-                onClick={() => setView("list")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${view === "list" ? "bg-violet-100 text-violet-700" : "text-slate-500"}`}
-              >
-                <List size={13} /> Danh sách
-              </button>
-              <button
-                onClick={() => setView("calendar")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold ${view === "calendar" ? "bg-violet-100 text-violet-700" : "text-slate-500"}`}
-              >
-                <CalendarDays size={13} /> Lịch
-              </button>
-            </div>
-            {canAssign && (
+    <KpiShell
+      banner={
+        <PageHeaderBanner
+          title="Công việc chuyên môn"
+          subtitle="Giao việc, theo dõi tiến độ và nghiệm thu"
+          theme="violet"
+          icon={ClipboardList}
+          action={
+            canAssign ? (
               <button
                 onClick={() => setShowCreate(true)}
-                className="flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md text-sm"
+                className="flex h-9 items-center gap-1.5 rounded-xl bg-white px-3.5 text-[13px] font-bold text-mod-800 shadow-sm hover:bg-mod-50"
               >
                 <Plus size={15} /> Giao việc mới
               </button>
-            )}
-          </div>
-        </div>
-
+            ) : undefined
+          }
+        />
+      }
+    >
+      <div className="space-y-4">
         {primaryGroupChecked && !primaryGroupName && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-800">
             Bạn chưa được gán <strong>&quot;Nhóm chính&quot;</strong> — nhóm chính quyết định hệ số ×10
             khi tính điểm chuyên môn (các nhóm khác bạn thuộc vẫn tính điểm đầy đủ với hệ số ×5). Liên hệ
             Admin cấu hình tại <strong>Cài đặt → Hệ thống → Nhân sự</strong>.
           </div>
         )}
-        {primaryGroupName && (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-            Nhóm chính của bạn: <strong>{primaryGroupName}</strong>
-          </div>
-        )}
 
-        {highlight ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-violet-300 bg-violet-50 px-4 py-3">
-            <span className="text-sm font-bold text-violet-800">
-              Đang lọc: {KPI_TASK_HIGHLIGHT_LABEL[highlight]} ({highlightedTasks.length})
-            </span>
-            <button onClick={clearHighlight} className="text-xs font-bold text-violet-600 hover:text-violet-800 underline">
-              Xóa lọc — xem theo tab
-            </button>
-          </div>
-        ) : (
-          <div className="flex flex-wrap gap-1 bg-white rounded-xl border border-slate-200 p-1 w-fit">
-            <button
-              onClick={() => goToTab("today")}
-              className={`px-4 py-1.5 rounded-lg text-sm font-bold ${tab === "today" ? "bg-violet-600 text-white" : "text-slate-600"}`}
-            >
-              Việc hôm nay{todayTasks.length > 0 ? ` (${todayTasks.length})` : ""}
-            </button>
-            <button
-              onClick={() => goToTab("mine")}
-              className={`px-4 py-1.5 rounded-lg text-sm font-bold ${tab === "mine" ? "bg-violet-600 text-white" : "text-slate-600"}`}
-            >
-              Việc của tôi
-            </button>
-            {canViewAll && (
-              <button
-                onClick={() => goToTab("all")}
-                className={`px-4 py-1.5 rounded-lg text-sm font-bold ${tab === "all" ? "bg-violet-600 text-white" : "text-slate-600"}`}
-              >
-                Tất cả công việc
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {highlight ? (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-mod-200 bg-mod-50 px-3.5 py-2">
+              <span className="text-[13px] font-bold text-mod-800">
+                Đang lọc: {KPI_TASK_HIGHLIGHT_LABEL[highlight]} ({highlightedTasks.length})
+              </span>
+              <button onClick={clearHighlight} className="text-xs font-bold text-mod-600 underline hover:text-mod-800">
+                Xóa lọc — xem theo tab
+              </button>
+            </div>
+          ) : (
+            <SegmentedTabs
+              ariaLabel="Chọn danh sách công việc"
+              value={tab}
+              onChange={goToTab}
+              size="sm"
+              items={[
+                { key: "today", label: "Việc hôm nay", count: todayTasks.length },
+                { key: "mine", label: "Việc của tôi" },
+                ...(canViewAll ? [{ key: "all" as const, label: "Tất cả công việc" }] : []),
+                { key: "history", label: "Lịch sử", count: historyTasks.length },
+              ]}
+            />
+          )}
+          <SegmentedTabs
+            ariaLabel="Kiểu xem"
+            value={view}
+            onChange={setView}
+            size="sm"
+            items={[
+              { key: "list", label: "Danh sách", icon: List },
+              { key: "calendar", label: "Lịch", icon: CalendarDays },
+            ]}
+          />
+        </div>
+
+        <FilterBar layout="grid" activeCount={filterCount}>
+          <div className="flex h-10 w-full items-center gap-2 rounded-xl border border-slate-300 bg-white pl-3 pr-1 focus-within:border-mod-600 sm:col-span-2">
+            <Search size={15} className="shrink-0 text-slate-400" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Tìm mã / tên việc..."
+              className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none"
+              aria-label="Tìm việc"
+            />
+            {search && (
+              <button type="button" onClick={() => setSearch("")} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Xoá từ khoá">
+                <X size={14} />
               </button>
             )}
-            <button
-              onClick={() => goToTab("history")}
-              className={`px-4 py-1.5 rounded-lg text-sm font-bold ${tab === "history" ? "bg-violet-600 text-white" : "text-slate-600"}`}
-            >
-              Lịch sử{historyTasks.length > 0 ? ` (${historyTasks.length})` : ""}
-            </button>
           </div>
-        )}
-
-        <FilterBar activeCount={statusFilter.length}>
           <FilterMultiSelect
             options={STATUS_OPTIONS}
             selected={statusFilter}
@@ -388,110 +457,201 @@ export default function KpiTasksPage() {
             labels={KPI_STATUS_LABEL}
             placeholder="Tất cả trạng thái"
             searchPlaceholder="Tìm trạng thái..."
+            fullWidth
           />
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter([])
+              setSearch("")
+            }}
+            disabled={filterCount === 0}
+            className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm font-bold text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
+          >
+            Xóa lọc
+          </button>
         </FilterBar>
 
         {dataLoading ? (
-          <div className="p-12 text-center text-slate-400">Đang tải...</div>
+          <ListState kind="loading" message="Đang tải công việc..." />
         ) : view === "calendar" ? (
           <KpiTaskCalendar tasks={visibleTasks} />
         ) : visibleTasks.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
-            {highlight
-              ? "Không có việc nào khớp bộ lọc này."
-              : tab === "today"
-                ? "Không có việc nào cần chú ý hôm nay — đã xong hoặc chưa tới hạn."
-                : tab === "history"
-                  ? "Chưa có việc nào Hoàn thành/Đã hủy."
-                  : "Không có công việc nào."}
-          </div>
+          <ListState kind="empty" message={emptyText} />
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {visibleTasks.map((t) => {
-              const taskMembers = membersByTask.get(t.id) || []
-              const progress = averageTaskProgress(t, taskMembers)
-              const overdue = isTaskOverdue(t)
-              const dueSoon = isTaskDueSoon(t)
-              const overdueDays = daysOverdue(t)
-              const isGiver = t.nguoi_giao_id === user?.id
-              const isMember = myActiveTaskIds.has(t.id)
-              const canRemind = isGiver && (overdue || dueSoon)
-              const remindSent = remindCooldownIds.has(t.id)
-              return (
-                // Dùng div role="button" thay <button> — cần lồng 1 nút "Nhắc nhở" độc lập bên
-                // trong (button-trong-button là HTML lồng phần tử tương tác không hợp lệ, dễ bị
-                // trình duyệt tự đóng sớm phần tử ngoài và phá vỡ hành vi click-để-mở-chi-tiết).
-                <div
-                  key={t.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => router.push(`/dashboard/kpi/tasks/${t.id}`)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault()
-                      router.push(`/dashboard/kpi/tasks/${t.id}`)
-                    }
-                  }}
-                  className="hover-lift cursor-pointer text-left bg-white rounded-2xl border border-slate-200 shadow-sm p-4 hover:border-violet-200"
-                >
-                  <div className="flex items-start justify-between gap-2 mb-2">
-                    <span className="text-[11px] font-bold text-slate-400">{t.ma_cong_viec || "—"}</span>
-                    <span className={`shrink-0 px-2.5 py-0.5 rounded-lg text-[11px] font-bold ${KPI_STATUS_BADGE_CLASS[t.trang_thai]}`}>
-                      {KPI_STATUS_LABEL[t.trang_thai]}
-                    </span>
-                  </div>
-                  <div className="text-sm font-extrabold text-slate-800 mb-1 line-clamp-2">{t.tieu_de} <KpiDoKhoBadge value={t.do_kho} /></div>
-                  {(isGiver || isMember) && (
-                    <div className="mb-1.5 flex flex-wrap gap-1">
-                      {isMember && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700">Việc được giao cho bạn</span>}
-                      {isGiver && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-100 text-violet-700">Bạn là người giao</span>}
-                    </div>
-                  )}
-                  <div className="text-xs text-slate-500 mb-1 truncate">
-                    Người giao: <strong className="text-slate-600">{nameByUserId[t.nguoi_giao_id] || "—"}</strong>
-                  </div>
-                  <div className="text-xs text-slate-500 mb-2 truncate">
-                    Thực hiện: {taskMembers.map((m) => nameByUserId[m.user_id] || "—").join(", ") || "Chưa gán người"}
-                  </div>
-                  {t.mo_ta && (
-                    <div className="mb-2 line-clamp-2 rounded-lg bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
-                      📝 {t.mo_ta}
-                    </div>
-                  )}
-                  {pendingIncomingTaskIds.has(t.id) && (
-                    <div className="mb-2 flex items-center gap-1 text-[11px] font-bold text-violet-600">
-                      <ArrowRightLeft size={11} /> Có lời mời chuyển giao chờ bạn phản hồi
-                    </div>
-                  )}
-                  <div className="mb-2">
-                    <KpiProgressBar percent={progress} size="sm" />
-                  </div>
-                  <div className={`flex items-center gap-1.5 text-xs font-semibold ${overdue ? "text-red-600" : dueSoon ? "text-amber-600" : "text-slate-500"}`}>
-                    {(overdue || dueSoon) && <AlertTriangle size={12} />}
-                    Hạn: {formatKpiDateTime(t.han_hoan_thanh)}
-                    {overdueDays !== null && overdueDays > 0 && (
-                      <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
-                        Quá hạn {overdueDays} ngày
-                      </span>
-                    )}
-                  </div>
-                  {canRemind && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        handleRemindTask(t, taskMembers)
+          <>
+            {/* Máy tính: bảng + dòng xổ từng người thực hiện */}
+            <div className="hidden md:block">
+              <div className="mb-2 flex justify-end">
+                <ExpandAllToggle
+                  allExpanded={visibleTasks.every((t) => expandedIds.has(t.id))}
+                  onExpandAll={() => setExpandedIds(new Set(visibleTasks.map((t) => t.id)))}
+                  onCollapseAll={() => setExpandedIds(new Set())}
+                />
+              </div>
+              <ResponsiveTableWrapper>
+                <table className="enterprise-table dense min-w-[980px]">
+                  <thead>
+                    <tr>
+                      <th>Mã</th>
+                      <th>Việc</th>
+                      <th>Trạng thái</th>
+                      <th>Thực hiện</th>
+                      <th className="w-44">Tiến độ</th>
+                      <th>Hạn</th>
+                      <ExpandHeaderCell>Thao tác</ExpandHeaderCell>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleTasks.map((t) => {
+                      const taskMembers = membersByTask.get(t.id) || []
+                      const progress = averageTaskProgress(t, taskMembers)
+                      const isGiver = t.nguoi_giao_id === user?.id
+                      const isMember = myActiveTaskIds.has(t.id)
+                      const canRemind = isGiver && (isTaskOverdue(t) || isTaskDueSoon(t))
+                      const remindSent = remindCooldownIds.has(t.id)
+                      const names = taskMembers.filter((m) => m.is_active).map((m) => nameByUserId[m.user_id] || "—")
+                      return (
+                        <ExpandableRow
+                          key={t.id}
+                          expanded={expandedIds.has(t.id)}
+                          onToggle={() => toggleExpanded(t.id)}
+                          canExpand={taskMembers.length > 0}
+                          colSpan={7}
+                          label="Xem người thực hiện"
+                          endCell={
+                            <IconActionGroup>
+                              <RowAction kind="view" label="Xem chi tiết việc" href={`/dashboard/kpi/tasks/${t.id}`} />
+                              {canRemind && (
+                                <IconAction
+                                  icon={Bell}
+                                  label={remindSent ? "Đã gửi nhắc nhở" : "Nhắc nhở ngay"}
+                                  tone="amber"
+                                  disabled={remindSent}
+                                  onClick={() => handleRemindTask(t, taskMembers)}
+                                />
+                              )}
+                            </IconActionGroup>
+                          }
+                          detail={
+                            <table className="enterprise-table dense">
+                              <thead>
+                                <tr>
+                                  <th>Người thực hiện</th>
+                                  <th>Vai trò</th>
+                                  <th className="text-right">Tiến độ</th>
+                                  <th className="text-right">Nghiệm thu</th>
+                                  <th>Đã nộp lúc</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {taskMembers.map((m) => (
+                                  <tr key={m.id} className={m.is_active ? undefined : "opacity-50"}>
+                                    <td className="font-semibold text-slate-800">
+                                      {nameByUserId[m.user_id] || "—"}
+                                      {!m.is_active && <span className="ml-1.5 text-[11px] text-slate-400">(đã chuyển giao)</span>}
+                                    </td>
+                                    <td>
+                                      {m.phan_loai === "chinh" ? (
+                                        <StatusBadge tone="accent" label="Chính" size="xs" />
+                                      ) : m.phan_loai === "choang" ? (
+                                        <StatusBadge tone="info" label="Choàng" size="xs" />
+                                      ) : (
+                                        <span className="text-slate-400">—</span>
+                                      )}
+                                    </td>
+                                    <td className="text-right font-semibold tabular-nums">{m.tien_do}%</td>
+                                    <td className="text-right tabular-nums">{m.tien_do_nghiem_thu === null ? "—" : `${m.tien_do_nghiem_thu}%`}</td>
+                                    <td>{m.da_nop_luc ? formatKpiDateTime(m.da_nop_luc) : "—"}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          }
+                        >
+                          <td className="whitespace-nowrap font-code text-xs font-bold text-mod-800">{t.ma_cong_viec || "—"}</td>
+                          <td className="min-w-[260px]">
+                            <div className="font-semibold text-slate-800">
+                              {t.tieu_de} <KpiDoKhoBadge value={t.do_kho} />
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11.5px] text-slate-500">
+                              {isMember && <span className="font-semibold text-sky-700">Giao cho bạn</span>}
+                              {isGiver && <span className="font-semibold text-mod-600">Bạn giao</span>}
+                              <span>Giao bởi {nameByUserId[t.nguoi_giao_id] || "—"}</span>
+                              {pendingIncomingTaskIds.has(t.id) && (
+                                <span className="inline-flex items-center gap-1 font-bold text-mod-600">
+                                  <ArrowRightLeft size={11} /> Lời mời chuyển giao
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td><StatusBadge domain="kpi_task" status={t.trang_thai} /></td>
+                          <td><MemberAvatars names={names} /></td>
+                          <td><KpiProgressBar percent={progress} size="sm" /></td>
+                          <td><DueCell task={t} /></td>
+                        </ExpandableRow>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </ResponsiveTableWrapper>
+            </div>
+
+            {/* Điện thoại: hàng gọn 2 dòng — bấm hàng mở chi tiết */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:hidden">
+              <div className="divide-y divide-slate-100">
+                {visibleTasks.map((t) => {
+                  const taskMembers = membersByTask.get(t.id) || []
+                  const progress = averageTaskProgress(t, taskMembers)
+                  const isGiver = t.nguoi_giao_id === user?.id
+                  const canRemind = isGiver && (isTaskOverdue(t) || isTaskDueSoon(t))
+                  const remindSent = remindCooldownIds.has(t.id)
+                  const names = taskMembers.filter((m) => m.is_active).map((m) => nameByUserId[m.user_id] || "—")
+                  return (
+                    <div
+                      key={t.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => router.push(`/dashboard/kpi/tasks/${t.id}`)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault()
+                          router.push(`/dashboard/kpi/tasks/${t.id}`)
+                        }
                       }}
-                      disabled={remindSent}
-                      className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-700 hover:bg-amber-100 disabled:opacity-50"
+                      className="cursor-pointer px-3 py-2.5 active:bg-mod-50"
                     >
-                      <Bell size={11} /> {remindSent ? "Đã gửi nhắc nhở" : "Nhắc nhở ngay"}
-                    </button>
-                  )}
-                </div>
-              )
-            })}
-          </div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-code text-[11px] font-bold text-mod-800">{t.ma_cong_viec || "—"}</div>
+                          <div className="text-[13.5px] font-semibold leading-snug text-slate-800">
+                            {t.tieu_de} <KpiDoKhoBadge value={t.do_kho} />
+                          </div>
+                        </div>
+                        <StatusBadge domain="kpi_task" status={t.trang_thai} size="xs" />
+                      </div>
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <MemberAvatars names={names} />
+                        <div className="min-w-0 flex-1"><KpiProgressBar percent={progress} size="sm" /></div>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        <DueCell task={t} />
+                        {canRemind && (
+                          <IconAction
+                            icon={Bell}
+                            label={remindSent ? "Đã gửi nhắc nhở" : "Nhắc nhở ngay"}
+                            tone="amber"
+                            disabled={remindSent}
+                            onClick={() => handleRemindTask(t, taskMembers)}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          </>
         )}
       </div>
 

@@ -246,7 +246,7 @@ body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
 .mod-theme-moss { --mod-50: #eef1e0; --mod-200: #d9e0bd; --mod-600: #596532; --mod-800: #444d26; }
 .mod-theme-amber { --mod-50: #fffbeb; --mod-200: #fde68a; --mod-600: #b45309; --mod-800: #92400e; }
 .mod-theme-slate { --mod-50: #f1f5f9; --mod-200: #cbd5e1; --mod-600: #475569; --mod-800: #1e293b; }
-.mod-theme-violet { --mod-50: #f5f3ff; --mod-200: #ddd6fe; --mod-600: #7c3aed; --mod-800: #5b21b6; }
+.mod-theme-violet { --mod-50: #f6f4fd; --mod-200: #e4defb; --mod-600: #6b5fb3; --mod-800: #4a3f86; }
 .mod-theme-rose { --mod-50: #fff1f2; --mod-200: #fecdd3; --mod-600: #e11d48; --mod-800: #9f1239; }
 .mod-theme-orange { --mod-50: #fff7ed; --mod-200: #fed7aa; --mod-600: #c2410c; --mod-800: #9a3412; }
 .mod-theme-teal { --mod-50: #f0fdfa; --mod-200: #99f6e4; --mod-600: #0d9488; --mod-800: #115e59; }

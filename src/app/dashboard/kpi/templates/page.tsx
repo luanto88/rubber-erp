@@ -7,10 +7,17 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
-import { CalendarClock, Pencil, Plus, Power, RefreshCw, Repeat, Target, Trash2, UserCog } from "lucide-react"
+import { CalendarClock, Plus, Power, RefreshCw, Repeat, Target, UserCog } from "lucide-react"
 import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { formatDateDisplay } from "@/lib/date-utils"
-import { useScrollReveal } from "@/lib/useScrollReveal"
+import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
+import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
+import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
+import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
+import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
+import { RowAction } from "@/app/dashboard/_components/doc-ui/row-action"
+import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action"
+import { ExpandHeaderCell, ExpandableRow } from "@/app/dashboard/_components/doc-ui/expandable-row"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { KpiShell } from "@/app/dashboard/kpi/_components/kpi-shell"
 import {
@@ -34,9 +41,6 @@ import {
   fetchKpiTaskTemplates,
   fetchKpiUserSubstitutions,
   fetchPendingSubstitutionsForApprover,
-  KPI_SUBSTITUTION_STATUS_BADGE_CLASS,
-  KPI_SUBSTITUTION_STATUS_LABEL,
-  KPI_WEEKDAY_LABEL,
   KPI_WEEKDAY_OPTIONS,
   loadAllPersonnelGroups,
   setKpiTaskTemplateActive,
@@ -49,8 +53,21 @@ import { SubstitutionFormModal } from "./_components/substitution-form-modal"
 import { PendingSubstitutionsBanner } from "@/app/dashboard/kpi/_components/pending-substitutions-banner"
 import { KpiDoKhoBadge } from "@/app/dashboard/kpi/_components/kpi-do-kho-picker"
 
+// Lịch lặp của 1 việc định kỳ — ghi bằng chữ gọn (người dùng chê 7 ô ngày rối mắt, 2026-11-28).
+const SHORT_WEEKDAY: Record<number, string> = { 1: "T2", 2: "T3", 3: "T4", 4: "T5", 5: "T6", 6: "T7", 7: "CN" }
+function cadenceText(t: KpiTaskTemplate): string {
+  if (t.cadence_type === "interval") {
+    return `Mỗi ${t.interval_days} ngày${t.anchor_date ? ` (từ ${formatDateDisplay(t.anchor_date)})` : ""}`
+  }
+  if (t.cadence_type === "day_of_month") return `Ngày ${(t.days_of_month || []).join(", ")} hàng tháng`
+  const days = KPI_WEEKDAY_OPTIONS.filter((d) => t.apply_weekdays.includes(d))
+  if (days.length === 7) return "Hằng ngày"
+  if (days.length === 6 && !days.includes(7)) return "T2 – T7"
+  if (days.length === 0) return "—"
+  return days.map((d) => SHORT_WEEKDAY[d]).join(", ")
+}
+
 export default function KpiTemplatesPage() {
-  const revealRef = useScrollReveal()
   const searchParams = useSearchParams()
   const [factoryId, setFactoryId] = useState<string | null>(null)
   const [user, setUser] = useState<SessionUser | null>(null)
@@ -80,6 +97,7 @@ export default function KpiTemplatesPage() {
   const [deleteTemplateTarget, setDeleteTemplateTarget] = useState<KpiTaskTemplate | null>(null)
   const [deleteSubTarget, setDeleteSubTarget] = useState<KpiUserSubstitution | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [expandedTplIds, setExpandedTplIds] = useState<Set<string>>(new Set())
   const [actionError, setActionError] = useState<string | null>(null)
   const [syncingToday, setSyncingToday] = useState(false)
   const [syncTodayMessage, setSyncTodayMessage] = useState<string | null>(null)
@@ -262,52 +280,68 @@ export default function KpiTemplatesPage() {
     }
   }
 
+  const bannerBtn = "flex h-9 items-center gap-1.5 rounded-xl bg-white px-3.5 text-[13px] font-bold text-mod-800 shadow-sm hover:bg-mod-50 disabled:opacity-60"
+  const templateActions = (t: KpiTaskTemplate) =>
+    canManageTemplates ? (
+      <IconActionGroup>
+        <RowAction kind="edit" label="Sửa việc định kỳ" onClick={() => { setEditingTemplate(t); setShowTemplateForm(true) }} />
+        <IconAction
+          icon={Power}
+          label={t.is_active ? "Tạm ngưng" : "Kích hoạt lại"}
+          tone="neutral"
+          loading={busyId === t.id}
+          disabled={busyId === t.id}
+          onClick={() => void handleToggleActive(t)}
+        />
+        <RowAction kind="delete" label="Xóa việc định kỳ" onClick={() => setDeleteTemplateTarget(t)} />
+      </IconActionGroup>
+    ) : null
+
   return (
-    <KpiShell>
-      <div className="space-y-4">
-        <div ref={revealRef} className="scroll-reveal flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="hover-lift shrink-0 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-200 via-emerald-100 to-teal-100 shadow-sm">
-              <Repeat size={20} className="text-teal-700" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-extrabold text-slate-800">Việc định kỳ</h1>
-              <p className="text-sm text-slate-500 mt-0.5">
-                Công việc lặp lại mỗi ngày theo nhóm, tự sinh khi có ai mở app — và đăng ký người
-                thay thế tạm thời khi về tua/nghỉ phép.
-              </p>
-            </div>
-          </div>
-          {canManageTemplates && (
-            <div className="flex flex-col items-stretch gap-1 sm:items-end">
-              <button
-                onClick={() => void handleSyncToday()}
-                disabled={syncingToday || !factoryId}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-sm font-bold text-white shadow-md hover:bg-teal-700 disabled:opacity-60 sm:w-auto"
-              >
-                <RefreshCw size={15} className={syncingToday ? "animate-spin" : undefined} />
-                {syncingToday ? "Đang sinh việc..." : "Sinh việc hôm nay ngay"}
+    <KpiShell
+      banner={
+        <PageHeaderBanner
+          title="Việc định kỳ"
+          subtitle="Việc lặp lại theo lịch, tự sinh mỗi ngày — và đăng ký người thay thế tạm thời khi về tua/nghỉ phép"
+          theme="violet"
+          icon={Repeat}
+          action={
+            subTab === "templates" ? (
+              canManageTemplates ? (
+                <>
+                  <button onClick={() => void handleSyncToday()} disabled={syncingToday || !factoryId} className={bannerBtn}>
+                    <RefreshCw size={14} className={syncingToday ? "animate-spin" : undefined} />
+                    {syncingToday ? "Đang sinh việc..." : "Sinh việc hôm nay ngay"}
+                  </button>
+                  <button onClick={() => { setEditingTemplate(null); setShowTemplateForm(true) }} className={bannerBtn}>
+                    <Plus size={15} /> Thêm việc định kỳ
+                  </button>
+                </>
+              ) : undefined
+            ) : (
+              <button onClick={() => setShowSubForm(true)} className={bannerBtn}>
+                <Plus size={15} /> Đăng ký người thay thế
               </button>
-              {syncTodayMessage && <span className="text-xs font-semibold text-teal-700 text-right max-w-xs">{syncTodayMessage}</span>}
-            </div>
-          )}
-        </div>
+            )
+          }
+        />
+      }
+    >
+      <div className="space-y-4">
+        <SegmentedTabs
+          ariaLabel="Chọn mục Việc định kỳ"
+          value={subTab}
+          onChange={setSubTab}
+          size="sm"
+          items={[
+            { key: "templates", label: "Việc định kỳ", icon: CalendarClock },
+            { key: "substitutions", label: "Người thay thế tạm thời", icon: UserCog, count: pendingSubs.length, alertCount: true },
+          ]}
+        />
 
-        <div className="flex flex-wrap gap-1 bg-white rounded-xl border border-slate-200 p-1 w-fit">
-          <button
-            onClick={() => setSubTab("templates")}
-            className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-bold ${subTab === "templates" ? "bg-violet-600 text-white" : "text-slate-600"}`}
-          >
-            <CalendarClock size={14} /> Việc định kỳ
-          </button>
-          <button
-            onClick={() => setSubTab("substitutions")}
-            className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-bold ${subTab === "substitutions" ? "bg-violet-600 text-white" : "text-slate-600"}`}
-          >
-            <UserCog size={14} /> Người thay thế tạm thời
-          </button>
-        </div>
-
+        {syncTodayMessage && (
+          <div className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-2 text-[13px] font-semibold text-teal-800">{syncTodayMessage}</div>
+        )}
         {actionError && <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-2 text-sm font-semibold text-red-600">{actionError}</div>}
 
         {pendingSubs.length > 0 && (
@@ -319,167 +353,150 @@ export default function KpiTemplatesPage() {
         )}
 
         {dataLoading ? (
-          <div className="p-12 text-center text-slate-400">Đang tải...</div>
+          <ListState kind="loading" message="Đang tải việc định kỳ..." />
         ) : dataError ? (
-          <div className="bg-white rounded-2xl border border-red-200 p-8 text-center text-red-600">{dataError}</div>
+          <ListState kind="error" message={dataError} onRetry={() => { if (factoryId && user) void loadData(factoryId, user.id) }} />
         ) : subTab === "templates" ? (
-          <div className="space-y-3">
-            {canManageTemplates && (
-              <button
-                onClick={() => { setEditingTemplate(null); setShowTemplateForm(true) }}
-                className="flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md text-sm"
-              >
-                <Plus size={15} /> Thêm việc định kỳ
-              </button>
-            )}
-            {templates.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
-                Chưa có việc định kỳ nào.
+          templates.length === 0 ? (
+            <ListState kind="empty" message="Chưa có việc định kỳ nào." />
+          ) : (
+            <>
+              {/* Máy tính: bảng gọn — mô tả / yêu cầu báo cáo / mục tiêu nằm trong dòng xổ */}
+              <div className="hidden md:block">
+                <ResponsiveTableWrapper>
+                  <table className="enterprise-table dense min-w-[860px]">
+                    <thead>
+                      <tr>
+                        <th>Việc</th>
+                        <th>Giao cho</th>
+                        <th>Lịch lặp</th>
+                        <th>Hạn giờ</th>
+                        <th>Trạng thái</th>
+                        <ExpandHeaderCell>{canManageTemplates ? "Thao tác" : ""}</ExpandHeaderCell>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {templates.map((t) => (
+                        <ExpandableRow
+                          key={t.id}
+                          expanded={expandedTplIds.has(t.id)}
+                          onToggle={() =>
+                            setExpandedTplIds((prev) => {
+                              const next = new Set(prev)
+                              if (next.has(t.id)) next.delete(t.id)
+                              else next.add(t.id)
+                              return next
+                            })
+                          }
+                          canExpand={!!t.mo_ta || t.yeu_cau_bao_cao.length > 0 || t.muc_tieu_so_luong != null}
+                          colSpan={6}
+                          label="Xem mô tả"
+                          endCell={templateActions(t)}
+                          detail={
+                            <div className="space-y-1.5 text-[13px] text-slate-600">
+                              {t.mo_ta && <div className="whitespace-pre-wrap">{t.mo_ta}</div>}
+                              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-slate-500">
+                                {t.yeu_cau_bao_cao.length > 0 && (
+                                  <span>Yêu cầu báo cáo: <strong className="text-slate-700">{t.yeu_cau_bao_cao.map((r) => KPI_REPORT_REQ_LABEL[r]).join(", ")}</strong></span>
+                                )}
+                                {t.muc_tieu_so_luong != null && (
+                                  <span className="inline-flex items-center gap-1"><Target size={11} /> Mục tiêu: <strong className="text-slate-700">{t.muc_tieu_so_luong}</strong></span>
+                                )}
+                              </div>
+                            </div>
+                          }
+                        >
+                          <td className={`min-w-[260px] ${t.is_active ? "" : "opacity-60"}`}>
+                            <div className="font-semibold text-slate-800">{t.tieu_de} <KpiDoKhoBadge value={t.do_kho} /></div>
+                            <div className="mt-0.5 text-[11.5px] text-slate-500">
+                              {[groupNameById[t.group_id] || "—", t.module_code ? KPI_MODULE_LABEL[t.module_code] || t.module_code : null, t.kpi_5s_location_id ? `5S ${locationById[t.kpi_5s_location_id]?.ma_vi_tri || "—"}` : null]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </div>
+                          </td>
+                          <td className={`whitespace-nowrap text-slate-700 ${t.is_active ? "" : "opacity-60"}`}>{resolveName(t.assigned_user_id)}</td>
+                          <td className={`whitespace-nowrap text-slate-700 ${t.is_active ? "" : "opacity-60"}`}>{cadenceText(t)}</td>
+                          <td className={`whitespace-nowrap tabular-nums text-slate-700 ${t.is_active ? "" : "opacity-60"}`}>{t.gio_han.slice(0, 5)}</td>
+                          <td>{t.is_active ? <StatusBadge tone="valid" label="Đang áp dụng" /> : <StatusBadge tone="draft" label="Tạm ngưng" />}</td>
+                        </ExpandableRow>
+                      ))}
+                    </tbody>
+                  </table>
+                </ResponsiveTableWrapper>
               </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {templates.map((t) => (
-                  <div key={t.id} className={`hover-lift bg-white rounded-2xl border shadow-sm p-4 ${t.is_active ? "border-slate-200" : "border-slate-100 opacity-60"}`}>
-                    <div className="flex flex-wrap items-start justify-between gap-2 mb-1.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-violet-50 text-violet-700">
-                          {groupNameById[t.group_id] || "—"}
-                        </span>
-                        {t.module_code ? (
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-sky-50 text-sky-700">
-                            {KPI_MODULE_LABEL[t.module_code] || t.module_code}
-                          </span>
-                        ) : (
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-400">
-                            Chưa gắn module
-                          </span>
-                        )}
-                        {t.kpi_5s_location_id && (
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-amber-50 text-amber-700">
-                            5S: {locationById[t.kpi_5s_location_id]?.ma_vi_tri || "—"}
-                          </span>
-                        )}
+              {/* Điện thoại: hàng gọn */}
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:hidden">
+                <div className="divide-y divide-slate-100">
+                  {templates.map((t) => (
+                    <div key={t.id} className={`px-3 py-2.5 ${t.is_active ? "" : "opacity-60"}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 text-[13.5px] font-semibold leading-snug text-slate-800">
+                          {t.tieu_de} <KpiDoKhoBadge value={t.do_kho} />
+                        </div>
+                        {t.is_active ? <StatusBadge tone="valid" label="Đang áp dụng" size="xs" /> : <StatusBadge tone="draft" label="Tạm ngưng" size="xs" />}
                       </div>
-                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-lg ${t.is_active ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
-                        {t.is_active ? "Đang áp dụng" : "Tạm ngưng"}
-                      </span>
+                      <div className="mt-1 text-[12px] text-slate-600">
+                        {resolveName(t.assigned_user_id)} · {cadenceText(t)} · hạn {t.gio_han.slice(0, 5)}
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0 truncate text-[11.5px] text-slate-400">
+                              {[groupNameById[t.group_id] || "—", t.module_code ? KPI_MODULE_LABEL[t.module_code] || t.module_code : null, t.kpi_5s_location_id ? `5S ${locationById[t.kpi_5s_location_id]?.ma_vi_tri || "—"}` : null]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </div>
+                        {templateActions(t)}
+                      </div>
                     </div>
-                    <div className="text-sm font-extrabold text-slate-800">{t.tieu_de} <KpiDoKhoBadge value={t.do_kho} /></div>
-                    {t.mo_ta && <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{t.mo_ta}</p>}
-                    <div className="text-xs text-slate-500 mt-2">
-                      Giao cho: <strong className="text-slate-700">{resolveName(t.assigned_user_id)}</strong>
-                    </div>
-                    <div className="text-xs text-slate-500 mt-1">Hạn mỗi ngày: {t.gio_han.slice(0, 5)}</div>
-                    {t.cadence_type === "interval" ? (
-                      <div className="mt-2 inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-teal-50 text-teal-700">
-                        Mỗi {t.interval_days} ngày (từ {t.anchor_date ? formatDateDisplay(t.anchor_date) : "—"})
-                      </div>
-                    ) : t.cadence_type === "day_of_month" ? (
-                      <div className="mt-2 inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-teal-50 text-teal-700">
-                        Ngày {(t.days_of_month || []).join(", ")} hàng tháng
-                      </div>
-                    ) : (
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {KPI_WEEKDAY_OPTIONS.map((d) => (
-                          <span
-                            key={d}
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${t.apply_weekdays.includes(d) ? "bg-slate-700 text-white" : "bg-slate-100 text-slate-300"}`}
-                          >
-                            {KPI_WEEKDAY_LABEL[d]}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {t.muc_tieu_so_luong != null && (
-                      <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-violet-50 text-violet-700">
-                        <Target size={10} /> Mục tiêu: {t.muc_tieu_so_luong}
-                      </div>
-                    )}
-                    {t.yeu_cau_bao_cao.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {t.yeu_cau_bao_cao.map((r) => (
-                          <span key={r} className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">
-                            {KPI_REPORT_REQ_LABEL[r]}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {canManageTemplates && (
-                      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
-                        <button
-                          onClick={() => { setEditingTemplate(t); setShowTemplateForm(true) }}
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-bold"
-                        >
-                          <Pencil size={11} /> Sửa
-                        </button>
-                        <button
-                          onClick={() => void handleToggleActive(t)}
-                          disabled={busyId === t.id}
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-[11px] font-bold disabled:opacity-60"
-                        >
-                          <Power size={11} /> {t.is_active ? "Tạm ngưng" : "Kích hoạt lại"}
-                        </button>
-                        <button
-                          onClick={() => setDeleteTemplateTarget(t)}
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold"
-                        >
-                          <Trash2 size={11} /> Xóa
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            )}
-          </div>
+            </>
+          )
+        ) : substitutions.length === 0 ? (
+          <ListState kind="empty" message="Chưa có đăng ký nào." />
         ) : (
-          <div className="space-y-3">
-            <button
-              onClick={() => setShowSubForm(true)}
-              className="flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md text-sm"
-            >
-              <Plus size={15} /> Đăng ký người thay thế
-            </button>
-            {substitutions.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
-                Chưa có đăng ký nào.
-              </div>
-            ) : (
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
+          <ResponsiveTableWrapper>
+            <table className="enterprise-table dense min-w-[820px]">
+              <thead>
+                <tr>
+                  <th>Người vắng → Người thay</th>
+                  <th>Thời gian</th>
+                  <th>Phạm vi</th>
+                  <th>Trạng thái</th>
+                  <th>Lý do</th>
+                  <th className="text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
                 {substitutions.map((s) => (
-                  <div key={s.id} className="row-hover p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div className="text-sm">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <strong className="text-slate-700">{resolveName(s.original_user_id)}</strong>
-                        <span className="text-slate-400"> → thay thế bởi </span>
-                        <strong className="text-slate-700">{resolveName(s.substitute_user_id)}</strong>
-                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${KPI_SUBSTITUTION_STATUS_BADGE_CLASS[s.trang_thai]}`}>
-                          {KPI_SUBSTITUTION_STATUS_LABEL[s.trang_thai]}
-                        </span>
+                  <tr key={s.id}>
+                    <td>
+                      <div className="font-semibold text-slate-800">
+                        {resolveName(s.original_user_id)} <span className="font-normal text-slate-400">→</span> {resolveName(s.substitute_user_id)}
                       </div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        {s.tu_ngay} — {s.den_ngay} ·{" "}
-                        {s.template_id ? `Chỉ: ${templateTitleById[s.template_id] || "—"}` : "Tất cả việc định kỳ"}
-                      </div>
-                      {s.ly_do && <div className="text-xs text-slate-400 mt-0.5 italic">&quot;{s.ly_do}&quot;</div>}
+                      <div className="text-[11px] text-slate-400">Đăng ký lúc {formatKpiDateTime(s.created_at)}</div>
+                    </td>
+                    <td className="whitespace-nowrap">{s.tu_ngay} — {s.den_ngay}</td>
+                    <td>{s.template_id ? `Chỉ: ${templateTitleById[s.template_id] || "—"}` : "Tất cả việc định kỳ"}</td>
+                    <td><StatusBadge domain="kpi_substitution" status={s.trang_thai} /></td>
+                    <td className="max-w-[260px]">
+                      {s.ly_do ? <span className="italic text-slate-600">&quot;{s.ly_do}&quot;</span> : <span className="text-slate-400">—</span>}
                       {s.trang_thai === "tu_choi" && s.ly_do_tu_choi && (
-                        <div className="text-xs text-rose-600 mt-0.5">Lý do từ chối: {s.ly_do_tu_choi}</div>
+                        <div className="text-[11.5px] text-rose-600">Lý do từ chối: {s.ly_do_tu_choi}</div>
                       )}
-                      <div className="text-[11px] text-slate-300 mt-0.5">Đăng ký lúc {formatKpiDateTime(s.created_at)}</div>
-                    </div>
-                    {canManageSub(s) && (
-                      <button
-                        onClick={() => setDeleteSubTarget(s)}
-                        className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold"
-                      >
-                        <Trash2 size={11} /> Hủy đăng ký
-                      </button>
-                    )}
-                  </div>
+                    </td>
+                    <td className="w-px whitespace-nowrap text-right">
+                      {canManageSub(s) && (
+                        <IconActionGroup>
+                          <RowAction kind="delete" label="Hủy đăng ký" onClick={() => setDeleteSubTarget(s)} />
+                        </IconActionGroup>
+                      )}
+                    </td>
+                  </tr>
                 ))}
-              </div>
-            )}
-          </div>
+              </tbody>
+            </table>
+          </ResponsiveTableWrapper>
         )}
       </div>
 

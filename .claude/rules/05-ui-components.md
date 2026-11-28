@@ -15,7 +15,8 @@ Lịch sử đầy đủ (GĐ0–6 Doc-UI, U0–U4, Pastel Rừng Cao Su, ảnh 
 - Token trong `src/app/globals.css` (`@theme`): `app-bg`, thang `brand-50…900` (600 = #2f5d52, 800 = #1c3a32),
   họ `ocean-*`, `mint-*`, `moss-*`.
 - **Banner** mỗi module giữ màu riêng: `PageHeaderBanner theme=…` (forest · ocean · mint · moss · amber · slate ·
-  violet · rose · orange · teal · rubber).
+  violet · rose · orange · teal · rubber). `violet` (chỉ KPI) đã làm dịu 2026-11-28: banner #8579c9→#5a4d9b + hoa văn dấu tích,
+  `mod-theme-violet` 600 = #6b5fb3, 800 = #4a3f86.
 - **Điều hướng** (tab chọn, focus ô nhập, icon thẻ số, viền dòng xổ) dùng utility `*-mod-50/200/600/800`; bọc vùng
   module bằng `moduleThemeClass(theme)` / `<ModuleThemeScope>` (`doc-ui/module-theme.tsx`, `.mod-theme-*` cuối
   globals.css, khai báo `@theme inline`). Thêm theme mới ⇒ thêm `.mod-theme-<x>` + 1 dòng `THEME_CLASS`.

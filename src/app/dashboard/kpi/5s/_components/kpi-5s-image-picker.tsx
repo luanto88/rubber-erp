@@ -68,7 +68,7 @@ export function Kpi5sImagePicker({ factoryId, locationId, images, onChange }: Kp
               type="button"
               onClick={() => cameraInputRef.current?.click()}
               disabled={uploading}
-              className="flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-slate-300 text-slate-400 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-600 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-slate-300 text-slate-400 hover:border-mod-200 hover:bg-mod-50 hover:text-mod-600 disabled:cursor-not-allowed disabled:opacity-50"
               title="Chụp ảnh"
             >
               {uploading ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />}
@@ -78,7 +78,7 @@ export function Kpi5sImagePicker({ factoryId, locationId, images, onChange }: Kp
               type="button"
               onClick={() => galleryInputRef.current?.click()}
               disabled={uploading}
-              className="flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-slate-300 text-slate-400 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-600 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-slate-300 text-slate-400 hover:border-mod-200 hover:bg-mod-50 hover:text-mod-600 disabled:cursor-not-allowed disabled:opacity-50"
               title="Chọn từ thư viện"
             >
               {uploading ? <Loader2 size={14} className="animate-spin" /> : <ImagePlus size={14} />}

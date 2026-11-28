@@ -63,3 +63,18 @@ Việc treo KHÔNG làm khi tôi chưa nhắc: D rà soát Đề nghị mua ↔ 
 chạy scripts/apply-audit-decisions.mjs KHÔNG --apply trước, tôi duyệt rồi mới --apply).
 Chỉ dùng npx tsc --noEmit + npx eslint, không npm run build.
 ```
+
+## Kết quả (2026-11-28, cùng ngày)
+- Mockup duyệt: `cung_cap_dl/kpi_ui_mockup.html` (người dùng yêu cầu màu dịu + thanh tiến độ gradient + hoa văn banner).
+- U11a (vỏ, trang chủ, Công việc, chi tiết việc 3:2, Việc định kỳ gọn) + U11b (5S + Quét QR, vị trí 5S 3:2, Chấm điểm thanh dính đáy, Khiếu nại bảng + tab lọc): test PASS.
+- U11c (Bảng điểm: tab chuẩn, hero, bảng toàn nhà máy số căn phải + ô Tổng tô màu, chi tiết A-B-C-D + xếp hạng thành enterprise-table): test PASS (2026-11-29).
+- 2026-11-29: production đã chạy 20261224 → 20261227; C6 + C8 + U11 ĐÃ push main. Kế tiếp: D (chỉ khi người dùng gửi file quyết định).
+
+## Prompt phiên sau (D)
+```
+Đọc CLAUDE.md, rule 14, rule 28 (mục "Huỷ / Đóng phiếu dùng chung + rà soát dữ liệu").
+Việc: D rà soát Đề nghị mua ↔ Biên bản. Tôi đã điền cột "Quyết định" trong
+../rubber-erp-backups/rasoat-de-nghi-bien-ban-2026-11-18.xlsx.
+Chạy scripts/apply-audit-decisions.mjs <file> --actor=<uuid admin> KHÔNG --apply, in kế hoạch cho tôi duyệt;
+chỉ --apply khi tôi đồng ý. Sau khi chạy, chạy lại scripts/audit-purchase-maintenance.mjs để đối chiếu.
+```

@@ -17,13 +17,16 @@
 
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowRightLeft, CheckCircle2, ClipboardCheck, ClipboardList, PartyPopper, Target } from "lucide-react"
+import { AlertTriangle, ArrowRightLeft, CheckCircle2, ClipboardCheck, ClipboardList, Clock, PartyPopper, Sparkles, Target } from "lucide-react"
+import { useRouter } from "next/navigation"
 import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { resolveMyLeaderDepartmentId } from "@/lib/kpi-department-leaders"
 import { getKpiTasks, type ModuleTaskItem } from "@/app/dashboard/_components/module-tasks"
 import { KpiShell } from "./_components/kpi-shell"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
+import { StatCard, StatGrid } from "@/app/dashboard/_components/doc-ui/stat-card"
+import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 
 type Tone = "red" | "amber" | "action"
 
@@ -34,9 +37,9 @@ function toneOf(item: ModuleTaskItem): Tone {
 }
 
 const TONE_STYLE: Record<Tone, { row: string; badge: string; icon: string }> = {
-  red: { row: "border-red-100 bg-red-50 hover:bg-red-100", badge: "bg-red-600 text-white", icon: "text-red-500" },
-  amber: { row: "border-amber-100 bg-amber-50 hover:bg-amber-100", badge: "bg-amber-500 text-white", icon: "text-amber-500" },
-  action: { row: "border-violet-100 bg-violet-50 hover:bg-violet-100", badge: "bg-violet-600 text-white", icon: "text-violet-500" },
+  red: { row: "border-red-100 bg-red-50/60 hover:bg-red-50", badge: "bg-red-100 text-red-700", icon: "text-red-500" },
+  amber: { row: "border-amber-100 bg-amber-50/60 hover:bg-amber-50", badge: "bg-amber-100 text-amber-800", icon: "text-amber-500" },
+  action: { row: "border-slate-200 bg-white hover:bg-mod-50", badge: "bg-mod-50 text-mod-800", icon: "text-mod-600" },
 }
 
 function ItemRow({ item }: { item: ModuleTaskItem }) {
@@ -76,16 +79,16 @@ function SectionCard({
   const visible = items.filter((i) => i.count > 0)
   const total = visible.reduce((s, i) => s + i.count, 0)
   return (
-    <div className="hover-lift rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="mb-4 flex items-center gap-3">
-        <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${accent}`}>
+        <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${accent}`}>
           <Icon size={18} />
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h2 className="text-base font-extrabold text-slate-800">{title}</h2>
             {total > 0 && (
-              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs font-extrabold text-white">{total}</span>
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-extrabold text-slate-600">{total}</span>
             )}
           </div>
           <p className="text-xs text-slate-500">{subtitle}</p>
@@ -106,7 +109,13 @@ function SectionCard({
   )
 }
 
+// Số liệu thẻ đầu trang — lấy thẳng từ getKpiTasks (theo link ?highlight=…), không query thêm.
+function countByLink(items: ModuleTaskItem[], keys: string[]): number {
+  return items.filter((i) => keys.some((k) => i.link.endsWith(k))).reduce((s, i) => s + i.count, 0)
+}
+
 export default function KpiHomePage() {
+  const router = useRouter()
   const [factoryId, setFactoryId] = useState<string | null>(null)
   const [user, setUser] = useState<SessionUser | null>(null)
   const [loading, setLoading] = useState(true)
@@ -164,23 +173,47 @@ export default function KpiHomePage() {
 
   if (loading) return <div className="p-12 text-center text-slate-400">Đang tải...</div>
 
-  const allEmpty = !dataLoading && !dataError && [...nhanItems, ...giaoItems].every((i) => i.count === 0)
+  const allItems = [...nhanItems, ...giaoItems]
+  const stats = [
+    { label: "Việc của bạn quá hạn", keys: ["highlight=overdueMine"], icon: AlertTriangle, tone: "danger" as const, href: "/dashboard/kpi/tasks?highlight=overdueMine" },
+    { label: "Việc bạn cần làm", keys: ["highlight=pendingMine"], icon: Clock, tone: "default" as const, href: "/dashboard/kpi/tasks?highlight=pendingMine" },
+    { label: "Chờ bạn nghiệm thu", keys: ["highlight=approval"], icon: ClipboardCheck, tone: "warn" as const, href: "/dashboard/kpi/tasks?highlight=approval" },
+    { label: "Vị trí 5S cần chấm", keys: ["highlight=overdue", "highlight=dueSoon"], icon: Sparkles, tone: "default" as const, href: "/dashboard/kpi/5s" },
+  ].map((st) => ({ ...st, value: countByLink(allItems, st.keys) }))
+
+  const allEmpty = !dataLoading && !dataError && allItems.every((i) => i.count === 0)
 
   return (
-    <KpiShell>
-      <div className="space-y-5">
-        <PageBackgroundMotif theme="violet"/>
+    <KpiShell
+      banner={
         <PageHeaderBanner
           title="Công việc & KPI"
           subtitle="Tổng hợp việc bạn cần làm và cần xử lý — bấm vào 1 dòng để đi thẳng tới đúng chỗ."
           theme="violet"
           icon={Target}
         />
+      }
+    >
+      <div className="space-y-4">
+        <PageBackgroundMotif theme="violet"/>
+        <StatGrid cols={4}>
+          {stats.map((st) => (
+            <StatCard
+              key={st.label}
+              icon={st.icon}
+              label={st.label}
+              value={st.value}
+              loading={dataLoading}
+              valueTone={st.value > 0 ? st.tone : "default"}
+              onClick={() => router.push(st.href)}
+            />
+          ))}
+        </StatGrid>
 
         {dataLoading ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-slate-400">Đang tải...</div>
+          <ListState kind="loading" message="Đang tải việc cần làm..." />
         ) : dataError ? (
-          <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm font-semibold text-red-700">{dataError}</div>
+          <ListState kind="error" message={dataError} onRetry={() => { if (factoryId && user) void loadData(factoryId, user) }} />
         ) : allEmpty ? (
           <div className="hover-lift flex flex-col items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-10 text-center">
             <PartyPopper size={28} className="text-emerald-500" />
@@ -193,7 +226,7 @@ export default function KpiHomePage() {
               title="Cần bạn LÀM"
               subtitle="Việc/5S bạn phải tự thực hiện, lời mời chuyển giao tới bạn"
               icon={ClipboardList}
-              accent="bg-sky-100 text-sky-600"
+              accent="bg-sky-50 text-sky-600"
               items={nhanItems}
               emptyLabel="Không có việc nào bạn cần tự làm ngay bây giờ."
             />
@@ -202,7 +235,7 @@ export default function KpiHomePage() {
                 title="Cần bạn DUYỆT / XỬ LÝ"
                 subtitle="Việc bạn giao cần nghiệm thu, đăng ký thay thế cần duyệt, khiếu nại cần xử lý"
                 icon={ClipboardCheck}
-                accent="bg-violet-100 text-violet-600"
+                accent="bg-mod-50 text-mod-600"
                 items={giaoItems}
                 emptyLabel="Không có gì cần bạn duyệt/xử lý ngay bây giờ."
               />

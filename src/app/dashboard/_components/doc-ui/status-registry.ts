@@ -27,6 +27,12 @@ export type StatusDomain =
   | "norms_report"
   | "attendance"
   | "attendance_sheet"
+  // U11 (2026-11-28) — module KPI.
+  | "kpi_task"
+  | "kpi_appeal"
+  | "kpi_score"
+  | "kpi_result"
+  | "kpi_substitution"
 
 export const TONE_CLASSES: Record<StatusTone, { badge: string; dot: string; pulse: boolean }> = {
   valid: { badge: "bg-[#ecfdf5] text-[#065f46] border-[#a7f3d0]", dot: "bg-[#15803d]", pulse: false },
@@ -179,6 +185,45 @@ export const ATTENDANCE_SHEET_STATUS: Record<string, StatusEntry> = {
   tra_ve: { label: "Bị trả về", tone: "returned" },
 }
 
+/** kpi_tasks.trang_thai — nhãn khớp KPI_STATUS_LABEL (src/lib/kpi-tasks.ts). */
+export const KPI_TASK_STATUS: Record<string, StatusEntry> = {
+  moi_giao: { label: "Mới giao", tone: "info" },
+  dang_thuc_hien: { label: "Đang thực hiện", tone: "pending" },
+  cho_nghiem_thu: { label: "Chờ nghiệm thu", tone: "pending" },
+  hoan_thanh: { label: "Hoàn thành", tone: "valid" },
+  tra_ve: { label: "Trả về", tone: "returned" },
+  huy: { label: "Đã hủy", tone: "danger" },
+}
+
+/** kpi_appeals.trang_thai — nhãn khớp KPI_APPEAL_STATUS_LABEL (src/lib/kpi-appeals.ts). */
+export const KPI_APPEAL_STATUS: Record<string, StatusEntry> = {
+  cho_xu_ly: { label: "Chờ xử lý", tone: "pending" },
+  cho_duyet_sua: { label: "Chờ duyệt đề xuất sửa", tone: "info" },
+  da_giai_quyet: { label: "Đã giải quyết", tone: "valid" },
+  tu_choi: { label: "Từ chối", tone: "draft" },
+}
+
+/** kpi_monthly_scores.trang_thai. */
+export const KPI_SCORE_STATUS: Record<string, StatusEntry> = {
+  nhap: { label: "Nháp", tone: "draft" },
+  da_khoa: { label: "Đã khóa", tone: "info" },
+}
+
+/** Kết quả chấm 5S (kpi_5s_evaluations.ket_qua) + chấm chuyên môn (kpi_daily_evaluation_items.ket_qua). */
+export const KPI_RESULT_STATUS: Record<string, StatusEntry> = {
+  dat: { label: "Đạt", tone: "valid" },
+  tuong_doi: { label: "Tương đối", tone: "warn" },
+  khong_dat: { label: "Không đạt", tone: "danger" },
+  chua_dat: { label: "Chưa đạt", tone: "danger" },
+}
+
+/** kpi_user_substitutions.trang_thai — người thay thế tạm thời. */
+export const KPI_SUBSTITUTION_STATUS: Record<string, StatusEntry> = {
+  cho_duyet: { label: "Chờ duyệt", tone: "pending" },
+  da_duyet: { label: "Đã duyệt", tone: "valid" },
+  tu_choi: { label: "Từ chối", tone: "returned" },
+}
+
 const REGISTRY: Record<StatusDomain, Record<string, StatusEntry>> = {
   doc: DOC_STATUS,
   iso: ISO_STATUS,
@@ -196,6 +241,11 @@ const REGISTRY: Record<StatusDomain, Record<string, StatusEntry>> = {
   norms_report: NORMS_REPORT_STATUS,
   attendance: ATTENDANCE_STATUS,
   attendance_sheet: ATTENDANCE_SHEET_STATUS,
+  kpi_task: KPI_TASK_STATUS,
+  kpi_appeal: KPI_APPEAL_STATUS,
+  kpi_score: KPI_SCORE_STATUS,
+  kpi_result: KPI_RESULT_STATUS,
+  kpi_substitution: KPI_SUBSTITUTION_STATUS,
 }
 
 export function resolveStatus(domain: StatusDomain, status: string | null | undefined): StatusEntry {

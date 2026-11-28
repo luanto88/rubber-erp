@@ -74,10 +74,13 @@ const PAGE_THEME_BANNER: Record<PageBannerTheme, { pattern: string; from: string
   // 4 theme thêm 2026-08-24 (tiếp 6) — KPI/Ghi chú/Kho thành phẩm/Kiểm soát quá trình.
   // `teal` khớp đúng màu module Kiểm soát quá trình đã có sẵn (process-shell.tsx:
   // `bg-teal-50 text-teal-700 border-teal-200`). Còn lại hex Tailwind built-in.
+  // KPI (U11, 2026-11-28): tím xám dịu (người dùng chê tím đậm quá gắt). Hoa văn = dấu tích
+  // (việc hoàn thành) lặp lại + vòng tròn bia mục tiêu ở góc phải (chỉ tiêu KPI). Chỉ KPI dùng theme này.
   violet: {
-    pattern: "repeating-radial-gradient(circle at 0% 100%, rgba(255,255,255,0.18) 0 2px, transparent 2px 15px)",
-    from: "#7c3aed",
-    to: "#4c1d95",
+    pattern:
+      "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Cpath d='M9 22l5 5 10-11' fill='none' stroke='white' stroke-opacity='0.13' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='35' cy='9' r='1.6' fill='white' fill-opacity='0.16'/%3E%3C/svg%3E\"), repeating-radial-gradient(circle at 88% 50%, rgba(255,255,255,0.16) 0 2px, transparent 2px 16px)",
+    from: "#8579c9",
+    to: "#5a4d9b",
   },
   rose: {
     pattern: "repeating-linear-gradient(0deg, rgba(255,255,255,0.14) 0 2px, transparent 2px 20px)",

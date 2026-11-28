@@ -88,7 +88,7 @@ Kiểm tra: `npx tsc --noEmit` + `npx eslint <file>` — không `npm run build`.
 | Kiểm soát quá trình | ✅ theme teal + SegmentedTabs + banner mọi tab + StatGrid + FilterBar grid + enterprise-table | ✅ (phiếu đo → dòng đo) | ✅ `/dashboard/process/measurements/[id]` (PDF A4 nhúng loadBytes) | — | ✅ QR góc phải trên PDF + Quét QR ở ô tìm |
 | Kho vật tư — Thẻ kho/Sổ chi tiết/Tổng quan | ✅ theme amber (shell) + SegmentedTabs + StatGrid + FilterBar grid + enterprise-table + StatusBadge + ListState (U10) | — (báo cáo phẳng) | con mắt Sổ chi tiết → chi tiết phiếu | — | — |
 | Chấm công | ✅ theme mint + SegmentedTabs + StatGrid + FilterBar grid (tab Phiếu điểm danh) | ✅ (phiếu ngày → các phần) | 🟡 `/dashboard/attendance/sheet/[id]` chỉ nội dung, PDF F01/F02 ở C7 | — | QR điểm danh dán tại ca (Cài đặt) |
-| KPI | 🟡 banner chỉ trang chủ, tab tay, badge span — U11 | — | — | — | — |
+| KPI | ✅ U11 (2026-11-28): banner violet dịu mọi trang + SegmentedTabs + StatusBadge kpi_* + enterprise-table (máy tính) / hàng gọn (điện thoại) + ListState | ✅ (việc → người thực hiện · việc định kỳ → mô tả · khiếu nại → nội dung) | 🟡 chi tiết việc / vị trí 5S chia 3:2 (không PDF) | — | ✅ Quét QR tem vị trí 5S ở ô tìm |
 | Ghi chú | 🟡 banner rose, FilterBar không grid (giữ thẻ pastel) — U12 | — | — | — | — |
 | Chất lượng phân tích / Báo cáo | ❌ `<h1>` thường — U13 | — | — | — | — |
 | EUDR / Customer portal / Cài đặt | 🟡/❌ — U14 | — | — | — | — |

@@ -1,23 +1,19 @@
 "use client"
 
-// Thanh tiến độ "nổi khối" dùng riêng cho module KPI — màu chuyển dần từ tím (thương hiệu KPI)
-// sang hổ phách rồi sang xanh lá khi tiệm cận 100%, thay cho thanh phẳng 1 màu cố định trước đây.
-// Chỉ dùng trong /dashboard/kpi/* — không đụng design system chung của các module khác.
+// Thanh tiến độ dùng riêng cho module KPI (U11, 2026-11-28 — người dùng duyệt mockup
+// cung_cap_dl/kpi_ui_mockup.html): rãnh là MỘT dải gradient đỏ nhạt → vàng → xanh lá trải
+// suốt 100%, phần đã làm chỉ lộ tới đúng % ⇒ đầu thanh mang đúng màu của mức hoàn thành
+// (30% dừng ở đỏ cam, 60% ở vàng, 100% ở xanh). Số % đổi màu theo dải: < 50 đỏ, 50–84 vàng, ≥ 85 xanh.
+// Chỉ dùng trong /dashboard/kpi/* — không đụng design system chung.
 
-function lerp(a: number, b: number, t: number) {
-  return a + (b - a) * t
-}
+const GRADIENT = "linear-gradient(90deg, #f8a5a5 0%, #f9c97a 45%, #a7e0b8 75%, #5cc79a 100%)"
 
-// 0% = tím thương hiệu KPI (262°) → 50% = hổ phách (38°) → 100% = xanh lá (152°). Bão hòa/độ
-// sáng giữ cao (68%/50%) để ra tông pastel "đậm đà" thay vì nhạt màu như pastel-100 mặc định.
-function progressHue(pct: number): number {
-  const p = Math.max(0, Math.min(100, pct)) / 100
-  return p <= 0.5 ? lerp(262, 38, p / 0.5) : lerp(38, 152, (p - 0.5) / 0.5)
-}
-
+/** Màu chữ / màu nền nhạt theo mức hoàn thành (giữ export cũ cho nơi khác trong module KPI). */
 export function kpiProgressColor(pct: number): { solid: string; soft: string } {
-  const h = progressHue(pct)
-  return { solid: `hsl(${h.toFixed(0)} 68% 50%)`, soft: `hsl(${h.toFixed(0)} 68% 94%)` }
+  const p = Math.max(0, Math.min(100, pct))
+  if (p >= 85) return { solid: "#2f8f66", soft: "#ecfdf3" }
+  if (p >= 50) return { solid: "#b7791f", soft: "#fffbeb" }
+  return { solid: "#c2413b", soft: "#fef2f2" }
 }
 
 export function KpiProgressBar({
@@ -30,32 +26,28 @@ export function KpiProgressBar({
   showLabel?: boolean
 }) {
   const pct = Math.max(0, Math.min(100, Math.round(percent)))
-  const { solid, soft } = kpiProgressColor(pct)
-  const height = size === "md" ? "h-4" : "h-2.5"
+  const { solid } = kpiProgressColor(pct)
+  const height = size === "md" ? "h-3" : "h-[7px]"
 
   return (
-    <div className="w-full">
-      <div
-        className={`relative w-full ${height} rounded-full overflow-hidden shadow-inner`}
-        style={{ background: soft }}
-      >
-        <div
-          className="h-full rounded-full transition-[width] duration-500 ease-out relative overflow-hidden"
-          style={{ width: `${pct}%`, background: solid, boxShadow: `0 1px 3px 0 ${solid}66` }}
-        >
-          {/* Highlight kính bóng phía trên — tạo cảm giác "nổi khối" cho thanh tiến độ */}
-          <div className="absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/45 to-transparent" />
-        </div>
-        {showLabel && size === "md" && (
-          <span className="absolute inset-0 flex items-center justify-center text-[10px] font-extrabold text-white mix-blend-difference">
-            {pct}%
-          </span>
+    <div className="flex w-full items-center gap-2">
+      <div className={`relative ${height} w-full overflow-hidden rounded-full bg-[#eef0f4]`}>
+        {pct > 0 && (
+          <div
+            className="h-full rounded-full transition-[width] duration-500 ease-out"
+            style={{
+              width: `${pct}%`,
+              backgroundImage: GRADIENT,
+              // Dải gradient luôn rộng bằng cả rãnh ⇒ đầu thanh lấy đúng màu tại vị trí pct.
+              backgroundSize: `${(10000 / pct).toFixed(1)}% 100%`,
+            }}
+          />
         )}
       </div>
-      {showLabel && size === "sm" && (
-        <div className="mt-0.5 text-right text-[10px] font-bold" style={{ color: solid }}>
+      {showLabel && (
+        <span className="w-9 shrink-0 text-right text-[11px] font-extrabold tabular-nums" style={{ color: solid }}>
           {pct}%
-        </div>
+        </span>
       )}
     </div>
   )

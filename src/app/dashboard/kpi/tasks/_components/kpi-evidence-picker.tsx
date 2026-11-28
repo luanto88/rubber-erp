@@ -109,7 +109,7 @@ export function KpiEvidencePicker({
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
                 disabled={uploadingImage}
-                className="flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-slate-300 text-slate-400 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-600 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-slate-300 text-slate-400 hover:border-mod-200 hover:bg-mod-50 hover:text-mod-600 disabled:cursor-not-allowed disabled:opacity-50"
                 title="Chụp ảnh"
               >
                 {uploadingImage ? <Loader2 size={12} className="animate-spin" /> : <Camera size={12} />}
@@ -119,7 +119,7 @@ export function KpiEvidencePicker({
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
                 disabled={uploadingImage}
-                className="flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-slate-300 text-slate-400 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-600 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex h-14 w-14 flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-slate-300 text-slate-400 hover:border-mod-200 hover:bg-mod-50 hover:text-mod-600 disabled:cursor-not-allowed disabled:opacity-50"
                 title="Chọn từ thư viện"
               >
                 {uploadingImage ? <Loader2 size={12} className="animate-spin" /> : <ImagePlus size={12} />}
@@ -171,7 +171,7 @@ export function KpiEvidencePicker({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={uploadingFile}
-              className="flex items-center gap-1.5 rounded-xl border border-dashed border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-500 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-600 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-xl border border-dashed border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-500 hover:border-mod-200 hover:bg-mod-50 hover:text-mod-600 disabled:opacity-50"
             >
               {uploadingFile ? <Loader2 size={12} className="animate-spin" /> : <Paperclip size={12} />}
               Thêm file

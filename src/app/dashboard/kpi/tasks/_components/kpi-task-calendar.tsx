@@ -7,7 +7,8 @@
 import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { ChevronLeft, ChevronRight } from "lucide-react"
-import { KPI_STATUS_BADGE_CLASS, KPI_STATUS_LABEL, formatKpiDateTime, isTaskOverdue, type KpiTask } from "@/lib/kpi-tasks"
+import { formatKpiDateTime, isTaskOverdue, type KpiTask } from "@/lib/kpi-tasks"
+import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
 
 const WEEKDAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
 
@@ -101,20 +102,20 @@ export function KpiTaskCalendar({ tasks }: KpiTaskCalendarProps) {
                 className={
                   "flex flex-col items-start gap-0.5 rounded-lg border p-1 text-left transition-colors sm:h-20 " +
                   (isSelected
-                    ? "border-violet-400 bg-violet-50"
+                    ? "border-mod-600 bg-mod-50"
                     : isToday
-                      ? "border-violet-200 bg-violet-50/40"
+                      ? "border-mod-200 bg-mod-50/40"
                       : "border-slate-100 hover:bg-slate-50")
                 }
               >
-                <span className={`text-[11px] font-bold ${isToday ? "text-violet-700" : "text-slate-500"}`}>
+                <span className={`text-[11px] font-bold ${isToday ? "text-mod-800" : "text-slate-500"}`}>
                   {cell.date.getDate()}
                 </span>
                 <div className="flex flex-wrap gap-0.5">
                   {dayTasks.slice(0, 3).map((t) => (
                     <span
                       key={t.id}
-                      className={`h-1.5 w-1.5 rounded-full ${isTaskOverdue(t) ? "bg-red-500" : "bg-violet-500"}`}
+                      className={`h-1.5 w-1.5 rounded-full ${isTaskOverdue(t) ? "bg-red-500" : "bg-mod-600"}`}
                       title={t.tieu_de}
                     />
                   ))}
@@ -145,9 +146,7 @@ export function KpiTaskCalendar({ tasks }: KpiTaskCalendarProps) {
                     <div className="text-sm font-bold text-slate-700 truncate">{t.tieu_de}</div>
                     <div className="text-xs text-slate-400">{formatKpiDateTime(t.han_hoan_thanh)}</div>
                   </div>
-                  <span className={`shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold ${KPI_STATUS_BADGE_CLASS[t.trang_thai]}`}>
-                    {KPI_STATUS_LABEL[t.trang_thai]}
-                  </span>
+                  <StatusBadge domain="kpi_task" status={t.trang_thai} className="shrink-0" />
                 </button>
               ))}
             </div>

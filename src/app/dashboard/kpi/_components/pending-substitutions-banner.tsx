@@ -59,7 +59,7 @@ export function PendingSubstitutionsBanner({ items, resolveName, onChanged }: Pe
   }
 
   return (
-    <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 space-y-2.5">
+    <div className="rounded-2xl border border-amber-200 border-l-4 border-l-amber-400 bg-amber-50 p-4 space-y-2.5">
       <div className="flex items-center gap-2 text-sm font-extrabold text-amber-800">
         <UserCog size={16} /> Đăng ký người thay thế đang chờ bạn duyệt ({items.length})
       </div>
@@ -80,14 +80,14 @@ export function PendingSubstitutionsBanner({ items, resolveName, onChanged }: Pe
             <button
               onClick={() => void handleApprove(s.id)}
               disabled={busyId === s.id}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-60"
+              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold disabled:opacity-60"
             >
               <Check size={12} /> Đồng ý
             </button>
             <button
               onClick={() => { setRejectTarget(s); setRejectReason("") }}
               disabled={busyId === s.id}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold disabled:opacity-60"
+              className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-bold disabled:opacity-60"
             >
               <X size={12} /> Từ chối
             </button>

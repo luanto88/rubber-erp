@@ -105,7 +105,7 @@ export function SubstitutionFormModal({
           <button
             onClick={() => void handleSave()}
             disabled={saving}
-            className="px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
+            className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
           >
             {saving ? "Đang lưu..." : "Đăng ký"}
           </button>
@@ -124,7 +124,7 @@ export function SubstitutionFormModal({
             <select
               value={originalUserId}
               onChange={(e) => setOriginalUserId(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             >
               <option value="">-- Chọn người --</option>
               {candidates.map((c) => (
@@ -142,7 +142,7 @@ export function SubstitutionFormModal({
           <select
             value={substituteUserId}
             onChange={(e) => setSubstituteUserId(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           >
             <option value="">-- Chọn người --</option>
             {candidates.filter((c) => c.userId !== originalUserId).map((c) => (
@@ -157,7 +157,7 @@ export function SubstitutionFormModal({
               type="date"
               value={tuNgay}
               onChange={(e) => setTuNgay(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             />
           </div>
           <div>
@@ -166,7 +166,7 @@ export function SubstitutionFormModal({
               type="date"
               value={denNgay}
               onChange={(e) => setDenNgay(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             />
           </div>
         </div>
@@ -183,7 +183,7 @@ export function SubstitutionFormModal({
           <select
             value={templateId}
             onChange={(e) => setTemplateId(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           >
             <option value="">Tất cả việc định kỳ của người đi vắng</option>
             {templates.filter((t) => t.assigned_user_id === originalUserId).map((t) => (
@@ -197,7 +197,7 @@ export function SubstitutionFormModal({
             value={lyDo}
             onChange={(e) => setLyDo(e.target.value)}
             rows={2}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             placeholder="VD: Về tua từ ngày mai"
           />
         </div>

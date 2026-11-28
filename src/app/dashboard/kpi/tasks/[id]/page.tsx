@@ -10,13 +10,13 @@ import { useRouter } from "next/navigation"
 import Link from "next/link"
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowRightLeft,
   Ban,
   Bell,
   CalendarClock,
   CheckCircle2,
   ClipboardEdit,
+  ClipboardList,
   ExternalLink,
   FileText,
   Flag,
@@ -30,6 +30,7 @@ import {
   UserX,
   X,
 } from "lucide-react"
+import { formatDateDisplay } from "@/lib/date-utils"
 import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { KpiShell } from "@/app/dashboard/kpi/_components/kpi-shell"
@@ -38,7 +39,9 @@ import { KpiProgressBar } from "@/app/dashboard/kpi/_components/kpi-progress-bar
 import { createKpiAppealForTask, getKpiAppealErrorMessage } from "@/lib/kpi-appeals"
 import { fetchKpi5sLocation, type Kpi5sLocation } from "@/lib/kpi-5s"
 import { sendKpiNotify } from "@/lib/kpi-notify"
-import { useScrollReveal } from "@/lib/useScrollReveal"
+import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
+import { DetailPageHeader, HeaderButton } from "@/app/dashboard/_components/doc-ui/detail-page-header"
+import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
 import {
   averageTaskProgress,
   cancelKpiTask,
@@ -57,8 +60,6 @@ import {
   isTaskOverdue,
   KPI_ACTION_LABEL,
   KPI_REPORT_REQ_LABEL,
-  KPI_STATUS_BADGE_CLASS,
-  KPI_STATUS_LABEL,
   loadKpiTaskCandidates,
   requestKpiTaskTransfer,
   respondKpiTaskTransfer,
@@ -193,7 +194,7 @@ function ProgressForm({
       {req.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {req.map((r) => (
-            <span key={r} className="px-2 py-0.5 rounded-lg bg-violet-50 text-violet-700 text-[11px] font-bold">
+            <span key={r} className="px-2 py-0.5 rounded-lg bg-mod-50 text-mod-800 text-[11px] font-bold">
               Yêu cầu: {KPI_REPORT_REQ_LABEL[r]}
             </span>
           ))}
@@ -202,7 +203,7 @@ function ProgressForm({
 
       <div>
         <label className="text-xs font-bold text-slate-600 block mb-1.5">Tiến độ: {tienDo}%</label>
-        <input type="range" min={0} max={100} value={tienDo} onChange={(e) => setTienDo(Number(e.target.value))} className="w-full accent-violet-600" />
+        <input type="range" min={0} max={100} value={tienDo} onChange={(e) => setTienDo(Number(e.target.value))} className="w-full accent-mod-600" />
       </div>
 
       <div>
@@ -211,7 +212,7 @@ function ProgressForm({
           value={noiDung}
           onChange={(e) => setNoiDung(e.target.value)}
           rows={3}
-          className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+          className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           placeholder="Mô tả những gì đã làm..."
         />
       </div>
@@ -248,7 +249,7 @@ function ProgressForm({
             value={diaDiemText}
             onChange={(e) => setDiaDiemText(e.target.value)}
             placeholder="Ghi chú địa điểm (tuỳ chọn)"
-            className="mt-1.5 w-full px-3 py-1.5 border border-slate-300 rounded-xl text-xs outline-none focus:border-violet-500"
+            className="mt-1.5 w-full px-3 py-1.5 border border-slate-300 rounded-xl text-xs outline-none focus:border-mod-600"
           />
         </div>
       )}
@@ -277,7 +278,7 @@ function ProgressForm({
         <button
           onClick={() => void handleSubmit("nop")}
           disabled={saving !== null || evidenceUploading || missingReq}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-bold disabled:opacity-60"
+          className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold disabled:opacity-60"
         >
           <Send size={13} /> {saving === "nop" ? "Đang nộp..." : "Nộp"}
         </button>
@@ -368,7 +369,7 @@ function EvaluateModal({
           <button
             onClick={() => void handleConfirm()}
             disabled={saving}
-            className="px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
+            className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
           >
             {saving ? "Đang lưu..." : "Xác nhận"}
           </button>
@@ -381,7 +382,7 @@ function EvaluateModal({
             <label className="text-xs font-bold text-slate-600 block mb-1.5">
               {action === "nghiem_thu" ? "Điểm nghiệm thu" : "Tiến độ điều chỉnh lại"}: {tienDo}%
             </label>
-            <input type="range" min={0} max={100} value={tienDo} onChange={(e) => setTienDo(Number(e.target.value))} className="w-full accent-violet-600" />
+            <input type="range" min={0} max={100} value={tienDo} onChange={(e) => setTienDo(Number(e.target.value))} className="w-full accent-mod-600" />
           </div>
         )}
         <div>
@@ -392,7 +393,7 @@ function EvaluateModal({
             value={noiDung}
             onChange={(e) => setNoiDung(e.target.value)}
             rows={3}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           />
         </div>
         {error && <div className="text-xs font-semibold text-red-600">{error}</div>}
@@ -466,7 +467,7 @@ function TransferModal({
           <button
             onClick={() => void handleConfirm()}
             disabled={saving}
-            className="px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
+            className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
           >
             {saving ? "Đang gửi..." : "Gửi yêu cầu"}
           </button>
@@ -483,7 +484,7 @@ function TransferModal({
           <select
             value={denNguoiId}
             onChange={(e) => setDenNguoiId(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           >
             <option value="">-- Chọn người nhận --</option>
             {options.map((c) => (
@@ -499,7 +500,7 @@ function TransferModal({
             value={ghiChu}
             onChange={(e) => setGhiChu(e.target.value)}
             rows={2}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             placeholder="VD: Mình đi công tác từ mai, nhờ bạn tiếp tục..."
           />
         </div>
@@ -580,7 +581,7 @@ function ExtendDeadlineModal({
           <button
             onClick={() => void handleConfirm()}
             disabled={saving}
-            className="px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
+            className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
           >
             {saving ? "Đang lưu..." : "Xác nhận gia hạn"}
           </button>
@@ -598,7 +599,7 @@ function ExtendDeadlineModal({
             type="datetime-local"
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           />
         </div>
         <div>
@@ -607,7 +608,7 @@ function ExtendDeadlineModal({
             value={lyDo}
             onChange={(e) => setLyDo(e.target.value)}
             rows={2}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             placeholder="VD: Chờ nguyên liệu, phát sinh sự cố..."
           />
         </div>
@@ -705,7 +706,6 @@ function AppealModal({
 export default function KpiTaskDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: taskId } = use(params)
   const router = useRouter()
-  const revealRef = useScrollReveal()
 
   const [factoryId, setFactoryId] = useState<string | null>(null)
   const [user, setUser] = useState<SessionUser | null>(null)
@@ -926,128 +926,62 @@ export default function KpiTaskDetailPage({ params }: { params: Promise<{ id: st
   }
 
   return (
-    <KpiShell>
+    <KpiShell
+      banner={
+        <PageHeaderBanner
+          title="Công việc chuyên môn"
+          subtitle="Giao việc, theo dõi tiến độ và nghiệm thu"
+          theme="violet"
+          icon={ClipboardList}
+        />
+      }
+    >
       <div className="space-y-4">
-        <button onClick={() => router.push("/dashboard/kpi/tasks")} className="flex items-center gap-1.5 text-sm font-bold text-slate-500 hover:text-slate-700">
-          <ArrowLeft size={14} /> Quay lại danh sách
-        </button>
-
-        <div ref={revealRef} className="scroll-reveal bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
-            <div>
-              <span className="text-xs font-bold text-slate-400">{task.ma_cong_viec || "—"}</span>
-              <h1 className="text-xl font-extrabold text-slate-800">{task.tieu_de}</h1>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={`px-3 py-1 rounded-xl text-xs font-bold ${KPI_STATUS_BADGE_CLASS[task.trang_thai]}`}>{KPI_STATUS_LABEL[task.trang_thai]}</span>
+        <DetailPageHeader
+          onBack={() => router.push("/dashboard/kpi/tasks")}
+          backLabel="Danh sách công việc"
+          eyebrow="Công việc chuyên môn"
+          title={task.tieu_de}
+          code={task.ma_cong_viec || null}
+          tags={
+            <>
+              <StatusBadge domain="kpi_task" status={task.trang_thai} />
               <KpiDoKhoBadge value={task.do_kho} always />
-              {!!myMember && <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-sky-100 text-sky-700">Việc được giao cho bạn</span>}
-              {isOwner && task.nguoi_giao_id === user?.id && (
-                <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-violet-100 text-violet-700">Bạn là người giao</span>
-              )}
+              {!!myMember && <StatusBadge tone="info" label="Giao cho bạn" />}
+              {isOwner && task.nguoi_giao_id === user?.id && <StatusBadge tone="accent" label="Bạn là người giao" />}
+              {overdueDays !== null && overdueDays > 0 ? (
+                <StatusBadge tone="danger" label={`Quá hạn ${overdueDays} ngày`} />
+              ) : dueSoon ? (
+                <StatusBadge tone="warn" label="Sắp đến hạn" />
+              ) : null}
+            </>
+          }
+          actions={
+            <>
               {!!user && (isOwner || !!myMember) && (
-                <button
-                  onClick={() => setShowAppealModal(true)}
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold text-slate-500"
-                >
-                  <Flag size={12} /> Khiếu nại
-                </button>
+                <HeaderButton icon={<Flag size={14} />} label="Khiếu nại" onClick={() => setShowAppealModal(true)} />
               )}
               {isOwner && open && (
-                <button
+                <HeaderButton
+                  icon={<Bell size={14} />}
+                  label={remindCooldown ? "Đã gửi nhắc nhở" : "Nhắc nhở ngay"}
                   onClick={handleRemind}
                   disabled={remindCooldown}
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-100 hover:bg-amber-50 hover:text-amber-600 text-xs font-bold text-slate-500 disabled:opacity-50"
-                >
-                  <Bell size={12} /> {remindCooldown ? "Đã gửi nhắc nhở" : "Nhắc nhở ngay"}
-                </button>
+                />
               )}
               {isOwner && open && (
-                <button
-                  onClick={() => setShowCancelConfirm(true)}
-                  className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-100 hover:bg-red-50 hover:text-red-600 text-xs font-bold text-slate-500"
-                >
-                  <Ban size={12} /> Hủy công việc
-                </button>
+                <HeaderButton icon={<Ban size={14} />} label="Hủy công việc" tone="danger" onClick={() => setShowCancelConfirm(true)} />
               )}
-            </div>
-          </div>
-
-          {task.mo_ta && (
-            <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5">
-              <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-amber-700">Ghi chú / Hướng dẫn thực hiện</div>
-              <p className="text-sm text-amber-900 whitespace-pre-wrap">{task.mo_ta}</p>
-            </div>
-          )}
-
-          {linkedLocation && (
-            <Link
-              href={`/dashboard/kpi/5s/location/${linkedLocation.id}`}
-              className="mb-3 inline-flex items-center gap-1.5 rounded-xl bg-sky-100 px-3 py-1.5 text-xs font-bold text-sky-700 hover:bg-sky-200"
-            >
-              <MapPin size={12} /> Vị trí 5S liên quan: {linkedLocation.ma_vi_tri} — {linkedLocation.ten_vi_tri}
-            </Link>
-          )}
-
-          {!!task.before_image_urls?.length && (
-            <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5">
-              <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                Ảnh hiện trạng lúc giao việc (before)
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {task.before_image_urls.map((url, i) => (
-                  <a key={`${url}-${i}`} href={url} target="_blank" rel="noreferrer">
-                    <img src={url} alt={`Ảnh before ${i + 1}`} loading="lazy" className="h-16 w-16 rounded-lg object-cover shadow-sm" />
-                  </a>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-            <div>
-              <div className="text-xs text-slate-400">Người giao</div>
-              <div className="font-semibold text-slate-700">{resolveName(task.nguoi_giao_id)}</div>
-            </div>
-            <div>
-              <div className="text-xs text-slate-400">Ngày giao</div>
-              <div className="font-semibold text-slate-700">{task.ngay_giao}</div>
-            </div>
-            <div>
-              <div className="text-xs text-slate-400">Hạn hoàn thành</div>
-              <div className={`font-semibold flex items-center gap-1 flex-wrap ${overdue ? "text-red-600" : dueSoon ? "text-amber-600" : "text-slate-700"}`}>
-                {(overdue || dueSoon) && <AlertTriangle size={12} />}
-                {formatKpiDateTime(task.han_hoan_thanh)}
-                {overdueDays !== null && overdueDays > 0 && (
-                  <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
-                    Quá hạn {overdueDays} ngày
-                  </span>
-                )}
-              </div>
-              {isOwner && open && (
-                <button
-                  onClick={() => setShowExtendModal(true)}
-                  className="mt-1 flex items-center gap-1 text-[11px] font-bold text-violet-600 hover:text-violet-700"
-                >
-                  <CalendarClock size={11} /> Gia hạn
-                </button>
-              )}
-            </div>
-            <div>
-              <div className="text-xs text-slate-400">Yêu cầu báo cáo</div>
-              <div className="font-semibold text-slate-700">
-                {task.yeu_cau_bao_cao.length ? task.yeu_cau_bao_cao.map((r) => KPI_REPORT_REQ_LABEL[r]).join(", ") : "—"}
-              </div>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        />
 
         {myIncomingTransfer && (
-          <div className="bg-violet-50 border border-violet-200 rounded-2xl p-4">
-            <div className="flex items-center gap-1.5 text-sm font-extrabold text-violet-800 mb-1.5">
+          <div className="rounded-2xl border border-mod-200 bg-mod-50 p-4">
+            <div className="mb-1.5 flex items-center gap-1.5 text-sm font-extrabold text-mod-800">
               <ArrowRightLeft size={14} /> Lời mời chuyển giao công việc
             </div>
-            <p className="text-sm text-violet-700">
+            <p className="text-sm text-slate-700">
               <strong>{resolveName(myIncomingTransfer.tu_nguoi_id)}</strong> muốn chuyển giao công
               việc này cho bạn, giữ nguyên tiến độ hiện tại{" "}
               <strong>{myIncomingTransfer.tien_do_luc_chuyen}%</strong>.
@@ -1063,7 +997,7 @@ export default function KpiTaskDetailPage({ params }: { params: Promise<{ id: st
               <button
                 onClick={() => void handleRespondTransfer(myIncomingTransfer.id, true)}
                 disabled={transferBusyId === myIncomingTransfer.id}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold disabled:opacity-60"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold disabled:opacity-60"
               >
                 <CheckCircle2 size={14} /> {transferBusyId === myIncomingTransfer.id ? "Đang xử lý..." : "Chấp nhận"}
               </button>
@@ -1078,242 +1012,320 @@ export default function KpiTaskDetailPage({ params }: { params: Promise<{ id: st
           </div>
         )}
 
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <div className="text-sm font-extrabold text-slate-700">Người thực hiện</div>
-            {task.muc_tieu_so_luong !== null && (
-              <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${evidenceLinks.length >= task.muc_tieu_so_luong ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>
-                Việc chung: {evidenceLinks.length}/{task.muc_tieu_so_luong}
-              </span>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-5 lg:items-stretch">
+          {/* Cột trái (60%): ghi chú + cập nhật tiến độ + bằng chứng + nhật ký (thẻ cuối kéo giãn) */}
+          <div className="order-2 flex min-w-0 flex-col gap-4 lg:order-1 lg:col-span-3">
+              {task.mo_ta && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
+                  <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-amber-700">Ghi chú / Hướng dẫn thực hiện</div>
+                  <p className="text-sm text-amber-900 whitespace-pre-wrap">{task.mo_ta}</p>
+                </div>
+              )}
+
+              {!!task.before_image_urls?.length && (
+                <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                  <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Ảnh hiện trạng lúc giao việc (before)
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {task.before_image_urls.map((url, i) => (
+                      <a key={`${url}-${i}`} href={url} target="_blank" rel="noreferrer">
+                        <img src={url} alt={`Ảnh before ${i + 1}`} loading="lazy" className="h-16 w-16 rounded-lg object-cover shadow-sm" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+            {open && myMember && factoryId && task.muc_tieu_so_luong === null && (
+              <ProgressForm
+                factoryId={factoryId}
+                taskId={task.id}
+                member={myMember}
+                task={task}
+                actorName={user?.full_name || user?.username || "Thành viên"}
+                onDone={() => factoryId && loadData(factoryId)}
+              />
             )}
-          </div>
-          {task.muc_tieu_so_luong !== null && (
-            <>
-              {/* Thanh tiến độ TỔNG, cùng 1 số cho MỌI người xem (giao/chính/choàng) — tính từ
-                  averageTaskProgress() (SUM tien_do các thành viên active), khớp đúng
-                  evidenceLinks.length/muc_tieu_so_luong. Hiển thị độc lập với ProgressForm
-                  (form đó chỉ dành cho thành viên tự cập nhật, đã ẩn ở task mục tiêu số lượng). */}
-              <div className="mb-1">
-                <KpiProgressBar percent={averageTaskProgress(task, members)} size="md" />
+
+            {open && myMember && task.muc_tieu_so_luong !== null && (
+              <div className="rounded-2xl border border-mod-200 bg-mod-50 p-4 text-sm text-slate-700">
+                Việc này tính theo mục tiêu số lượng chung — không cần tự nhập %. Cứ thao tác bình
+                thường ở đúng module nghiệp vụ rồi bấm &quot;Gắn &amp; hoàn thành&quot; ở banner xuất
+                hiện sau khi lưu — tiến độ và điểm ở đây sẽ tự cập nhật theo.
               </div>
-              <p className="text-xs text-slate-400 mb-3">
-                {averageTaskProgress(task, members)}% hoàn thành chung — Việc chung Hoàn thành
-                khi tổng bằng chứng đạt đủ mục tiêu, không quan tâm ai đóng góp. Riêng người
-                &quot;Chính&quot; có ngưỡng tối thiểu {chinhThreshold} — không đạt sẽ bị trừ điểm
-                cá nhân dù việc chung đã xong.
-              </p>
-            </>
-          )}
-          <div className="space-y-2">
-            {members.map((m) => {
-              const isMe = m.user_id === user?.id
-              const myEvidenceCount = evidenceCountByUser[m.user_id] || 0
-              const outTransfer = outgoingTransferByMember.get(m.user_id)
-              const canTransferOut = isMe && m.is_active && open && !task.da_chuyen_giao && !outTransfer
-              return (
-                <div key={m.id} className={`hover-lift rounded-xl border p-3 ${m.is_active ? "border-slate-100" : "border-slate-100 opacity-50"}`}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm text-slate-700">{resolveName(m.user_id)}</span>
-                      {isMe && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-100 text-violet-700">Bạn</span>}
-                      {m.phan_loai === "chinh" && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">Chính</span>}
-                      {m.phan_loai === "choang" && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700">Choàng</span>}
-                      {!m.is_active && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-500">Đã chuyển giao</span>}
-                    </div>
-                    <div className="flex items-center gap-3 text-xs">
-                      {task.muc_tieu_so_luong !== null ? (
-                        <span className="text-slate-500">
-                          Đóng góp: <strong className="text-slate-700">{myEvidenceCount}</strong>
-                          {m.phan_loai === "chinh" && chinhThreshold !== null && (
-                            <span className="text-slate-400"> / {chinhThreshold} tối thiểu</span>
-                          )}
-                        </span>
-                      ) : (
-                        <span className="text-slate-500">Tự báo cáo: <strong className="text-slate-700">{m.tien_do}%</strong></span>
-                      )}
-                      {m.tien_do_nghiem_thu !== null && (
-                        <span className={m.phan_loai === "chinh" && m.tien_do_nghiem_thu < 100 ? "text-red-600" : "text-emerald-600"}>
-                          Điểm A: <strong>{m.tien_do_nghiem_thu}%</strong>
-                        </span>
-                      )}
-                      {m.da_nop_luc && <span className="text-slate-400">Nộp lúc {formatKpiDateTime(m.da_nop_luc)}</span>}
-                    </div>
-                  </div>
+            )}
 
-                  {outTransfer && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-violet-600">
-                      <ArrowRightLeft size={11} />
-                      Đang chờ <strong>{resolveName(outTransfer.den_nguoi_id)}</strong> phản hồi lời mời chuyển giao
-                      {isMe && (
-                        <button
-                          onClick={() => void handleCancelTransfer(outTransfer.id)}
-                          disabled={transferBusyId === outTransfer.id}
-                          className="flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-violet-200 hover:bg-violet-50 text-violet-600 font-bold disabled:opacity-60"
-                        >
-                          <UserX size={10} /> {transferBusyId === outTransfer.id ? "Đang hủy..." : "Hủy yêu cầu"}
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {canTransferOut && (
-                    <div className="mt-2">
-                      <button
-                        onClick={() => setShowTransferModal(true)}
-                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 text-[11px] font-bold"
-                      >
-                        <ArrowRightLeft size={11} /> Chuyển giao
-                      </button>
-                    </div>
-                  )}
-
-                  {isOwner && open && m.is_active && (
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      {task.muc_tieu_so_luong === null ? (
-                        <>
-                          <button
-                            onClick={() => setEvaluateTarget({ action: "nghiem_thu", memberUserId: m.user_id, memberName: resolveName(m.user_id) })}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold"
-                          >
-                            <CheckCircle2 size={11} /> Nghiệm thu
-                          </button>
-                          <button
-                            onClick={() => setEvaluateTarget({ action: "dieu_chinh", memberUserId: m.user_id, memberName: resolveName(m.user_id) })}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-bold"
-                          >
-                            <PenSquare size={11} /> Điều chỉnh
-                          </button>
-                        </>
-                      ) : (
-                        <span className="text-[11px] italic text-slate-400">
-                          Điểm tự tính qua gắn bằng chứng — không nghiệm thu/điều chỉnh tay
-                        </span>
-                      )}
-                      <button
-                        onClick={() => setEvaluateTarget({ action: "tra_ve", memberUserId: m.user_id, memberName: resolveName(m.user_id) })}
-                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold"
-                      >
-                        <RotateCcw size={11} /> Trả về
-                      </button>
-                      <button
-                        onClick={() => setEvaluateTarget({ action: "yeu_cau_bo_sung", memberUserId: m.user_id, memberName: resolveName(m.user_id) })}
-                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-[11px] font-bold"
-                      >
-                        <AlertTriangle size={11} /> Yêu cầu bổ sung
-                      </button>
-                    </div>
-                  )}
+            {evidenceLinks.length > 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+                <div className="text-sm font-extrabold text-slate-700 mb-3 flex items-center gap-1.5">
+                  <Link2 size={14} className="text-mod-600" /> Bằng chứng gắn kèm
                 </div>
-              )
-            })}
-          </div>
-        </div>
-
-        {open && myMember && factoryId && task.muc_tieu_so_luong === null && (
-          <ProgressForm
-            factoryId={factoryId}
-            taskId={task.id}
-            member={myMember}
-            task={task}
-            actorName={user?.full_name || user?.username || "Thành viên"}
-            onDone={() => factoryId && loadData(factoryId)}
-          />
-        )}
-
-        {open && myMember && task.muc_tieu_so_luong !== null && (
-          <div className="bg-violet-50 border border-violet-200 rounded-2xl p-4 text-sm text-violet-800">
-            Việc này tính theo mục tiêu số lượng chung — không cần tự nhập %. Cứ thao tác bình
-            thường ở đúng module nghiệp vụ rồi bấm &quot;Gắn &amp; hoàn thành&quot; ở banner xuất
-            hiện sau khi lưu — tiến độ và điểm ở đây sẽ tự cập nhật theo.
-          </div>
-        )}
-
-        {evidenceLinks.length > 0 && (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
-            <div className="text-sm font-extrabold text-slate-700 mb-3 flex items-center gap-1.5">
-              <Link2 size={14} className="text-violet-500" /> Bằng chứng gắn kèm
-            </div>
-            <div className="space-y-2">
-              {evidenceLinks.map((link) => (
-                <div key={link.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 px-3 py-2.5">
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-700 truncate">{link.record_label}</div>
-                    <div className="text-xs text-slate-400">
-                      {resolveName(link.member_user_id)} · {formatKpiDateTime(link.created_at)} · {link.module_code}
-                    </div>
-                  </div>
-                  {link.record_url && (
-                    <a
-                      href={link.record_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 text-xs font-bold"
-                    >
-                      Xem <ExternalLink size={11} />
-                    </a>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
-          <div className="text-sm font-extrabold text-slate-700 mb-3 flex items-center gap-1.5">
-            <Sparkles size={14} className="text-violet-500" /> Nhật ký xử lý
-          </div>
-          {logs.length === 0 ? (
-            <p className="text-sm text-slate-400 py-4 text-center">Chưa có hoạt động nào.</p>
-          ) : (
-            <div className="space-y-3">
-              {logs.map((log) => {
-                const Icon = ACTION_ICON[log.hanh_dong]
-                return (
-                  <div key={log.id} className="flex gap-3">
-                    <div className="mt-0.5 shrink-0 h-7 w-7 rounded-full bg-violet-50 flex items-center justify-center">
-                      <Icon size={13} className="text-violet-600" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-bold text-slate-700">{KPI_ACTION_LABEL[log.hanh_dong]}</span>
-                        <span className="text-slate-400">bởi {resolveName(log.nguoi_thuc_hien_id)}</span>
-                        {log.member_user_id !== log.nguoi_thuc_hien_id && (
-                          <span className="text-slate-400">cho {resolveName(log.member_user_id)}</span>
-                        )}
-                        <span className="text-slate-300">·</span>
-                        <span className="text-slate-400">{formatKpiDateTime(log.created_at)}</span>
-                        {log.tien_do_sau !== null && log.tien_do_sau !== log.tien_do_truoc && (
-                          <span className="text-violet-600 font-semibold">{log.tien_do_truoc ?? "—"}% → {log.tien_do_sau}%</span>
-                        )}
+                <div className="space-y-2">
+                  {evidenceLinks.map((link) => (
+                    <div key={link.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 px-3 py-2.5">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-slate-700 truncate">{link.record_label}</div>
+                        <div className="text-xs text-slate-400">
+                          {resolveName(link.member_user_id)} · {formatKpiDateTime(link.created_at)} · {link.module_code}
+                        </div>
                       </div>
-                      {log.noi_dung && <p className="text-sm text-slate-600 mt-1 whitespace-pre-wrap">{log.noi_dung}</p>}
-                      {(log.image_urls.length > 0 || log.file_urls.length > 0) && (
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          {log.image_urls.map((url, i) => (
-                            <a key={i} href={url} target="_blank" rel="noreferrer">
-                              <img src={url} alt="" className="h-12 w-12 rounded-lg object-cover" />
-                            </a>
-                          ))}
-                          {log.file_urls.map((url, i) => (
-                            <a key={i} href={url} target="_blank" rel="noreferrer" className="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-50 text-[11px] font-semibold text-slate-600">
-                              <FileText size={10} /> File {i + 1}
-                            </a>
-                          ))}
+                      {link.record_url && (
+                        <a
+                          href={link.record_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold"
+                        >
+                          Xem <ExternalLink size={11} />
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+              <div className="text-sm font-extrabold text-slate-700 mb-3 flex items-center gap-1.5">
+                <Sparkles size={14} className="text-mod-600" /> Nhật ký xử lý
+              </div>
+              {logs.length === 0 ? (
+                <p className="text-sm text-slate-400 py-4 text-center">Chưa có hoạt động nào.</p>
+              ) : (
+                <div className="space-y-3">
+                  {logs.map((log) => {
+                    const Icon = ACTION_ICON[log.hanh_dong]
+                    return (
+                      <div key={log.id} className="flex gap-3">
+                        <div className="mt-0.5 shrink-0 h-7 w-7 rounded-full bg-mod-50 flex items-center justify-center">
+                          <Icon size={13} className="text-mod-600" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-bold text-slate-700">{KPI_ACTION_LABEL[log.hanh_dong]}</span>
+                            <span className="text-slate-400">bởi {resolveName(log.nguoi_thuc_hien_id)}</span>
+                            {log.member_user_id !== log.nguoi_thuc_hien_id && (
+                              <span className="text-slate-400">cho {resolveName(log.member_user_id)}</span>
+                            )}
+                            <span className="text-slate-300">·</span>
+                            <span className="text-slate-400">{formatKpiDateTime(log.created_at)}</span>
+                            {log.tien_do_sau !== null && log.tien_do_sau !== log.tien_do_truoc && (
+                              <span className="text-mod-600 font-semibold">{log.tien_do_truoc ?? "—"}% → {log.tien_do_sau}%</span>
+                            )}
+                          </div>
+                          {log.noi_dung && <p className="text-sm text-slate-600 mt-1 whitespace-pre-wrap">{log.noi_dung}</p>}
+                          {(log.image_urls.length > 0 || log.file_urls.length > 0) && (
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {log.image_urls.map((url, i) => (
+                                <a key={i} href={url} target="_blank" rel="noreferrer">
+                                  <img src={url} alt="" className="h-12 w-12 rounded-lg object-cover" />
+                                </a>
+                              ))}
+                              {log.file_urls.map((url, i) => (
+                                <a key={i} href={url} target="_blank" rel="noreferrer" className="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-50 text-[11px] font-semibold text-slate-600">
+                                  <FileText size={10} /> File {i + 1}
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                          {log.dia_diem_text || (log.vi_do !== null && log.kinh_do !== null) ? (
+                            <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
+                              <MapPin size={10} />
+                              {log.dia_diem_text}
+                              {log.vi_do !== null && log.kinh_do !== null && ` (${log.vi_do.toFixed(5)}, ${log.kinh_do.toFixed(5)})`}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Cột phải (40%): thuộc tính + người thực hiện — thẻ cuối kéo giãn cho 2 cột cao bằng nhau */}
+          <div className="order-1 flex min-w-0 flex-col gap-4 lg:order-2 lg:col-span-2">
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="border-b border-slate-100 px-4 py-2.5 text-sm font-extrabold text-slate-700">Thuộc tính</div>
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 p-4 text-sm">
+                <div>
+                  <dt className="text-[11px] font-bold text-slate-400">Người giao</dt>
+                  <dd className="font-semibold text-slate-700">{resolveName(task.nguoi_giao_id)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] font-bold text-slate-400">Ngày giao</dt>
+                  <dd className="font-semibold text-slate-700">{formatDateDisplay(task.ngay_giao)}</dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-[11px] font-bold text-slate-400">Hạn hoàn thành</dt>
+                  <dd className={`flex flex-wrap items-center gap-1.5 font-semibold ${overdue ? "text-red-600" : dueSoon ? "text-amber-700" : "text-slate-700"}`}>
+                    {(overdue || dueSoon) && <AlertTriangle size={12} />}
+                    {formatKpiDateTime(task.han_hoan_thanh)}
+                    {isOwner && open && (
+                      <button
+                        onClick={() => setShowExtendModal(true)}
+                        className="flex items-center gap-1 text-[11px] font-bold text-mod-600 hover:text-mod-800"
+                      >
+                        <CalendarClock size={11} /> Gia hạn
+                      </button>
+                    )}
+                  </dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-[11px] font-bold text-slate-400">Yêu cầu báo cáo</dt>
+                  <dd className="font-semibold text-slate-700">
+                    {task.yeu_cau_bao_cao.length ? task.yeu_cau_bao_cao.map((r) => KPI_REPORT_REQ_LABEL[r]).join(", ") : "—"}
+                  </dd>
+                </div>
+                {linkedLocation && (
+                  <div className="col-span-2">
+                    <dt className="text-[11px] font-bold text-slate-400">Vị trí 5S liên quan</dt>
+                    <dd>
+                      <Link href={`/dashboard/kpi/5s/location/${linkedLocation.id}`} className="inline-flex items-center gap-1.5 font-semibold text-sky-700 hover:underline">
+                        <MapPin size={12} /> {linkedLocation.ma_vi_tri} — {linkedLocation.ten_vi_tri}
+                      </Link>
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            </div>
+
+            <div className="flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="text-sm font-extrabold text-slate-700">Người thực hiện</div>
+                {task.muc_tieu_so_luong !== null && (
+                  <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${evidenceLinks.length >= task.muc_tieu_so_luong ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>
+                    Việc chung: {evidenceLinks.length}/{task.muc_tieu_so_luong}
+                  </span>
+                )}
+              </div>
+              {task.muc_tieu_so_luong !== null && (
+                <>
+                  {/* Thanh tiến độ TỔNG, cùng 1 số cho MỌI người xem (giao/chính/choàng) — tính từ
+                      averageTaskProgress() (SUM tien_do các thành viên active), khớp đúng
+                      evidenceLinks.length/muc_tieu_so_luong. Hiển thị độc lập với ProgressForm
+                      (form đó chỉ dành cho thành viên tự cập nhật, đã ẩn ở task mục tiêu số lượng). */}
+                  <div className="mb-1">
+                    <KpiProgressBar percent={averageTaskProgress(task, members)} size="md" />
+                  </div>
+                  <p className="text-xs text-slate-400 mb-3">
+                    {averageTaskProgress(task, members)}% hoàn thành chung — Việc chung Hoàn thành
+                    khi tổng bằng chứng đạt đủ mục tiêu, không quan tâm ai đóng góp. Riêng người
+                    &quot;Chính&quot; có ngưỡng tối thiểu {chinhThreshold} — không đạt sẽ bị trừ điểm
+                    cá nhân dù việc chung đã xong.
+                  </p>
+                </>
+              )}
+              <div className="space-y-2">
+                {members.map((m) => {
+                  const isMe = m.user_id === user?.id
+                  const myEvidenceCount = evidenceCountByUser[m.user_id] || 0
+                  const outTransfer = outgoingTransferByMember.get(m.user_id)
+                  const canTransferOut = isMe && m.is_active && open && !task.da_chuyen_giao && !outTransfer
+                  return (
+                    <div key={m.id} className={`rounded-xl border p-3 ${m.is_active ? "border-slate-100" : "border-slate-100 opacity-50"}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm text-slate-700">{resolveName(m.user_id)}</span>
+                          {isMe && <StatusBadge tone="accent" label="Bạn" size="xs" />}
+                          {m.phan_loai === "chinh" && <StatusBadge tone="accent" label="Chính" size="xs" />}
+                          {m.phan_loai === "choang" && <StatusBadge tone="info" label="Choàng" size="xs" />}
+                          {!m.is_active && <StatusBadge tone="draft" label="Đã chuyển giao" size="xs" />}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                          {task.muc_tieu_so_luong !== null ? (
+                            <span className="text-slate-500">
+                              Đóng góp: <strong className="text-slate-700">{myEvidenceCount}</strong>
+                              {m.phan_loai === "chinh" && chinhThreshold !== null && (
+                                <span className="text-slate-400"> / {chinhThreshold} tối thiểu</span>
+                              )}
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">Tự báo cáo: <strong className="text-slate-700">{m.tien_do}%</strong></span>
+                          )}
+                          {m.tien_do_nghiem_thu !== null && (
+                            <span className={m.phan_loai === "chinh" && m.tien_do_nghiem_thu < 100 ? "text-red-600" : "text-emerald-600"}>
+                              Điểm A: <strong>{m.tien_do_nghiem_thu}%</strong>
+                            </span>
+                          )}
+                          {m.da_nop_luc && <span className="text-slate-400">Nộp lúc {formatKpiDateTime(m.da_nop_luc)}</span>}
+                        </div>
+                      </div>
+
+                      {outTransfer && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-mod-600">
+                          <ArrowRightLeft size={11} />
+                          Đang chờ <strong>{resolveName(outTransfer.den_nguoi_id)}</strong> phản hồi lời mời chuyển giao
+                          {isMe && (
+                            <button
+                              onClick={() => void handleCancelTransfer(outTransfer.id)}
+                              disabled={transferBusyId === outTransfer.id}
+                              className="flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-mod-200 hover:bg-mod-50 text-mod-600 font-bold disabled:opacity-60"
+                            >
+                              <UserX size={10} /> {transferBusyId === outTransfer.id ? "Đang hủy..." : "Hủy yêu cầu"}
+                            </button>
+                          )}
                         </div>
                       )}
-                      {log.dia_diem_text || (log.vi_do !== null && log.kinh_do !== null) ? (
-                        <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
-                          <MapPin size={10} />
-                          {log.dia_diem_text}
-                          {log.vi_do !== null && log.kinh_do !== null && ` (${log.vi_do.toFixed(5)}, ${log.kinh_do.toFixed(5)})`}
+
+                      {canTransferOut && (
+                        <div className="mt-2">
+                          <button
+                            onClick={() => setShowTransferModal(true)}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-mod-200 bg-mod-50 hover:bg-white text-mod-800 text-[11px] font-bold"
+                          >
+                            <ArrowRightLeft size={11} /> Chuyển giao
+                          </button>
                         </div>
-                      ) : null}
+                      )}
+
+                      {isOwner && open && m.is_active && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          {task.muc_tieu_so_luong === null ? (
+                            <>
+                              <button
+                                onClick={() => setEvaluateTarget({ action: "nghiem_thu", memberUserId: m.user_id, memberName: resolveName(m.user_id) })}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-[11px] font-bold"
+                              >
+                                <CheckCircle2 size={11} /> Nghiệm thu
+                              </button>
+                              <button
+                                onClick={() => setEvaluateTarget({ action: "dieu_chinh", memberUserId: m.user_id, memberName: resolveName(m.user_id) })}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-bold"
+                              >
+                                <PenSquare size={11} /> Điều chỉnh
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[11px] italic text-slate-400">
+                              Điểm tự tính qua gắn bằng chứng — không nghiệm thu/điều chỉnh tay
+                            </span>
+                          )}
+                          <button
+                            onClick={() => setEvaluateTarget({ action: "tra_ve", memberUserId: m.user_id, memberName: resolveName(m.user_id) })}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold"
+                          >
+                            <RotateCcw size={11} /> Trả về
+                          </button>
+                          <button
+                            onClick={() => setEvaluateTarget({ action: "yeu_cau_bo_sung", memberUserId: m.user_id, memberName: resolveName(m.user_id) })}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-[11px] font-bold"
+                          >
+                            <AlertTriangle size={11} /> Yêu cầu bổ sung
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                )
-              })}
+                  )
+                })}
+              </div>
             </div>
-          )}
+
+
+          </div>
         </div>
       </div>
 

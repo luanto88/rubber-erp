@@ -171,7 +171,7 @@ export function TemplateFormModal({
           <button
             onClick={() => void handleSave()}
             disabled={saving}
-            className="px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
+            className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
           >
             {saving ? "Đang lưu..." : "Lưu"}
           </button>
@@ -184,7 +184,7 @@ export function TemplateFormModal({
           <input
             value={tieuDe}
             onChange={(e) => setTieuDe(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             placeholder="VD: Tạo phiếu điều xe trước 17h"
           />
         </div>
@@ -195,7 +195,7 @@ export function TemplateFormModal({
             value={moTa}
             onChange={(e) => setMoTa(e.target.value)}
             rows={2}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           />
         </div>
 
@@ -204,7 +204,7 @@ export function TemplateFormModal({
           <select
             value={phongBanId}
             onChange={(e) => setPhongBanId(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           >
             <option value="">-- Chọn phòng ban --</option>
             {departments.map((d) => (
@@ -222,7 +222,7 @@ export function TemplateFormModal({
           <select
             value={moduleCode}
             onChange={(e) => setModuleCode(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           >
             <option value="">-- Không liên kết module cụ thể --</option>
             {KPI_MODULE_OPTIONS.map((m) => (
@@ -247,7 +247,7 @@ export function TemplateFormModal({
               <select
                 value={kpi5sLocationId}
                 onChange={(e) => setKpi5sLocationId(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
               >
                 <option value="">-- Không liên quan vị trí 5S nào --</option>
                 {kpi5sLocations.map((loc) => (
@@ -268,7 +268,7 @@ export function TemplateFormModal({
             <select
               value={groupId}
               onChange={(e) => setGroupId(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             >
               <option value="">-- Chọn nhóm --</option>
               {groups.map((g) => (
@@ -284,7 +284,7 @@ export function TemplateFormModal({
             <select
               value={assignedUserId}
               onChange={(e) => setAssignedUserId(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             >
               <option value="">-- Chọn người --</option>
               {scopedCandidates.map((c) => (
@@ -305,7 +305,7 @@ export function TemplateFormModal({
               onClick={() => setCadenceType("weekday")}
               className={
                 "flex-1 rounded-xl border px-3 py-2 text-xs font-bold transition-colors " +
-                (cadenceType === "weekday" ? "bg-violet-600 border-violet-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
+                (cadenceType === "weekday" ? "bg-mod-600 border-mod-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
               }
             >
               Theo Thứ trong tuần
@@ -315,7 +315,7 @@ export function TemplateFormModal({
               onClick={() => setCadenceType("interval")}
               className={
                 "flex-1 rounded-xl border px-3 py-2 text-xs font-bold transition-colors " +
-                (cadenceType === "interval" ? "bg-violet-600 border-violet-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
+                (cadenceType === "interval" ? "bg-mod-600 border-mod-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
               }
             >
               Theo chu kỳ N ngày
@@ -325,7 +325,7 @@ export function TemplateFormModal({
               onClick={() => setCadenceType("day_of_month")}
               className={
                 "flex-1 rounded-xl border px-3 py-2 text-xs font-bold transition-colors " +
-                (cadenceType === "day_of_month" ? "bg-violet-600 border-violet-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
+                (cadenceType === "day_of_month" ? "bg-mod-600 border-mod-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
               }
             >
               Ngày trong tháng
@@ -344,7 +344,7 @@ export function TemplateFormModal({
                       onClick={() => toggleDayOfMonth(d)}
                       className={
                         "rounded-lg border py-1.5 text-xs font-bold transition-colors " +
-                        (checked ? "bg-violet-600 border-violet-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
+                        (checked ? "bg-mod-600 border-mod-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
                       }
                     >
                       {d}
@@ -369,7 +369,7 @@ export function TemplateFormModal({
                       onClick={() => toggleWeekday(d)}
                       className={
                         "px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors " +
-                        (checked ? "bg-violet-600 border-violet-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
+                        (checked ? "bg-mod-600 border-mod-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
                       }
                     >
                       {KPI_WEEKDAY_LABEL[d]}
@@ -393,7 +393,7 @@ export function TemplateFormModal({
                     min={1}
                     value={intervalDays}
                     onChange={(e) => setIntervalDays(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
                   />
                 </div>
                 <div>
@@ -402,7 +402,7 @@ export function TemplateFormModal({
                     type="date"
                     value={anchorDate}
                     onChange={(e) => setAnchorDate(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
                   />
                 </div>
               </div>
@@ -421,11 +421,11 @@ export function TemplateFormModal({
               type="time"
               value={gioHan}
               onChange={(e) => setGioHan(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             />
           </div>
           <label className="flex items-center gap-2 pb-2 text-sm font-bold text-slate-600">
-            <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} className="h-4 w-4 accent-violet-600" />
+            <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} className="h-4 w-4 accent-mod-600" />
             Đang áp dụng
           </label>
         </div>
@@ -440,7 +440,7 @@ export function TemplateFormModal({
             value={mucTieuSoLuong}
             onChange={(e) => setMucTieuSoLuong(e.target.value)}
             placeholder="VD: 4 (đo 4 mẫu/ngày)"
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           />
           <p className="mt-1 text-[11px] text-slate-400">
             Để trống nếu việc chỉ cần 1 hành động là xong. Có giá trị → người được giao là
@@ -461,7 +461,7 @@ export function TemplateFormModal({
                   onClick={() => setYeuCau((prev) => (checked ? prev.filter((r) => r !== req) : [...prev, req]))}
                   className={
                     "px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors " +
-                    (checked ? "bg-violet-600 border-violet-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
+                    (checked ? "bg-mod-600 border-mod-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
                   }
                 >
                   {KPI_REPORT_REQ_LABEL[req]}

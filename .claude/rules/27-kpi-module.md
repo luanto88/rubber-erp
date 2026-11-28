@@ -371,6 +371,15 @@ kpi_appeals ( id, factory_id, monthly_score_id NULL, task_id NULL, location_eval
 
 ## UI
 
+> U11 (2026-11-28, test PASS đợt 1–2) — chỉ đổi trình bày, mockup duyệt `cung_cap_dl/kpi_ui_mockup.html`:
+> `KpiShell` nhận `banner`, bọc `moduleThemeClass("violet")`, tab = `SegmentedTabs` (badge số từ `getKpiTasks`).
+> Theme banner violet + `mod-theme-violet` đã làm DỊU (tím xám #8579c9→#5a4d9b, hoa văn dấu tích + vòng mục tiêu) — chỉ KPI dùng.
+> Nút hành động = `brand-*`; màu điều hướng = `mod-*` (đã quét bỏ `violet-*` trong `kpi/**`).
+> Trạng thái qua `StatusBadge` domain `kpi_task` / `kpi_appeal` / `kpi_score` / `kpi_result` / `kpi_substitution` (map `*_BADGE_CLASS` trong `src/lib/kpi-*.ts` không còn trang nào dùng; map nhãn vẫn dùng).
+> `KpiProgressBar` = rãnh gradient đỏ→vàng→xanh, đầu thanh mang màu mức hoàn thành; `kpiProgressColor` = dải < 50 / 50–84 / ≥ 85.
+> Danh sách: máy tính `enterprise-table dense` (+ `ExpandableRow`), điện thoại hàng gọn 2 dòng. Chi tiết việc + vị trí 5S: `DetailPageHeader` + lưới `lg:grid-cols-5` (3:2, thẻ cuối mỗi cột `flex-1`).
+> Chấm điểm chuyên môn: nút 3 trạng thái to + thanh %đạt / Lưu dính đáy. Bảng điểm: khối hero + ô Tổng tô màu theo dải (chỉ màu).
+
 ### Cài đặt → KPI & 5S
 
 4 sub-tab: **Vị trí 5S** (CRUD `kpi_5s_locations`, multi-select "Người dọn hiện tại"

@@ -6,11 +6,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useParams } from "next/navigation"
-import Link from "next/link"
 import { QRCodeSVG } from "qrcode.react"
 import {
   AlertTriangle,
-  ArrowLeft,
   Bell,
   CalendarClock,
   CheckCircle2,
@@ -24,11 +22,14 @@ import {
   Printer,
   ThumbsUp,
   Trash2,
-  Users,
+  Sparkles,
 } from "lucide-react"
 import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { formatWeekRangeLabel, getIsoWeekStart } from "@/lib/date-utils"
-import { useScrollReveal } from "@/lib/useScrollReveal"
+import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
+import { DetailPageHeader, HeaderButton } from "@/app/dashboard/_components/doc-ui/detail-page-header"
+import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
+import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { KpiShell } from "@/app/dashboard/kpi/_components/kpi-shell"
 import { Kpi5sResultPicker } from "@/app/dashboard/kpi/_components/kpi-5s-result-picker"
@@ -46,7 +47,6 @@ import {
   isKpi5sDeadlineDueSoon,
   isKpi5sDeadlineOverdue,
   isKpi5sTooEarlyToScore,
-  KPI_5S_RESULT_BADGE_CLASS,
   KPI_5S_RESULT_LABEL,
   submitKpi5sEvaluation,
   type Kpi5sEvaluation,
@@ -71,7 +71,6 @@ import {
   fetchKpiAppeals,
   getKpiAppealErrorMessage,
   proposeKpi5sAppealCorrection,
-  KPI_APPEAL_STATUS_LABEL,
   type KpiAppeal,
 } from "@/lib/kpi-appeals"
 import { sendKpiNotify } from "@/lib/kpi-notify"
@@ -80,7 +79,6 @@ import { Kpi5sImagePicker } from "../../_components/kpi-5s-image-picker"
 export default function Kpi5sLocationDetailPage() {
   const params = useParams<{ id: string }>()
   const locationId = params.id
-  const revealRef = useScrollReveal()
 
   const [factoryId, setFactoryId] = useState<string | null>(null)
   const [user, setUser] = useState<SessionUser | null>(null)
@@ -514,93 +512,68 @@ export default function Kpi5sLocationDetailPage() {
   const canCorrectResult = user?.role === "admin" || hasPermission(user, "kpi.manage_config")
 
   return (
-    <KpiShell>
+    <KpiShell
+      banner={
+        <PageHeaderBanner
+          title="Đánh giá 5S"
+          subtitle="Mỗi vị trí có 1 QR cố định — quét để xem lịch sử và chấm điểm hằng tuần"
+          theme="violet"
+          icon={Sparkles}
+        />
+      }
+    >
       <div className="space-y-4">
-        <Link href="/dashboard/kpi/5s" className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-500 hover:text-violet-600">
-          <ArrowLeft size={14} /> Danh sách vị trí 5S
-        </Link>
-
         {dataLoading ? (
-          <div className="p-12 text-center text-slate-400">Đang tải...</div>
+          <ListState kind="loading" message="Đang tải vị trí 5S..." />
         ) : dataError ? (
-          <div className="bg-white rounded-2xl border border-red-200 p-8 text-center text-red-600">{dataError}</div>
+          <ListState kind="error" message={dataError} onRetry={() => { if (factoryId && user) void loadData(factoryId, user.id) }} />
         ) : !location ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
-            Không tìm thấy vị trí 5S này.
-          </div>
+          <ListState kind="empty" message="Không tìm thấy vị trí 5S này." />
         ) : (
           <>
-            <div ref={revealRef} className="scroll-reveal hover-lift bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-violet-50 text-violet-700">{location.ma_vi_tri}</span>
-                  {!location.is_active && <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-slate-200 text-slate-500">Tạm ngưng</span>}
-                  {iAmCleaner && <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-sky-100 text-sky-700">Bạn thuộc đội dọn dẹp</span>}
-                  {iAmScorer && <span className="text-xs font-bold px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-700">Bạn là người chấm</span>}
+            <DetailPageHeader
+              backHref="/dashboard/kpi/5s"
+              backLabel="Danh sách vị trí 5S"
+              eyebrow="Vị trí 5S"
+              title={location.ten_vi_tri}
+              code={location.ma_vi_tri}
+              tags={
+                <>
+                  {!location.is_active && <StatusBadge tone="draft" label="Tạm ngưng" />}
+                  {iAmCleaner && <StatusBadge tone="info" label="Bạn thuộc đội dọn dẹp" />}
+                  {iAmScorer && <StatusBadge tone="accent" label="Bạn là người chấm" />}
                   {deadline && !hasEvaluatedThisWeek && (
-                    <span
-                      className={`flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-lg ${
-                        overdue ? "bg-red-100 text-red-700" : dueSoon ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-500"
-                      }`}
-                    >
-                      {(overdue || dueSoon) && <AlertTriangle size={11} />}
-                      {overdue ? "Quá hạn — " : ""}Hạn: {formatKpi5sNextDeadlineLabel(location)}
-                    </span>
+                    <StatusBadge
+                      tone={overdue ? "danger" : dueSoon ? "warn" : "draft"}
+                      label={`${overdue ? "Quá hạn — " : ""}Hạn: ${formatKpi5sNextDeadlineLabel(location)}`}
+                    />
                   )}
-                </div>
-                <h1 className="text-xl font-extrabold text-slate-800 mt-1">{location.ten_vi_tri}</h1>
-                {location.mo_ta && (
-                  <div className="mt-1 flex items-center gap-1 text-sm text-slate-500">
-                    <MapPin size={13} /> {location.mo_ta}
-                  </div>
-                )}
-                <div className="mt-2 space-y-0.5 text-sm text-slate-600">
-                  <div className="flex items-start gap-1">
-                    <Users size={13} className="mt-0.5 shrink-0 text-slate-400" />
-                    Đội ngũ dọn dẹp:{" "}
-                    <strong className="text-slate-800">
-                      {effectiveCleanerIds.length > 0 ? effectiveCleanerIds.map((uid) => resolveName(uid)).join(", ") : "— Chưa gán —"}
-                    </strong>
-                  </div>
-                  <div>Người chấm hiện tại: <strong className="text-slate-800">{resolveName(location.nguoi_cham_id)}</strong></div>
-                  <div>Người giao: <strong className="text-slate-800">{resolveName(location.assigned_by)}</strong></div>
-                </div>
-              </div>
-
-              <div className="flex flex-col items-center gap-2">
-                <div className="hover-lift rounded-xl border border-amber-100 bg-gradient-to-br from-white to-amber-50/60 p-2">
-                  <QRCodeSVG value={buildKpi5sLocationUrl(location.id)} size={96} />
-                </div>
-                {deadlineLabel ? (
-                  <div className="flex items-center gap-1 text-[11px] font-bold text-amber-700">
-                    <AlertTriangle size={11} /> Hạn chấm: {deadlineLabel}
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-slate-400">Chưa cấu hình hạn chấm</div>
-                )}
-                <button
-                  onClick={() => void handlePrintQr()}
-                  disabled={printing}
-                  className="flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-violet-600 disabled:opacity-50"
-                >
-                  {printing ? <Loader2 size={12} className="animate-spin" /> : <Printer size={12} />} Tải QR
-                </button>
-                {(isAdmin || isAssigner) && deadline && !hasEvaluatedThisWeek && (
-                  <button
-                    onClick={handleRemindLocation}
-                    disabled={remindCooldown}
-                    className="flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-amber-600 disabled:opacity-50"
-                  >
-                    <Bell size={12} /> {remindCooldown ? "Đã gửi nhắc nhở" : "Nhắc nhở ngay"}
-                  </button>
-                )}
-              </div>
-            </div>
+                </>
+              }
+              actions={
+                <>
+                  <HeaderButton
+                    icon={printing ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />}
+                    label="Tải QR"
+                    onClick={() => void handlePrintQr()}
+                    disabled={printing}
+                  />
+                  {(isAdmin || isAssigner) && deadline && !hasEvaluatedThisWeek && (
+                    <HeaderButton
+                      icon={<Bell size={14} />}
+                      label={remindCooldown ? "Đã gửi nhắc nhở" : "Nhắc nhở ngay"}
+                      onClick={handleRemindLocation}
+                      disabled={remindCooldown}
+                    />
+                  )}
+                </>
+              }
+            />
 
             {canEvaluateThisWeek && !showForm && (
               <div
-                className={`flex flex-wrap items-center gap-2 rounded-2xl border-2 p-3 shadow-md ${
-                  overdue ? "border-red-400 bg-red-50" : "border-amber-400 bg-amber-50"
+                className={`flex flex-wrap items-center gap-2 rounded-2xl border border-l-4 p-3 ${
+                  overdue ? "border-red-200 border-l-red-400 bg-red-50" : "border-amber-200 border-l-amber-400 bg-amber-50"
                 }`}
               >
                 <AlertTriangle size={18} className={`shrink-0 animate-pulse ${overdue ? "text-red-600" : "text-amber-600"}`} />
@@ -609,9 +582,7 @@ export default function Kpi5sLocationDetailPage() {
                 </span>
                 <button
                   onClick={openForm}
-                  className={`ml-auto flex items-center gap-2 px-5 py-2.5 text-white font-bold rounded-xl shadow-md text-sm ${
-                    overdue ? "bg-red-500 hover:bg-red-600" : "bg-amber-500 hover:bg-amber-600"
-                  }`}
+                  className="ml-auto flex h-9 items-center gap-1.5 rounded-xl bg-brand-600 px-4 text-[13px] font-bold text-white hover:bg-brand-700"
                 >
                   <CheckCircle2 size={16} /> Chấm điểm ngay
                 </button>
@@ -642,7 +613,7 @@ export default function Kpi5sLocationDetailPage() {
             )}
 
             {showForm && (
-              <div className="bg-white rounded-2xl border border-violet-200 shadow-sm p-5 space-y-3.5">
+              <div className="bg-white rounded-2xl border border-mod-200 shadow-sm p-5 space-y-3.5">
                 <h2 className="text-sm font-extrabold text-slate-700">Chấm điểm tuần {formatWeekRangeLabel(currentWeekStart)}</h2>
                 {saveError && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{saveError}</div>}
 
@@ -656,7 +627,7 @@ export default function Kpi5sLocationDetailPage() {
                     <select
                       value={nguoiDonId}
                       onChange={(e) => setNguoiDonId(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-violet-500"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-mod-600"
                     >
                       <option value="">— Chọn người trong đội ngũ dọn dẹp —</option>
                       {effectiveCleanerIds.map((uid) => (
@@ -709,7 +680,7 @@ export default function Kpi5sLocationDetailPage() {
                   <button
                     onClick={() => void handleSubmit()}
                     disabled={saving}
-                    className="flex-1 flex items-center justify-center gap-2 px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
+                    className="flex-1 flex items-center justify-center gap-2 px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
                   >
                     {saving ? "Đang lưu..." : "Lưu kết quả"}
                   </button>
@@ -717,154 +688,190 @@ export default function Kpi5sLocationDetailPage() {
               </div>
             )}
 
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-100 font-extrabold text-sm text-slate-700">
-                Lịch sử chấm điểm ({evaluations.length})
-              </div>
-              {evaluations.length === 0 ? (
-                <div className="p-10 text-center text-slate-400 text-sm">Chưa có lần chấm điểm nào.</div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {evaluations.map((e) => (
-                    <div key={e.id} className="row-hover p-4 flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-slate-500">Tuần {formatWeekRangeLabel(e.tuan_bat_dau)}</span>
-                          <span className={`text-[11px] font-bold px-2 py-0.5 rounded-lg ${KPI_5S_RESULT_BADGE_CLASS[e.ket_qua]}`}>
-                            {KPI_5S_RESULT_LABEL[e.ket_qua]}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-xs text-slate-600">
-                          Người dọn: <strong className="text-slate-800">{resolveName(e.nguoi_don_id)}</strong> · Người chấm: <strong className="text-slate-800">{resolveName(e.nguoi_cham_id)}</strong>
-                        </div>
-                        {e.ly_do && (
-                          <div className="mt-1 flex items-start gap-1 text-xs text-rose-600">
-                            <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {e.ly_do}
-                          </div>
-                        )}
-                        {e.image_urls.length > 0 && (
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {e.image_urls.map((url, i) => (
-                              <a key={`${url}-${i}`} href={url} target="_blank" rel="noreferrer">
-                                <img src={url} alt={`Ảnh ${i + 1}`} className="h-12 w-12 rounded-lg object-cover" />
-                              </a>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      <div className="shrink-0 flex flex-col items-end gap-1.5">
-                        <div className="flex items-center gap-1.5">
-                          {/* Bug 1 fix: chỉ người BỊ chấm (nguoi_don_id) mới khiếu nại — người
-                              chấm không được khiếu nại về chính lần chấm do họ tạo ra. Không cho
-                              khiếu nại thêm khi đã có 1 đề xuất đang mở cho đúng lần chấm này. */}
-                          {!!user && user.id === e.nguoi_don_id && !openAppealByEval.has(e.id) && (
-                            <button
-                              onClick={() => openAppeal(e)}
-                              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-[11px] font-bold text-slate-500"
-                            >
-                              <Flag size={11} /> Khiếu nại
-                            </button>
-                          )}
-                          {/* Bước 2 (2026-08-19) — người chấm tự đề xuất sửa kết quả cho lần
-                              chấm đang bị khiếu nại 'cho_xu_ly'. */}
-                          {!!user && user.id === e.nguoi_cham_id && openAppealByEval.get(e.id)?.trang_thai === "cho_xu_ly" && (
-                            <button
-                              onClick={() => openPropose(e, openAppealByEval.get(e.id)!)}
-                              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-[11px] font-bold text-sky-700"
-                            >
-                              <ThumbsUp size={11} /> Đề xuất sửa kết quả
-                            </button>
-                          )}
-                          {canCorrectResult && (
-                            <button
-                              onClick={() => openCorrect(e)}
-                              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-violet-50 hover:text-violet-600 text-[11px] font-bold text-slate-500"
-                            >
-                              <Pencil size={11} /> Sửa kết quả
-                            </button>
-                          )}
-                        </div>
-                        {openAppealByEval.has(e.id) && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-100 text-amber-700">
-                            {KPI_APPEAL_STATUS_LABEL[openAppealByEval.get(e.id)!.trang_thai]}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 font-extrabold text-sm text-slate-700">
-                  <CalendarClock size={15} className="text-teal-600" /> Việc định kỳ tại vị trí này ({locationTemplates.length})
-                </div>
-                {canManageTemplatesHere && (
-                  <button
-                    onClick={openAddTemplate}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-lg text-xs"
-                  >
-                    <Plus size={13} /> Thêm việc định kỳ cho vị trí này
-                  </button>
-                )}
-              </div>
-              {templateActionError && (
-                <div className="px-5 py-2 text-xs font-semibold text-red-600 bg-red-50 border-b border-red-100">{templateActionError}</div>
-              )}
-              {locationTemplates.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 text-sm">
-                  Chưa có việc định kỳ nào gắn với vị trí này.
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {locationTemplates.map((t) => (
-                    <div key={t.id} className="row-hover p-4 flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-extrabold text-slate-800">{t.tieu_de}</span>
-                          <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                              t.is_active ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"
-                            }`}
-                          >
-                            {t.is_active ? "Đang áp dụng" : "Tạm ngưng"}
-                          </span>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-5 lg:items-stretch">
+              {/* Cột trái (60%): lịch sử chấm điểm */}
+              <div className="order-2 flex min-w-0 flex-col gap-4 lg:order-1 lg:col-span-3">
+                <div className="flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-slate-100 font-extrabold text-sm text-slate-700">
+                    Lịch sử chấm điểm ({evaluations.length})
+                  </div>
+                  {evaluations.length === 0 ? (
+                    <div className="p-10 text-center text-slate-400 text-sm">Chưa có lần chấm điểm nào.</div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {evaluations.map((e) => (
+                        <div key={e.id} className="row-hover p-4 flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-slate-500">Tuần {formatWeekRangeLabel(e.tuan_bat_dau)}</span>
+                              <StatusBadge domain="kpi_result" status={e.ket_qua} size="xs" />
+                            </div>
+                            <div className="mt-1 text-xs text-slate-600">
+                              Người dọn: <strong className="text-slate-800">{resolveName(e.nguoi_don_id)}</strong> · Người chấm: <strong className="text-slate-800">{resolveName(e.nguoi_cham_id)}</strong>
+                            </div>
+                            {e.ly_do && (
+                              <div className="mt-1 flex items-start gap-1 text-xs text-rose-600">
+                                <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {e.ly_do}
+                              </div>
+                            )}
+                            {e.image_urls.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {e.image_urls.map((url, i) => (
+                                  <a key={`${url}-${i}`} href={url} target="_blank" rel="noreferrer">
+                                    <img src={url} alt={`Ảnh ${i + 1}`} className="h-12 w-12 rounded-lg object-cover" />
+                                  </a>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <div className="shrink-0 flex flex-col items-end gap-1.5">
+                            <div className="flex items-center gap-1.5">
+                              {/* Bug 1 fix: chỉ người BỊ chấm (nguoi_don_id) mới khiếu nại — người
+                                  chấm không được khiếu nại về chính lần chấm do họ tạo ra. Không cho
+                                  khiếu nại thêm khi đã có 1 đề xuất đang mở cho đúng lần chấm này. */}
+                              {!!user && user.id === e.nguoi_don_id && !openAppealByEval.has(e.id) && (
+                                <button
+                                  onClick={() => openAppeal(e)}
+                                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-[11px] font-bold text-slate-500"
+                                >
+                                  <Flag size={11} /> Khiếu nại
+                                </button>
+                              )}
+                              {/* Bước 2 (2026-08-19) — người chấm tự đề xuất sửa kết quả cho lần
+                                  chấm đang bị khiếu nại 'cho_xu_ly'. */}
+                              {!!user && user.id === e.nguoi_cham_id && openAppealByEval.get(e.id)?.trang_thai === "cho_xu_ly" && (
+                                <button
+                                  onClick={() => openPropose(e, openAppealByEval.get(e.id)!)}
+                                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-[11px] font-bold text-sky-700"
+                                >
+                                  <ThumbsUp size={11} /> Đề xuất sửa kết quả
+                                </button>
+                              )}
+                              {canCorrectResult && (
+                                <button
+                                  onClick={() => openCorrect(e)}
+                                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-mod-50 hover:text-mod-600 text-[11px] font-bold text-slate-500"
+                                >
+                                  <Pencil size={11} /> Sửa kết quả
+                                </button>
+                              )}
+                            </div>
+                            {openAppealByEval.has(e.id) && (
+                              <StatusBadge domain="kpi_appeal" status={openAppealByEval.get(e.id)!.trang_thai} size="xs" />
+                            )}
+                          </div>
                         </div>
-                        {t.mo_ta && <p className="text-xs text-slate-500 mt-0.5">{t.mo_ta}</p>}
-                        <div className="text-xs text-slate-500 mt-1">
-                          {formatKpiTaskCadenceLabel(t)} · Hạn mỗi ngày {t.gio_han.slice(0, 5)} · Giao cho:{" "}
-                          <strong className="text-slate-700">{resolveName(t.assigned_user_id)}</strong>
-                        </div>
-                      </div>
-                      {canManageTemplatesHere && (
-                        <div className="shrink-0 flex items-center gap-1.5">
-                          <button
-                            onClick={() => openEditTemplate(t)}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-bold"
-                          >
-                            <Pencil size={11} /> Sửa
-                          </button>
-                          <button
-                            onClick={() => void handleToggleTemplateActive(t)}
-                            disabled={templateBusyId === t.id}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-[11px] font-bold disabled:opacity-60"
-                          >
-                            <Power size={11} /> {t.is_active ? "Tạm ngưng" : "Kích hoạt lại"}
-                          </button>
-                          <button
-                            onClick={() => setDeleteTemplateTarget(t)}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold"
-                          >
-                            <Trash2 size={11} /> Xóa
-                          </button>
-                        </div>
-                      )}
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
-              )}
+
+              </div>
+
+              {/* Cột phải (40%): QR + phân công + việc định kỳ */}
+              <div className="order-1 flex min-w-0 flex-col gap-4 lg:order-2 lg:col-span-2">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="flex gap-4">
+                    <div className="shrink-0 rounded-xl border border-slate-200 bg-white p-2">
+                      <QRCodeSVG value={buildKpi5sLocationUrl(location.id)} size={92} />
+                    </div>
+                    <dl className="min-w-0 space-y-2 text-sm">
+                      <div>
+                        <dt className="text-[11px] font-bold text-slate-400">Hạn chấm hằng tuần</dt>
+                        <dd className="font-semibold text-slate-700">{deadlineLabel || <span className="font-normal text-slate-400">Chưa cấu hình</span>}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[11px] font-bold text-slate-400">Người chấm hiện tại</dt>
+                        <dd className="font-semibold text-slate-700">{resolveName(location.nguoi_cham_id)}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                  <dl className="mt-3 space-y-2 border-t border-slate-100 pt-3 text-sm">
+                    <div>
+                      <dt className="text-[11px] font-bold text-slate-400">Đội ngũ dọn dẹp</dt>
+                      <dd className="font-semibold text-slate-700">
+                        {effectiveCleanerIds.length > 0 ? effectiveCleanerIds.map((uid) => resolveName(uid)).join(", ") : "— Chưa gán —"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] font-bold text-slate-400">Người giao</dt>
+                      <dd className="font-semibold text-slate-700">{resolveName(location.assigned_by)}</dd>
+                    </div>
+                    {location.mo_ta && (
+                      <div>
+                        <dt className="text-[11px] font-bold text-slate-400">Mô tả</dt>
+                        <dd className="flex items-start gap-1 text-slate-600"><MapPin size={13} className="mt-0.5 shrink-0" /> {location.mo_ta}</dd>
+                      </div>
+                    )}
+                  </dl>
+                </div>
+
+                <div className="flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-extrabold text-sm text-slate-700">
+                      <CalendarClock size={15} className="text-mod-600" /> Việc định kỳ tại vị trí này ({locationTemplates.length})
+                    </div>
+                    {canManageTemplatesHere && (
+                      <button
+                        onClick={openAddTemplate}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-lg text-xs"
+                      >
+                        <Plus size={13} /> Thêm việc định kỳ
+                      </button>
+                    )}
+                  </div>
+                  {templateActionError && (
+                    <div className="px-5 py-2 text-xs font-semibold text-red-600 bg-red-50 border-b border-red-100">{templateActionError}</div>
+                  )}
+                  {locationTemplates.length === 0 ? (
+                    <div className="p-8 text-center text-slate-400 text-sm">
+                      Chưa có việc định kỳ nào gắn với vị trí này.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {locationTemplates.map((t) => (
+                        <div key={t.id} className="row-hover p-4 flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-extrabold text-slate-800">{t.tieu_de}</span>
+                              {t.is_active ? <StatusBadge tone="valid" label="Đang áp dụng" size="xs" /> : <StatusBadge tone="draft" label="Tạm ngưng" size="xs" />}
+                            </div>
+                            {t.mo_ta && <p className="text-xs text-slate-500 mt-0.5">{t.mo_ta}</p>}
+                            <div className="text-xs text-slate-500 mt-1">
+                              {formatKpiTaskCadenceLabel(t)} · Hạn mỗi ngày {t.gio_han.slice(0, 5)} · Giao cho:{" "}
+                              <strong className="text-slate-700">{resolveName(t.assigned_user_id)}</strong>
+                            </div>
+                          </div>
+                          {canManageTemplatesHere && (
+                            <div className="shrink-0 flex items-center gap-1.5">
+                              <button
+                                onClick={() => openEditTemplate(t)}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-bold"
+                              >
+                                <Pencil size={11} /> Sửa
+                              </button>
+                              <button
+                                onClick={() => void handleToggleTemplateActive(t)}
+                                disabled={templateBusyId === t.id}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-[11px] font-bold disabled:opacity-60"
+                              >
+                                <Power size={11} /> {t.is_active ? "Tạm ngưng" : "Kích hoạt lại"}
+                              </button>
+                              <button
+                                onClick={() => setDeleteTemplateTarget(t)}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold"
+                              >
+                                <Trash2 size={11} /> Xóa
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </>
         )}
@@ -934,7 +941,7 @@ export default function Kpi5sLocationDetailPage() {
               <button
                 onClick={() => void handleSaveCorrect()}
                 disabled={correctSaving}
-                className="px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
+                className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
               >
                 {correctSaving ? "Đang lưu..." : "Lưu kết quả mới"}
               </button>
@@ -960,7 +967,7 @@ export default function Kpi5sLocationDetailPage() {
                 value={correctGhiChu}
                 onChange={(e) => setCorrectGhiChu(e.target.value)}
                 rows={2}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
                 placeholder="Vd: đã xác minh qua ảnh thực tế..."
               />
             </div>

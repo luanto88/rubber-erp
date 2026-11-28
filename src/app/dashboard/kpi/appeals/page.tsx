@@ -14,7 +14,12 @@ import Link from "next/link"
 import { CheckCircle2, Flag, ThumbsUp, XCircle } from "lucide-react"
 import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { supabase } from "@/lib/supabase"
-import { useScrollReveal } from "@/lib/useScrollReveal"
+import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
+import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
+import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
+import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
+import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
+import { ExpandAllToggle, ExpandHeaderCell, ExpandableRow } from "@/app/dashboard/_components/doc-ui/expandable-row"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { KpiShell } from "@/app/dashboard/kpi/_components/kpi-shell"
 import { Kpi5sResultPicker } from "@/app/dashboard/kpi/_components/kpi-5s-result-picker"
@@ -23,8 +28,6 @@ import {
   fetchKpiAppeals,
   getKpiAppealErrorMessage,
   proposeKpi5sAppealCorrection,
-  KPI_APPEAL_STATUS_BADGE_CLASS,
-  KPI_APPEAL_STATUS_LABEL,
   resolveKpiAppeal,
   resolveKpiMonthlyScoreAppeal,
   type KpiAppeal,
@@ -47,7 +50,9 @@ type LocationRef = { id: string; ma_vi_tri: string; ten_vi_tri: string; phong_ba
 type MonthlyScoreRef = { id: string; nam: number; thang: number; diem_tong: number | null; trang_thai: "nhap" | "da_khoa" }
 
 export default function KpiAppealsPage() {
-  const revealRef = useScrollReveal()
+  // Chỉ trình bày (U11): lọc theo trạng thái phía máy + dòng đang xổ.
+  const [statusTab, setStatusTab] = useState<"all" | "cho_xu_ly" | "cho_duyet_sua" | "closed">("all")
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const [factoryId, setFactoryId] = useState<string | null>(null)
   const [user, setUser] = useState<SessionUser | null>(null)
   const [loading, setLoading] = useState(true)
@@ -327,136 +332,182 @@ export default function KpiAppealsPage() {
     return !!deptId && deptId === myLeaderDepartmentId
   }
 
+  const countBy = (st: KpiAppeal["trang_thai"]) => appeals.filter((a) => a.trang_thai === st).length
+  const closedCount = appeals.filter((a) => a.trang_thai === "da_giai_quyet" || a.trang_thai === "tu_choi").length
+  const shownAppeals = appeals.filter((a) =>
+    statusTab === "all"
+      ? true
+      : statusTab === "closed"
+        ? a.trang_thai === "da_giai_quyet" || a.trang_thai === "tu_choi"
+        : a.trang_thai === statusTab,
+  )
+  const toggleExpanded = (id: string) =>
+    setExpandedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  const btnPrimary = "inline-flex h-8 items-center gap-1 rounded-lg bg-brand-600 px-2.5 text-xs font-bold text-white hover:bg-brand-700"
+  const btnTint = "inline-flex h-8 items-center gap-1 rounded-lg border border-mod-200 bg-mod-50 px-2.5 text-xs font-bold text-mod-800 hover:bg-white"
+  const btnDanger = "inline-flex h-8 items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 text-xs font-bold text-red-700 hover:bg-red-50"
+
   return (
-    <KpiShell>
+    <KpiShell
+      banner={
+        <PageHeaderBanner
+          title="Khiếu nại"
+          subtitle={
+            canResolve
+              ? "Toàn bộ khiếu nại trong nhà máy — xử lý bằng nút Đã giải quyết / Từ chối"
+              : "Khiếu nại bạn đã gửi, hoặc khiếu nại về lần chấm điểm bạn phụ trách"
+          }
+          theme="violet"
+          icon={Flag}
+        />
+      }
+    >
       <div className="space-y-4">
-        <div ref={revealRef} className="scroll-reveal flex items-center gap-3">
-          <div className="hover-lift shrink-0 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-200 via-pink-100 to-rose-100 shadow-sm">
-            <Flag size={20} className="text-rose-700" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-extrabold text-slate-800">Khiếu nại</h1>
-            <p className="text-sm text-slate-500 mt-0.5">
-              {canResolve
-                ? "Toàn bộ khiếu nại trong nhà máy — xử lý bằng nút Đã giải quyết/Từ chối."
-                : "Khiếu nại bạn đã gửi, hoặc khiếu nại về lần chấm điểm bạn phụ trách (đề xuất sửa kết quả tại đây)."}
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SegmentedTabs
+            ariaLabel="Lọc khiếu nại theo trạng thái"
+            value={statusTab}
+            onChange={setStatusTab}
+            size="sm"
+            items={[
+              { key: "all", label: "Tất cả", count: appeals.length },
+              { key: "cho_xu_ly", label: "Chờ xử lý", count: countBy("cho_xu_ly"), alertCount: true },
+              { key: "cho_duyet_sua", label: "Chờ duyệt đề xuất sửa", count: countBy("cho_duyet_sua"), alertCount: true },
+              { key: "closed", label: "Đã đóng", count: closedCount },
+            ]}
+          />
+          {shownAppeals.length > 0 && (
+            <ExpandAllToggle
+              allExpanded={shownAppeals.every((a) => expandedIds.has(a.id))}
+              onExpandAll={() => setExpandedIds(new Set(shownAppeals.map((a) => a.id)))}
+              onCollapseAll={() => setExpandedIds(new Set())}
+            />
+          )}
         </div>
 
         {dataLoading ? (
-          <div className="p-12 text-center text-slate-400">Đang tải...</div>
+          <ListState kind="loading" message="Đang tải khiếu nại..." />
         ) : dataError ? (
-          <div className="bg-white rounded-2xl border border-red-200 p-8 text-center text-red-600">{dataError}</div>
-        ) : appeals.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">Chưa có khiếu nại nào.</div>
+          <ListState kind="error" message={dataError} onRetry={() => { if (factoryId && user) void loadData(factoryId, user.id) }} />
+        ) : shownAppeals.length === 0 ? (
+          <ListState kind="empty" message={appeals.length === 0 ? "Chưa có khiếu nại nào." : "Không có khiếu nại nào ở trạng thái này."} />
         ) : (
-          <div className="space-y-3">
-            {appeals.map((a) => {
-              const taskRef = a.task_id ? taskRefs[a.task_id] : null
-              const locationRef = a.location_evaluation_id ? locationRefs[a.location_evaluation_id] : null
-              const scoreRef = a.monthly_score_id ? monthlyScoreRefs[a.monthly_score_id] : null
-              return (
-                <div key={a.id} className="hover-lift bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <span className={`text-[11px] font-bold px-2 py-0.5 rounded-lg ${KPI_APPEAL_STATUS_BADGE_CLASS[a.trang_thai]}`}>
-                        {KPI_APPEAL_STATUS_LABEL[a.trang_thai]}
-                      </span>
-                      <div className="mt-1 text-xs text-slate-500">
-                        {resolveName(a.nguoi_khieu_nai_id)} · {formatKpiDateTime(a.created_at)}
-                      </div>
-                    </div>
-                    {a.trang_thai === "cho_xu_ly" && (
-                      <div className="flex gap-1.5">
-                        {/* Khiếu nại 5S ('cho_xu_ly' + location_evaluation_id): KHÔNG còn nút
-                            "Đã giải quyết" tự sửa trực tiếp — phải chờ NGƯỜI CHẤM đề xuất kết quả
-                            rồi mới duyệt ở đây (bước 3). Vẫn cho "Từ chối" thẳng nếu khiếu nại rõ
-                            ràng không hợp lệ. */}
-                        {canResolve && !a.location_evaluation_id && (
-                          <button
-                            onClick={() => openResolve(a, "da_giai_quyet")}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold"
-                          >
-                            <CheckCircle2 size={11} /> Đã giải quyết
-                          </button>
-                        )}
-                        {/* Bước 2 — chỉ chính NGƯỜI CHẤM của đúng lần chấm đó mới thấy nút này,
-                            không phụ thuộc canResolve (admin/kpi.manage_config). */}
-                        {locationRef && locationRef.eval.nguoi_cham_id === user?.id && (
-                          <button
-                            onClick={() => openPropose(a, locationRef.eval)}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-bold"
-                          >
-                            <ThumbsUp size={11} /> Đề xuất sửa kết quả
-                          </button>
-                        )}
-                        {canResolve && (
-                          <button
-                            onClick={() => openResolve(a, "tu_choi")}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold"
-                          >
-                            <XCircle size={11} /> Từ chối
-                          </button>
-                        )}
-                      </div>
-                    )}
-                    {a.trang_thai === "cho_duyet_sua" && canDecideAppeal(a) && (
-                      <div className="flex gap-1.5">
-                        <button
-                          onClick={() => openDecide(a, true)}
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold"
-                        >
-                          <CheckCircle2 size={11} /> Duyệt đề xuất
-                        </button>
-                        <button
-                          onClick={() => openDecide(a, false)}
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold"
-                        >
-                          <XCircle size={11} /> Từ chối đề xuất
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {a.trang_thai === "cho_duyet_sua" && a.proposed_ket_qua && (
-                    <div className="mt-2 rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-800">
-                      <strong>Đề xuất của {resolveName(a.proposed_by)}:</strong> {KPI_5S_RESULT_LABEL[a.proposed_ket_qua]}
-                      {a.proposed_ly_do && <> — {a.proposed_ly_do}</>}
-                    </div>
-                  )}
-
-                  {(taskRef || locationRef || scoreRef) && (
-                    <div className="mt-2 text-xs">
-                      {taskRef && (
-                        <Link href={`/dashboard/kpi/tasks/${taskRef.id}`} className="text-violet-600 hover:underline font-semibold">
-                          Công việc: {taskRef.ma_cong_viec || taskRef.tieu_de}
-                        </Link>
-                      )}
-                      {locationRef?.location && (
-                        <Link href={`/dashboard/kpi/5s/location/${locationRef.location.id}`} className="text-violet-600 hover:underline font-semibold">
-                          Vị trí 5S: {locationRef.location.ma_vi_tri} — tuần {locationRef.eval.tuan_bat_dau}
-                        </Link>
-                      )}
-                      {scoreRef && (
-                        <Link href="/dashboard/kpi/scores" className="text-violet-600 hover:underline font-semibold">
-                          Điểm KPI tháng {scoreRef.thang}/{scoreRef.nam} (hiện {scoreRef.diem_tong ?? "—"} điểm)
-                        </Link>
-                      )}
-                    </div>
-                  )}
-
-                  <p className="mt-2 text-sm text-slate-700 whitespace-pre-wrap">{a.noi_dung}</p>
-
-                  {a.phan_hoi && (
-                    <div className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                      <strong className="text-slate-700">Phản hồi từ {resolveName(a.nguoi_xu_ly_id)}:</strong> {a.phan_hoi}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
+          <ResponsiveTableWrapper>
+            <table className="enterprise-table dense min-w-[860px]">
+              <thead>
+                <tr>
+                  <th>Loại</th>
+                  <th>Nội dung</th>
+                  <th>Người khiếu nại</th>
+                  <th>Trạng thái</th>
+                  <th>Ngày gửi</th>
+                  <ExpandHeaderCell>Thao tác</ExpandHeaderCell>
+                </tr>
+              </thead>
+              <tbody>
+                {shownAppeals.map((a) => {
+                  const taskRef = a.task_id ? taskRefs[a.task_id] : null
+                  const locationRef = a.location_evaluation_id ? locationRefs[a.location_evaluation_id] : null
+                  const scoreRef = a.monthly_score_id ? monthlyScoreRefs[a.monthly_score_id] : null
+                  const kind = a.location_evaluation_id ? "5S" : a.monthly_score_id ? "Điểm tháng" : a.task_id ? "Công việc" : "Khác"
+                  return (
+                    <ExpandableRow
+                      key={a.id}
+                      expanded={expandedIds.has(a.id)}
+                      onToggle={() => toggleExpanded(a.id)}
+                      colSpan={6}
+                      label="Xem nội dung khiếu nại"
+                      endCell={
+                        <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          {a.trang_thai === "cho_xu_ly" && (
+                            <>
+                              {/* Khiếu nại 5S ('cho_xu_ly' + location_evaluation_id): KHÔNG có nút
+                                  "Đã giải quyết" — phải chờ NGƯỜI CHẤM đề xuất rồi mới duyệt (bước 3). */}
+                              {canResolve && !a.location_evaluation_id && (
+                                <button onClick={() => openResolve(a, "da_giai_quyet")} className={btnPrimary}>
+                                  <CheckCircle2 size={13} /> Đã giải quyết
+                                </button>
+                              )}
+                              {/* Bước 2 — chỉ chính NGƯỜI CHẤM của đúng lần chấm đó. */}
+                              {locationRef && locationRef.eval.nguoi_cham_id === user?.id && (
+                                <button onClick={() => openPropose(a, locationRef.eval)} className={btnTint}>
+                                  <ThumbsUp size={13} /> Đề xuất sửa
+                                </button>
+                              )}
+                              {canResolve && (
+                                <button onClick={() => openResolve(a, "tu_choi")} className={btnDanger}>
+                                  <XCircle size={13} /> Từ chối
+                                </button>
+                              )}
+                            </>
+                          )}
+                          {a.trang_thai === "cho_duyet_sua" && canDecideAppeal(a) && (
+                            <>
+                              <button onClick={() => openDecide(a, true)} className={btnPrimary}>
+                                <CheckCircle2 size={13} /> Duyệt đề xuất
+                              </button>
+                              <button onClick={() => openDecide(a, false)} className={btnDanger}>
+                                <XCircle size={13} /> Từ chối
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      }
+                      detail={
+                        <div className="space-y-2 text-[13px]">
+                          {(taskRef || locationRef || scoreRef) && (
+                            <div>
+                              <span className="text-slate-500">Tham chiếu: </span>
+                              {taskRef && (
+                                <Link href={`/dashboard/kpi/tasks/${taskRef.id}`} className="font-semibold text-mod-600 hover:underline">
+                                  Công việc {taskRef.ma_cong_viec || taskRef.tieu_de}
+                                </Link>
+                              )}
+                              {locationRef?.location && (
+                                <Link href={`/dashboard/kpi/5s/location/${locationRef.location.id}`} className="font-semibold text-mod-600 hover:underline">
+                                  Vị trí 5S {locationRef.location.ma_vi_tri} — tuần {locationRef.eval.tuan_bat_dau}
+                                </Link>
+                              )}
+                              {scoreRef && (
+                                <Link href="/dashboard/kpi/scores" className="font-semibold text-mod-600 hover:underline">
+                                  Điểm KPI tháng {scoreRef.thang}/{scoreRef.nam} (hiện {scoreRef.diem_tong ?? "—"} điểm)
+                                </Link>
+                              )}
+                            </div>
+                          )}
+                          <p className="whitespace-pre-wrap text-slate-700">{a.noi_dung}</p>
+                          {a.trang_thai === "cho_duyet_sua" && a.proposed_ket_qua && (
+                            <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sky-900">
+                              <strong>Đề xuất của {resolveName(a.proposed_by)}:</strong> {KPI_5S_RESULT_LABEL[a.proposed_ket_qua]}
+                              {a.proposed_ly_do && <> — {a.proposed_ly_do}</>}
+                            </div>
+                          )}
+                          {a.phan_hoi && (
+                            <div className="rounded-xl bg-slate-100 px-3 py-2 text-slate-600">
+                              <strong className="text-slate-700">Phản hồi từ {resolveName(a.nguoi_xu_ly_id)}:</strong> {a.phan_hoi}
+                            </div>
+                          )}
+                        </div>
+                      }
+                    >
+                      <td><StatusBadge tone={kind === "5S" ? "warn" : kind === "Điểm tháng" ? "accent" : "info"} label={kind} size="xs" /></td>
+                      <td className="max-w-[320px]">
+                        <div className="truncate text-slate-700" title={a.noi_dung}>{a.noi_dung}</div>
+                      </td>
+                      <td className="whitespace-nowrap font-semibold text-slate-800">{resolveName(a.nguoi_khieu_nai_id)}</td>
+                      <td><StatusBadge domain="kpi_appeal" status={a.trang_thai} /></td>
+                      <td className="whitespace-nowrap">{formatKpiDateTime(a.created_at)}</td>
+                    </ExpandableRow>
+                  )
+                })}
+              </tbody>
+            </table>
+          </ResponsiveTableWrapper>
         )}
       </div>
 
@@ -473,7 +524,7 @@ export default function KpiAppealsPage() {
               <button
                 onClick={() => void handleResolve()}
                 disabled={resolving}
-                className="px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
+                className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
               >
                 {resolving ? "Đang lưu..." : "Xác nhận"}
               </button>
@@ -497,7 +548,7 @@ export default function KpiAppealsPage() {
                     value={resolveNewDiemTong}
                     onChange={(e) => setResolveNewDiemTong(Number(e.target.value))}
                     disabled={resolving}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
                   />
                 </div>
                 <div>
@@ -507,7 +558,7 @@ export default function KpiAppealsPage() {
                     onChange={(e) => setResolveAdjustLyDo(e.target.value)}
                     rows={2}
                     disabled={resolving}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
                   />
                 </div>
               </>
@@ -518,7 +569,7 @@ export default function KpiAppealsPage() {
                 value={phanHoi}
                 onChange={(e) => setPhanHoi(e.target.value)}
                 rows={3}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
               />
             </div>
             {resolveError && <div className="text-xs font-semibold text-red-600">{resolveError}</div>}
@@ -568,7 +619,7 @@ export default function KpiAppealsPage() {
                 onChange={(e) => setDecideGhiChu(e.target.value)}
                 rows={2}
                 disabled={deciding}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
               />
             </div>
             {decideError && <div className="text-xs font-semibold text-red-600">{decideError}</div>}

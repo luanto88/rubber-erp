@@ -246,7 +246,7 @@ export function Kpi5sAutoAssignModal({
             <button
               onClick={() => void handleConfirm()}
               disabled={saving || changedCount === 0}
-              className="px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
+              className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60"
             >
               {saving ? "Đang giao..." : `Xác nhận & Giao (${changedCount} thay đổi)`}
             </button>
@@ -266,7 +266,7 @@ export function Kpi5sAutoAssignModal({
       ) : !rows ? (
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-sm text-slate-600">
-            <Users size={15} className="text-violet-600" />
+            <Users size={15} className="text-mod-600" />
             Random <strong>có trọng số theo tải hiện tại</strong>, chỉ trong số nhân sự thuộc đúng
             Phòng ban (và Khu vực nếu có) của vị trí — ưu tiên người ĐANG là người dọn/chấm ở vị
             trí khác nhưng không loại người mới; dropdown bên dưới vẫn cho chọn tay bất kỳ ai
@@ -274,26 +274,26 @@ export function Kpi5sAutoAssignModal({
           </div>
           <div className="space-y-2.5">
             <label className="flex items-start gap-2 text-sm">
-              <input type="radio" checked={onlyUnassigned} onChange={() => setOnlyUnassigned(true)} className="mt-1 accent-violet-600" />
+              <input type="radio" checked={onlyUnassigned} onChange={() => setOnlyUnassigned(true)} className="mt-1 accent-mod-600" />
               <span>
                 Chỉ vị trí <strong>chưa gán đủ</strong> người dọn/chấm (giữ nguyên phần đã gán)
               </span>
             </label>
             <label className="flex items-start gap-2 text-sm">
-              <input type="radio" checked={!onlyUnassigned} onChange={() => setOnlyUnassigned(false)} className="mt-1 accent-violet-600" />
+              <input type="radio" checked={!onlyUnassigned} onChange={() => setOnlyUnassigned(false)} className="mt-1 accent-mod-600" />
               <span>
                 Phân công lại <strong>toàn bộ</strong> vị trí đang áp dụng ({locations.length} vị trí)
               </span>
             </label>
             <label className="flex items-center gap-2 text-sm pt-1 border-t border-slate-100">
-              <input type="checkbox" checked={avoidSameGroup} onChange={(e) => setAvoidSameGroup(e.target.checked)} className="accent-violet-600" />
+              <input type="checkbox" checked={avoidSameGroup} onChange={(e) => setAvoidSameGroup(e.target.checked)} className="accent-mod-600" />
               Tránh người chấm cùng nhóm chính với người dọn (giảm rủi ro thông đồng)
             </label>
           </div>
           <button
             onClick={generate}
             disabled={targetCount === 0}
-            className="flex items-center gap-2 px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md text-sm disabled:opacity-50"
+            className="flex items-center gap-2 px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md text-sm disabled:opacity-50"
           >
             <Shuffle size={15} /> Tạo đề xuất ({targetCount} vị trí)
           </button>
@@ -304,7 +304,7 @@ export function Kpi5sAutoAssignModal({
           {saveError && <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{saveError}</div>}
           <div className="flex items-center justify-between">
             <p className="text-xs text-slate-500">Xem lại và sửa tay nếu cần trước khi xác nhận — chỉ những dòng có thay đổi mới được ghi.</p>
-            <button onClick={generate} className="flex items-center gap-1.5 text-xs font-bold text-violet-600 hover:text-violet-700">
+            <button onClick={generate} className="flex items-center gap-1.5 text-xs font-bold text-mod-600 hover:text-mod-800">
               <RefreshCw size={12} /> Random lại
             </button>
           </div>
@@ -331,7 +331,7 @@ export function Kpi5sAutoAssignModal({
                         />
                         Bỏ qua đợt này
                       </label>
-                      <div className="text-[11px] font-bold text-violet-700">{l.ma_vi_tri}</div>
+                      <div className="text-[11px] font-bold text-mod-800">{l.ma_vi_tri}</div>
                       <div className="text-sm font-semibold text-slate-700">{l.ten_vi_tri}</div>
                       {(r.deptPoolRelaxed || r.noEstablishedCandidate) && (
                         <div className="mt-0.5 flex flex-col gap-0.5">
@@ -368,7 +368,7 @@ export function Kpi5sAutoAssignModal({
                                 checked={r.nguoiDonIds.includes(c.userId)}
                                 onChange={() => toggleRowCleaner(r.locationId, c.userId)}
                                 disabled={skipped}
-                                className="h-3.5 w-3.5 rounded accent-violet-600"
+                                className="h-3.5 w-3.5 rounded accent-mod-600"
                               />
                               {c.ten}
                             </label>
@@ -394,7 +394,7 @@ export function Kpi5sAutoAssignModal({
                         value={r.nguoiChamId || ""}
                         onChange={(e) => updateRow(r.locationId, { nguoiChamId: e.target.value || null })}
                         disabled={skipped}
-                        className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs outline-none focus:border-violet-500 disabled:bg-slate-100"
+                        className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs outline-none focus:border-mod-600 disabled:bg-slate-100"
                       >
                         <option value="">— Chưa gán —</option>
                         {options.map((c) => (

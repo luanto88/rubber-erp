@@ -215,7 +215,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
           <button
             onClick={handleSave}
             disabled={saving}
-            className="px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl shadow-md transition-all disabled:opacity-60"
+            className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-md transition-all disabled:opacity-60"
           >
             {saving ? "Đang lưu..." : "Giao việc"}
           </button>
@@ -228,7 +228,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
           <input
             value={tieuDe}
             onChange={(e) => setTieuDe(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             placeholder="VD: Kiểm tra lại hệ thống báo cháy khu A"
           />
         </div>
@@ -239,7 +239,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
             value={moTa}
             onChange={(e) => setMoTa(e.target.value)}
             rows={3}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             placeholder="VD: Không để chai lọ trên bờ tường; kiểm tra pallet trước khi cho mủ vào kiện..."
           />
           <p className="mt-1 text-[11px] text-slate-400">
@@ -253,7 +253,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
           <select
             value={phongBanId}
             onChange={(e) => setPhongBanId(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           >
             <option value="">-- Chọn phòng ban --</option>
             {departments.map((d) => (
@@ -270,7 +270,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
           <select
             value={moduleCode}
             onChange={(e) => setModuleCode(e.target.value)}
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           >
             <option value="">-- Không liên kết module cụ thể --</option>
             {KPI_MODULE_OPTIONS.map((m) => (
@@ -289,7 +289,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
             <select
               value={locationId}
               onChange={(e) => setLocationId(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             >
               <option value="">-- Không liên quan vị trí 5S nào --</option>
               {kpi5sLocations.map((loc) => (
@@ -327,7 +327,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
                 type="button"
                 onClick={() => beforeInputRef.current?.click()}
                 disabled={uploadingBefore}
-                className="flex h-16 w-16 items-center justify-center rounded-xl border border-dashed border-slate-300 text-slate-400 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-600 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex h-16 w-16 items-center justify-center rounded-xl border border-dashed border-slate-300 text-slate-400 transition hover:border-mod-200 hover:bg-mod-50 hover:text-mod-600 disabled:cursor-not-allowed disabled:opacity-50"
                 title="Thêm ảnh"
               >
                 {uploadingBefore ? <Loader2 size={14} className="animate-spin" /> : <ImagePlus size={14} />}
@@ -355,7 +355,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
               type="date"
               value={ngayGiao}
               onChange={(e) => setNgayGiao(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             />
           </div>
           <div>
@@ -364,7 +364,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
               type="datetime-local"
               value={hanHoanThanh}
               onChange={(e) => setHanHoanThanh(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
             />
           </div>
         </div>
@@ -392,7 +392,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
                   key={g.id}
                   type="button"
                   onClick={() => addGroupMembers(g)}
-                  className="px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 text-xs font-bold"
+                  className="px-2.5 py-1 rounded-lg bg-mod-50 hover:bg-mod-200 text-mod-800 text-xs font-bold"
                 >
                   {g.name} ({g.memberUserIds.length})
                 </button>
@@ -420,7 +420,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
             value={mucTieuSoLuong}
             onChange={(e) => setMucTieuSoLuong(e.target.value)}
             placeholder="VD: 4 (đo 4 mẫu — nhiều người cùng làm, tính theo tổng)"
-            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-violet-500"
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           />
           <p className="mt-1 text-xs text-slate-400">
             Để trống nếu việc này chỉ cần 1 người/1 hành động là xong. Có giá trị → việc chỉ
@@ -428,14 +428,14 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
           </p>
 
           {isQuantityMode && (
-            <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50 p-3">
-              <label className="text-xs font-bold text-violet-800 block mb-1.5">
+            <div className="mt-3 rounded-xl border border-mod-200 bg-mod-50 p-3">
+              <label className="text-xs font-bold text-mod-800 block mb-1.5">
                 Người chính (chịu trách nhiệm chính) *
               </label>
               <select
                 value={nguoiChinhId}
                 onChange={(e) => setNguoiChinhId(e.target.value)}
-                className="w-full px-3 py-2 border border-violet-300 rounded-xl text-sm bg-white outline-none focus:border-violet-500"
+                className="w-full px-3 py-2 border border-mod-200 rounded-xl text-sm bg-white outline-none focus:border-mod-600"
               >
                 <option value="">-- Chọn người chính --</option>
                 {memberIds.map((uid) => (
@@ -444,7 +444,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
                   </option>
                 ))}
               </select>
-              <p className="mt-1.5 text-xs text-violet-700">
+              <p className="mt-1.5 text-xs text-mod-800">
                 Người chính phải tự đóng góp ít nhất 50% TỔNG mục tiêu (bất kể nhóm có bao nhiêu
                 người choàng hỗ trợ) — không đạt sẽ bị trừ điểm cá nhân dù việc chung đã xong nhờ
                 người khác. Các thành viên còn lại (choàng) không bị ràng buộc ngưỡng, luôn được
@@ -474,7 +474,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
                   className={
                     "px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors " +
                     (checked
-                      ? "bg-violet-600 border-violet-600 text-white"
+                      ? "bg-mod-600 border-mod-600 text-white"
                       : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50")
                   }
                 >

@@ -57,7 +57,7 @@ export function Kpi5sResultPicker({ ketQua, onKetQuaChange, lyDo, onLyDoChange, 
             disabled={disabled}
             rows={3}
             placeholder="Mô tả cụ thể vấn đề..."
-            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-violet-500 disabled:opacity-50"
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-mod-600 disabled:opacity-50"
           />
         </div>
       )}
