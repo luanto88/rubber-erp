@@ -128,8 +128,21 @@ export type KpiTask = {
   // Ảnh hiện trạng ("before") do người GIAO việc đính kèm lúc tạo — khác kpi_task_logs.image_urls
   // (ảnh bằng chứng "after" do người THỰC HIỆN nộp sau khi xử lý xong).
   before_image_urls: string[] | null
+  // C8 B3: độ khó 1 Dễ · 2 Vừa · 3 Khó — trọng số của điểm A (hoàn thành) và B (đúng hạn). Cũ = 1.
+  do_kho: number
   created_at: string
   updated_at: string
+}
+
+/** C8 B3 — mức độ khó việc KPI (trọng số A / B). */
+export const KPI_DO_KHO_OPTIONS = [
+  { value: 1, label: "Dễ" },
+  { value: 2, label: "Vừa" },
+  { value: 3, label: "Khó" },
+] as const
+
+export function kpiDoKhoLabel(v: number | null | undefined): string {
+  return KPI_DO_KHO_OPTIONS.find((o) => o.value === v)?.label ?? "Dễ"
 }
 
 export type KpiPhanLoai = "chinh" | "choang"
@@ -170,7 +183,7 @@ export type KpiTaskLog = {
 }
 
 const TASK_COLS =
-  "id, factory_id, ma_cong_viec, tieu_de, mo_ta, nguoi_giao_id, ngay_giao, han_hoan_thanh, yeu_cau_bao_cao, da_chuyen_giao, trang_thai, muc_tieu_so_luong, phong_ban_id, module_code, kpi_5s_location_id, before_image_urls, created_at, updated_at"
+  "id, factory_id, ma_cong_viec, tieu_de, mo_ta, nguoi_giao_id, ngay_giao, han_hoan_thanh, yeu_cau_bao_cao, da_chuyen_giao, trang_thai, muc_tieu_so_luong, phong_ban_id, module_code, kpi_5s_location_id, before_image_urls, do_kho, created_at, updated_at"
 const MEMBER_COLS =
   "id, task_id, factory_id, user_id, tien_do, tien_do_nghiem_thu, da_nop_luc, is_active, phan_loai, created_at, updated_at"
 const LOG_COLS =
@@ -434,6 +447,8 @@ export async function createKpiTask(input: {
   // truyền, để DB tự sinh id theo default gen_random_uuid() như trước — tránh đổi hành vi mặc
   // định của mọi task khác. Xem migration 20260817_kpi_tasks_5s_adhoc.sql.
   id?: string
+  /** C8 B3: độ khó 1/2/3, mặc định 1 (Dễ). */
+  doKho?: number
 }): Promise<KpiTask> {
   if (!input.memberUserIds.length) throw new Error("Vui lòng chọn ít nhất 1 người thực hiện.")
   const mucTieu = input.mucTieuSoLuong ?? null
@@ -462,6 +477,7 @@ export async function createKpiTask(input: {
       module_code: input.moduleCode || null,
       kpi_5s_location_id: input.kpi5sLocationId || null,
       before_image_urls: input.beforeImageUrls?.length ? input.beforeImageUrls : null,
+      do_kho: input.doKho === 2 || input.doKho === 3 ? input.doKho : 1,
     })
     .select(TASK_COLS)
     .single()

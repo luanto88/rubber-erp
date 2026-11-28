@@ -12,6 +12,7 @@ import { AlertTriangle, ArrowLeft, Check, ClipboardCheck, CloudOff, Eraser, Load
 import { supabase } from "@/lib/supabase"
 import { getActiveFactoryId, getFreshAuthSession, hasPermission, hydrateActiveSession, signOutEverywhere, type SessionUser } from "@/lib/auth"
 import { getErrorMessage } from "@/lib/error-message"
+import { friendlyLockError } from "@/lib/attendance/timesheet"
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { ATTENDANCE_DAY_CHUYEN, type AttendanceAbsenceReason, type AttendanceJobType } from "@/lib/attendance/types"
@@ -85,6 +86,9 @@ import {
 import { LineDiagram, setDiagramDrag, type DiagramDragPayload } from "./_components/line-diagram"
 import { StationPicker, type PickerGroup } from "./_components/station-picker"
 import { loadProductionWindows } from "./diagram-actions"
+
+/** Lỗi đọc được — bỏ tiền tố mã lỗi khoá tháng (C6, migration 20261226). */
+const errMsg = (err: unknown, fallback: string) => friendlyLockError(getErrorMessage(err, fallback))
 
 const STATUS_KEY: Record<string, string> = { dang_lam: "stDangLam", da_gui: "stDaGui", da_duyet: "stDaDuyet", tra_ve: "stTraVe" }
 const STATUS_CLS: Record<string, string> = {
@@ -260,7 +264,7 @@ export default function AttendanceShiftPage() {
           }
         }
       } catch (err) {
-        setFatal(getErrorMessage(err, "Không tải được trang."))
+        setFatal(errMsg(err, "Không tải được trang."))
       } finally {
         setBooting(false)
       }
@@ -332,7 +336,7 @@ export default function AttendanceShiftPage() {
     if (!factoryId || catalogReady || !canShift) return
     loadCatalog(factoryId, user?.id || null, user)
       .then(() => setCatalogReady(true))
-      .catch((err) => setFatal(getErrorMessage(err, "Không tải được danh mục.")))
+      .catch((err) => setFatal(errMsg(err, "Không tải được danh mục.")))
   }, [factoryId, user, loadCatalog, catalogReady, canShift])
 
   // ── Danh sách thẻ (phụ thuộc phiếu đang mở) ──
@@ -534,7 +538,7 @@ export default function AttendanceShiftPage() {
       setLines([])
       setHiddenLines([])
       hiddenLinesRef.current = []
-      setOpenError(isNetworkError(err) ? T("loiMang") : getErrorMessage(err, "Không mở được phiếu ca."))
+      setOpenError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không mở được phiếu ca."))
     } finally {
       setOpening(false)
     }
@@ -627,7 +631,7 @@ export default function AttendanceShiftPage() {
         return true
       } catch (err) {
         setSaveState("error")
-        if (!isNetworkError(err)) setError(getErrorMessage(err, "Không lưu được."))
+        if (!isNetworkError(err)) setError(errMsg(err, "Không lưu được."))
         window.setTimeout(() => setRetryTick((t) => t + 1), RETRY_MS)
         return false
       }
@@ -715,7 +719,7 @@ export default function AttendanceShiftPage() {
       setReasons((prev) => [...prev, r])
       return r
     } catch (err) {
-      setError(getErrorMessage(err, "Không thêm được lý do."))
+      setError(errMsg(err, "Không thêm được lý do."))
       return null
     }
   }
@@ -765,7 +769,7 @@ export default function AttendanceShiftPage() {
       const part = typeof subRes === "string" && subRes.startsWith("mot_phan:") ? Number(subRes.split(":")[1]) || 0 : 0
       setNotice(part > 0 ? T("daGuiMotPhan", { n: part }) : T("daGuiOk"))
     } catch (err) {
-      setError(isNetworkError(err) ? T("loiMang") : getErrorMessage(err, "Không gửi được."))
+      setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không gửi được."))
     } finally {
       setSubmitting(false)
     }
@@ -851,7 +855,7 @@ export default function AttendanceShiftPage() {
       )
       setSendAllItems(items)
     } catch (err) {
-      setError(isNetworkError(err) ? T("loiMang") : getErrorMessage(err, "Không tải được các phiếu ca."))
+      setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không tải được các phiếu ca."))
     } finally {
       setSendAllBusy(false)
     }
@@ -877,7 +881,7 @@ export default function AttendanceShiftPage() {
       setSendAllItems(null)
       setNotice(T("daGuiTatCa", { n: sent }))
     } catch (err) {
-      setError(isNetworkError(err) ? T("loiMang") : getErrorMessage(err, "Không gửi được."))
+      setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không gửi được."))
       if (sent > 0) setNotice(T("daGuiTatCa", { n: sent }))
     } finally {
       setSendAllBusy(false)
@@ -907,7 +911,7 @@ export default function AttendanceShiftPage() {
       setVersion(versionRef.current)
       setNotice(T("daBoPhieuCa"))
     } catch (err) {
-      setError(isNetworkError(err) ? T("loiMang") : getErrorMessage(err, "Không bỏ được phiếu ca."))
+      setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không bỏ được phiếu ca."))
     } finally {
       setDiscarding(false)
     }
@@ -926,7 +930,7 @@ export default function AttendanceShiftPage() {
       await loadSection(section.id)
       setNotice(T("daThuHoi"))
     } catch (err) {
-      setError(isNetworkError(err) ? T("loiMang") : getErrorMessage(err, "Không thu hồi được phiếu."))
+      setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không thu hồi được phiếu."))
     } finally {
       setRecalling(false)
     }
@@ -1205,7 +1209,7 @@ export default function AttendanceShiftPage() {
       setNotice(T("sdDaGhi", { ten: label }))
       return true
     } catch (err) {
-      setError(isNetworkError(err) ? T("loiMang") : getErrorMessage(err, "Không ghi được phiếu."))
+      setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không ghi được phiếu."))
       return false
     } finally {
       setDiagBusy(null)

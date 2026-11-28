@@ -1,11 +1,13 @@
 "use client"
 
 // Module Chấm công (rule 31). GĐ C1: tab "Lịch công tháng". GĐ C2: tab "Phiếu điểm danh" (văn phòng duyệt / trả về
-// từng phần) + nút mở màn điểm danh của trực ca. GĐ C4: tab "Sổ phép" (phép thưởng + chuỗi 3 tháng). Kế hoạch: .claude/plans/cham-cong-2026-11-19.md.
+// từng phần) + nút mở màn điểm danh của trực ca. GĐ C4: tab "Sổ phép" (phép thưởng + chuỗi 3 tháng).
+// GĐ C6: tab "Bảng công" (chốt / khoá tháng, Excel) + "Thi đua năm" (công nhân). GĐ C8: "Phân tích thao tác"
+// (thiết bị & nghi vấn dùng chung tài khoản, quyền attendance.audit). Kế hoạch: .claude/plans/cham-cong-2026-11-19.md.
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { Award, CalendarDays, ClipboardCheck, ClipboardList, ScanLine } from "lucide-react"
+import { Activity, Award, CalendarDays, ClipboardCheck, ClipboardList, ScanLine, Sheet, Trophy } from "lucide-react"
 import { getActiveFactoryId, hasPermission, type SessionUser } from "@/lib/auth"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme"
@@ -14,8 +16,11 @@ import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 import { AttendanceCalendar } from "./_components/attendance-calendar"
 import { SheetReviewList } from "./_components/sheet-review-list"
 import { BonusLeaveBook } from "./_components/bonus-leave-book"
+import { MonthlyTimesheet } from "./_components/monthly-timesheet"
+import { YearlyRanking } from "./_components/yearly-ranking"
+import { ActivityAnalysis } from "./_components/activity-analysis"
 
-type TabKey = "calendar" | "sheets" | "leave"
+type TabKey = "calendar" | "sheets" | "leave" | "payroll" | "yearly" | "activity"
 
 function readCachedUser(): SessionUser | null {
   try {
@@ -42,7 +47,7 @@ export default function AttendancePage() {
       setUser(cached)
       try {
         const t = new URLSearchParams(window.location.search).get("tab")
-        if (t === "sheets" || t === "leave") setTab(t)
+        if (t === "sheets" || t === "leave" || t === "payroll" || t === "yearly" || t === "activity") setTab(t)
       } catch {
         /* bỏ qua */
       }
@@ -56,6 +61,9 @@ export default function AttendancePage() {
   const isAdmin = user?.role === "admin"
   const canShift = isAdmin || ["attendance.shift_check", "attendance.mark", "attendance.mark_all"].some((p) => hasPermission(user, p))
   const canSeeSheets = canShift || isAdmin || hasPermission(user, "attendance.approve")
+  const canSeePayroll =
+    isAdmin || ["attendance.approve", "attendance.mark_all", "attendance.close_month"].some((p) => hasPermission(user, p))
+  const canAudit = isAdmin || hasPermission(user, "attendance.audit")
 
   return (
     <div className={`${moduleThemeClass("mint")} space-y-4`}>
@@ -83,6 +91,13 @@ export default function AttendancePage() {
           { key: "calendar", label: "Lịch công tháng", icon: CalendarDays },
           ...(canSeeSheets ? [{ key: "sheets" as const, label: "Phiếu điểm danh", icon: ClipboardList }] : []),
           { key: "leave", label: "Sổ phép", icon: Award },
+          ...(canSeePayroll
+            ? [
+                { key: "payroll" as const, label: "Bảng công", icon: Sheet },
+                { key: "yearly" as const, label: "Thi đua năm", icon: Trophy },
+              ]
+            : []),
+          ...(canAudit ? [{ key: "activity" as const, label: "Phân tích thao tác", icon: Activity }] : []),
         ]}
       />
       {loading ? (
@@ -91,6 +106,12 @@ export default function AttendancePage() {
         <ListState kind="error" message="Không xác định được nhà máy." />
       ) : tab === "sheets" && canSeeSheets ? (
         <SheetReviewList factoryId={factoryId} />
+      ) : tab === "payroll" && canSeePayroll ? (
+        <MonthlyTimesheet factoryId={factoryId} user={user} />
+      ) : tab === "yearly" && canSeePayroll ? (
+        <YearlyRanking factoryId={factoryId} />
+      ) : tab === "activity" && canAudit ? (
+        <ActivityAnalysis factoryId={factoryId} />
       ) : tab === "leave" ? (
         <BonusLeaveBook factoryId={factoryId} user={user} />
       ) : (

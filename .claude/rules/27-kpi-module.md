@@ -474,3 +474,11 @@ Thay quy tắc "chỉ có khoá": RPC `kpi_monthly_score_unlock(id, ly_do)` — 
 khiếu nại `cho_xu_ly|cho_duyet_sua`; ghi `kpi_monthly_score_unlocks` (bất biến, xem: admin | kpi.view_all | kpi.manage_config) rồi về
 `nhap`. Nút "Mở khoá" ở bảng "Toàn nhà máy" (`kpi/scores/page.tsx`). Mở xong "Tính điểm tháng" ghi đè cả điểm đã điều chỉnh
 (`kpi_score_adjustments` vẫn giữ lịch sử). Cấu hình tua tháng (B) mở lại được khi tháng không còn dòng khoá.
+
+## Độ khó việc (C8 B3, 2026-11-28, migration 20261227, test PASS)
+`kpi_tasks.do_kho` / `kpi_task_templates.do_kho` SMALLINT 1 Dễ · 2 Vừa · 3 Khó (mặc định 1). A = Σ(tiến độ × độ khó) / Σ độ khó;
+B = Σ độ khó việc đúng hạn / Σ độ khó việc đã đến hạn × 100 (`chi_tiet.do_kho = true`). Việc cũ = 1 ⇒ điểm không đổi; tháng đã khoá
+không tính lại. Việc định kỳ chép độ khó xuống mỗi việc sinh ra; sửa độ khó template ⇒ đồng bộ việc đang mở. Ô chọn
+`kpi/_components/kpi-do-kho-picker.tsx` (form giao việc + việc định kỳ), nhãn ở danh sách / chi tiết / việc định kỳ; "Chi tiết cách
+tính điểm" (`kpi-score-breakdown.ts`) tính cùng công thức. ⚠️ Mọi `CREATE OR REPLACE kpi_compute_monthly_scores` /
+`kpi_ensure_today_task_instances` về sau chép từ `20261227_c8_device_activity_difficulty.sql`.

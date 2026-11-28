@@ -61,13 +61,15 @@ export type KpiTaskTemplate = {
   // 5S" (vd dọn dẹp định kỳ 1 vị trí) ngay trong khu vực 5S, tái dùng nguyên cadence engine này —
   // xem 20260821_kpi_task_templates_5s_location.sql.
   kpi_5s_location_id: string | null
+  /** C8 B3: độ khó 1/2/3 — chép xuống mỗi việc sinh ra. */
+  do_kho: number
   created_by: string
   created_at: string
   updated_at: string
 }
 
 const TEMPLATE_COLS =
-  "id, factory_id, group_id, assigned_user_id, tieu_de, mo_ta, apply_weekdays, cadence_type, interval_days, anchor_date, days_of_month, gio_han, yeu_cau_bao_cao, is_active, phong_ban_id, module_code, muc_tieu_so_luong, kpi_5s_location_id, created_by, created_at, updated_at"
+  "id, factory_id, group_id, assigned_user_id, tieu_de, mo_ta, apply_weekdays, cadence_type, interval_days, anchor_date, days_of_month, gio_han, yeu_cau_bao_cao, is_active, phong_ban_id, module_code, muc_tieu_so_luong, kpi_5s_location_id, do_kho, created_by, created_at, updated_at"
 
 export type KpiSubstitutionStatus = "cho_duyet" | "da_duyet" | "tu_choi"
 
@@ -162,6 +164,8 @@ export type KpiTaskTemplateInput = {
   moduleCode: string | null
   mucTieuSoLuong: number | null
   kpi5sLocationId: string | null
+  /** C8 B3: độ khó 1/2/3. Không truyền ⇒ tạo mới = 1, sửa = giữ nguyên. */
+  doKho?: number
 }
 
 // Chuẩn hóa payload theo cadenceType trước khi ghi DB — validate đúng field bắt buộc theo từng
@@ -222,6 +226,7 @@ export async function createKpiTaskTemplate(input: KpiTaskTemplateInput): Promis
       module_code: input.moduleCode,
       muc_tieu_so_luong: input.mucTieuSoLuong,
       kpi_5s_location_id: input.kpi5sLocationId,
+      do_kho: input.doKho === 2 || input.doKho === 3 ? input.doKho : 1,
     })
     .select(TEMPLATE_COLS)
     .single()
@@ -249,6 +254,7 @@ export async function updateKpiTaskTemplate(
       module_code: input.moduleCode,
       muc_tieu_so_luong: input.mucTieuSoLuong,
       kpi_5s_location_id: input.kpi5sLocationId,
+      ...(input.doKho === 1 || input.doKho === 2 || input.doKho === 3 ? { do_kho: input.doKho } : {}),
     })
     .eq("id", id)
   if (error) throw error
@@ -261,7 +267,10 @@ export async function updateKpiTaskTemplate(
   // gặp: template "Đo mẫu" sửa xong nhưng CV-010826/002 vẫn module_code=NULL, không hiện banner).
   const { error: syncErr } = await supabase
     .from("kpi_tasks")
-    .update({ module_code: input.moduleCode })
+    .update({
+      module_code: input.moduleCode,
+      ...(input.doKho === 1 || input.doKho === 2 || input.doKho === 3 ? { do_kho: input.doKho } : {}),
+    })
     .eq("template_id", id)
     .not("trang_thai", "in", "(hoan_thanh,huy)")
   if (syncErr) throw syncErr

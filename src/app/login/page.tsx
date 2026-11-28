@@ -928,6 +928,7 @@ function LoginPageContent() {
               {loading ? t("processingButton") : tab === "login" ? t("loginTab") : t("registerTab")}
             </button>
           </div>
+          <p className="mt-3 text-center text-[11px] leading-snug text-slate-400">{t("deviceLogNotice")}</p>
 
           {/* 3 chứng nhận ISO thật của công ty */}
           <div className="mt-4.5 flex gap-2">

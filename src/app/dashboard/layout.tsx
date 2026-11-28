@@ -16,6 +16,7 @@ import {
   FileText,
   Home,
   LogOut,
+  MonitorSmartphone,
   Map,
   Menu,
   NotebookPen,
@@ -45,6 +46,8 @@ import {
 } from "@/lib/auth"
 import { getModuleTasks, type ModuleTaskSummary } from "./_components/module-tasks"
 import { logoutWithConfirmQueueCheck } from "@/lib/confirm-logout"
+import { logDeviceActivity } from "@/lib/device-log-client"
+import { MyDevicesModal } from "./_components/my-devices-modal"
 import {
   broadcastCustomerPortalLangChange,
   getStoredCustomerPortalLang,
@@ -195,6 +198,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // bất kỳ redirect/đăng xuất nào, thuần là lối thoát thủ công cho người dùng.
   const [slowNetwork, setSlowNetwork] = useState(false)
   const [userDropdownOpen, setUserDropdownOpen] = useState(false)
+  const [myDevicesOpen, setMyDevicesOpen] = useState(false)
   const isLoggingOutRef = useRef(false)
   const userDropdownRef = useRef<HTMLDivElement>(null)
 
@@ -643,6 +647,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }, [isPublicStorageLookup, loading, user, pathname, router])
 
+  // C8 — nhật ký thiết bị: sau khi có tài khoản + mỗi lần quay lại tab (tối đa 15 phút / lần, rule 31 mục C8).
+  const deviceLogUserId = user?.id ?? null
+  useEffect(() => {
+    if (isPublicStorageLookup || !deviceLogUserId) return
+    void logDeviceActivity(deviceLogUserId)
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void logDeviceActivity(deviceLogUserId)
+    }
+    document.addEventListener("visibilitychange", onVisible)
+    window.addEventListener("focus", onVisible)
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible)
+      window.removeEventListener("focus", onVisible)
+    }
+  }, [isPublicStorageLookup, deviceLogUserId])
+
   // Đóng drawer menu mobile khi bấm phím Escape
   useEffect(() => {
     if (!mobileNavOpen) return
@@ -1046,6 +1066,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   </div>
                 </div>
                 <button
+                  onClick={() => {
+                    setUserDropdownOpen(false)
+                    setMyDevicesOpen(true)
+                  }}
+                  className="flex w-full items-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  <MonitorSmartphone size={15} />
+                  Thiết bị của tôi
+                </button>
+                <button
                   onClick={handleLogout}
                   className="flex w-full items-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-red-600 transition-colors hover:bg-red-50"
                 >
@@ -1057,6 +1087,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
           </div>
         </header>
+        {myDevicesOpen && <MyDevicesModal userId={user.id} onClose={() => setMyDevicesOpen(false)} />}
         <main className="flex-1 overflow-y-auto">
           <div className="p-6">{children}</div>
         </main>

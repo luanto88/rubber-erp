@@ -480,6 +480,11 @@ Vi du:
   2026-11-28 (sau): đã code hết 7 mục (K1 mở khoá sổ KPI, L4 duyệt chỉ approve, L5 đã gửi khoá trừ admin, L1 ẩn phần người khác
   chấm, L3 trùng báo đỏ tức thì, L2 gợi ý theo người chấm, L6, UI1) — test localhost PASS 1–8, ĐÃ commit + push main.
   Production PHẢI chạy 20261224 → `20261225_attendance_review_lock_kpi_unlock.sql` (bàn giao mục 22, rule 27/31 mục cuối).
+  2026-11-28 (sau): C6 Bảng công tháng (chốt / khoá cả nhà máy, quyền attendance.close_month, mở lại chỉ admin, Excel 3 sheet) +
+  Thi đua năm công nhân (migration 20261226) — test PASS 1–7. C8 bổ sung (migration 20261227: B1 nhật ký thiết bị + máy dùng
+  chung + nghi vấn, B2 phân tích thao tác dồn cuối tháng / nhập trễ, B3 độ khó việc KPI, quyền attendance.audit) — test PASS
+  B1–B3. ĐÃ commit chung C6 + C8 (CHƯA push). Production PHẢI chạy 20261224 → 20261225 → 20261226 → 20261227 TRƯỚC deploy.
+  Kế tiếp theo thứ tự người dùng chốt: C (U11 giao diện KPI) → D (rà soát Đề nghị mua — chờ file quyết định).
 
 ## Nhật ký các phiên cũ
 
@@ -488,20 +493,4 @@ Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguy�
 
 ## Prompt mở đầu phiên sau
 
-Chấm công (2026-11-28, B + sửa sau test B đã push main): dùng prompt trong `.claude/plans/ban-giao-cham-cong-ca-to.md` mục "Prompt phiên sau (2026-11-28, sau khi B + sửa sau test B đã push)".
-Prompt dưới đây (U11 KPI) để dành khi người dùng nhắc.
-
-```
-Đọc CLAUDE.md, rule 29 và lộ trình U8–U14 trong .claude/plans/ke-hoach-dong-bo-ui-toan-app.md.
-Trạng thái: Bảo trì khoá sửa khi đang ký + huỷ kèm đề nghị đã push d8f7afd, test PASS 2026-11-19.
-Việc treo KHÔNG làm khi tôi chưa nhắc: rà soát Đề nghị mua ↔ Biên bản (file
-../rubber-erp-backups/rasoat-de-nghi-bien-ban-2026-11-18.xlsx chờ tôi điền "Quyết định"; khi tôi gửi lại thì
-chạy scripts/apply-audit-decisions.mjs KHÔNG --apply trước, tôi duyệt kế hoạch rồi mới --apply — rule 28 mục cuối).
-Bắt đầu U11 (KPI, kpi/**): banner violet cho mọi route con, ModuleThemeScope, tab → SegmentedTabs (kpi-shell.tsx),
-badge span tay → StatusBadge (thêm domain kpi_task vào status-registry), bảng scores → enterprise-table dense.
-Chỉ đổi trình bày — giữ nguyên quyền, query, RPC, logic tính điểm (rule 27). Đọc lại đúng file trước khi sửa,
-lên plan liệt kê từng trang + thay đổi để tôi duyệt trước. Xong: tsc + eslint, hướng dẫn test tay, hỏi tôi trước
-khi commit/push. Sau đó U12 (Ghi chú), U13, U14 — mỗi giai đoạn dừng cho tôi test.
-Chỉ dùng npx tsc --noEmit + npx eslint, không npm run build. Lỗi Turbopack ở dev ⇒ tắt dev, xoá
-.next/dev/cache/turbopack, chạy lại.
-```
+Dùng prompt trong `.claude/plans/ban-giao-u11-kpi-2026-11-28.md` (C = U11 giao diện KPI, sau khi C6 + C8 đã commit).

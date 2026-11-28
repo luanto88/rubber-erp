@@ -450,3 +450,46 @@ Migration `20261225_attendance_review_lock_kpi_unlock.sql` (**chạy tay SAU 202
 - Người thay: "Dùng tên … (tạm)" lên đầu, danh sách cuộn riêng ngay dưới ô tìm.
 - Lịch công: thẻ chỉ nhãn + số (giải thích ở `StatCard.hint` — tooltip), chú thích gom vào nút "Chú thích" (mặc định ẩn), thanh
   "Đã chọn N ô" chỉ hiện khi có ô chọn.
+
+## C6 Bảng công tháng + Thi đua năm (2026-11-28, migration 20261226 ĐÃ CHẠY localhost, test PASS mục 1,2,4–7)
+Người dùng chốt: khoá CẢ NHÀ MÁY 1 lần / tháng; quyền mới `attendance.close_month` (seed admin, nhãn "chốt / khoá bảng công
+tháng") để chốt; MỞ LẠI chỉ admin + lý do + nhật ký; thi đua năm CHỈ công nhân. Kế hoạch: `.claude/plans/cham-cong-c6-bang-cong-2026-11-28.md`.
+- Migration `20261226_attendance_c6_month_close.sql` (**chạy tay SAU 20261225, TRƯỚC deploy**): `attendance_month_closes`
+  (1 dòng `da_chot` / tháng, mở lại = `da_mo`, chốt lại = dòng mới, `tong_hop` lúc chốt), `attendance_month_close_logs`
+  (insert-only), hàm `attendance_month_locked(factory, ngay)`. `attendance_can_view_all` thêm close_month.
+- Khoá ở DB bằng trigger: `attendance_records` (mọi ghi), `attendance_daily_sheets` (tạo / xoá), `attendance_sheet_sections` +
+  `attendance_sheet_lines` (mọi ghi) ⇒ chấm tay, xoá chấm, mở / lưu / gửi / duyệt / trả về / mở lại / thu hồi / bỏ / xoá phiếu ca
+  của tháng đã chốt đều báo `ATT_MONTH_LOCKED: …` (UI bỏ tiền tố bằng `friendlyLockError`). Đồng bộ có mặt tự động lọc bỏ ngày
+  đã chốt + cờ `attendance.lock_silent` (trigger bỏ qua lặng). Mọi `CREATE OR REPLACE attendance_sync_auto_internal` chép từ 20261226.
+- RPC `attendance_month_close` (close_month | admin): tháng đã hết; chặn khi còn phiếu ca CÓ NGƯỜI chưa duyệt (trả mã phiếu);
+  đồng bộ tự động + xét lại sổ phép rồi khoá. `attendance_month_reopen` chỉ admin, lý do bắt buộc.
+- Tab "Bảng công" (`?tab=payroll`, `_components/monthly-timesheet.tsx`; approve | mark_all | close_month | admin): mặc định tháng
+  trước; trạng thái chốt + Chốt / Mở lại / Nhật ký / Xuất Excel; khối "Kiểm tra trước khi chốt" (phiếu chưa duyệt — link, chưa ghi
+  nhận, mâu thuẫn); bảng 1 dòng / người (Có mặt A/B, Tua, Có phép + phép thưởng, Không phép, Chưa ghi nhận, Công chuẩn NV, ghi chú
+  vào làm / nghỉ việc), dòng xổ = số ngày theo công việc (dòng phiếu ĐÃ DUYỆT, người thay nhận việc của dòng vắng) + lưới ngày.
+  "A" = có mặt không xếp B (có mặt tự động không có xếp loại ⇒ tính A). Excel 3 sheet: Tổng hợp / Lưới ngày (+, B, T, P, P*, K) /
+  Công việc (`src/lib/attendance/timesheet-excel.ts`, exceljs nạp động). Hàm thuần `src/lib/attendance/timesheet.ts`.
+- Tab "Thi đua năm" (`?tab=yearly`, `_components/yearly-ranking.tsx`): công nhân, sắp không phép ↑ → có phép ↑ → %A ↓ (đồng hạng),
+  "Tạm tính" khi chưa chốt đủ tháng, Excel 1 sheet. Chốt loại A/B cuối năm = ngoài phạm vi.
+- Lịch công / chi tiết phiếu: tháng đã chốt hiện dải "đã chốt công — chỉ xem"; chi tiết phiếu ẩn Duyệt / Trả về / Thu hồi /
+  Mở lại / Xoá. Màn điểm danh hiện câu báo khoá tháng dễ đọc.
+
+## C8 Bổ sung (2026-11-28, test PASS B1–B3 — kế hoạch `.claude/plans/cham-cong-c8-bo-sung-2026-11-28.md`)
+Migration `20261227_c8_device_activity_difficulty.sql` (**chạy tay SAU 20261226**, idempotent — mỗi bước B1/B2/B3 bổ sung vào
+cùng file, chạy lại cả file). Quyền mới `attendance.audit` (seed admin) — tab "Phân tích thao tác" (`?tab=activity`).
+Mọi chỉ số CHỈ CẢNH BÁO, không tự trừ điểm.
+- **B1 Nhật ký thiết bị** (test PASS 2026-11-28): `app_device_sessions` 1 dòng / tài khoản / máy / ngày (giờ nhà máy): giờ đầu, giờ cuối,
+  số lần, IP (`x-forwarded-for` đầu), user-agent. Ghi CHỈ qua `POST /api/device-log` (service role → RPC
+  `app_device_log_upsert`); mã máy = UUID `localStorage erp_device_id` (`src/lib/device-log-client.ts`), gọi từ
+  `dashboard/layout.tsx` khi có tài khoản + khi quay lại tab, tối đa 15 phút / lần. Không GPS. RLS SELECT: chính mình | audit.
+  Công khai: menu người dùng "Thiết bị của tôi" (`_components/my-devices-modal.tsx`, 30 ngày) + dòng thông báo trang đăng nhập.
+  Máy dùng chung `app_shared_devices` (RPC `app_shared_device_save / _delete`, audit). Báo cáo `app_device_audit` (kèm tên người).
+  Nghi vấn (`src/lib/attendance/device-audit.ts`): (a) 1 máy không dùng chung ≥ 2 tài khoản / ngày; (b) 1 tài khoản 2 máy giờ chồng
+  nhau (tín hiệu yếu); (c) thao tác vào ngày chấm Nghỉ có / không phép. UI `_components/device-audit-view.tsx`.
+- **B2 Phân tích thao tác** (test PASS 2026-11-28): RPC `attendance_activity_analysis(factory, from, to)` (audit, ≤ 62 ngày) đếm TỪNG
+  thao tác (cùng nguồn C3 — thêm nguồn ở C3 phải thêm ở đây), gom (người, ngày thao tác, nguồn) + số chứng từ có ngày nghiệp vụ,
+  trễ ≥ 1 / ≥ 3, tổng ngày trễ. Ngày nghiệp vụ: điều xe `ngay` (text ISO / dd/mm/yyyy), sản lượng `ngay`, thành phẩm `ngay_nhap`,
+  KN `ngay_kn`, đo nhanh / bảo trì / đồng hồ `ngay`, kho `document_date`, chấm D `ngay`. Thuần `src/lib/attendance/activity-analysis.ts`
+  (ngưỡng: ≥ 40% thao tác trong 5 ngày cuối tháng khi tháng đã hết & ≥ 10 thao tác; ≥ 10% chứng từ trễ ≥ 3 ngày & ≥ 5 chứng từ).
+  UI thẻ con "Thao tác" (`activity-ops-view.tsx`, mặc định tháng trước + Nhân viên; dòng xổ = biểu đồ theo ngày + bảng nguồn).
+- **B3 Độ khó việc KPI** (test PASS 2026-11-28): xem rule 27 mục "Độ khó việc".

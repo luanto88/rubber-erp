@@ -71,6 +71,7 @@ import {
   type KpiTaskMember,
   type KpiTaskTransfer,
 } from "@/lib/kpi-tasks"
+import { KpiDoKhoBadge } from "@/app/dashboard/kpi/_components/kpi-do-kho-picker"
 
 type EvaluateAction = "nghiem_thu" | "dieu_chinh" | "tra_ve" | "yeu_cau_bo_sung"
 
@@ -939,6 +940,7 @@ export default function KpiTaskDetailPage({ params }: { params: Promise<{ id: st
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className={`px-3 py-1 rounded-xl text-xs font-bold ${KPI_STATUS_BADGE_CLASS[task.trang_thai]}`}>{KPI_STATUS_LABEL[task.trang_thai]}</span>
+              <KpiDoKhoBadge value={task.do_kho} always />
               {!!myMember && <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-sky-100 text-sky-700">Việc được giao cho bạn</span>}
               {isOwner && task.nguoi_giao_id === user?.id && (
                 <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-violet-100 text-violet-700">Bạn là người giao</span>

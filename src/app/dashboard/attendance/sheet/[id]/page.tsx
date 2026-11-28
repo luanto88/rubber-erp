@@ -13,6 +13,7 @@ import { downloadF01, resolveF01Pdf, type F01Result } from "@/lib/attendance/f01
 import { supabase } from "@/lib/supabase"
 import { getActiveFactoryId, hasPermission, type SessionUser } from "@/lib/auth"
 import { getErrorMessage } from "@/lib/error-message"
+import { friendlyLockError } from "@/lib/attendance/timesheet"
 import {
   LINE_SELECT,
   caPhanCongLabel,
@@ -77,9 +78,12 @@ export default function AttendanceSheetDetailPage() {
   const [viewTab, setViewTab] = useState<"content" | "pdf">("content")
   const [f01Result, setF01Result] = useState<F01Result | null>(null)
   const [tpLockedCas, setTpLockedCas] = useState<Set<string> | null>(null)
+  /** C6: tháng của phiếu đã chốt công ⇒ ẩn Duyệt / Trả về / Thu hồi / Mở lại / Xoá (DB cũng chặn, migration 20261226). */
+  const [monthLocked, setMonthLocked] = useState(false)
 
   const isAdmin = user?.role === "admin"
-  const canReview = !!user && (user.role === "admin" || hasPermission(user, "attendance.approve"))
+  const canReviewPerm = !!user && (user.role === "admin" || hasPermission(user, "attendance.approve"))
+  const canReview = canReviewPerm && !monthLocked
 
   useEffect(() => {
     const u = readCachedUser()
@@ -107,6 +111,9 @@ export default function AttendanceSheetDetailPage() {
         setSheet(null)
         return
       }
+      void supabase
+        .rpc("attendance_month_locked", { p_factory_id: factoryId, p_ngay: sh.ngay as string })
+        .then(({ data, error: mlErr }) => setMonthLocked(!mlErr && data === true))
       // Ca đã "Phê duyệt" (khoá) ở Thành phẩm — phiếu ca sản xuất chỉ duyệt được sau đó (migration 20261213).
       void supabase
         .from("product_shift_locks")
@@ -272,13 +279,18 @@ export default function AttendanceSheetDetailPage() {
             {canReview && pendingSections.length > 0 ? (
               <HeaderButton tone="brand" icon={<CheckCircle2 size={15} />} label={`Duyệt mọi ca đã gửi (${pendingSections.length})`} onClick={() => setApproveTargets(pendingSections)} disabled={busy} />
             ) : null}
-            {isAdmin ? (
+            {isAdmin && !monthLocked ? (
               <HeaderButton tone="danger" icon={<Trash2 size={15} />} label="Xoá phiếu" onClick={() => setDeleteOpen(true)} disabled={busy} />
             ) : null}
           </>
         }
       />
-      {error ? <div className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{error}</div> : null}
+      {monthLocked ? (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700">
+          Tháng {sheet.ngay.slice(5, 7)}/{sheet.ngay.slice(0, 4)} đã chốt công — phiếu chỉ xem, không duyệt / trả về / sửa / xoá được. Muốn sửa nhờ admin mở lại bảng công ở tab Bảng công.
+        </div>
+      ) : null}
+      {error ? <div className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{friendlyLockError(error)}</div> : null}
       {notice ? <div className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">{notice}</div> : null}
 
       <SegmentedTabs
@@ -337,7 +349,7 @@ export default function AttendanceSheetDetailPage() {
         const khungMode = secUnit?.khung_mac_dinh || null
         const secIsTo = secUnit?.loai === "to"
         const secPhanCa = secIsTo && !!secUnit?.phan_ca
-        const canRecallSec = isAdmin && secIsTo && sec.trang_thai !== "da_duyet" && (sec.trang_thai === "da_gui" || ls.some((l) => !!l.gui_luc))
+        const canRecallSec = isAdmin && !monthLocked && secIsTo && sec.trang_thai !== "da_duyet" && (sec.trang_thai === "da_gui" || ls.some((l) => !!l.gui_luc))
         return (
           <section key={sec.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -391,7 +403,7 @@ export default function AttendanceSheetDetailPage() {
                   <HeaderButton tone="danger" icon={<RotateCcw size={14} />} label="Thu hồi" onClick={() => setRecallTarget(sec)} disabled={busy} />
                 </div>
               ) : null}
-              {isAdmin && sec.trang_thai === "da_duyet" ? (
+              {isAdmin && !monthLocked && sec.trang_thai === "da_duyet" ? (
                 <div className="flex shrink-0 gap-2">
                   <HeaderButton tone="danger" icon={<RotateCcw size={14} />} label="Mở lại để sửa" onClick={() => setReopenTarget(sec)} disabled={busy} />
                 </div>

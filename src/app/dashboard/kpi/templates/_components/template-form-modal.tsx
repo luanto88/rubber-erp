@@ -8,6 +8,7 @@ import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import type { DepartmentOption } from "@/lib/kpi-department-leaders"
 import type { Kpi5sLocation } from "@/lib/kpi-5s"
 import { getTodayISODate } from "@/lib/date-utils"
+import { KpiDoKhoPicker } from "../../_components/kpi-do-kho-picker"
 import {
   KPI_MODULE_OPTIONS,
   KPI_REPORT_REQ_LABEL,
@@ -78,6 +79,7 @@ export function TemplateFormModal({
   const [yeuCau, setYeuCau] = useState<KpiReportRequirement[]>(editing?.yeu_cau_bao_cao || [])
   const [mucTieuSoLuong, setMucTieuSoLuong] = useState(editing?.muc_tieu_so_luong != null ? String(editing.muc_tieu_so_luong) : "")
   const [isActive, setIsActive] = useState(editing?.is_active ?? true)
+  const [doKho, setDoKho] = useState(editing?.do_kho ?? 1)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -141,6 +143,7 @@ export function TemplateFormModal({
         isActive,
         mucTieuSoLuong: mucTieuSoLuong.trim() ? Number(mucTieuSoLuong) : null,
         kpi5sLocationId: fixedKpi5sLocationId || kpi5sLocationId || null,
+        doKho,
       }
       if (editing) {
         await updateKpiTaskTemplate(editing.id, payload)
@@ -426,6 +429,8 @@ export function TemplateFormModal({
             Đang áp dụng
           </label>
         </div>
+
+        <KpiDoKhoPicker value={doKho} onChange={setDoKho} />
 
         <div>
           <label className="text-xs font-bold text-slate-600 block mb-1.5">Mục tiêu số lượng chung (tuỳ chọn)</label>

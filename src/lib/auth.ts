@@ -605,6 +605,7 @@ export const DEFAULT_PERMISSION_CODES = [
   "attendance.mark_all",
   "attendance.approve",
   "attendance.manage_config",
+  "attendance.close_month", "attendance.audit",
 ]
 
 export const ROLE_DEFAULTS: Record<AppRole, string[]> = {

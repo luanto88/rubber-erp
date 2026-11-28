@@ -42,7 +42,7 @@ import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-t
 import { useScrollReveal } from "@/lib/useScrollReveal"
 import { fetchDepartmentOptions, resolveMyLeaderDepartmentId, type DepartmentOption } from "@/lib/kpi-department-leaders"
 import { loadAllPersonnelGroups, type KpiGroupOption } from "@/lib/kpi-templates"
-import { fetchDepartmentUserIds, formatKpiDateTime, getKpiErrorMessage, loadKpiTaskCandidates, type KpiTaskCandidate } from "@/lib/kpi-tasks"
+import { fetchDepartmentUserIds, formatKpiDateTime, getKpiErrorMessage, kpiDoKhoLabel, loadKpiTaskCandidates, type KpiTaskCandidate } from "@/lib/kpi-tasks"
 import { createKpiAppealForMonthlyScore, getKpiAppealErrorMessage } from "@/lib/kpi-appeals"
 import { sendKpiNotify } from "@/lib/kpi-notify"
 import {
@@ -756,7 +756,9 @@ function MyScoreExplain({
 
   // A
   const hasA = tasks.length > 0
-  const scoreA = hasA ? round1(tasks.reduce((s, t) => s + (t.tien_do_nghiem_thu ?? t.tien_do), 0) / tasks.length) : null
+  // C8 B3: bình quân có trọng số theo độ khó (Dễ 1 · Vừa 2 · Khó 3) — khớp RPC kpi_compute_monthly_scores (20261227).
+  const sumW = tasks.reduce((s, t) => s + t.do_kho, 0)
+  const scoreA = hasA && sumW > 0 ? round1(tasks.reduce((s, t) => s + (t.tien_do_nghiem_thu ?? t.tien_do) * t.do_kho, 0) / sumW) : null
 
   // B — chỉ task đã đến hạn
   const cutoff = computeCutoffMs(nam, thang)
@@ -765,8 +767,11 @@ function MyScoreExplain({
     return !Number.isNaN(due) && due <= cutoff
   })
   const hasB = dueTasks.length > 0
-  const onTimeCount = dueTasks.filter((t) => t.da_nop_luc && new Date(t.da_nop_luc).getTime() <= new Date(t.han_hoan_thanh).getTime()).length
-  const scoreB = hasB ? round1((onTimeCount / dueTasks.length) * 100) : null
+  const onTimeW = dueTasks
+    .filter((t) => t.da_nop_luc && new Date(t.da_nop_luc).getTime() <= new Date(t.han_hoan_thanh).getTime())
+    .reduce((s, t) => s + t.do_kho, 0)
+  const dueW = dueTasks.reduce((s, t) => s + t.do_kho, 0)
+  const scoreB = hasB && dueW > 0 ? round1((onTimeW / dueW) * 100) : null
 
   // C
   const to5sPoint = (k: Breakdown5s["ket_qua"]) => (k === "dat" ? 100 : k === "tuong_doi" ? 50 : 0)
@@ -817,7 +822,7 @@ function MyScoreExplain({
       <div className="hover-lift rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-2 flex items-center justify-between text-sm font-extrabold text-slate-700">
           <span>A — Hoàn thành</span>
-          <span className="text-sky-600">Trung bình: {fmtPct(scoreA)}</span>
+          <span className="text-sky-600">Trung bình theo độ khó: {fmtPct(scoreA)}</span>
         </div>
         {tasks.length === 0 ? (
           <div className="py-3 text-center text-xs text-slate-400">
@@ -832,6 +837,7 @@ function MyScoreExplain({
                   <th className="py-1.5 pr-2">Việc</th>
                   <th className="px-2 py-1.5">Ngày giao</th>
                   <th className="px-2 py-1.5">Trạng thái</th>
+                  <th className="px-2 py-1.5">Độ khó</th>
                   <th className="py-1.5 pl-2 text-right">%</th>
                 </tr>
               </thead>
@@ -841,6 +847,7 @@ function MyScoreExplain({
                     <td className="py-1.5 pr-2 font-semibold text-slate-700">{t.tieu_de}</td>
                     <td className="px-2 py-1.5 text-slate-500">{t.ngay_giao}</td>
                     <td className="px-2 py-1.5 text-slate-500">{t.trang_thai}</td>
+                    <td className="px-2 py-1.5 text-slate-500">{kpiDoKhoLabel(t.do_kho)} ×{t.do_kho}</td>
                     <td className="py-1.5 pl-2 text-right font-bold text-slate-700">{t.tien_do_nghiem_thu ?? t.tien_do}%</td>
                   </tr>
                 ))}
@@ -853,7 +860,7 @@ function MyScoreExplain({
       <div className="hover-lift rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-2 flex items-center justify-between text-sm font-extrabold text-slate-700">
           <span>B — Đúng hạn</span>
-          <span className="text-amber-600">Trung bình: {fmtPct(scoreB)}</span>
+          <span className="text-amber-600">Theo độ khó: {fmtPct(scoreB)}</span>
         </div>
         {dueTasks.length === 0 ? (
           <div className="py-3 text-center text-xs text-slate-400">
@@ -868,6 +875,7 @@ function MyScoreExplain({
                   <th className="py-1.5 pr-2">Việc</th>
                   <th className="px-2 py-1.5">Hạn</th>
                   <th className="px-2 py-1.5">Đã nộp lúc</th>
+                  <th className="px-2 py-1.5">Độ khó</th>
                   <th className="py-1.5 pl-2 text-right">Kết quả</th>
                 </tr>
               </thead>
@@ -879,6 +887,7 @@ function MyScoreExplain({
                       <td className="py-1.5 pr-2 font-semibold text-slate-700">{t.tieu_de}</td>
                       <td className="px-2 py-1.5 text-slate-500">{new Date(t.han_hoan_thanh).toLocaleString("vi-VN")}</td>
                       <td className="px-2 py-1.5 text-slate-500">{t.da_nop_luc ? new Date(t.da_nop_luc).toLocaleString("vi-VN") : "Chưa nộp"}</td>
+                      <td className="px-2 py-1.5 text-slate-500">{kpiDoKhoLabel(t.do_kho)} ×{t.do_kho}</td>
                       <td className={`py-1.5 pl-2 text-right font-bold ${onTime ? "text-emerald-600" : "text-red-600"}`}>{onTime ? "Đúng hạn" : "Trễ hạn"}</td>
                     </tr>
                   )

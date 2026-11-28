@@ -47,6 +47,7 @@ import {
 import { TemplateFormModal } from "./_components/template-form-modal"
 import { SubstitutionFormModal } from "./_components/substitution-form-modal"
 import { PendingSubstitutionsBanner } from "@/app/dashboard/kpi/_components/pending-substitutions-banner"
+import { KpiDoKhoBadge } from "@/app/dashboard/kpi/_components/kpi-do-kho-picker"
 
 export default function KpiTemplatesPage() {
   const revealRef = useScrollReveal()
@@ -363,7 +364,7 @@ export default function KpiTemplatesPage() {
                         {t.is_active ? "Đang áp dụng" : "Tạm ngưng"}
                       </span>
                     </div>
-                    <div className="text-sm font-extrabold text-slate-800">{t.tieu_de}</div>
+                    <div className="text-sm font-extrabold text-slate-800">{t.tieu_de} <KpiDoKhoBadge value={t.do_kho} /></div>
                     {t.mo_ta && <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{t.mo_ta}</p>}
                     <div className="text-xs text-slate-500 mt-2">
                       Giao cho: <strong className="text-slate-700">{resolveName(t.assigned_user_id)}</strong>

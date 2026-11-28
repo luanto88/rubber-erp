@@ -26,6 +26,7 @@ import {
   type KpiTaskCandidate,
   type KpiTaskCandidateGroup,
 } from "@/lib/kpi-tasks"
+import { KpiDoKhoPicker } from "../../_components/kpi-do-kho-picker"
 
 // Ảnh hiện trạng "before" (việc đột xuất 5S) — tối đa 4 ảnh, nhỏ gọn hơn hẳn ảnh bằng chứng
 // đầy đủ (kpi-evidence-picker.tsx, tối đa 6) vì đây chỉ là ảnh tham khảo lúc giao việc.
@@ -63,6 +64,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
   const [yeuCau, setYeuCau] = useState<KpiReportRequirement[]>([])
   const [mucTieuSoLuong, setMucTieuSoLuong] = useState("")
   const [nguoiChinhId, setNguoiChinhId] = useState("")
+  const [doKho, setDoKho] = useState(1)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -180,6 +182,7 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
         kpi5sLocationId: locationId || null,
         beforeImageUrls: beforeImages.length ? beforeImages : null,
         id: beforeImages.length ? taskId : undefined,
+        doKho,
       })
       sendKpiNotify({
         factoryId,
@@ -365,6 +368,8 @@ export function KpiTaskFormModal({ factoryId, nguoiGiaoId, candidates, departmen
             />
           </div>
         </div>
+
+        <KpiDoKhoPicker value={doKho} onChange={setDoKho} />
 
         <div>
           <label className="text-xs font-bold text-slate-600 block mb-1.5">Người thực hiện *</label>

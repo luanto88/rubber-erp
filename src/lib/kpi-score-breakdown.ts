@@ -61,6 +61,8 @@ export type BreakdownTask = {
   tien_do: number
   tien_do_nghiem_thu: number | null
   da_nop_luc: string | null
+  /** C8 B3: độ khó 1/2/3 (Dễ/Vừa/Khó) — trọng số của A và B. */
+  do_kho: number
 }
 
 function monthRange(nam: number, thang: number): { from: string; to: string } {
@@ -79,7 +81,7 @@ export async function fetchScoreBreakdownTasks(
   const { from, to } = monthRange(nam, thang)
   const { data, error } = await supabase
     .from("kpi_task_members")
-    .select("task_id, tien_do, tien_do_nghiem_thu, da_nop_luc, kpi_tasks!inner(id, tieu_de, ngay_giao, han_hoan_thanh, trang_thai, factory_id)")
+    .select("task_id, tien_do, tien_do_nghiem_thu, da_nop_luc, kpi_tasks!inner(id, tieu_de, ngay_giao, han_hoan_thanh, trang_thai, do_kho, factory_id)")
     .eq("user_id", userId)
     .eq("is_active", true)
     .eq("kpi_tasks.factory_id", factoryId)
@@ -91,7 +93,7 @@ export async function fetchScoreBreakdownTasks(
     tien_do: number
     tien_do_nghiem_thu: number | null
     da_nop_luc: string | null
-    kpi_tasks: { id: string; tieu_de: string; ngay_giao: string; han_hoan_thanh: string; trang_thai: string } | Array<{ id: string; tieu_de: string; ngay_giao: string; han_hoan_thanh: string; trang_thai: string }>
+    kpi_tasks: { id: string; tieu_de: string; ngay_giao: string; han_hoan_thanh: string; trang_thai: string; do_kho?: number | null } | Array<{ id: string; tieu_de: string; ngay_giao: string; han_hoan_thanh: string; trang_thai: string; do_kho?: number | null }>
   }
   return ((data || []) as Row[]).map((r) => {
     const t = Array.isArray(r.kpi_tasks) ? r.kpi_tasks[0] : r.kpi_tasks
@@ -104,6 +106,7 @@ export async function fetchScoreBreakdownTasks(
       tien_do: r.tien_do,
       tien_do_nghiem_thu: r.tien_do_nghiem_thu,
       da_nop_luc: r.da_nop_luc,
+      do_kho: Number(t?.do_kho) || 1,
     }
   })
 }

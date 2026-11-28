@@ -41,6 +41,7 @@ import {
 import { sendKpiNotify } from "@/lib/kpi-notify"
 import { KpiTaskFormModal } from "./_components/kpi-task-form-modal"
 import { KpiTaskCalendar } from "./_components/kpi-task-calendar"
+import { KpiDoKhoBadge } from "@/app/dashboard/kpi/_components/kpi-do-kho-picker"
 
 const STATUS_OPTIONS: KpiTaskStatus[] = ["moi_giao", "dang_thuc_hien", "cho_nghiem_thu", "tra_ve", "hoan_thanh", "huy"]
 
@@ -439,7 +440,7 @@ export default function KpiTasksPage() {
                       {KPI_STATUS_LABEL[t.trang_thai]}
                     </span>
                   </div>
-                  <div className="text-sm font-extrabold text-slate-800 mb-1 line-clamp-2">{t.tieu_de}</div>
+                  <div className="text-sm font-extrabold text-slate-800 mb-1 line-clamp-2">{t.tieu_de} <KpiDoKhoBadge value={t.do_kho} /></div>
                   {(isGiver || isMember) && (
                     <div className="mb-1.5 flex flex-wrap gap-1">
                       {isMember && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700">Việc được giao cho bạn</span>}

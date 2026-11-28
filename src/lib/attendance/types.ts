@@ -62,6 +62,8 @@ export const ATTENDANCE_PERMISSION_LABELS: Record<string, string> = {
   "attendance.mark_all": "chấm công & điểm danh toàn nhà máy",
   "attendance.approve": "duyệt / trả về phiếu điểm danh",
   "attendance.manage_config": "quản lý danh mục chấm công (công việc, lý do vắng)",
+  "attendance.close_month": "chốt / khoá bảng công tháng (mở lại chỉ admin)",
+  "attendance.audit": "xem phân tích thao tác & nghi vấn dùng chung tài khoản",
 }
 
 /** Nhân sự còn làm việc trong ngày `isoDate` (YYYY-MM-DD) theo ngày vào làm / nghỉ việc. */

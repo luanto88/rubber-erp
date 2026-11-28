@@ -32,6 +32,7 @@ import {
   type AttendanceRecord,
   type AttendanceStatus,
 } from "@/lib/attendance/calendar"
+import { friendlyLockError } from "@/lib/attendance/timesheet"
 import { LEAVE_MIGRATION_HINT, balanceOf, isLeaveEligible, leaveMissing, type LeaveLedgerRow } from "@/lib/attendance/leave"
 import { FilterBar } from "../../_components/filter-bar"
 import { ModalShell } from "../../_components/modal-shell"
@@ -143,6 +144,8 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
   const [syncInfo, setSyncInfo] = useState<string | null>(null)
   // Lọc theo thẻ số liệu (bấm thẻ để lọc, bấm lại để bỏ). "" = không lọc thẻ.
   const [cardFilter, setCardFilter] = useState<CardFilter>("")
+  /** C6: tháng đang xem đã chốt công (migration 20261226) ⇒ chỉ xem. */
+  const [monthLocked, setMonthLocked] = useState(false)
 
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [anchor, setAnchor] = useState<string | null>(null)
@@ -280,6 +283,20 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
           const msg = getErrorMessage(e, "Không tải được sổ phép thưởng.")
           leaveErr = leaveMissing(msg) ? LEAVE_MIGRATION_HINT : `Không tải được sổ phép thưởng: ${msg}`
         }
+        // C6: tháng đã chốt công? (bảng chưa có ⇒ coi như chưa chốt)
+        let locked = false
+        {
+          const [cy, cm] = month.split("-").map(Number)
+          const { data: cRows, error: cErr } = await supabase
+            .from("attendance_month_closes")
+            .select("id")
+            .eq("factory_id", factoryId)
+            .eq("nam", cy)
+            .eq("thang", cm)
+            .eq("trang_thai", "da_chot")
+            .limit(1)
+          locked = !cErr && (cRows || []).length > 0
+        }
         // B: nguồn thao tác của nhóm chính (cột 20261224; chưa chạy migration ⇒ rỗng, không đếm chuyên cần).
         const srcMap = new Map<string, string[]>()
         {
@@ -298,6 +315,7 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
         }
         if (!alive) return
         setPrimarySources(srcMap)
+        setMonthLocked(locked)
         setStaff((staffRes.data || []) as StaffRow[])
         setDepts((deptRes.data || []) as Dept[])
         setRecords(recs)
@@ -573,7 +591,7 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
       setReloadKey((k) => k + 1)
       if (logStaffId) void loadLogs(logStaffId)
     } catch (e) {
-      setMarkError(tableMissing(getErrorMessage(e, "Không lưu được chấm công.")))
+      setMarkError(friendlyLockError(tableMissing(getErrorMessage(e, "Không lưu được chấm công."))))
     } finally {
       setSaving(false)
     }
@@ -758,6 +776,11 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
         />
       </StatGrid>
 
+      {monthLocked ? (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700">
+          Tháng này đã chốt công — chỉ xem, không chấm / xoá chấm được. Muốn sửa nhờ admin mở lại ở tab Bảng công.
+        </div>
+      ) : null}
       {syncWarn ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{syncWarn}</div>
       ) : null}
