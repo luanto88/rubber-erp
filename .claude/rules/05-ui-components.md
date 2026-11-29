@@ -71,3 +71,12 @@ Lịch sử đầy đủ (GĐ0–6 Doc-UI, U0–U4, Pastel Rừng Cao Su, ảnh 
 
 - `DocViewer` / pdf.js: `getDocument({ data })` CHUYỂN ArrayBuffer sang worker ⇒ mảng gốc thành 0 byte. Luôn đưa bản sao
   (`bytes.slice()`, đã sửa trong `doc-viewer-impl.tsx` 2026-11-27); không tái dùng bytes đã đưa cho pdf.js để tải / chia sẻ.
+
+## PDF nét trên mobile (2026-11-30, chờ test tay)
+- Mọi chỗ vẽ trang PDF bằng pdf.js dùng `src/lib/pdf-render-scale.ts`: `pdfCanvasPlan` (DPR thật tới 3 × pinch-zoom, CSS làm
+  tròn số nguyên, kẹp cạnh 8192 + diện tích 16 triệu px), `usePinchZoom` (visualViewport, vẽ lại sau khi ngừng phóng),
+  `prepareSharpCanvas` + `canvasCssSize` cho canvas SỐNG của các modal ký (bitmap nét, khung hiển thị giữ px CSS ⇒ toạ độ
+  kéo-thả không đổi — KHÔNG đọc `canvas.width` làm kích thước hiển thị nữa).
+- Đã áp: `DocViewer` (mọi màn chi tiết; giải phóng canvas trang ra khỏi vùng nhìn), màn ký `ky/[id]` (PNG blob, theo bề rộng
+  hiển thị thật), `ky/mau-vi-tri`, modal ký Văn bản, ISO hồ sơ, ISO ký hàng loạt. F01/F02 vẽ Canvas `SCALE` 3; ảnh PNG chia sẻ
+  (F09…) tỉ lệ tới 3, tự hạ theo diện tích.

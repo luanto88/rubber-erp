@@ -333,28 +333,27 @@ export default function ConfirmKienProductionPage() {
   // Mất mạng ⇒ lấy tên ca từ gói tải sẵn (hôm nay / hôm qua), không gọi server.
   const packShiftNames = offline.pack?.shiftNames;
 
-  // A2 (chốt 2026-11-26): Ca đang quét đã điểm danh chưa — chỉ kiểm khi có mạng (offline không chặn).
-  // Kiểm lại khi đổi ngày/ca, có mạng lại, và mỗi 60 giây (trực ca vừa điểm danh xong thì tự mở khoá).
+  // A2 (chốt 2026-11-26): Ca đang chọn ở Hub đã điểm danh chưa — chỉ kiểm khi có mạng (offline không chặn).
+  // Theo NGÀY + CA người dùng chọn ở Hub (sửa 2026-11-29: trước theo ngày/ca của form quét ⇒ đổi ngày ở Hub
+  // không làm mất cảnh báo). Kiểm lại khi đổi ngày/ca, có mạng lại, quay lại trang (từ màn điểm danh)
+  // và mỗi 60 giây. "Đã điểm danh" = phiếu Ca có ≥ 1 dòng người đã lưu (không cần Gửi).
   const [attTick, setAttTick] = useState(0);
+  const attSeqRef = useRef(0);
   useEffect(() => {
-    const t = window.setInterval(() => setAttTick((x) => x + 1), 60_000);
-    return () => window.clearInterval(t);
-  }, []);
-  useEffect(() => {
-    if (!factoryId || !isOnline || !ngaySx || !ca) {
-      setAttStatus(null);
-      return;
-    }
-    let alive = true;
-    void (async () => {
-      const token = (await getFreshAuthSession())?.access_token ?? null;
-      const st = await loadShiftAttendanceStatus(token, factoryId, ngaySx, ca);
-      if (alive) setAttStatus(st);
-    })();
-    return () => {
-      alive = false;
+    const bump = () => setAttTick((x) => x + 1);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") bump();
     };
-  }, [factoryId, isOnline, ngaySx, ca, attTick]);
+    const t = window.setInterval(bump, 60_000);
+    window.addEventListener("focus", bump);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener("focus", bump);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+  // (effect kiểm điểm danh nằm sau khai báo historyNgay / historyCa bên dưới)
   // Quy cách đóng gói theo nhà máy (bảng product_packaging_types; offline ⇒ lấy từ gói tải sẵn).
   const packaging = usePackaging(factoryId, offline.pack?.packaging);
   const PALLET_OPTS = useMemo(() => resolvePalletOptions(packaging), [packaging]);
@@ -442,8 +441,28 @@ export default function ConfirmKienProductionPage() {
   // Duyệt/Khóa/Mở khóa đặt ở module Thành phẩm chính (product/page.tsx), xem
   // .claude/rules/06-module-production.md mục "Khóa ca sản xuất".
   const [shiftLock, setShiftLock] = useState<ShiftLockStatus | null>(null);
-  // A2 — Ca đang quét (ngaySx + ca của form) đã điểm danh chưa. Chỉ kiểm khi có mạng.
+  // A2 — Ca đang chọn ở Hub (historyNgay + historyCa) đã điểm danh chưa. Chỉ kiểm khi có mạng.
   const [attStatus, setAttStatus] = useState<ShiftAttendanceStatus | null>(null);
+  // Khoá (ngày|ca) của kết quả đang giữ — chỉ hiện cảnh báo khi khớp lựa chọn hiện tại (đổi ngày ⇒ ẩn ngay).
+  const [attCheckedKey, setAttCheckedKey] = useState<string | null>(null);
+  const attKey = `${historyNgay}|${historyCa}`;
+  useEffect(() => {
+    if (!factoryId || !isOnline || !historyNgay || !historyCa) {
+      setAttStatus(null);
+      setAttCheckedKey(null);
+      return;
+    }
+    const seq = ++attSeqRef.current;
+    void (async () => {
+      const token = (await getFreshAuthSession())?.access_token ?? null;
+      const st = await loadShiftAttendanceStatus(token, factoryId, historyNgay, historyCa);
+      // Bỏ kết quả của lượt cũ (đổi ngày nhanh) — chỉ nhận lượt mới nhất.
+      if (seq !== attSeqRef.current) return;
+      setAttStatus(st);
+      setAttCheckedKey(`${historyNgay}|${historyCa}`);
+    })();
+  }, [factoryId, isOnline, historyNgay, historyCa, attTick]);
+  const attendanceMissingNow = isOnline && attCheckedKey === attKey && !!attStatus?.applies && !attStatus.taken;
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   // Mục 2: sửa 1 dòng lịch sử đã gửi (thay vì phải xóa rồi quét lại)
@@ -1539,10 +1558,13 @@ export default function ConfirmKienProductionPage() {
                 historyError={historyError}
                 shiftLock={shiftLock}
                 attendanceMissing={
-                  isOnline && attStatus?.applies && !attStatus.taken
-                    ? tt("chuaDiemDanhCa", { ca: caLabel(ca), ngay: ngaySx.split("-").reverse().join("/") })
+                  attendanceMissingNow
+                    ? tt("chuaDiemDanhCa", { ca: caLabel(historyCa), ngay: historyNgay.split("-").reverse().join("/") })
                     : null
                 }
+                attendanceHref={`/dashboard/attendance/shift?ngay=${historyNgay}&ca=${encodeURIComponent(
+                  historyCa,
+                )}&from=product`}
                 deleteConfirmId={deleteConfirmId}
                 deletingId={deletingId}
                 onAskDelete={setDeleteConfirmId}
@@ -2289,9 +2311,12 @@ function HubView({
   sendBlockedReason,
   queueSlot,
   attendanceMissing,
+  attendanceHref,
 }: {
   /** A2 — Ca đang quét chưa điểm danh ⇒ thông báo + khoá nút quét. null = cho quét. */
   attendanceMissing: string | null;
+  /** Link "Điểm danh ngay" — mở màn điểm danh đúng ngày, Ca/Tổ của người đang quét. */
+  attendanceHref: string;
   sendBlockedReason: string | null;
   queueSlot: React.ReactNode;
   tt: (key: string, vars?: Record<string, string | number>) => string;
@@ -2352,7 +2377,7 @@ function HubView({
         <div className="flex flex-col gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 sm:flex-row sm:items-center">
           <p className="flex-1 text-sm font-semibold text-red-700">{attendanceMissing}</p>
           <a
-            href="/dashboard/attendance/shift"
+            href={attendanceHref}
             className="shrink-0 rounded-lg bg-red-600 px-3 py-2 text-center text-sm font-bold text-white"
           >
             {tt("diemDanhNgay")}

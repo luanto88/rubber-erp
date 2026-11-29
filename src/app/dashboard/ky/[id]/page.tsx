@@ -8,6 +8,7 @@ import { hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { modunLabel, loaiTaiLieuLabel, formatMaHoSoDisplay, isUuid, buildMaintenanceDocLabel } from "@/lib/signing/labels"
 import { fetchSecureUrl } from "@/app/dashboard/_components/secure-file-open"
 import { authFetch } from "@/lib/auth-fetch"
+import { pdfCanvasPlan } from "@/lib/pdf-render-scale"
 import { insightWarnings, type PurchaseLineRow } from "@/lib/purchase/types"
 import { PurchaseInsightPanel } from "@/app/dashboard/purchase/_components/purchase-insight-panel"
 
@@ -367,6 +368,7 @@ export default function SignScreenPage() {
   useEffect(() => {
     if (!yeuCau?.file_hien_tai) return
     let cancelled = false
+    const createdUrls: string[] = []
 
     const run = async () => {
       try {
@@ -386,28 +388,36 @@ export default function SignScreenPage() {
         // Render DẦN từng trang: ảnh trang nào xong hiện ngay trang đó (trước đây đợi render hết
         // mọi trang ở scale 2 mới hiện 1 lần — PDF nhiều trang trên điện thoại rất lâu mới thấy
         // gì). Scale bám theo mật độ điểm ảnh thật, trần 2; màn hẹp dùng 1.5 cho nhẹ bộ nhớ.
-        const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1
-        const narrow = typeof window !== "undefined" && window.innerWidth < 768
-        const renderScale = Math.max(1.25, Math.min(narrow ? 1.5 : 2, dpr * 1.25))
+        // Sửa 2026-11-30 (PDF mờ trên mobile): vẽ theo BỀ RỘNG HIỂN THỊ THẬT × DPR (tới 3) — trước đây cố định 1.5 trên
+        // màn hẹp ⇒ điện thoại DPR 3 bị phóng ảnh ~1.3 lần. Xuất PNG (chữ, nét bảng không nhoè như JPEG); ảnh giữ trong
+        // blob URL để đỡ tốn bộ nhớ hơn data URL.
+        const viewportW = typeof window !== "undefined" ? window.innerWidth - 16 : PAGE_MAX_PX
         for (let p = 1; p <= pdf.numPages; p++) {
           if (cancelled) return
           const page = await pdf.getPage(p)
           const dimVp = page.getViewport({ scale: 1 })
           const dim = { w: dimVp.width, h: dimVp.height }
           setPageDims((prev) => ({ ...prev, [p]: dim }))
-          const viewport = page.getViewport({ scale: renderScale })
+          const displayW = Math.max(200, Math.min(dim.w * PX_PER_PT, PAGE_MAX_PX, viewportW))
+          const plan = pdfCanvasPlan(dim.w, dim.h, displayW / dim.w, 1.5)
+          const viewport = page.getViewport({ scale: plan.renderScale })
           const canvas = document.createElement("canvas")
-          canvas.width = Math.floor(viewport.width)
-          canvas.height = Math.floor(viewport.height)
+          canvas.width = Math.round(viewport.width)
+          canvas.height = Math.round(viewport.height)
           const ctx = canvas.getContext("2d")
           if (!ctx) continue
-          // JPEG không có kênh alpha → phải tô nền trắng trước, nếu không vùng trong suốt thành đen.
+          // Tô nền trắng trước (canvas mặc định trong suốt).
           ctx.fillStyle = "#ffffff"
           ctx.fillRect(0, 0, canvas.width, canvas.height)
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           await page.render({ canvasContext: ctx, viewport } as any).promise
           if (cancelled) return
-          const url = canvas.toDataURL("image/jpeg", 0.9)
+          const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"))
+          canvas.width = 1
+          canvas.height = 1
+          if (cancelled || !blob) continue
+          const url = URL.createObjectURL(blob)
+          createdUrls.push(url)
           setPageImages((prev) => ({ ...prev, [p]: url }))
         }
       } catch {
@@ -415,7 +425,11 @@ export default function SignScreenPage() {
       }
     }
     void run()
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      // Giải phóng ảnh trang sau khi đã thay bằng bản mới (chờ 1 nhịp để <img> đang hiện kịp đổi nguồn).
+      window.setTimeout(() => createdUrls.forEach((u) => URL.revokeObjectURL(u)), 30_000)
+    }
   }, [yeuCau?.file_hien_tai])
 
   // Đề nghị mua: tải chi tiết phiếu (người ký là participant ⇒ API cho xem) để lấy bản chụp

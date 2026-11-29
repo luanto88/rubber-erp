@@ -8,6 +8,7 @@ import Link from "next/link"
 import { ChevronLeft, ChevronRight, CircleAlert, FileSpreadsheet, History, Lock, LockOpen, TriangleAlert, Users } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { hasPermission, type SessionUser } from "@/lib/auth"
+import { attendanceScopeDepartment } from "@/lib/attendance/scope"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { getErrorMessage } from "@/lib/error-message"
 import { getFactoryTodayISO } from "@/lib/date-utils"
@@ -280,9 +281,12 @@ export function MonthlyTimesheet({ factoryId, user }: { factoryId: string; user:
   }, [staff])
   const unitLabel = useCallback((code: string | null) => (code ? units.get(code) || code : ""), [units])
 
+  // GĐ2 (2026-11-30): người chấm công cả đơn vị (mark_all, không duyệt / chốt) chỉ thấy phòng ban của mình.
+  const scopeDept = useMemo(() => attendanceScopeDepartment(user, staff), [user, staff])
   const rows = useMemo(() => {
     return staff
       .filter((s) => {
+        if (scopeDept !== undefined && (!scopeDept || s.department_id !== scopeDept)) return false
         if (!worksInMonth(s, month)) return false
         if (!s.active && !recordsByStaff.has(s.id)) return false
         if (deptFilter && s.department_id !== deptFilter) return false
@@ -329,7 +333,7 @@ export function MonthlyTimesheet({ factoryId, user }: { factoryId: string; user:
       .sort((a, b) => a.dept.localeCompare(b.dept, "vi") || Number(a.isWorker) - Number(b.isWorker) ||
         a.caTo.localeCompare(b.caTo) || a.s.ten.localeCompare(b.s.ten, "vi"))
   }, [staff, month, recordsByStaff, deptFilter, loaiFilter, caFilter, search, today, jobsByStaff, jobs, vehicles, deptName,
-    unitLabel, stdDays, days])
+    unitLabel, stdDays, days, scopeDept])
 
   const totals = useMemo(() => {
     const t = { nguoi: rows.length, coMat: 0, khongPhep: 0, chua: 0 }
@@ -454,8 +458,13 @@ export function MonthlyTimesheet({ factoryId, user }: { factoryId: string; user:
           </div>
           <label className="block">
             <span className="mb-1 block text-xs font-bold text-slate-600">Phòng ban</span>
-            <select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className={fieldCls}>
-              <option value="">Tất cả</option>
+            <select
+              value={scopeDept !== undefined ? scopeDept || "" : deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              disabled={scopeDept !== undefined}
+              className={fieldCls}
+            >
+              <option value="">{scopeDept !== undefined ? "Chưa có phòng ban" : "Tất cả"}</option>
               {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </label>

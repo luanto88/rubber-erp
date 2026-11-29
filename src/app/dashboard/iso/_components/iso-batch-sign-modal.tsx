@@ -31,6 +31,7 @@ import {
 } from "./iso-types"
 import { findRoleBoxForStep } from "@/lib/signing/template-layout"
 import { computeSnugBoxSize } from "@/lib/signing/text-fit"
+import { prepareSharpCanvas } from "@/lib/pdf-render-scale"
 import { PinDialog } from "../../_components/doc-ui/pin-dialog"
 import { ensurePdfjsWorker } from "@/app/dashboard/_components/doc-ui/pdfjs-worker"
 import { SignWorkspaceShell } from "@/app/dashboard/_components/doc-ui/sign-workspace-shell"
@@ -1123,14 +1124,9 @@ export function IsoBatchSignModal({
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const page: any = await pdf.getPage(activePage)
-      // Render độ nét cao: scale = 1.35
+      // Khung hiển thị 1.35 px/point; bitmap nét theo DPR (sửa 2026-11-30, PDF mờ trên mobile).
       const renderScale = 1.35
-      const vp = page.getViewport({ scale: renderScale })
-
-      const w = Math.floor(vp.width)
-      const h = Math.floor(vp.height)
-      canvas.width = w
-      canvas.height = h
+      const { viewport: vp, cssW: w, cssH: h } = prepareSharpCanvas(page, canvas, renderScale)
       setCanvasDims({ w, h })
 
       const ctx = canvas.getContext("2d")

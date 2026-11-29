@@ -8,6 +8,8 @@ import { ChevronLeft, ChevronRight, FileSpreadsheet, Trophy } from "lucide-react
 import { supabase } from "@/lib/supabase"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { getErrorMessage } from "@/lib/error-message"
+import type { SessionUser } from "@/lib/auth"
+import { attendanceScopeDepartment } from "@/lib/attendance/scope"
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { matchesSearchQuery } from "@/lib/text-normalize"
 import { isInWorkRange, type AttendanceRecord } from "@/lib/attendance/calendar"
@@ -26,6 +28,7 @@ type StaffRow = {
   active: boolean
   ngay_vao_lam: string | null
   ngay_nghi_viec: string | null
+  department_id: string | null
 }
 
 const fieldCls = "h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none focus:border-mod-600"
@@ -42,7 +45,7 @@ function yearDays(nam: number, today: string): string[] {
   return out
 }
 
-export function YearlyRanking({ factoryId }: { factoryId: string }) {
+export function YearlyRanking({ factoryId, user }: { factoryId: string; user: SessionUser | null }) {
   const today = getFactoryTodayISO()
   const [nam, setNam] = useState(Number(today.slice(0, 4)))
   const [caFilter, setCaFilter] = useState("")
@@ -62,12 +65,19 @@ export function YearlyRanking({ factoryId }: { factoryId: string }) {
       setLoading(true)
       setError(null)
       try {
-        const [staffRes, unitRes] = await Promise.all([
+        const [staffRes, unitRes, meRes] = await Promise.all([
           supabase.from("maintenance_staff").select("*").eq("factory_id", factoryId).eq("loai_nhan_su", "cong_nhan").order("ten"),
           supabase.from("attendance_units").select("code, ten").eq("factory_id", factoryId),
+          user
+            ? supabase.from("maintenance_staff").select("profile_id, department_id").eq("factory_id", factoryId).eq("profile_id", user.id)
+            : Promise.resolve({ data: [] as { profile_id: string | null; department_id: string | null }[], error: null }),
         ])
         if (staffRes.error) throw staffRes.error
-        const workers = (staffRes.data || []) as StaffRow[]
+        // GĐ2 (2026-11-30): người chấm công cả đơn vị (mark_all) chỉ thấy công nhân phòng ban của mình.
+        const scopeDept = attendanceScopeDepartment(user, (meRes.data || []) as { profile_id: string | null; department_id: string | null }[])
+        const workers = ((staffRes.data || []) as StaffRow[]).filter(
+          (w) => scopeDept === undefined || (!!scopeDept && w.department_id === scopeDept),
+        )
         const ids = workers.map((w) => w.id)
         const recs: AttendanceRecord[] = []
         for (let i = 0; i < ids.length; i += 200) {
@@ -103,7 +113,7 @@ export function YearlyRanking({ factoryId }: { factoryId: string }) {
     return () => {
       alive = false
     }
-  }, [factoryId, nam, reloadKey])
+  }, [factoryId, nam, reloadKey, user])
 
   const unitLabel = (code: string | null) => (code ? units.get(code) || code : "")
   const caOptions = useMemo(() => [...new Set(staff.map((s) => s.ca_mac_dinh || "").filter(Boolean))].sort(), [staff])

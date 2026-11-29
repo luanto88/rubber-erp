@@ -18,6 +18,7 @@ import {
 } from "lucide-react"
 import { fetchSecureUrl, openSecureFile } from "@/app/dashboard/_components/secure-file-open"
 import { ensurePdfjsWorker } from "./pdfjs-worker"
+import { pdfCanvasPlan, usePinchZoom } from "@/lib/pdf-render-scale"
 
 /**
  * Phần thân khung xem tài liệu (Doc-UI, GĐ3). CHỈ nạp qua `doc-viewer.tsx` (next/dynamic,
@@ -56,7 +57,6 @@ type PageSize = { w: number; h: number }
 const ZOOM_STEP = 0.15
 const ZOOM_MIN = 0.5
 const ZOOM_MAX = 2.5
-const MAX_CANVAS_PX = 4096
 const PAGE_GAP_PAD = 16
 
 async function fetchPdfBytes(endpoint: string): Promise<ArrayBuffer> {
@@ -105,12 +105,14 @@ function PdfPage({
   size,
   scale,
   root,
+  pinchZoom,
 }: {
   pdf: PDFDocumentProxy
   pageNum: number
   size: PageSize
   scale: number
   root: HTMLElement | null
+  pinchZoom: number
 }) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -140,16 +142,15 @@ function PdfPage({
       if (cancelled) return
       const canvas = canvasRef.current
       if (!canvas) return
-      let ratio = Math.min(window.devicePixelRatio || 1, 2)
-      const longEdge = Math.max(size.w, size.h) * scale
-      if (longEdge * ratio > MAX_CANVAS_PX) ratio = MAX_CANVAS_PX / longEdge
-      const viewport = page.getViewport({ scale: scale * ratio })
+      // Nét theo DPR thật (tới 3) × mức pinch-zoom, kẹp cạnh + diện tích canvas (pdf-render-scale.ts, sửa 2026-11-30).
+      const plan = pdfCanvasPlan(size.w, size.h, scale, pinchZoom)
+      const viewport = page.getViewport({ scale: plan.renderScale })
       if (taskRef.current) {
         try { taskRef.current.cancel() } catch { /* đã xong */ }
         taskRef.current = null
       }
-      canvas.width = Math.floor(viewport.width)
-      canvas.height = Math.floor(viewport.height)
+      canvas.width = plan.pxW
+      canvas.height = Math.round(viewport.height)
       const ctx = canvas.getContext("2d")
       if (ctx) {
         // Canvas mặc định trong suốt — tô trắng để trang giấy không bị đen/xám.
@@ -176,14 +177,25 @@ function PdfPage({
         taskRef.current = null
       }
     }
-  }, [visible, pdf, pageNum, size.w, size.h, scale])
+  }, [visible, pdf, pageNum, size.w, size.h, scale, pinchZoom])
+
+  // Trang ra khỏi vùng nhìn ⇒ giải phóng bộ nhớ canvas (iOS giới hạn tổng bộ nhớ canvas).
+  useEffect(() => {
+    if (visible) return
+    const canvas = canvasRef.current
+    if (canvas && canvas.width > 1) {
+      canvas.width = 1
+      canvas.height = 1
+      setRendered(false)
+    }
+  }, [visible])
 
   return (
     <div
       ref={wrapRef}
       data-page={pageNum}
       className="relative mx-auto bg-white shadow-[0_10px_30px_rgba(0,0,0,0.4)]"
-      style={{ width: size.w * scale, height: size.h * scale }}
+      style={{ width: Math.round(size.w * scale), height: Math.round(size.h * scale) }}
     >
       <canvas ref={canvasRef} className="block h-full w-full" aria-label={`Trang ${pageNum}`} />
       {!rendered && (
@@ -220,6 +232,7 @@ export default function DocViewerImpl({
   const [nativeFs, setNativeFs] = useState(false)
   const [overlayFs, setOverlayFs] = useState(false)
   const [officeError, setOfficeError] = useState<string | null>(null)
+  const pinchZoom = usePinchZoom()
   const loadBytesRef = useRef(loadBytes)
   useEffect(() => { loadBytesRef.current = loadBytes }, [loadBytes])
   const sourceId = sourceKey ?? endpoint ?? ""
@@ -463,7 +476,7 @@ export default function DocViewerImpl({
         ) : (
           <div className="flex w-max min-w-full flex-col items-center gap-4">
             {sizes.map((s, i) => (
-              <PdfPage key={i + 1} pdf={pdf} pageNum={i + 1} size={s} scale={scale} root={scrollEl} />
+              <PdfPage key={i + 1} pdf={pdf} pageNum={i + 1} size={s} scale={scale} root={scrollEl} pinchZoom={pinchZoom} />
             ))}
           </div>
         )}

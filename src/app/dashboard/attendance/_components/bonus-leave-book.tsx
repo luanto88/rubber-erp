@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Award, CalendarCheck, CircleAlert, RefreshCw, SlidersHorizontal, Users } from "lucide-react"
 import { supabase } from "@/lib/supabase"
-import { hasPermission, type SessionUser } from "@/lib/auth"
+import { type SessionUser } from "@/lib/auth"
+import { attendanceViewsAllFactory } from "@/lib/attendance/scope"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { getErrorMessage } from "@/lib/error-message"
 import { getFactoryTodayISO } from "@/lib/date-utils"
@@ -108,7 +109,9 @@ export function BonusLeaveBook({ factoryId, user }: { factoryId: string; user: S
   const [adjustError, setAdjustError] = useState<string | null>(null)
 
   const isAdmin = user?.role === "admin"
-  const canViewAll = isAdmin || hasPermission(user, "attendance.mark_all") || hasPermission(user, "attendance.approve")
+  // GĐ2: khớp SQL attendance_can_view_all (admin | approve | close_month). Người còn lại chỉ thấy dòng RLS cho phép
+  // (chính mình; mark / mark_all ⇒ thêm đơn vị mình).
+  const canViewAll = attendanceViewsAllFactory(user)
 
   const load = useCallback(
     async (alive: () => boolean) => {

@@ -356,6 +356,8 @@ export type ShiftStaff = {
   chuc_vu_chinh_quyen?: string | null
   to_vai_tro?: string | null
   to_pham_vi?: string | null
+  /** Việc mặc định trong hồ sơ — dùng để chọn sẵn việc khi mở điểm danh từ màn quét thành phẩm. */
+  cong_viec_mac_dinh_id?: string | null
 }
 
 export function isStaffWorking(s: ShiftStaff, iso: string): boolean {

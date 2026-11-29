@@ -61,6 +61,7 @@ import { DocViewer } from "@/app/dashboard/_components/doc-ui/doc-viewer"
 import { HeaderQr } from "@/app/dashboard/_components/doc-ui/header-qr"
 import { useIsDesktop } from "@/app/dashboard/_components/doc-ui/use-is-desktop"
 import { extFromStorageUrl } from "@/lib/storage-download"
+import { canvasCssSize, prepareSharpCanvas } from "@/lib/pdf-render-scale"
 import type { SessionUser } from "@/lib/auth"
 import { ResizeHandleIcon, RESIZE_HANDLE_CLASS, RESIZE_HANDLE_STYLE } from "@/app/dashboard/_components/resize-handle-icon"
 import {
@@ -489,9 +490,6 @@ function SignPlacementModal({
   const renderPdfPage = async (pdf: any, pageNum: number) => {
     const page = await pdf.getPage(pageNum)
     const scale = 1.5
-    const viewport = page.getViewport({ scale })
-    const cW = Math.floor(viewport.width)
-    const cH = Math.floor(viewport.height)
 
     const canvas = canvasRef.current
     if (!canvas) return
@@ -504,8 +502,8 @@ function SignPlacementModal({
       renderTaskRef.current = null
     }
 
-    canvas.width = cW
-    canvas.height = cH
+    // Bitmap nét theo DPR (sửa 2026-11-30, PDF mờ trên mobile); khung hiển thị giữ đúng px CSS ⇒ toạ độ kéo-thả không đổi.
+    const { viewport } = prepareSharpCanvas(page, canvas, scale)
 
     const ctx = canvas.getContext("2d")
     if (!ctx) return
@@ -547,8 +545,7 @@ function SignPlacementModal({
       await renderPdfPage(pdf, 1)
       if (cancelled) return
 
-      const cW = canvasRef.current?.width || 0
-      const cH = canvasRef.current?.height || 0
+      const { w: cW, h: cH } = canvasCssSize(canvasRef.current)
       setSigState({ x: 60, y: cH - 120, w: 140, h: 60 })
       setNameState({ x: 60, y: cH - 55, w: 140, h: 24 })
       setPrefixState({ x: 220, y: cH - 55, w: 60, h: 24 })

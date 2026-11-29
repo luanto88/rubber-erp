@@ -59,7 +59,7 @@ export const ATTENDANCE_PERMISSION_LABELS: Record<string, string> = {
   "attendance.view": "xem công & sổ phép của chính mình",
   "attendance.shift_check": "trực ca: điểm danh ca được phân công",
   "attendance.mark": "chấm công tay cho nhân sự cùng phòng ban",
-  "attendance.mark_all": "chấm công & điểm danh toàn nhà máy",
+  "attendance.mark_all": "chấm công & điểm danh toàn đơn vị (phòng ban / nhà máy của mình)",
   "attendance.approve": "duyệt / trả về phiếu điểm danh",
   "attendance.manage_config": "quản lý danh mục chấm công (công việc, lý do vắng)",
   "attendance.close_month": "chốt / khoá bảng công tháng (mở lại chỉ admin)",

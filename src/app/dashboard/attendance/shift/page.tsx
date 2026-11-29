@@ -157,6 +157,12 @@ export default function AttendanceShiftPage() {
   /** Mở qua QR: dây chuyền khoá theo QR + Ca/Tổ chỉ trong danh sách của QR (20261219). */
   const [qrLock, setQrLock] = useState<{ dc: string | null; units: string[] }>({ dc: null, units: [] })
   const initialSectionRef = useRef<string | null>(null)
+  /** Mở từ màn quét thành phẩm ("Điểm danh ngay"): ?ngay=&ca=&from=product (2026-11-29). */
+  const urlNgayRef = useRef<string | null>(null)
+  const urlCaRef = useRef<string | null>(null)
+  const [fromProduct, setFromProduct] = useState(false)
+  const fromProductRef = useRef(false)
+  const [confirmingStaff, setConfirmingStaff] = useState(false)
 
   // Phiếu ca đang mở
   const [dayChuyen, setDayChuyen] = useState<string>("Mủ tạp")
@@ -251,6 +257,16 @@ export default function AttendanceShiftPage() {
         const params = new URLSearchParams(window.location.search)
         const qr = params.get("qr")
         initialSectionRef.current = params.get("section")
+        const pNgay = params.get("ngay")
+        if (pNgay && /^\d{4}-\d{2}-\d{2}$/.test(pNgay) && pNgay <= addDaysISO(getFactoryTodayISO(), 1)) {
+          urlNgayRef.current = pNgay
+          setNgay(pNgay)
+        }
+        urlCaRef.current = params.get("ca") || params.get("unit")
+        if (params.get("from") === "product") {
+          fromProductRef.current = true
+          setFromProduct(true)
+        }
         if (qr) {
           const { data, error: qrErr } = await supabase.rpc("attendance_resolve_qr", { p_token: qr })
           if (qrErr) setError(at(loadAttLang(), "qrInvalid"))
@@ -278,7 +294,7 @@ export default function AttendanceShiftPage() {
       fetchAllPaginated<ShiftStaff>((from, to) =>
         supabase
           .from("maintenance_staff")
-          .select("id, ten, gioi_tinh, loai_nhan_su, ca_mac_dinh, day_chuyen_mac_dinh, thu_tu_diem_danh, ngay_vao_lam, ngay_nghi_viec, active, cho_xac_nhan, profile_id, chuc_vu, chuc_vu_chinh_quyen, to_vai_tro, to_pham_vi")
+          .select("id, ten, gioi_tinh, loai_nhan_su, ca_mac_dinh, day_chuyen_mac_dinh, thu_tu_diem_danh, ngay_vao_lam, ngay_nghi_viec, active, cho_xac_nhan, profile_id, chuc_vu, chuc_vu_chinh_quyen, to_vai_tro, to_pham_vi, cong_viec_mac_dinh_id")
           .eq("factory_id", fid)
           .order("ten")
           .order("id")
@@ -321,9 +337,16 @@ export default function AttendanceShiftPage() {
       const qrUnits = qrUnitCodesRef.current
       const allowed = (editAll ? activeCodes : cas).filter((c) => qrUnits.length === 0 || qrUnits.includes(c))
       const qrUnit = qrUnitRef.current
-      const pick = qrUnit && allowed.includes(qrUnit) ? qrUnit : allowed[0]
-      if (pick) setCa(pick)
       const me = staffRows.find((s) => s.profile_id && s.profile_id === uid)
+      let pick = qrUnit && allowed.includes(qrUnit) ? qrUnit : allowed[0]
+      if (fromProductRef.current) {
+        // Mở từ màn quét TP: Ca/Tổ của CHÍNH người đang quét (vd Tổ cơ điện – bảo trì – xe nâng) — Ca/Tổ mặc định
+        // trong hồ sơ → ca/tổ được phân công → ca đang quét ở Hub.
+        const own = me?.ca_mac_dinh && allowed.includes(me.ca_mac_dinh) ? me.ca_mac_dinh : null
+        const urlCa = urlCaRef.current && allowed.includes(urlCaRef.current) ? urlCaRef.current : null
+        pick = own || cas.find((c) => allowed.includes(c)) || urlCa || pick
+      }
+      if (pick) setCa(pick)
       // QR có dây chuyền ⇒ khoá theo QR (ưu tiên hơn dây chuyền mặc định của người đăng nhập).
       const dc = qrDayChuyenRef.current || me?.day_chuyen_mac_dinh
       const fixedDc = unitRows.find((u) => u.code === pick)?.day_chuyen || null
@@ -478,6 +501,21 @@ export default function AttendanceShiftPage() {
         const meCa = secPhanCa ? defaultPhanCa : ""
         if (me && trucCa && (!secPhanCa || meCa) && !next.some((l) => (l.staff_id === me.id || l.thay_the_staff_id === me.id) && (!secPhanCa || l.ca_phan_cong === meCa || l.ca_phan_cong === CA_NGAY))) {
           next = [...next, emptyLine({ staff_id: me.id, cong_viec_ids: [trucCa.id], diem_danh: "co", xep_loai: "A", ca_phan_cong: meCa })]
+        }
+        // Mở từ màn quét thành phẩm: chọn sẵn chính người quét + việc mặc định trong hồ sơ (nếu thuộc Ca/Tổ này)
+        // khi bố trí lần trước / "Trực ca" chưa có dòng của họ. Vẫn chỉ điền sẵn.
+        const defJob = me?.cong_viec_mac_dinh_id ? jobs.find((j) => j.id === me.cong_viec_mac_dinh_id) : undefined
+        if (
+          fromProductRef.current &&
+          me &&
+          defJob &&
+          defJob.is_active &&
+          !defJob.an_diem_danh &&
+          isJobOfUnit(defJob, unitsRef.current.get(sheetCa) || null, sheetDc) &&
+          (!secPhanCa || meCa) &&
+          !next.some((l) => l.staff_id === me.id || l.thay_the_staff_id === me.id)
+        ) {
+          next = [...next, emptyLine({ staff_id: me.id, cong_viec_ids: [defJob.id], diem_danh: "co", xep_loai: "A", ca_phan_cong: meCa })]
         }
       }
       // Vị trí phụ trách: phiếu chưa từng lưu vị trí ⇒ điền mặc định theo hồ sơ nhân sự (lưu ở lần tự lưu kế tiếp).
@@ -664,6 +702,23 @@ export default function AttendanceShiftPage() {
       if (!ok && !window.confirm(T("luuLoiVanChuyen"))) return
     }
     fn()
+  }
+
+  /** Mở từ màn quét TP: lưu ngay nhân sự đang chọn (kể cả phần chọn sẵn chưa lưu) rồi quay lại quét.
+   *  Quét thành phẩm chỉ cần phiếu có ≥ 1 dòng người đã LƯU — không cần Gửi (người dùng chốt 2026-11-29). */
+  const confirmStaffAndReturn = async () => {
+    if (!section) return
+    if (linesRef.current.length === 0 && positionHolderIds(positionsRef.current).size === 0) {
+      setError(T("chuaChonNhanSu"))
+      return
+    }
+    setConfirmingStaff(true)
+    try {
+      const ok = await doSave()
+      if (ok) window.location.href = "/dashboard/product/confirm"
+    } finally {
+      setConfirmingStaff(false)
+    }
   }
 
   // ── Sửa dòng ──
@@ -1584,11 +1639,49 @@ export default function AttendanceShiftPage() {
 
       <main className="mx-auto max-w-5xl space-y-3 px-3 py-3">
         {section || maPhieu || qrName ? (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-            {section ? <span className={`rounded-full px-2 py-0.5 font-bold ${STATUS_CLS[section.trang_thai]}`}>{T(STATUS_KEY[section.trang_thai])}</span> : null}
-            {maPhieu ? <span className="font-mono font-semibold text-slate-500">{maPhieu}</span> : null}
-            {qrName ? <span className="text-slate-400">· {T("qrPoint")}: {qrName}</span> : null}
-            {!showBottomBar && saveBadge ? <span className="ml-auto">{saveBadge}</span> : null}
+          // 1 hàng, không xuống dòng (kể cả 360 px): trạng thái + mã phiếu co lại bên trái, "Bỏ qua" cố định bên phải.
+          <div className="flex items-center gap-2 text-xs">
+            <div className="flex min-w-0 flex-1 items-center gap-x-2 overflow-hidden">
+              {section ? (
+                <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 font-bold ${STATUS_CLS[section.trang_thai]}`}>{T(STATUS_KEY[section.trang_thai])}</span>
+              ) : null}
+              {maPhieu ? <span className="truncate font-mono font-semibold text-slate-500">{maPhieu}</span> : null}
+              {qrName ? <span className="hidden truncate text-slate-400 md:inline">· {T("qrPoint")}: {qrName}</span> : null}
+            </div>
+            {!showBottomBar && saveBadge ? <span className="shrink-0">{saveBadge}</span> : null}
+            {section && canDiscard ? (
+              <button
+                type="button"
+                onClick={() => setDiscardOpen(true)}
+                title={T("boQuaPhieu")}
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-white px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50"
+              >
+                <Trash2 size={13} />
+                <span className="sm:hidden">{T("boQua")}</span>
+                <span className="hidden sm:inline">{T("boQuaPhieu")}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {fromProduct ? (
+          <div className="flex flex-col gap-2 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm sm:flex-row sm:items-center">
+            <span className="flex-1 font-semibold text-brand-800">{T("tuManQuetGoiY")}</span>
+            <div className="flex shrink-0 gap-2">
+              <a href="/dashboard/product/confirm" className="flex items-center justify-center rounded-lg border border-brand-300 bg-white px-3 py-2 text-xs font-bold text-brand-700">
+                {T("quayLaiQuet")}
+              </a>
+              {section && editable ? (
+                <button
+                  type="button"
+                  disabled={confirmingStaff}
+                  onClick={() => void confirmStaffAndReturn()}
+                  className="flex items-center justify-center gap-1 rounded-lg bg-brand-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
+                >
+                  {confirmingStaff ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                  {T("xacNhanNhanSuQuet")}
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : null}
         {fatal ? <div className="rounded-xl bg-rose-50 p-4 text-sm font-semibold text-rose-700">{fatal}</div> : null}
@@ -1642,17 +1735,6 @@ export default function AttendanceShiftPage() {
                   className="flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-bold text-amber-700 hover:bg-amber-50"
                 >
                   <Undo2 size={13} /> {T("thuHoiPhieu")}
-                </button>
-              </div>
-            ) : null}
-            {canDiscard ? (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setDiscardOpen(true)}
-                  className="flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50"
-                >
-                  <Trash2 size={13} /> {T("boPhieuCa")}
                 </button>
               </div>
             ) : null}

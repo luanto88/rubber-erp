@@ -17,6 +17,7 @@ import { AttendanceCalendar } from "./_components/attendance-calendar"
 import { SheetReviewList } from "./_components/sheet-review-list"
 import { BonusLeaveBook } from "./_components/bonus-leave-book"
 import { MonthlyTimesheet } from "./_components/monthly-timesheet"
+import { attendanceCanSeeUnitReports } from "@/lib/attendance/scope"
 import { YearlyRanking } from "./_components/yearly-ranking"
 import { ActivityAnalysis } from "./_components/activity-analysis"
 
@@ -61,8 +62,8 @@ export default function AttendancePage() {
   const isAdmin = user?.role === "admin"
   const canShift = isAdmin || ["attendance.shift_check", "attendance.mark", "attendance.mark_all"].some((p) => hasPermission(user, p))
   const canSeeSheets = canShift || isAdmin || hasPermission(user, "attendance.approve")
-  const canSeePayroll =
-    isAdmin || ["attendance.approve", "attendance.mark_all", "attendance.close_month"].some((p) => hasPermission(user, p))
+  // GĐ2: approve | close_month | admin ⇒ toàn nhà máy; mark_all ⇒ chỉ đơn vị mình (lọc trong từng bảng).
+  const canSeePayroll = attendanceCanSeeUnitReports(user)
   const canAudit = isAdmin || hasPermission(user, "attendance.audit")
 
   return (
@@ -109,7 +110,7 @@ export default function AttendancePage() {
       ) : tab === "payroll" && canSeePayroll ? (
         <MonthlyTimesheet factoryId={factoryId} user={user} />
       ) : tab === "yearly" && canSeePayroll ? (
-        <YearlyRanking factoryId={factoryId} />
+        <YearlyRanking factoryId={factoryId} user={user} />
       ) : tab === "activity" && canAudit ? (
         <ActivityAnalysis factoryId={factoryId} />
       ) : tab === "leave" ? (

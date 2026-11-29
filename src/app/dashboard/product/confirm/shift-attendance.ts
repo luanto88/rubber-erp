@@ -37,23 +37,38 @@ export async function shiftAttendanceStatus(
   const sheetList = (sheets || []) as { id: string; day_chuyen: string }[]
   if (sheetList.length === 0) return { applies: true, taken: false, dayChuyens: [] }
 
+  // Sửa 2026-11-29: ngoài phiếu Ca, phân công của Tổ PHÂN CA (vd Tổ cơ điện – bảo trì – xe nâng) cho đúng ca này
+  // (hoặc "Cả ngày") cũng tính là đã điểm danh — chỉ cần đã chọn nhân sự & lưu, KHÔNG cần Gửi.
+  const { data: phanCaUnits } = await sb
+    .from("attendance_units")
+    .select("code")
+    .eq("factory_id", factoryId)
+    .eq("loai", "to")
+    .eq("phan_ca", true)
+  const phanCaCodes = ((phanCaUnits || []) as { code: string }[]).map((u) => u.code)
+
   const { data: secs, error: secErr } = await sb
     .from("attendance_sheet_sections")
-    .select("id, sheet_id")
+    .select("id, sheet_id, ca")
     .in("sheet_id", sheetList.map((s) => s.id))
     .eq("loai", "ca_san_xuat")
-    .eq("ca", ca)
+    .in("ca", [ca, ...phanCaCodes])
   if (secErr) return none
-  const secList = (secs || []) as { id: string; sheet_id: string }[]
+  const secList = (secs || []) as { id: string; sheet_id: string; ca: string }[]
   if (secList.length === 0) return { applies: true, taken: false, dayChuyens: [] }
 
   const { data: lines, error: lnErr } = await sb
     .from("attendance_sheet_lines")
-    .select("section_id")
+    .select("section_id, ca_phan_cong")
     .in("section_id", secList.map((s) => s.id))
-    .limit(1000)
+    .limit(5000)
   if (lnErr) return none
-  const withLines = new Set(((lines || []) as { section_id: string }[]).map((l) => l.section_id))
+  const caOfSec = new Map(secList.map((s) => [s.id, s.ca]))
+  const withLines = new Set(
+    ((lines || []) as { section_id: string; ca_phan_cong: string | null }[])
+      .filter((l) => caOfSec.get(l.section_id) === ca || l.ca_phan_cong === ca || l.ca_phan_cong === "CA_NGAY")
+      .map((l) => l.section_id),
+  )
   const dcOfSheet = new Map(sheetList.map((s) => [s.id, s.day_chuyen]))
   const done = Array.from(new Set(secList.filter((s) => withLines.has(s.id)).map((s) => dcOfSheet.get(s.sheet_id) || ""))).filter(Boolean)
   return { applies: true, taken: done.length > 0, dayChuyens: done }

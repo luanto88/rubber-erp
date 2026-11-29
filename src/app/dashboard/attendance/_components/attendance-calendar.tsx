@@ -7,6 +7,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { CalendarDays, ChevronLeft, ChevronRight, CircleAlert, History, Info, RefreshCw, Sparkles, TriangleAlert, UserCheck, Users, X } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { hasPermission, type SessionUser } from "@/lib/auth"
+import { attendanceViewsAllFactory } from "@/lib/attendance/scope"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { getErrorMessage } from "@/lib/error-message"
 import { getFactoryTodayISO } from "@/lib/date-utils"
@@ -171,9 +172,11 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
 
   // ── Quyền ──
   const isAdmin = user?.role === "admin"
-  const canViewAll = isAdmin || hasPermission(user, "attendance.mark_all") || hasPermission(user, "attendance.approve")
-  const canMarkAll = isAdmin || hasPermission(user, "attendance.mark_all")
-  const canMarkDept = hasPermission(user, "attendance.mark")
+  // GĐ2 (2026-11-30, migration 20261228): mark_all = toàn ĐƠN VỊ (như mark), không còn toàn nhà máy. Xem toàn nhà máy:
+  // admin | approve | close_month. Chấm toàn nhà máy: chỉ admin.
+  const canViewAll = attendanceViewsAllFactory(user)
+  const canMarkAll = isAdmin
+  const canMarkDept = hasPermission(user, "attendance.mark") || hasPermission(user, "attendance.mark_all")
   const myDeptId = useMemo(() => {
     const mine = staff.find((s) => s.profile_id && s.profile_id === user?.id)
     if (mine?.department_id) return mine.department_id

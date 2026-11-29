@@ -568,7 +568,15 @@ async function rasterizeDocToPng(
   const pdfBytes = await blob.arrayBuffer();
   const pdfDoc = await pdfjsLib.getDocument({ data: pdfBytes }).promise;
 
-  const scale = 2;
+  // Nét hơn (3 ≈ 216 dpi, sửa 2026-11-30) nhưng ảnh ghép không vượt ~16 triệu điểm ảnh / cạnh 16000 (giới hạn canvas iOS).
+  let totalArea = 0;
+  let totalH = 0;
+  for (let i = 1; i <= pdfDoc.numPages; i++) {
+    const vp1 = (await pdfDoc.getPage(i)).getViewport({ scale: 1 });
+    totalArea += vp1.width * vp1.height;
+    totalH += vp1.height;
+  }
+  const scale = Math.max(1, Math.min(3, Math.sqrt(16_000_000 / Math.max(1, totalArea)), 16_000 / Math.max(1, totalH)));
   const pageCanvases: HTMLCanvasElement[] = [];
   for (let i = 1; i <= pdfDoc.numPages; i++) {
     const page = await pdfDoc.getPage(i);

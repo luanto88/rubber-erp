@@ -488,6 +488,9 @@ Vi du:
   UI, rule 29 mục F.
   2026-11-29: U11 cả 3 đợt test PASS. Production ĐÃ chạy 20261224 → 20261225 → 20261226 → 20261227; C6 + C8 + U11 ĐÃ push main.
   Kế tiếp: D (rà soát Đề nghị mua ↔ Biên bản) — CHỈ khi người dùng gửi file quyết định.
+- Kế hoạch khắc phục 8 báo cáo (2026-11-29): `.claude/plans/ke-hoach-khac-phuc-2026-11-29.md`. GĐ1 (quét TP ↔ điểm danh)
+  test PASS; GĐ4 (PDF nét trên mobile) + GĐ2 (mark_all = toàn đơn vị, migration 20261228 — chạy TRƯỚC deploy) đã push
+  2026-11-30, chờ test production. Bàn giao: `.claude/plans/ban-giao-khac-phuc-2026-11-30.md`.
 
 ## Nhật ký các phiên cũ
 
@@ -496,4 +499,5 @@ Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguy�
 
 ## Prompt mở đầu phiên sau
 
-Dùng "Prompt phiên sau (D)" trong `.claude/plans/ban-giao-u11-kpi-2026-11-28.md` (chỉ khi đã có file quyết định rà soát).
+Dùng "Prompt phiên sau" trong `.claude/plans/ban-giao-khac-phuc-2026-11-30.md` (kế hoạch khắc phục, tiếp GĐ3). Rà soát D:
+"Prompt phiên sau (D)" trong `.claude/plans/ban-giao-u11-kpi-2026-11-28.md` (chỉ khi đã có file quyết định rà soát).

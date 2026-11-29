@@ -20,6 +20,7 @@ import { DocViewer } from "@/app/dashboard/_components/doc-ui/doc-viewer"
 import { HeaderQr } from "@/app/dashboard/_components/doc-ui/header-qr"
 import { useIsDesktop } from "@/app/dashboard/_components/doc-ui/use-is-desktop"
 import { extFromStorageUrl } from "@/lib/storage-download"
+import { canvasCssSize, prepareSharpCanvas } from "@/lib/pdf-render-scale"
 import { QRCodeSVG } from "qrcode.react"
 import Draggable from "react-draggable"
 import { Resizable } from "re-resizable"
@@ -624,14 +625,11 @@ function SignPlacementModal({
   const renderPdfPage = async (pdf: any, pageNum: number): Promise<{ scale: number; pageH: number } | null> => {
     const page = await pdf.getPage(pageNum)
     const scale = 1.5
-    const viewport = page.getViewport({ scale })
-    const cW = Math.floor(viewport.width)
-    const cH = Math.floor(viewport.height)
 
     const canvas = canvasRef.current
     if (!canvas) return null
-    canvas.width = cW
-    canvas.height = cH
+    // Bitmap nét theo DPR (sửa 2026-11-30, PDF mờ trên mobile); khung hiển thị giữ đúng px CSS.
+    const { viewport } = prepareSharpCanvas(page, canvas, scale)
 
     const ctx = canvas.getContext("2d")
     if (!ctx) return null
@@ -1058,8 +1056,7 @@ function SignPlacementModal({
       }
       pdfPageDimsRef.current = pageDims
 
-      const cH = canvasRef.current?.height || 0
-      const cW = canvasRef.current?.width || 0
+      const { w: cW, h: cH } = canvasCssSize(canvasRef.current)
 
       // Set default positions based on canvas size (Chức danh ở TRÊN, Tên ở DƯỚI)
       setSigState({ x: 60, y: cH - 150, w: 140, h: 60 })
@@ -1350,8 +1347,8 @@ function SignPlacementModal({
   // Bước 2: PIN đã xác thực đúng — overlay toàn màn hình để đặt vị trí chữ ký,
   // chỉ còn cuộn dọc thay vì hộp thoại max-w-3xl/55vh cũ (2 thanh cuộn ngang+dọc).
   // Rail thumbnail các trang (Doc-UI GĐ5 — vỏ dùng chung) — trang có khung ký sáng màu vai trò
-  const railCanvasW = canvasRef.current?.width || 800
-  const railCanvasH = canvasRef.current?.height || 1100
+  const railCanvasW = canvasCssSize(canvasRef.current).w || 800
+  const railCanvasH = canvasCssSize(canvasRef.current).h || 1100
   const rail = showCanvas && numPages > 1 ? (
     <SignRail heading={`${numPages} trang`}>
       {Array.from({ length: numPages }, (_, i) => i + 1).map((pageNum) => {

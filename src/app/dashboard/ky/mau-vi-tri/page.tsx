@@ -38,6 +38,7 @@ import {
   X,
 } from "lucide-react"
 import { supabase } from "@/lib/supabase"
+import { pdfCanvasPlan } from "@/lib/pdf-render-scale"
 import { getActiveFactoryId, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { fetchSecureUrl } from "@/app/dashboard/_components/secure-file-open"
 import {
@@ -841,13 +842,16 @@ export default function SignTemplateEditorPage() {
         setPageDims(dims)
         setDimsForUrl(activePdfUrl)
         const images: Record<number, string> = {}
-        const scale = 1.5
+        // Sửa 2026-11-30 (mờ trên mobile): tỉ lệ vẽ theo DPR thật (tới 3), kẹp diện tích canvas; trước đây cố định 1.5.
+        const viewportW = typeof window !== "undefined" ? Math.min(window.innerWidth, 900) : 900
         for (let p = 1; p <= pdf.numPages; p++) {
           const page = await pdf.getPage(p)
-          const viewport = page.getViewport({ scale })
+          const d = dims[p]
+          const plan = pdfCanvasPlan(d.w, d.h, Math.max(viewportW, 600) / d.w, 1.25)
+          const viewport = page.getViewport({ scale: plan.renderScale })
           const canvas = document.createElement("canvas")
-          canvas.width = Math.floor(viewport.width)
-          canvas.height = Math.floor(viewport.height)
+          canvas.width = Math.round(viewport.width)
+          canvas.height = Math.round(viewport.height)
           const ctx = canvas.getContext("2d")
           if (ctx) {
             // JPEG không có kênh alpha — phải tô nền trắng, nếu không trang thành nền đen.
@@ -856,7 +860,9 @@ export default function SignTemplateEditorPage() {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             await page.render({ canvasContext: ctx, viewport } as any).promise
             if (cancelled) return
-            images[p] = canvas.toDataURL("image/jpeg", 0.85)
+            images[p] = canvas.toDataURL("image/jpeg", 0.92)
+            canvas.width = 1
+            canvas.height = 1
             const img = images[p]
             setPageImages((prev) => ({ ...prev, [p]: img }))
           }

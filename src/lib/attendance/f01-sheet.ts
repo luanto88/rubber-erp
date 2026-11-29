@@ -9,7 +9,8 @@ import { drawApprovalStampCanvas } from "@/lib/pdf-approval-stamp"
 import { at } from "./i18n"
 import { F01_DOC_CODE, F01_TITLE_PRODUCTS, type F01JobGroup, type F01JobRow, type F01Model } from "./f01-model"
 
-const SCALE = 2
+// 3 ⇒ ~290 dpi trên A4 (trước 2 ≈ 190 dpi — mờ khi phóng trên điện thoại; sửa 2026-11-30).
+const SCALE = 3
 const PAGE_W = 794
 const PAGE_H = 1123
 const MX = 48
@@ -369,7 +370,7 @@ export async function buildF01PdfBytes(model: F01Model): Promise<Uint8Array> {
   const doc = new JsPDF({ orientation: "portrait", unit: "mm", format: "a4" })
   p.pages.forEach((c, i) => {
     if (i > 0) doc.addPage("a4", "portrait")
-    doc.addImage(c.toDataURL("image/jpeg", 0.9), "JPEG", 0, 0, 210, 297)
+    doc.addImage(c.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 210, 297, undefined, "FAST")
   })
   doc.setProperties({ title: `${model.form} ${model.maPhieu}` })
   return new Uint8Array(doc.output("arraybuffer"))

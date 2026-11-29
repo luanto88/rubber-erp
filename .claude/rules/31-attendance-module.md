@@ -493,3 +493,27 @@ Mọi chỉ số CHỈ CẢNH BÁO, không tự trừ điểm.
   (ngưỡng: ≥ 40% thao tác trong 5 ngày cuối tháng khi tháng đã hết & ≥ 10 thao tác; ≥ 10% chứng từ trễ ≥ 3 ngày & ≥ 5 chứng từ).
   UI thẻ con "Thao tác" (`activity-ops-view.tsx`, mặc định tháng trước + Nhân viên; dòng xổ = biểu đồ theo ngày + bảng nguồn).
 - **B3 Độ khó việc KPI** (test PASS 2026-11-28): xem rule 27 mục "Độ khó việc".
+
+## Quét TP ↔ Điểm danh — sửa 2026-11-29 (GĐ1 kế hoạch khắc phục, chờ test tay, không migration)
+- Hub màn quét (`product/confirm/page.tsx`) kiểm "đã điểm danh" theo NGÀY + CA đang chọn ở Hub (`historyNgay`/`historyCa`),
+  không còn theo ngày/ca của form quét; đổi ngày ⇒ ẩn cảnh báo ngay (khoá `attCheckedKey`), bỏ kết quả lượt cũ; kiểm lại khi
+  quay lại trang (focus / visibilitychange) và mỗi 60 giây.
+- "Đã điểm danh" (`shift-attendance.ts`) = phiếu Ca có ≥ 1 dòng ĐÃ LƯU, HOẶC phiếu Tổ phân ca (vd Tổ cơ điện) có dòng
+  `ca_phan_cong` = ca đó / `CA_NGAY`. KHÔNG cần Gửi.
+- "Điểm danh ngay" → `/dashboard/attendance/shift?ngay=&ca=&from=product`: màn điểm danh mở Ca/Tổ của CHÍNH người quét
+  (`ca_mac_dinh` hồ sơ → phân công → ca ở Hub), ngày theo Hub; chọn sẵn bố trí lần trước + chính người quét với việc mặc
+  định trong hồ sơ (`cong_viec_mac_dinh_id`, nếu thuộc Ca/Tổ). Khối "Mở từ màn quét": "Quay lại quét" + "Xác nhận nhân sự &
+  quay lại quét" (lưu ngay rồi về màn quét).
+- Header phiếu 1 hàng: trạng thái + mã phiếu (co lại) | nút "Bỏ qua phiếu này" (mobile chỉ "Bỏ qua") — thay nút "Bỏ phiếu ca
+  này" cũ ở dưới.
+
+## Quyền mark_all = TOÀN ĐƠN VỊ (GĐ2, 2026-11-30, chờ chạy migration 20261228 + test tay)
+Người dùng chốt: "chấm công & điểm danh toàn đơn vị (nhân sự thuộc nhà máy / phòng ban của mình)".
+- Migration `20261228_attendance_mark_all_unit_scope.sql` (**chạy tay TRƯỚC deploy**): `attendance_can_view_all` = admin |
+  approve | close_month (bỏ mark_all); `attendance_can_view_staff` / `attendance_can_mark_staff`: mark | mark_all chỉ nhân sự
+  `department_id = attendance_my_department_id()`, admin toàn nhà máy. Mọi `CREATE OR REPLACE` 3 hàm này về sau chép từ 20261228.
+- Client khớp SQL qua `src/lib/attendance/scope.ts` (`attendanceViewsAllFactory`, `attendanceCanSeeUnitReports`,
+  `attendanceScopeDepartment`): Lịch công (chấm toàn nhà máy chỉ admin), Bảng công + Thi đua năm (mark_all ⇒ khoá phòng ban
+  của mình; chưa có phòng ban ⇒ không thấy ai), Sổ phép (RLS tự lọc: view ⇒ chỉ mình).
+- KHÔNG đổi quyền mở / sửa phiếu điểm danh Ca/Tổ (`attendance_can_edit_any_section`) — Ca/Tổ đều thuộc nhà máy chế biến.
+- Người có mark_all mà hồ sơ chưa có phòng ban ⇒ không chấm được ai (câu SQL kiểm cuối file migration).
