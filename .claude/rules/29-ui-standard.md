@@ -74,10 +74,10 @@ Kiểm tra: `npx tsc --noEmit` + `npx eslint <file>` — không `npm run build`.
 | Module | Danh sách | Dòng xổ | Chi tiết 70/30 + PDF | Xem file token | QR phiếu + Quét QR |
 |---|---|---|---|---|---|
 | Bảo trì | ✅ | Lý lịch ✅ · Biên bản ✅ · Tổng quan ✅ | ✅ (+ bản chưa ký nhúng) | ✅ | ✅ (quét ở Lý lịch) |
-| Điều xe | ✅ | ✅ | ✅ (+ bản chưa ký nhúng) | ✅ | ✅ |
+| Điều xe | ✅ (cột Duyệt inline, GĐ8) | ✅ | ✅ (PDF dựng tại chỗ, dấu duyệt) | ✅ (chỉ phiếu ký số cũ) | ✅ |
 | Kiểm nghiệm | ✅ | ✅ (ngày → lô → số liệu mẫu) | ✅ `/dashboard/quality/[date]` | ✅ | ✅ (tab Xếp hạng) |
 | Đề nghị mua | ✅ | ✅ (dòng vật tư) | ✅ (+ bản chưa ký nhúng khi Nháp) | ✅ | ✅ (Đã tích hợp Quét QR ở ô tìm) |
-| Sản lượng | ✅ StatusBadge (cảnh báo/nguồn) + ListState + bảng Thống kê chuẩn; Converter theme + banner | ✅ (ngày → xe / chuyến) | ✅ `/dashboard/output/day/[date]` (PDF ngày nhúng loadBytes) | — | ✅ QR góc phải trên PDF ngày + Quét QR ở ô tìm |
+| Sản lượng | ✅ StatusBadge (cảnh báo/nguồn) + ListState + bảng Thống kê chuẩn; Converter theme + banner; cột Duyệt SL inline (GĐ8b) | ✅ (ngày → xe / chuyến) | ✅ `/dashboard/output/day/[date]` (PDF ngày A4 ngang nhúng loadBytes, dấu duyệt) | — | ✅ QR góc phải trên PDF ngày + Quét QR ở ô tìm |
 | Văn bản | (Doc-UI riêng) | ✅ tiến trình ký | ✅ | ❌ (lưu tên object) | — |
 | ISO tài liệu | (Doc-UI riêng) | ✅ hồ sơ con | ✅ | ❌ (lưu tên object) | — |
 | Xuất hàng | ✅ | ✅ (xe + lô gán + chỉ tiêu + KH được cấp) | ✅ `/dashboard/export/[id]` (PDF nhúng loadBytes) | — | ✅ (quét QR EUDR + quét QR kiện lên xe) |
@@ -100,3 +100,10 @@ nhận `loadBytes={() => build…DraftPdfBytes(...)}` + `sourceKey` (đổi đ�
 trống). Chỉ dựng khi ĐÃ tải xong trạng thái ký và chắc chắn chưa có yêu cầu ký (lỗi tải ⇒ không
 dựng). Hàm dựng: `buildMaintenanceDraftPdfBytes(bundle,…)`, `buildDispatchEntryDraftPdfBytes`,
 `buildQualityKqknDraftPdfBytes` — cùng nội dung nút "In/Xuất PDF chưa ký".
+
+## H. Trả về ngay ở trang chi tiết (GĐ7, 2026-11-30, chờ test tay)
+Hook `src/app/dashboard/_components/use-signing-return.tsx` (`useSigningReturn({ yeuCauId, userId, onReturned })`): tự đọc
+`yeu_cau_ky` + `nguoi_ky` theo yêu cầu; `canReturn` mirror màn ký `ky/[id]` (đang luân chuyển, tôi có tên, chưa ký, có người ký
+trước đã ký); trả `action` (đưa vào `danger` của `SignActionBox`) + `dialog` (`ReasonConfirmDialog`, lý do bắt buộc, POST
+`/api/signing/return-request`). Đã gắn: Bảo trì, Đề nghị mua, Kiểm nghiệm ngày, Báo cáo định mức, Báo cáo kho theo ngày. Hook gọi
+TRƯỚC mọi `return` sớm của trang. Trang chi tiết mới có ký số ⇒ dùng hook này, không tự viết lại điều kiện.

@@ -355,8 +355,10 @@ export async function loadF01Model(accessToken: string | null, factoryId: string
   const personOf = (l: LineRow): F01Person | null => {
     const p = linePerson(l, name)
     if (!p) return null
-    const out: F01Person = { ten: p.ten, xepLoai: p.xepLoai }
+    // GĐ3 — tên tạm (gõ tay) in nghiêng + gạch dưới ⇒ bỏ hậu tố "(tạm)" của linePerson.
+    const out: F01Person = { ten: p.tam ? (l.thay_the_ten || "").trim() || p.ten : p.ten, xepLoai: p.xepLoai }
     if (p.thayCho !== undefined) out.thayCho = p.thayCho
+    if (p.tam) out.tam = true
     return out
   }
   /** Việc của Ca/Tổ (20261211): tổ ⇒ unit_code; ca ⇒ việc ca sản xuất của dây chuyền. Việc khác có người ⇒ thêm cuối. */

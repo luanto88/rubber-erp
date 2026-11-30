@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { CheckCircle2, ClipboardList, Clock, Plus, Wrench } from "lucide-react"
@@ -11,7 +11,13 @@ import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-t
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
 import { type MaintenanceSigningStatus } from "./records/_components/maintenance-sign-types"
-import { canSeeMaintenanceRecordCost } from "./_components/maintenance-data"
+import {
+  canSeeMaintenanceRecordCost,
+  canViewAllMaintenanceRecords,
+  isMyMaintenanceRecord,
+  loadMySignerRecordIds,
+} from "./_components/maintenance-data"
+import { ListScopeBar, type ListScope } from "@/app/dashboard/_components/list-scope-bar"
 import { MaintenanceLinesDetail, MaintenanceRowActions, MaintenanceSignCell, type MaintenanceLineSummary } from "./_components/maintenance-row-cells"
 import { ExpandableRow, ExpandHeaderCell, ExpandAllToggle } from "@/app/dashboard/_components/doc-ui/expandable-row"
 import { HangMucLabel } from "./_components/hang-muc-label"
@@ -29,6 +35,20 @@ type KpiData = {
   approvedMonth: number
   totalCostUSD: number
 }
+
+type MonthRow = {
+  id: string
+  trang_thai: string
+  ngay: string
+  nguoi_tao: string | null
+  created_by: string | null
+  nv_phu_trach: string | null
+  phu_trach_bao_tri: string | null
+}
+
+/** Số biên bản tải để lọc "Gần đây" theo phạm vi (lọc ở client rồi lấy 8). */
+const RECENT_POOL = 200
+const RECENT_SHOW = 8
 
 type RecentRecord = {
   id: string
@@ -63,8 +83,11 @@ export default function MaintenanceDashboardPage() {
   const [factoryId, setFactoryId] = useState<string | null>(null)
   const [user, setUser] = useState<SessionUser | null>(null)
   const [loading, setLoading] = useState(true)
-  const [kpi, setKpi] = useState<KpiData>({ totalMonth: 0, pendingApproval: 0, approvedMonth: 0, totalCostUSD: 0 })
-  const [recent, setRecent] = useState<RecentRecord[]>([])
+  const [monthRows, setMonthRows] = useState<MonthRow[]>([])
+  const [recentPool, setRecentPool] = useState<RecentRecord[]>([])
+  // GĐ9: phạm vi "Của tôi | Tất cả" — KPI và "Gần đây" tính theo cùng phạm vi.
+  const [scope, setScope] = useState<ListScope>("mine")
+  const [signerIds, setSignerIds] = useState<Set<string>>(() => new Set())
   const [signingStatusByRecord, setSigningStatusByRecord] = useState<Map<string, MaintenanceSigningStatus>>(new Map())
   const [signingStatusLoaded, setSigningStatusLoaded] = useState(false)
   // Lỗi tải trạng thái ký: GIỮ map cũ + hiện nút thử lại, KHÔNG coi như "chưa gửi ký" (trước đây
@@ -125,7 +148,7 @@ export default function MaintenanceDashboardPage() {
       const [allRes, recentRes] = await Promise.all([
         supabase
           .from("maintenance_records")
-          .select("id, trang_thai, ngay")
+          .select("id, trang_thai, ngay, nguoi_tao, created_by, nv_phu_trach, phu_trach_bao_tri")
           .eq("factory_id", fid)
           .gte("ngay", firstOfMonth),
         supabase
@@ -133,22 +156,15 @@ export default function MaintenanceDashboardPage() {
           .select("id, ma_bb, hang_muc, bo_phan, ngay, trang_thai, nguoi_tao, created_by, nv_phu_trach, phu_trach_bao_tri, maintenance_record_lines(ma_tb, ten_tb, noi_dung, cac_khac_phuc, chi_phi_dk, loai_tien, ten_tai_xe, loai_sua_chua, sort_order)")
           .eq("factory_id", fid)
           .order("created_at", { ascending: false })
-          .limit(8),
+          .limit(RECENT_POOL),
       ])
 
-      const allRows = allRes.data || []
-      const totalMonth = allRows.length
-      const pendingApproval = allRows.filter((r) => r.trang_thai === "cho_duyet").length
-      const approvedMonth = allRows.filter((r) => r.trang_thai === "da_duyet").length
-
-      setKpi({ totalMonth, pendingApproval, approvedMonth, totalCostUSD: 0 })
-      const recentRows = (recentRes.data || []) as RecentRecord[]
-      setRecent(recentRows)
-      void loadSigningStatuses(fid, recentRows)
+      setMonthRows((allRes.data || []) as MonthRow[])
+      setRecentPool((recentRes.data || []) as RecentRecord[])
     } finally {
       setLoading(false)
     }
-  }, [loadSigningStatuses])
+  }, [])
 
   useEffect(() => {
     const bootstrap = async () => {
@@ -163,6 +179,7 @@ export default function MaintenanceDashboardPage() {
         const fid = authState.user?.factory_id || (await getActiveFactoryId())
         if (!fid) { setLoading(false); return }
         setFactoryId(fid)
+        void loadMySignerRecordIds("maintenance").then(setSignerIds)
       } catch {
         setLoading(false)
       }
@@ -173,6 +190,34 @@ export default function MaintenanceDashboardPage() {
   useEffect(() => {
     if (factoryId) void loadData(factoryId)
   }, [factoryId, loadData])
+
+  const canViewAll = canViewAllMaintenanceRecords(user)
+  const effectiveScope: ListScope = canViewAll ? scope : "mine"
+  const recent = useMemo(
+    () =>
+      (effectiveScope === "mine"
+        ? recentPool.filter((r) => isMyMaintenanceRecord(user, r, signerIds))
+        : recentPool
+      ).slice(0, RECENT_SHOW),
+    [recentPool, effectiveScope, user, signerIds],
+  )
+  const kpi = useMemo<KpiData>(() => {
+    const rows = effectiveScope === "mine" ? monthRows.filter((r) => isMyMaintenanceRecord(user, r, signerIds)) : monthRows
+    return {
+      totalMonth: rows.length,
+      pendingApproval: rows.filter((r) => r.trang_thai === "cho_duyet").length,
+      approvedMonth: rows.filter((r) => r.trang_thai === "da_duyet").length,
+      totalCostUSD: 0,
+    }
+  }, [monthRows, effectiveScope, user, signerIds])
+
+  // Trạng thái ký cho đúng các dòng "Gần đây" đang hiện — khoá ổn định theo tập id.
+  const recentRef = useRef<RecentRecord[]>([])
+  useEffect(() => { recentRef.current = recent }, [recent])
+  const recentIdsKey = useMemo(() => recent.map((r) => r.id).join(","), [recent])
+  useEffect(() => {
+    if (factoryId && !loading) void loadSigningStatuses(factoryId, recentRef.current)
+  }, [factoryId, loading, recentIdsKey, loadSigningStatuses])
 
   // Biên bản còn thiếu vật tư mua ngoài / gia công ⇒ ô "Ký duyệt" hiện nhãn chờ thay nút "Gửi ký duyệt".
   const [ktBlocked, setKtBlocked] = useState<Record<string, { label: string; reason: string }>>({})
@@ -215,6 +260,13 @@ export default function MaintenanceDashboardPage() {
       />
 
       <KtShortageBanner onRecords={(list) => setKtBlocked(buildKtBlockedMap(list))} />
+
+      <ListScopeBar
+        canViewAll={canViewAll}
+        value={scope}
+        onChange={setScope}
+        mineHint="Số liệu và danh sách theo biên bản bạn lập, phụ trách hoặc có tên trong luồng ký"
+      />
 
       {/* KPI Cards */}
       <StatGrid cols={4}>
@@ -313,6 +365,7 @@ export default function MaintenanceDashboardPage() {
                       onCancelled={() => { if (factoryId) void loadSigningStatuses(factoryId, recent) }}
                       showToast={(msg, ok = true) => setToast({ msg, ok })}
                       blocked={ktBlocked[r.id] || null}
+                      resignHref={`/dashboard/maintenance/records/${r.id}`}
                     />
                   </td>
                 </ExpandableRow>

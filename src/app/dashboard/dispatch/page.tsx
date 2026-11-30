@@ -1,6 +1,5 @@
 "use client"
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
-import { useRouter } from "next/navigation"
 import { createPortal } from "react-dom"
 import dynamic from "next/dynamic"
 import { supabase } from "@/lib/supabase"
@@ -10,11 +9,12 @@ import { buildLoThuHoach as buildLoThuHoachFromPoints, calcManhattanKm as calcMa
 import { replaceDispatchEntryRows } from "@/lib/dispatch-entry-rows"
 import { formatDateDisplay, getFactoryTodayISO, getTodayISODate, isDateInRange } from "@/lib/date-utils"
 import { renderDispatchPlanImage, shareDispatchPlanImage } from "@/lib/dispatch-plan-image"
-import { buildDispatchEntryDraftPdfBytes, downloadDispatchEntryPdf, downloadDispatchStatsPdf, downloadDispatchTripPdf } from "@/lib/dispatch-pdf"
+import { buildDispatchEntryDraftPdfBytes, buildDispatchEntryPdfDoc, dispatchEntryPdfFileName, downloadDispatchEntryPdf, downloadDispatchStatsPdf, downloadDispatchTripPdf } from "@/lib/dispatch-pdf"
+import { shareReportImages } from "@/lib/pdf-share-image"
+import { approvalStampText, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
 import { buildStorageDownloadUrl } from "@/lib/storage-download"
-import { DispatchSignModal } from "@/app/dashboard/dispatch/_components/dispatch-sign-modal"
 import type { DispatchSigningStatus } from "@/app/dashboard/dispatch/_components/dispatch-sign-status"
-import { SignStatusBadge } from "@/app/dashboard/_components/sign-status-badge"
+import { ReasonConfirmDialog } from "@/app/dashboard/_components/reason-confirm-dialog"
 import { RowAction } from "@/app/dashboard/_components/doc-ui/row-action"
 import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
@@ -30,7 +30,6 @@ import { useIsDesktop } from "@/app/dashboard/_components/doc-ui/use-is-desktop"
 import { InspectorCard, MetaList, MetaRow, StatusSummaryBar } from "@/app/dashboard/_components/doc-ui/inspector-card"
 import { SignActionBox, type SignAction } from "@/app/dashboard/_components/doc-ui/sign-action-box"
 import { TimelineProgress, TimelineSteps, type TimelineStepItem } from "@/app/dashboard/_components/doc-ui/timeline-steps"
-import { computeMyTurn } from "@/app/dashboard/_components/signing-my-turn"
 import { fetchSigningStatusList } from "@/app/dashboard/_components/signing-status-fetch"
 import { FALLBACK_DRIVERS, FALLBACK_VEHICLES } from "@/lib/dispatch-vehicle-master"
 import { EMPTY_NOTE_FILTER, matchesNoteFilterMulti } from "@/lib/note-filter"
@@ -44,7 +43,7 @@ import { RequiredNoteSelect } from "@/app/dashboard/_components/required-note-se
 import { KpiLinkPrompt } from "@/app/dashboard/_components/kpi-link-prompt"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
-import { Truck, Plus, ChevronRight, X, Search, Calendar, Pencil, Check, Weight, Info, Download, Map as MapIcon, Lock, Unlock, Upload, BarChart3, FileText, Copy, UserX, Loader2, Eye, AlertTriangle, ImageIcon, ArrowUp, ArrowDown, QrCode } from "lucide-react"
+import { Truck, Plus, ChevronRight, X, Search, Calendar, Pencil, Check, Weight, Info, Download, Map as MapIcon, Lock, Unlock, Upload, BarChart3, FileText, Copy, UserX, Loader2, Eye, ImageIcon, ArrowUp, ArrowDown, QrCode, Share2, Send, Undo2, CircleCheck } from "lucide-react"
 
 // html5-qrcode đụng navigator.mediaDevices ⇒ chỉ chạy ở client (mirror maintenance/history).
 const QrScanner = dynamic(
@@ -104,7 +103,17 @@ type DispatchEntry = {
   created_at?: string
   ma_dx?: string
   created_by?: string | null
+  // GĐ8 (2026-11-30) — luồng phê duyệt thay ký số (migration 20261230_dispatch_approval.sql).
+  trang_thai_duyet?: "nhap" | "cho_duyet" | "da_duyet" | "tra_ve" | null
+  nguoi_duyet_ten?: string | null
+  duyet_luc?: string | null
+  tra_ve_ly_do?: string | null
 }
+
+const approvalOf = (entry: Pick<DispatchEntry, "trang_thai_duyet" | "nguoi_duyet_ten" | "duyet_luc">): ApprovalStamp | null =>
+  entry.trang_thai_duyet === "da_duyet" && entry.duyet_luc
+    ? { ten: entry.nguoi_duyet_ten || "Người duyệt", luc: entry.duyet_luc }
+    : null
 
 type GeoJsonFeature = {
   type: string
@@ -757,10 +766,9 @@ export default function DispatchPage() {
   // Danh sách: phiếu đang xổ bảng chuyến (quy tắc "dòng có chi tiết con", rule 05).
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
   // Trang chi tiết (chuẩn 70/30 — rule 29): tab mobile + tab cột tài liệu.
-  const router = useRouter()
   const isDesktop = useIsDesktop()
   const [detailMobileTab, setDetailMobileTab] = useState<"doc" | "info">("info")
-  const [detailDocTab, setDetailDocTab] = useState<"file" | "content">("file")
+  const [detailDocTab, setDetailDocTab] = useState<"file" | "content" | "legacy">("file")
   const toggleExpanded = useCallback((id: string) => {
     setExpandedIds(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })
   }, [])
@@ -837,12 +845,15 @@ export default function DispatchPage() {
   const [signingStatusByEntry, setSigningStatusByEntry] = useState<Map<string, DispatchSigningStatus>>(new Map())
   // Cờ "đã tải xong trạng thái ký lần đầu" — tránh nút Sửa/Xóa hiện ra rồi mới ẩn khi phát hiện
   // phiếu đã "Đã ký duyệt" (race condition đã báo 2026-08-31, mirror đúng cách xử lý ở Kiểm nghiệm).
-  const [signingStatusLoaded, setSigningStatusLoaded] = useState(false)
+  const [, setSigningStatusLoaded] = useState(false)
   // Lỗi tải trạng thái ký: GIỮ map cũ + nút thử lại, KHÔNG coi như "chưa gửi ký" — trước đây lỗi
   // bị nuốt, map rỗng → badge sai và nút PDF render bản CHƯA ký (bug báo 2026-09-26).
-  const [signingStatusError, setSigningStatusError] = useState(false)
+  const [, setSigningStatusError] = useState(false)
   const signingReqSeq = useRef(0)
-  const [signModalEntry, setSignModalEntry] = useState<DispatchEntry | null>(null)
+  // GĐ8 — phê duyệt (Gửi duyệt / Duyệt / Trả về / Huỷ duyệt) ngay trên dòng + trang chi tiết.
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null)
+  const [reasonDialog, setReasonDialog] = useState<null | { entry: DispatchEntry; mode: "return" | "unapprove" }>(null)
+  const [shareBusyId, setShareBusyId] = useState<string | null>(null)
 
   // "Gắn bản ghi tại chỗ" — gợi ý gắn phiếu vừa lưu vào công việc KPI đang mở hôm nay
   const [kpiPrompt, setKpiPrompt] = useState<null | { recordId: string; recordLabel: string }>(null)
@@ -995,6 +1006,7 @@ export default function DispatchPage() {
       })
       setEntries(withCode)
       setEntriesLoaded(true)
+      return withCode as DispatchEntry[]
     } finally {
       setLoading(false)
     }
@@ -1271,10 +1283,53 @@ export default function DispatchPage() {
         entry: exportEntry,
         trips: dayAnalytics.trips,
         factoryName,
-        makerName,
+        approval: approvalOf(entry),
       })
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Không tạo được PDF ngày")
+    }
+  }
+
+  // GĐ8 — chia sẻ phiếu ngày dưới dạng ẢNH PNG (toàn bộ chuyến, có dấu duyệt nếu đã duyệt).
+  const shareEntryImage = async (entry: DispatchEntry) => {
+    setShareBusyId(entry.id)
+    try {
+      const dayAnalytics = buildDispatchAnalytics([entry], deliveryPoints, {})
+      if (dayAnalytics.trips.length === 0) { showToast("Phiếu chưa có chuyến để chia sẻ"); return }
+      const doc = await buildDispatchEntryPdfDoc({ entry, trips: dayAnalytics.trips, factoryName, approval: approvalOf(entry) })
+      await shareReportImages([{ doc, fileName: dispatchEntryPdfFileName(entry) }])
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không tạo được ảnh phiếu")
+    } finally {
+      setShareBusyId(null)
+    }
+  }
+
+  // GĐ8 — gọi RPC phê duyệt rồi tải lại danh sách (cập nhật luôn phiếu đang mở ở trang chi tiết).
+  const runApproval = async (
+    entry: DispatchEntry,
+    action: "submit" | "approve" | "return" | "unapprove",
+    lyDo?: string,
+  ): Promise<boolean> => {
+    if (!factoryId) return false
+    setApprovalBusyId(entry.id)
+    try {
+      const { error } =
+        action === "submit" ? await supabase.rpc("dispatch_submit_approval", { p_entry_id: entry.id })
+        : action === "unapprove" ? await supabase.rpc("dispatch_unapprove", { p_entry_id: entry.id, p_ly_do: lyDo || "" })
+        : await supabase.rpc("dispatch_review", { p_entry_id: entry.id, p_action: action, p_ly_do: lyDo ?? null })
+      if (error) { showToast(error.message); return false }
+      showToast(
+        action === "submit" ? "Đã gửi duyệt phiếu điều xe"
+        : action === "approve" ? "Đã duyệt phiếu điều xe"
+        : action === "return" ? "Đã trả về phiếu điều xe"
+        : "Đã huỷ duyệt — phiếu về Nháp",
+      )
+      const updated = await loadData(factoryId)
+      if (updated) setSelected((cur) => (cur && cur.id === entry.id ? updated.find((e) => e.id === entry.id) ?? cur : cur))
+      return true
+    } finally {
+      setApprovalBusyId(null)
     }
   }
 
@@ -1459,9 +1514,9 @@ export default function DispatchPage() {
   // Save (add or edit)
   const handleSave = async () => {
     if (!factoryId) return
-    if (editId && currentUser?.role !== "admin" &&
-        signingStatusByEntry.get(editId)?.trangThai === "hoan_tat") {
-      showToast("Phiếu này đã ký duyệt — chỉ admin được xóa/sửa")
+    const editingEntry = editId ? entries.find((e) => e.id === editId) : undefined
+    if (editingEntry && currentUser?.role !== "admin" && editingEntry.trang_thai_duyet === "da_duyet") {
+      showToast("Phiếu này đã duyệt — chỉ admin được sửa (Huỷ duyệt trước)")
       return
     }
     setSaving(true)
@@ -1494,6 +1549,10 @@ export default function DispatchPage() {
           })
           .eq("id", editId)
         if (error) { showToast(error.message); return }
+        // Sửa phiếu đang chờ duyệt ⇒ về Nháp, phải gửi duyệt lại.
+        if (editingEntry?.trang_thai_duyet === "cho_duyet") {
+          await supabase.rpc("dispatch_back_to_draft", { p_entry_id: editId })
+        }
         await replaceDispatchEntryRows(supabase, {
           dispatchEntryId: editId,
           ngay: formNgay,
@@ -1556,8 +1615,8 @@ export default function DispatchPage() {
   // Delete
   const handleDelete = async (id: string) => {
     if (!factoryId) return
-    if (currentUser?.role !== "admin" && signingStatusByEntry.get(id)?.trangThai === "hoan_tat") {
-      showToast("Phiếu này đã ký duyệt — chỉ admin được xóa/sửa")
+    if (currentUser?.role !== "admin" && entries.find((e) => e.id === id)?.trang_thai_duyet === "da_duyet") {
+      showToast("Phiếu này đã duyệt — chỉ admin được xóa (Huỷ duyệt trước)")
       return
     }
     const { error } = await supabase.from("dispatch_entries").delete().eq("id", id)
@@ -1795,21 +1854,89 @@ export default function DispatchPage() {
     </ModalShell>
   )
 
-  // Modal ký dùng chung cho danh sách + trang chi tiết.
-  const signModalNode = signModalEntry && factoryId && currentUser && (
-        <DispatchSignModal
-          open
-          onClose={() => {
-            setSignModalEntry(null)
-            void loadSigningStatus(factoryId, entries.map((e) => e.id))
-          }}
-          factoryId={factoryId}
-          currentUser={currentUser}
-          entry={signModalEntry}
-          deliveryPoints={deliveryPoints}
-          factoryName={factoryName}
-        />
-      )
+  // GĐ8 — quyền phê duyệt (khớp RPC trong 20261230_dispatch_approval.sql).
+  const isAdminUser = currentUser?.role === "admin"
+  const canSubmitApproval = (entry: DispatchEntry) =>
+    !!currentUser &&
+    ["nhap", "tra_ve"].includes(entry.trang_thai_duyet || "nhap") &&
+    (entry.rows || []).length > 0 &&
+    (isAdminUser || (hasPermission(currentUser, "dispatch.edit") && entry.created_by === currentUser.id))
+  const canReviewApproval = (entry: DispatchEntry) =>
+    !!currentUser &&
+    entry.trang_thai_duyet === "cho_duyet" &&
+    (isAdminUser || (hasPermission(currentUser, "dispatch.phe_duyet") && entry.created_by !== currentUser.id))
+  const canUnapprove = (entry: DispatchEntry) => isAdminUser && entry.trang_thai_duyet === "da_duyet"
+  const approvalLine = (entry: DispatchEntry) => {
+    const stamp = approvalOf(entry)
+    return stamp ? approvalStampText(stamp).replace(/^Phiếu được duyệt bởi /, "") : ""
+  }
+
+  // Ô "Duyệt" trên dòng danh sách: badge + "✓ Tên giờ" + nút Gửi duyệt / Duyệt / Trả về / Huỷ duyệt.
+  const renderApprovalCell = (entry: DispatchEntry) => {
+    const status = entry.trang_thai_duyet || "nhap"
+    const busy = approvalBusyId === entry.id
+    const btn = "inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11.5px] font-bold transition-colors disabled:opacity-50"
+    return (
+      <div className="flex flex-col items-start gap-1 whitespace-nowrap">
+        <div className="flex flex-nowrap items-center gap-1">
+          <span className="shrink-0" title={status === "tra_ve" && entry.tra_ve_ly_do ? `Lý do trả về: ${entry.tra_ve_ly_do}` : undefined}>
+            <StatusBadge domain="dispatch_approval" status={status} />
+          </span>
+          {canSubmitApproval(entry) && (
+            <button type="button" disabled={busy} onClick={() => void runApproval(entry, "submit")}
+              className={`${btn} border-brand-600 bg-brand-600 text-white hover:bg-brand-700`}>
+              {busy ? <Loader2 size={12} className="animate-spin"/> : <Send size={12}/>} Gửi duyệt
+            </button>
+          )}
+          {canReviewApproval(entry) && (
+            <>
+              <button type="button" disabled={busy} onClick={() => void runApproval(entry, "approve")}
+                className={`${btn} border-brand-600 bg-brand-600 text-white hover:bg-brand-700`}>
+                {busy ? <Loader2 size={12} className="animate-spin"/> : <CircleCheck size={12}/>} Duyệt
+              </button>
+              <button type="button" disabled={busy} onClick={() => setReasonDialog({ entry, mode: "return" })}
+                className={`${btn} border-rose-200 bg-white text-rose-700 hover:bg-rose-50`}>
+                <Undo2 size={12}/> Trả về
+              </button>
+            </>
+          )}
+          {canUnapprove(entry) && (
+            <button type="button" disabled={busy} onClick={() => setReasonDialog({ entry, mode: "unapprove" })}
+              className={`${btn} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}>
+              <Undo2 size={12}/> Huỷ duyệt
+            </button>
+          )}
+        </div>
+        {status === "da_duyet" && approvalLine(entry) && (
+          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+            <Check size={12} className="shrink-0 text-emerald-600" strokeWidth={3}/>
+            <span className="whitespace-nowrap">{approvalLine(entry)}</span>
+          </span>
+        )}
+        {status === "tra_ve" && entry.tra_ve_ly_do && (
+          <span className="max-w-[260px] truncate text-[11px] text-rose-600" title={entry.tra_ve_ly_do}>{entry.tra_ve_ly_do}</span>
+        )}
+      </div>
+    )
+  }
+
+  // GĐ8 — hộp nhập lý do Trả về / Huỷ duyệt (dùng chung danh sách + chi tiết).
+  const reasonDialogNode = reasonDialog && (
+    <ReasonConfirmDialog
+      title={reasonDialog.mode === "return" ? "Trả về phiếu điều xe" : "Huỷ duyệt phiếu điều xe"}
+      subtitle={`${reasonDialog.entry.ma_dx || ""} · ngày ${formatDateDisplay(toISO(reasonDialog.entry.ngay)) || reasonDialog.entry.ngay}`}
+      points={reasonDialog.mode === "return"
+        ? ["Phiếu về trạng thái “Bị trả về”, người lập sửa rồi gửi duyệt lại.", "Người lập nhận thông báo kèm lý do."]
+        : ["Phiếu về Nháp, mở lại cho sửa / xoá.", "Dấu “Phiếu được duyệt bởi …” bị gỡ khỏi PDF."]}
+      confirmLabel={reasonDialog.mode === "return" ? "Trả về" : "Huỷ duyệt"}
+      busy={approvalBusyId === reasonDialog.entry.id}
+      onCancel={() => setReasonDialog(null)}
+      onConfirm={(reason) => {
+        const { entry, mode } = reasonDialog
+        void runApproval(entry, mode, reason).then((ok) => { if (ok) setReasonDialog(null) })
+      }}
+    />
+  )
 
   const ToastNotification = () => toast ? (
     <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-5 py-3 bg-emerald-600 text-white rounded-xl shadow-lg animate-[fadeInUp_0.3s_ease-out]">
@@ -2128,7 +2255,7 @@ export default function DispatchPage() {
                 <th className="text-right">Số xe</th>
                 <th className="text-right">Tổng KL tươi</th>
                 <th className="text-right">Tổng KL khô</th>
-                <th>Ký duyệt</th>
+                <th>Duyệt</th>
                 <ExpandHeaderCell>Thao tác</ExpandHeaderCell>
               </tr>
             </thead>
@@ -2143,9 +2270,10 @@ export default function DispatchPage() {
                 // hiện tại đang NULL created_by, khiến rule cũ vô hiệu hoá hoàn toàn ownership).
                 const canOwnerEditEntry = !!currentUser &&
                   (currentUser.role === "admin" || entry.created_by === currentUser.id)
-                // Sau khi phiếu đã "Đã ký duyệt" (hoan_tat), chỉ admin được Sửa/Xóa.
-                const isEntryLocked = currentUser?.role !== "admin" &&
-                  signingStatusByEntry.get(entry.id)?.trangThai === "hoan_tat"
+                // GĐ8 — phiếu ĐÃ DUYỆT chỉ admin được Sửa/Xóa (admin Huỷ duyệt trước khi sửa).
+                const approvalStatus = entry.trang_thai_duyet || "nhap"
+                const isEntryLocked = currentUser?.role !== "admin" && approvalStatus === "da_duyet"
+                // Phiếu cũ đã ký số (trước GĐ8): vẫn xem / tải file đã ký.
                 const signStatus = signingStatusByEntry.get(entry.id)
                 const signedFile = signStatus?.fileHienTai ?? null
                 const signDone = signStatus?.trangThai === "hoan_tat"
@@ -2188,9 +2316,7 @@ export default function DispatchPage() {
                 const actionCell = (
                   <IconActionGroup>
                         <RowAction kind="view" label="Xem chi tiết phiếu" onClick={openDetail} />
-                        {!signingStatusLoaded ? (
-                          <span className="inline-flex h-8 w-8 items-center justify-center text-slate-300"><Loader2 size={14} className="animate-spin"/></span>
-                        ) : signedFile ? (
+                        {signedFile ? (
                           <>
                             <RowAction kind="signed"
                               label={signDone ? "Xem file đã ký duyệt" : "Xem file đã ký Lập bảng"}
@@ -2206,22 +2332,23 @@ export default function DispatchPage() {
                               label={signDone ? "Tải file đã ký duyệt về máy" : "Tải file đã ký (đang chờ ký tiếp)"}
                               href={buildStorageDownloadUrl(signedFile, `Phiếu điều xe ${entry.ma_dx || entry.ngay}`)} />
                           </>
-                        ) : signingStatusError ? (
-                          // Không biết phiếu đã ký hay chưa → KHÔNG render bản chưa ký (dễ nhầm với
-                          // file đã ký, đúng bug báo 2026-09-26).
-                          <RowAction kind="draft" label="Chưa tải được trạng thái ký" disabled />
-                        ) : (
-                          <RowAction kind="draft" label="Xuất PDF (chưa ký)" onClick={() => exportEntryPdf(entry)} />
-                        )}
+                        ) : null}
+                        <RowAction kind="download"
+                          label={approvalStatus === "da_duyet" ? "Tải PDF phiếu (đã duyệt)" : "Tải PDF phiếu (chưa duyệt)"}
+                          onClick={() => void exportEntryPdf(entry)} />
+                        <IconAction icon={Share2} tone="sky" label="Chia sẻ ảnh phiếu (PNG)"
+                          onClick={() => void shareEntryImage(entry)}
+                          disabled={shareBusyId !== null}
+                          loading={shareBusyId === entry.id} />
                         <IconAction icon={ImageIcon} tone="sky" label="Ảnh phiếu điều xe (gửi tài xế)"
                           onClick={() => void exportPlanImage(entry.id, entry.ngay, entry.rows || [])}
                           disabled={planImageBusy !== null}
                           loading={planImageBusy === entry.id} />
-                        {hasPermission(currentUser, "dispatch.edit") && canOwnerEditEntry && signingStatusLoaded && !signingStatusError && !isEntryLocked && (
+                        {hasPermission(currentUser, "dispatch.edit") && canOwnerEditEntry && !isEntryLocked && (
                           <RowAction kind="edit" onClick={() => openEdit(entry)} />
                         )}
                         <RowAction kind="copy" label="Nhân bản phiếu này" onClick={() => openClone(entry)} />
-                        {hasPermission(currentUser, "dispatch.delete") && canOwnerEditEntry && signingStatusLoaded && !signingStatusError && !isEntryLocked && (
+                        {hasPermission(currentUser, "dispatch.delete") && canOwnerEditEntry && !isEntryLocked && (
                           <RowAction kind="delete" onClick={() => setDelConfirm(entry.id)} />
                         )}
                   </IconActionGroup>
@@ -2254,29 +2381,8 @@ export default function DispatchPage() {
                     <td className="text-right font-semibold text-slate-700">{entryRows.length || 0} xe</td>
                     <td className="whitespace-nowrap text-right tabular-nums text-slate-600">{totalKLT.toLocaleString()} kg</td>
                     <td className="whitespace-nowrap text-right tabular-nums text-slate-600">{totalKLK.toLocaleString()} kg</td>
-                    <td onClick={(e) => e.stopPropagation()}>
-                      {!signingStatusLoaded ? (
-                        <Loader2 size={14} className="animate-spin text-slate-300"/>
-                      ) : signingStatusError && !signStatus ? (
-                        <button
-                          onClick={() => { if (factoryId) void loadSigningStatus(factoryId, entries.map((e) => e.id)) }}
-                          title="Không tải được trạng thái ký — bấm để thử lại"
-                          className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-bold text-amber-700 hover:bg-amber-50">
-                          <AlertTriangle size={14}/> Thử lại
-                        </button>
-                      ) : currentUser && (
-                        <SignStatusBadge
-                          status={signStatus}
-                          currentUser={currentUser}
-                          canCreate={hasPermission(currentUser, "dispatch.edit") && canOwnerEditEntry}
-                          continueRule="approver"
-                          onOpenSignPrompt={() => setSignModalEntry(entry)}
-                          onCancelled={() => { if (factoryId) void loadSigningStatus(factoryId, entries.map((e) => e.id)) }}
-                          showToast={showToast}
-                          cancelMessage="Hủy yêu cầu ký bảng phân xe này đang chờ Giám đốc nhà máy phê duyệt? Sau khi hủy, có thể bấm “Gửi ký duyệt” để tạo yêu cầu mới từ đầu."
-                          dataChangedTitle="Phiếu này đã bị ghi đè (thường qua đồng bộ Sản lượng) SAU khi đã ký duyệt — file đã ký không còn khớp dữ liệu hiện tại."
-                        />
-                      )}
+                    <td className="whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                      {renderApprovalCell(entry)}
                     </td>
                   </ExpandableRow>
                 )
@@ -2289,7 +2395,7 @@ export default function DispatchPage() {
 
       {deleteConfirmNode}
 
-      {signModalNode}
+      {reasonDialogNode}
     </div>
   )
 
@@ -2297,23 +2403,22 @@ export default function DispatchPage() {
   if (view === "detail" && selected) {
     // Chuẩn trang chi tiết (rule 29): header + DetailSplitLayout 70/30, cột trái = file đã ký nhúng
     // (DocViewer) / danh sách chuyến, cột phải = trạng thái + hành động ký + tiến trình + tổng hợp.
-    // Quyền Sửa giữ nguyên: chỉ người tạo (hoặc admin), phiếu đã ký duyệt chỉ admin.
-    const canEditSelected = !!currentUser && hasPermission(currentUser, "dispatch.edit") &&
-      (currentUser.role === "admin" || selected.created_by === currentUser.id) &&
-      signingStatusLoaded &&
-      !signingStatusError &&
-      !(currentUser.role !== "admin" && signingStatusByEntry.get(selected.id)?.trangThai === "hoan_tat")
+    // GĐ8 — Sửa: chỉ người tạo (hoặc admin); phiếu ĐÃ DUYỆT chỉ admin (Huỷ duyệt trước).
+    const approvalStatus = selected.trang_thai_duyet || "nhap"
     const canOwner = !!currentUser && (currentUser.role === "admin" || selected.created_by === currentUser.id)
-    const canCreateSign = !!currentUser && hasPermission(currentUser, "dispatch.edit") && canOwner
+    const canEditSelected = !!currentUser && hasPermission(currentUser, "dispatch.edit") && canOwner &&
+      !(currentUser.role !== "admin" && approvalStatus === "da_duyet")
+    // Phiếu cũ đã ký số (trước GĐ8) — giữ tab xem file đã ký.
     const st = signingStatusByEntry.get(selected.id)
-    const hasFile = !!st?.fileHienTai
-    // Chưa gửi ký ⇒ khung xem nhúng bản CHƯA ký (cùng nội dung "Xuất PDF ngày", toàn bộ chuyến).
-    const hasDraft = !hasFile && signingStatusLoaded && !signingStatusError && !st && (selected.rows || []).length > 0
-    const docTab: "file" | "content" = hasFile || hasDraft ? detailDocTab : "content"
+    const hasLegacyFile = !!st?.fileHienTai
+    const hasDraft = (selected.rows || []).length > 0
+    const docTab: "file" | "content" | "legacy" =
+      detailDocTab === "legacy" && hasLegacyFile ? "legacy" : detailDocTab === "content" || !hasDraft ? "content" : "file"
+    const selectedApproval = approvalOf(selected)
     const loadDraftPdf = async () => {
       const dayAnalytics = buildDispatchAnalytics([selected], deliveryPoints, {})
-      if (dayAnalytics.trips.length === 0) throw new Error("Phiếu chưa có chuyến để dựng bản xem trước")
-      return buildDispatchEntryDraftPdfBytes({ entry: selected, trips: dayAnalytics.trips, factoryName, makerName })
+      if (dayAnalytics.trips.length === 0) throw new Error("Phiếu chưa có chuyến để dựng PDF")
+      return buildDispatchEntryDraftPdfBytes({ entry: selected, trips: dayAnalytics.trips, factoryName, approval: selectedApproval })
     }
     const trips = selected.rows || []
     const totalFresh = trips.reduce((a, r) => a + getDispatchRowFresh(r), 0)
@@ -2321,48 +2426,51 @@ export default function DispatchPage() {
     const totalKm = trips.reduce((a, r) => a + (Number(r.so_km) || 0), 0)
     const ngayLabel = selected.ngay ? new Date(selected.ngay.includes("/") ? selected.ngay.split("/").reverse().join("-") : selected.ngay).toLocaleDateString("vi-VN") : "—"
     const fileName = `Phiếu điều xe ${selected.ma_dx || selected.ngay}`
-    const openFile = (download: boolean) => {
+    const openLegacyFile = (download: boolean) => {
       if (!st?.yeuCauId) return
       const q = download ? "download=1" : "view=1"
       void openSecureFile(`/api/signing/requests/${st.yeuCauId}/file-url?${q}&name=${encodeURIComponent(fileName)}`)
         .then(r => { if (!r.ok) showToast(r.error) })
     }
-    const reloadSign = () => { if (factoryId) void loadSigningStatus(factoryId, entries.map((e) => e.id)) }
 
-    // Tiến trình ký: Lập bảng → Giám đốc nhà máy.
-    const signTimeline: TimelineStepItem[] = st
-      ? (() => {
-          let currentSet = false
-          return [...st.signers].sort((a, b) => a.thuTu - b.thuTu).map((sg, i) => {
-            const done = sg.trangThai === "da_ky" || st.trangThai === "hoan_tat"
-            let state: TimelineStepItem["state"] = done ? "done" : "waiting"
-            if (!done && !currentSet) { currentSet = true; state = "current" }
-            const role = sg.userId === st.pheDuyetUserId ? "Giám đốc nhà máy" : "Lập bảng"
-            return { key: `${sg.userId}-${i}`, stepNo: i + 1, role, title: done ? "Đã ký" : state === "current" ? "Đang chờ ký" : "Chưa tới lượt", state, isMine: state === "current" && sg.userId === currentUser?.id }
-          })
-        })()
-      : [
-          { key: "lap", stepNo: 1, role: "Lập bảng", title: "Chưa gửi ký", state: "waiting" as const },
-          { key: "gd", stepNo: 2, role: "Giám đốc nhà máy", title: "Chưa gửi ký", state: "waiting" as const },
-        ]
-    const signDoneCount = signTimeline.filter(t => t.state === "done").length
+    // Tiến trình duyệt: Lập phiếu → Gửi duyệt → Duyệt.
+    const sent = approvalStatus === "cho_duyet" || approvalStatus === "da_duyet"
+    const approvalTimeline: TimelineStepItem[] = [
+      { key: "lap", stepNo: 1, role: "Lập phiếu", title: "Đã lập", state: "done" },
+      {
+        key: "gui", stepNo: 2, role: "Gửi duyệt",
+        title: approvalStatus === "tra_ve" ? `Bị trả về${selected.tra_ve_ly_do ? `: ${selected.tra_ve_ly_do}` : ""}` : sent ? "Đã gửi" : "Chưa gửi",
+        state: sent ? "done" : "current",
+      },
+      {
+        key: "duyet", stepNo: 3, role: "Duyệt",
+        title: approvalStatus === "da_duyet" ? approvalLine(selected) || "Đã duyệt" : approvalStatus === "cho_duyet" ? "Đang chờ duyệt" : "Chưa tới lượt",
+        state: approvalStatus === "da_duyet" ? "done" : approvalStatus === "cho_duyet" ? "current" : "waiting",
+        isMine: approvalStatus === "cho_duyet" && canReviewApproval(selected),
+      },
+    ]
+    const approvalDoneCount = approvalTimeline.filter(t => t.state === "done").length
 
-    const goSign = () => { if (st) router.push(`/dashboard/ky/${st.yeuCauId}`) }
+    const approvalBusy = approvalBusyId === selected.id
     let primary: SignAction | null = null
-    if (st?.trangThai === "dang_luan_chuyen") {
-      if (st.traVeLyDo && (currentUser?.role === "admin" || currentUser?.id === st.nguoiTao)) {
-        primary = { key: "resign", label: "Sửa & ký lại", icon: <Pencil size={16}/>, onClick: goSign }
-      } else if (computeMyTurn(st.signers, currentUser?.id)) {
-        primary = { key: "sign", label: "Ký ngay", icon: <Pencil size={16}/>, onClick: goSign }
-      }
-    } else if (!st && signingStatusLoaded && !signingStatusError && canCreateSign) {
-      primary = { key: "send", label: "Gửi ký duyệt", icon: <Pencil size={16}/>, onClick: () => setSignModalEntry(selected) }
+    if (canReviewApproval(selected)) {
+      primary = { key: "approve", label: "Duyệt", icon: <CircleCheck size={16}/>, onClick: () => void runApproval(selected, "approve"), loading: approvalBusy, disabled: approvalBusy }
+    } else if (canSubmitApproval(selected)) {
+      primary = { key: "submit", label: "Gửi duyệt", icon: <Send size={16}/>, onClick: () => void runApproval(selected, "submit"), loading: approvalBusy, disabled: approvalBusy }
     }
     const secondary: SignAction[] = [
-      { key: "plan", label: "Ảnh phiếu điều xe", icon: <ImageIcon size={14}/>, onClick: () => void exportPlanImage(selected.id, selected.ngay, trips), loading: planImageBusy === selected.id, disabled: planImageBusy !== null },
+      { key: "pdf", label: "Tải PDF phiếu", icon: <Download size={14}/>, onClick: () => void exportEntryPdf(selected) },
+      { key: "share", label: "Chia sẻ ảnh (PNG)", icon: <Share2 size={14}/>, onClick: () => void shareEntryImage(selected), loading: shareBusyId === selected.id, disabled: shareBusyId !== null },
+      { key: "plan", label: "Ảnh phiếu điều xe (gửi tài xế)", icon: <ImageIcon size={14}/>, onClick: () => void exportPlanImage(selected.id, selected.ngay, trips), loading: planImageBusy === selected.id, disabled: planImageBusy !== null },
       { key: "clone", label: "Nhân bản phiếu", icon: <Copy size={14}/>, onClick: () => openClone(selected) },
     ]
     const danger: SignAction[] = []
+    if (canReviewApproval(selected)) {
+      danger.push({ key: "return", label: "Trả về", icon: <Undo2 size={14}/>, onClick: () => setReasonDialog({ entry: selected, mode: "return" }) })
+    }
+    if (canUnapprove(selected)) {
+      danger.push({ key: "unapprove", label: "Huỷ duyệt", icon: <Undo2 size={14}/>, onClick: () => setReasonDialog({ entry: selected, mode: "unapprove" }) })
+    }
     if (hasPermission(currentUser, "dispatch.delete") && canEditSelected) {
       danger.push({ key: "delete", label: "Xóa phiếu", icon: <X size={14}/>, onClick: () => setDelConfirm(selected.id) })
     }
@@ -2448,14 +2556,11 @@ export default function DispatchPage() {
             }
             actions={
               <>
-                {hasFile ? (
-                  <>
-                    <HeaderButton icon={<Eye size={15}/>} label="Xem file ký" onClick={() => openFile(false)} />
-                    <HeaderButton icon={<Download size={15}/>} label="Tải file ký" onClick={() => openFile(true)} />
-                  </>
-                ) : signingStatusLoaded && !signingStatusError ? (
-                  <HeaderButton icon={<FileText size={15}/>} label="Xuất PDF (chưa ký)" onClick={() => void exportEntryPdf(selected)} />
-                ) : null}
+                <HeaderButton icon={<Download size={15}/>} label="Tải PDF" onClick={() => void exportEntryPdf(selected)} />
+                <HeaderButton icon={<Share2 size={15}/>} label="Chia sẻ ảnh" onClick={() => void shareEntryImage(selected)} />
+                {hasLegacyFile && (
+                  <HeaderButton icon={<Eye size={15}/>} label="File ký số cũ" onClick={() => openLegacyFile(false)} />
+                )}
                 {canEditSelected && (
                   <HeaderButton icon={<Pencil size={15}/>} label="Chỉnh sửa" onClick={() => openEdit(selected)} />
                 )}
@@ -2465,35 +2570,36 @@ export default function DispatchPage() {
         }
         document={
           <>
-            {(hasFile || hasDraft) && (
+            {(hasDraft || hasLegacyFile) && (
               <SegmentedTabs
                 ariaLabel="Chọn nội dung cột tài liệu"
                 value={docTab}
                 onChange={setDetailDocTab}
                 items={[
-                  { key: "file", label: hasFile ? "File đã ký" : "Bản xem trước (chưa ký)", icon: FileText },
-                  { key: "content", label: "Danh sách chuyến", icon: Truck },
+                  ...(hasDraft ? [{ key: "file" as const, label: selectedApproval ? "Phiếu đã duyệt" : "Phiếu (chưa duyệt)", icon: FileText }] : []),
+                  { key: "content" as const, label: "Danh sách chuyến", icon: Truck },
+                  ...(hasLegacyFile ? [{ key: "legacy" as const, label: "File ký số cũ", icon: Eye }] : []),
                 ]}
               />
             )}
-            {docTab === "file" && st?.fileHienTai ? (
+            {docTab === "legacy" && st?.fileHienTai ? (
               <DocViewer
                 key={st.fileHienTai}
-                active={(isDesktop || detailMobileTab === "doc") && !signModalEntry}
+                active={isDesktop || detailMobileTab === "doc"}
                 endpoint={`/api/signing/requests/${st.yeuCauId}/file-url`}
                 kind="pdf"
                 fileExt="pdf"
-                label={`${st.trangThai === "hoan_tat" ? "Bản đã ký duyệt" : "Bản đang ký"} · PDF`}
+                label={`${st.trangThai === "hoan_tat" ? "Bản đã ký số (trước khi chuyển sang phê duyệt)" : "Bản ký số dở dang"} · PDF`}
               />
-            ) : docTab === "file" && hasDraft ? (
+            ) : docTab === "file" ? (
               <DocViewer
-                key={`draft-${selected.id}`}
-                active={(isDesktop || detailMobileTab === "doc") && !signModalEntry}
+                key={`entry-${selected.id}`}
+                active={isDesktop || detailMobileTab === "doc"}
                 loadBytes={loadDraftPdf}
-                sourceKey={`draft-${selected.id}-${trips.length}-${totalFresh}-${totalDry}`}
+                sourceKey={`entry-${selected.id}-${trips.length}-${totalFresh}-${totalDry}-${approvalStatus}-${selected.duyet_luc || ""}`}
                 kind="pdf"
                 fileExt="pdf"
-                label="Bản chưa ký · PDF"
+                label={`${selectedApproval ? "Phiếu đã duyệt" : "Phiếu chưa duyệt"} · PDF`}
               />
             ) : tripTable}
           </>
@@ -2501,37 +2607,29 @@ export default function DispatchPage() {
         inspector={
           <>
             <StatusSummaryBar
-              domain="dispatch_progress"
-              status={getEntryProgress(selected.rows)}
-              meta={currentUser ? (
+              domain="dispatch_approval"
+              status={approvalStatus}
+              meta={
                 <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                  <span>Ký duyệt:</span>
-                  {!signingStatusLoaded ? <Loader2 size={14} className="animate-spin text-slate-300"/> : (
-                    <SignStatusBadge
-                      status={st}
-                      currentUser={currentUser}
-                      canCreate={canCreateSign}
-                      continueRule="approver"
-                      chipOnly
-                      onOpenSignPrompt={() => setSignModalEntry(selected)}
-                      onCancelled={reloadSign}
-                      showToast={showToast}
-                      cancelMessage="Hủy yêu cầu ký bảng phân xe này đang chờ Giám đốc nhà máy phê duyệt? Sau khi hủy, có thể bấm “Gửi ký duyệt” để tạo yêu cầu mới từ đầu."
-                      dataChangedTitle="Phiếu này đã bị ghi đè (thường qua đồng bộ Sản lượng) SAU khi đã ký duyệt — file đã ký không còn khớp dữ liệu hiện tại."
-                    />
+                  <span>Sản lượng:</span>
+                  <StatusBadge domain="dispatch_progress" status={getEntryProgress(selected.rows)} />
+                  {approvalStatus === "da_duyet" && approvalLine(selected) && (
+                    <span className="inline-flex items-center gap-1 text-slate-500">
+                      <Check size={12} className="text-emerald-600" strokeWidth={3}/> {approvalLine(selected)}
+                    </span>
                   )}
                 </span>
-              ) : undefined}
+              }
             />
             <SignActionBox primary={primary} secondary={secondary} danger={danger} />
             <InspectorCard
-              title="Tiến trình ký"
+              title="Tiến trình duyệt"
               icon={FileText}
-              actions={<span className="text-[11.5px] font-semibold text-slate-400">{signDoneCount}/{signTimeline.length} bước</span>}
+              actions={<span className="text-[11.5px] font-semibold text-slate-400">{approvalDoneCount}/{approvalTimeline.length} bước</span>}
             >
               <div className="space-y-3">
-                <TimelineSteps steps={signTimeline} compact />
-                <TimelineProgress done={signDoneCount} total={signTimeline.length} />
+                <TimelineSteps steps={approvalTimeline} compact />
+                <TimelineProgress done={approvalDoneCount} total={approvalTimeline.length} />
               </div>
             </InspectorCard>
             <InspectorCard title="Tổng hợp" icon={Weight}>
@@ -2546,7 +2644,7 @@ export default function DispatchPage() {
         }
       />
       {deleteConfirmNode}
-      {signModalNode}
+      {reasonDialogNode}
     </div>
     )
   }

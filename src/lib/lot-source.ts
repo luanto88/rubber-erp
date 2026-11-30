@@ -43,3 +43,13 @@ export function isThuMuaSuffix(suffix: string | null | undefined, suffixes: LotS
 export function defaultLotNoteForMaLo(maLo: string | null | undefined, suffixes: LotSuffixRow[]): string {
   return isThuMuaSuffix(suffixOfMaLo(maLo), suffixes) ? THU_MUA_NOTE : "";
 }
+
+/** GĐ5 F09 — mã nguồn ngắn từ nhãn makeNguonResolver / ProductionCumulativeRow.nguon ("Chế biến" = hàng công ty). */
+export function nguonShortCode(label: string | null | undefined): string {
+  const v = (label || "").trim();
+  if (v === "Công ty" || v === "Chế biến") return "NT";
+  if (v === "Thu mua") return "TM";
+  if (v === "Gia công") return "GC";
+  if (v === "Thanh lý") return "TL";
+  return v || "NT";
+}

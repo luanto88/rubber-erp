@@ -436,3 +436,7 @@ Người dùng chốt: gắn từ cả 2 phía, cả gia công lẫn vật tư, 
 - `scripts/apply-audit-decisions.mjs <file> --actor=<uuid admin> [--apply]`: mặc định in kế hoạch; chỉ xử lý Huỷ / Đóng /
   Gắn; gọi THẲNG code server qua `scripts/_ts-alias-hook.mjs` (Node ≥ 23, ánh xạ `@/`, transform TS); sao lưu
   `audit-apply-backup-*.json` trước khi ghi; lý do = ghi chú người dùng + "(Rà soát <ngày>)"; in trạng thái sau khi chạy.
+
+## GĐ9 — danh sách mặc định "Của tôi" (2026-11-30, chờ chạy migration 20261233 + test tay)
+Tab "Của tôi" (`api/purchase/requests` scope mine) = người đề nghị | Giám đốc | Kế toán | `created_by` | `lap_boi_id` (thêm người lập
+nháp hộ từ biên bản). "Tất cả" vẫn theo `purchase.view_all`. Không có quyền mới.

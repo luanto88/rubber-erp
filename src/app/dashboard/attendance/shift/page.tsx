@@ -45,6 +45,10 @@ import {
   jobsForUnit,
   defaultWorkHours,
   linesMissingHours,
+  linesMissingVehicle,
+  pickDriverVehicle,
+  jobVehicleTypes,
+  vehicleJobNames,
   linesToPayload,
   workHoursLabel,
   positionHolderIds,
@@ -147,7 +151,7 @@ export default function AttendanceShiftPage() {
   const [jobs, setJobs] = useState<AttendanceJobType[]>([])
   const [reasons, setReasons] = useState<AttendanceAbsenceReason[]>([])
   const [vehicles, setVehicles] = useState<SheetVehicle[]>([])
-  const [vehicleByStaff, setVehicleByStaff] = useState<Map<string, string>>(new Map())
+  const [vehicleByStaff, setVehicleByStaff] = useState<Map<string, string[]>>(new Map())
   const [assignedCas, setAssignedCas] = useState<string[]>([])
   const [units, setUnits] = useState<AttendanceUnit[]>([])
   const [qrName, setQrName] = useState<string | null>(null)
@@ -320,10 +324,14 @@ export default function AttendanceShiftPage() {
     setVehicles((vehRes.data || []) as SheetVehicle[])
 
     const staffOfDriver = new Map(((drvRes.data || []) as { id: string; staff_id: string }[]).map((d) => [d.id, d.staff_id]))
-    const vMap = new Map<string, string>()
+    // GĐ3: mọi xe người đó lái — tài xế CHÍNH trước, PHỤ sau (chọn xe đúng loại việc bằng pickDriverVehicle).
+    const vMap = new Map<string, string[]>()
     for (const a of [...((mainRes.data || []) as { vehicle_id: string; driver_id: string }[]), ...((subRes.data || []) as { vehicle_id: string; driver_id: string }[])]) {
       const sid = staffOfDriver.get(a.driver_id)
-      if (sid && !vMap.has(sid)) vMap.set(sid, a.vehicle_id)
+      if (!sid) continue
+      const list = vMap.get(sid) || []
+      if (!list.includes(a.vehicle_id)) list.push(a.vehicle_id)
+      vMap.set(sid, list)
     }
     setVehicleByStaff(vMap)
 
@@ -882,16 +890,19 @@ export default function AttendanceShiftPage() {
           const fixedMine = fixed.filter((l) => mineIds.has(l.id))
           const missingReason = fixedMine.find((l) => l.diem_danh === "vang" && l.vang_loai === "khong_phep" && !l.ly_do_id && !l.ly_do.trim())
           const missingKhung = linesMissingHours(fixedMine, unit?.khung_mac_dinh)
+          const missingXe = linesMissingVehicle(fixedMine, jobById)
           const all = [...fixed, ...auto]
           const coIds = new Set([...all.filter((l) => l.diem_danh === "co").map((l) => l.staff_id), ...holders])
           return {
             ...base,
-            send: !missingReason && missingKhung.length === 0,
+            send: !missingReason && missingKhung.length === 0 && missingXe.length === 0,
             note: missingReason
               ? T("thieuLyDo", { ten: staffById.get(missingReason.staff_id)?.ten || "?" })
               : missingKhung.length > 0
                 ? T("chuaCoGioLam", { ten: missingKhung.map((l) => workerNameOf(l)).join(", ") })
-                : "",
+                : missingXe.length > 0
+                  ? T("chuaCoXe", { ten: missingXe.map((l) => `${workerNameOf(l)} (${vehicleJobNames(l, jobById)})`).join(", ") })
+                  : "",
             co: coIds.size,
             vang: all.filter((l) => l.diem_danh === "vang").length,
             auto: auto.length,
@@ -1185,7 +1196,7 @@ export default function AttendanceShiftPage() {
     const u = unitByCode.get(unitCode)
     return {
       hours: defaultWorkHours(u?.khung_mac_dinh),
-      vehicleOf: (id: string) => vehicleByStaff.get(id) || "",
+      vehicleOf: (id: string, jobIds: string[]) => pickDriverVehicle(id, jobVehicleTypes(jobIds, jobById), vehicleByStaff, vehicles),
       jobById,
       // A4: ghi vào ô tổ phân ca ⇒ dòng mang ca đang xem trên sơ đồ.
       caPhanCong: u?.loai === "to" && u.phan_ca ? chipCa : undefined,
@@ -1217,8 +1228,12 @@ export default function AttendanceShiftPage() {
         return false
       }
       setLines(r.lines)
+      const before = linesRef.current
       linesRef.current = r.lines
       markChanged()
+      // GĐ3 — vừa giao việc cần xe mà người đó không lái xe đúng loại ⇒ mở tấm chọn việc để chọn xe.
+      const noXe = linesMissingVehicle(r.lines.filter((l) => !before.includes(l)), jobById)[0]
+      if (noXe) setSheetFor(noXe.staff_id)
       return true
     }
     if (!canEditAny || !factoryId) {
@@ -1261,7 +1276,14 @@ export default function AttendanceShiftPage() {
         p_lines: linesToPayload(r.lines, holders),
       })
       if (saveErr) throw saveErr
-      setNotice(T("sdDaGhi", { ten: label }))
+      // GĐ3 — Ca/Tổ khác: không mở tấm chọn việc được ⇒ nhắc mở phiếu đó để chọn xe (gửi phiếu sẽ bị chặn tới khi có xe).
+      const before = ((ln || []) as DbLine[]).map(dbLineToDraft)
+      const noXe = linesMissingVehicle(
+        r.lines.filter((l) => !before.some((b) => b.id === l.id && b.vehicle_id === l.vehicle_id && b.cong_viec_ids.join() === l.cong_viec_ids.join())),
+        jobById,
+      )[0]
+      if (noXe) setError(T("sdThieuXe", { ten: workerNameOf(noXe), viec: vehicleJobNames(noXe, jobById), phieu: label }))
+      else setNotice(T("sdDaGhi", { ten: label }))
       return true
     } catch (err) {
       setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không ghi được phiếu."))
@@ -2011,12 +2033,16 @@ export default function AttendanceShiftPage() {
           skipUnassignedDefault={currentUnit?.loai !== "ca"}
           missingKhungNames={linesMissingHours(myLines, khungMode).map(workerNameOf)}
           blockText={(() => {
-            if (!phanCa) return undefined
-            // Dòng cũ đã gửi trước A4 (khoá) không gán ca được ⇒ không chặn; phiếu "Trả về" thì phải chọn ca.
-            const miss = myLines.filter(
-              (l) => !l.ca_phan_cong && (!l.gui_luc || section?.trang_thai === "tra_ve") && (l.diem_danh === "vang" || l.cong_viec_ids.length > 0),
-            )
-            return miss.length > 0 ? T("chuaChonCaCho", { ten: miss.map(workerNameOf).join(", ") }) : undefined
+            if (phanCa) {
+              // Dòng cũ đã gửi trước A4 (khoá) không gán ca được ⇒ không chặn; phiếu "Trả về" thì phải chọn ca.
+              const miss = myLines.filter(
+                (l) => !l.ca_phan_cong && (!l.gui_luc || section?.trang_thai === "tra_ve") && (l.diem_danh === "vang" || l.cong_viec_ids.length > 0),
+              )
+              if (miss.length > 0) return T("chuaChonCaCho", { ten: miss.map(workerNameOf).join(", ") })
+            }
+            // GĐ3 — việc có loại xe phải có xe (server attendance_submit_section cũng chặn, 20261229).
+            const noXe = linesMissingVehicle(myLines, jobById)
+            return noXe.length > 0 ? T("chuaCoXe", { ten: noXe.map((l) => `${workerNameOf(l)} (${vehicleJobNames(l, jobById)})`).join(", ") }) : undefined
           })()}
           khungLabelOf={phanCa ? (l) => caPhanCongLabel(l.ca_phan_cong, unitByCode, T("caNgay")) : khungMode ? khungTileLabel : undefined}
           staffById={staffById}

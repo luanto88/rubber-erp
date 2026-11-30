@@ -16,6 +16,7 @@ export type StatusDomain =
   // U0 (2026-10-14) — các module còn lại, áp dần ở U1-U7.
   | "maintenance"
   | "dispatch_progress"
+  | "dispatch_approval"
   | "quality"
   | "purchase"
   | "inventory"
@@ -93,6 +94,14 @@ export const DISPATCH_PROGRESS_STATUS: Record<string, StatusEntry> = {
   ke_hoach: { label: "Kế hoạch", tone: "draft" },
   mot_phan: { label: "Đã có sản lượng", tone: "pending" },
   du: { label: "Đủ sản lượng", tone: "valid" },
+}
+
+/** dispatch_entries.trang_thai_duyet (GĐ8 2026-11-30 — thay ký số). */
+export const DISPATCH_APPROVAL_STATUS: Record<string, StatusEntry> = {
+  nhap: { label: "Nháp", tone: "draft" },
+  cho_duyet: { label: "Chờ duyệt", tone: "pending" },
+  da_duyet: { label: "Đã duyệt", tone: "valid" },
+  tra_ve: { label: "Bị trả về", tone: "returned" },
 }
 
 /** qc_results.trang_thai */
@@ -230,6 +239,7 @@ const REGISTRY: Record<StatusDomain, Record<string, StatusEntry>> = {
   form: FORM_STATUS,
   maintenance: MAINTENANCE_STATUS,
   dispatch_progress: DISPATCH_PROGRESS_STATUS,
+  dispatch_approval: DISPATCH_APPROVAL_STATUS,
   quality: QUALITY_STATUS,
   purchase: PURCHASE_STATUS,
   inventory: INVENTORY_STATUS,

@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
       if (boPhanFilter.length) q = q.in("bo_phan", boPhanFilter)
       if (scope !== "all") {
         const u = actor.userId
-        q = q.or(`nguoi_de_nghi_id.eq.${u},giam_doc_user_id.eq.${u},ke_toan_user_id.eq.${u},created_by.eq.${u}`)
+        q = q.or(`nguoi_de_nghi_id.eq.${u},giam_doc_user_id.eq.${u},ke_toan_user_id.eq.${u},created_by.eq.${u},lap_boi_id.eq.${u}`)
       }
       const { data, error } = await q
       if (error) return NextResponse.json({ error: error.message }, { status: 500 })

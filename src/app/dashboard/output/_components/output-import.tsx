@@ -18,6 +18,7 @@ import { normalizeDateInput, formatDateDisplay } from "@/lib/date-utils"
 import { createRequiredNote, loadRequiredNotes } from "@/lib/required-notes"
 import { isBlankNoteContent } from "@/lib/note-filter"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
+import { loadOutputDayApprovals } from "@/lib/output-approval"
 import { OutputWarnBadge } from "./output-badges"
 import type { SessionUser } from "@/lib/auth"
 
@@ -557,6 +558,16 @@ export function OutputImport({
         ? matched.filter((row) => !row.warn_codes.includes("UNKNOWN_NOTE"))
         : matched
       const skippedInvalidNote = matched.length - rowsToImport.length
+
+      // GĐ8b — ngày sản lượng đã duyệt bị khoá cứng ở CSDL ⇒ chặn trước, nêu rõ ngày.
+      const importDates = [...new Set(rowsToImport.map((r) => r.ngay))].sort()
+      if (importDates.length > 0) {
+        const approvals = await loadOutputDayApprovals(supabase, factoryId, importDates[0], importDates[importDates.length - 1])
+        const lockedDates = importDates.filter((d) => approvals.has(d))
+        if (lockedDates.length > 0) {
+          throw new Error(`Sản lượng ngày ${lockedDates.map((d) => formatDateDisplay(d) || d).join(", ")} đã duyệt — bỏ các dòng của ngày này khỏi file, hoặc nhờ admin Huỷ duyệt.`)
+        }
+      }
 
       const batchId = crypto.randomUUID()
       const rows = rowsToImport.map(r => {

@@ -339,3 +339,9 @@ bản gốc ra `../rubber-erp-backups/export-orders-backup-*.json` trước khi 
 - Quản trị: Cài đặt → Cấu hình nhà máy → **Loại pallet xuất** (`settings/_components/export-pallet-types-tab.tsx`).
 - Màn Xuất hàng đọc bảng này (bảng chưa có ⇒ danh sách mặc định cũ); nút "+" ghi thẳng vào bảng (hình thức mặc
   định `kien`). Đã bỏ `PALLET_XUAT_BASE` cứng.
+
+## Người trực xuất hàng bắt buộc (2026-11-30, chờ chạy migration 20261229 + test tay)
+- Form đơn xuất: "Người trực xuất hàng *" — Lưu (tạo mới lẫn sửa) chặn khi `nguoi_xuat_hang_ids` rỗng, ô viền đỏ + câu báo
+  (nhóm "Xuất hàng" chưa có thành viên ⇒ hướng dẫn thêm ở Cài đặt → Nhân sự). Sửa đơn cũ chưa có người ⇒ phải chọn bổ sung.
+- Máy chủ: trigger `trg_export_orders_require_duty_staff` CHỈ BEFORE INSERT (migration 20261229) — UPDATE (duyệt đơn, đồng bộ
+  trạng thái lô, script) trên đơn cũ chưa có người vẫn chạy. Không đổi sang upsert khi tạo đơn mới.

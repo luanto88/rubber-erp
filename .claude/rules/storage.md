@@ -153,10 +153,8 @@ production_records thay doi (import / save / delete)
 
 - `Xé từ ngày = ngay_bd + 1`
 - `Xé đến ngày = ngay_kt + 1`
-- Báo cáo theo kỳ chỉ lấy các ngăn có:
-  - `ngay_bd >= tu_ngay`
-  - `ngay_kt <= den_ngay`
-- Ngăn chưa có `ngay_kt` thì không vào báo cáo kỳ.
+- ~~Báo cáo theo kỳ chỉ lấy ngăn `ngay_bd >= tu_ngay` và `ngay_kt <= den_ngay`, ngăn chưa có `ngay_kt` không vào~~ —
+  THAY bằng quy tắc GĐ10 (mục 19): xuất đúng các ngăn đang hiện trên bảng của tab hiện tại.
 
 ### Rule UI chi tiết ngăn
 
@@ -337,3 +335,13 @@ Chi tiết đầy đủ cơ chế + component dùng chung xem `.claude/rules/04-
   `required_notes` ⇒ ô Ký hiệu KT của ngăn tự thành ký hiệu đó + tải lại chuyến theo cách ly EUDR (`fetchTrips`).
 - Chỉ thay khi ô đang trống hoặc đang là giá trị do chính bộ lọc điền (`autoNoteRef`); người dùng tự chọn ký hiệu ⇒ không ghi
   đè. Lọc 0 / ≥ 2 giá trị ⇒ không đổi. Mở form ⇒ reset. Hàm `handleTripNoteFilterChange` (`storage/page.tsx`).
+
+## 19. GĐ10 — Báo cáo kỳ theo bộ lọc + FilterBar 1 dòng (2026-11-30, chờ test tay, không migration)
+- "Xuất báo cáo theo kỳ" (`handleExportPeriodReport`) xuất ĐÚNG danh sách đang hiện trên bảng: tab Lịch sử ⇒ `historyNgans`,
+  tab Đang hoạt động / In QR ⇒ `activeNgans` — đã lọc đủ dây chuyền, Trạng thái, Ký hiệu KT, Loại NL, ô tìm, khoảng ngày
+  (`ngay_bd >= Từ`, `ngay_kt || ngay_bd <= Đến` ⇒ ngăn "Đang nhận" chưa có ngày kết thúc vẫn vào). Vẫn bắt buộc Từ + Đến ngày.
+  Lọc ra 0 ngăn ⇒ báo "Không có ngăn nào khớp bộ lọc hiện tại để xuất báo cáo.", không tạo file. Trước đây lọc lại từ `ngans`
+  (bỏ qua ký hiệu KT / trạng thái / tab / ô tìm).
+- Loại NL chọn nhiều (`reportLoaiNL: string[]`, `FilterMultiSelect`), xoá chọn khi đổi dây chuyền.
+- FilterBar 1 hàng ở xl: Tìm · Trạng thái · Ký hiệu KT · Loại NL · Từ ngày · Đến ngày · [Xóa lọc + Xuất báo cáo theo kỳ]; chú thích
+  dưới chân thanh lọc. `FilterBar` có prop mới `gridCols` (mặc định `lg:grid-cols-4 xl:grid-cols-6`, module khác không đổi).

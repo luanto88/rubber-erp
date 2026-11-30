@@ -2102,6 +2102,12 @@ export default function DocumentDetailPage() {
   // này, gửi thẳng như cũ. Đây CHỈ là điều hướng UI — chưa đụng gì tới
   // api/documents/sign/route.ts hay logic đóng dấu PDF thật.
   const handleGuiKy = async () => {
+    // GĐ7: văn bản CHỈ Lãnh đạo ký (0 bước) ⇒ không qua màn mẫu vị trí — Lãnh đạo tự kéo-thả chữ ký,
+    // tên và QR lúc phê duyệt (luồng ký tự do sẵn có, `allowQrPlacement`).
+    if (doc && (doc.so_buoc_tong || 0) === 0) {
+      void doAction("gui_ky")
+      return
+    }
     if (doc && docExt === "pdf" && docSourceUrl) {
       const result = await fetchSecureUrl(`/api/documents/${doc.id}/file-url`)
       if (!result.ok) {
@@ -2478,7 +2484,7 @@ export default function DocumentDetailPage() {
     // đó). File Office đi thẳng (dùng tag {{…}}, không có màn vị trí).
     signPrimary = {
       key: "gui_ky",
-      label: docExt === "pdf" ? "Vào cài đặt vị trí" : "Gửi ký",
+      label: (doc.so_buoc_tong || 0) === 0 ? "Gửi phê duyệt" : docExt === "pdf" ? "Vào cài đặt vị trí" : "Gửi ký",
       icon: <Send size={16} />,
       onClick: () => void handleGuiKy(),
       loading: acting,

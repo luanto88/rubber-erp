@@ -50,6 +50,8 @@ export function SignStatusBadge({
   cancelMessage = "Hủy yêu cầu ký này? Sau khi hủy, có thể bấm “Gửi ký duyệt” để tạo yêu cầu mới từ đầu.",
   dataChangedTitle = "Dữ liệu đã được sửa SAU khi ký duyệt xong — file đã ký không còn khớp dữ liệu hiện tại.",
   chipOnly = false,
+  onResign,
+  resignHref,
 }: {
   status: SignStatusData | undefined
   currentUser: SessionUser
@@ -70,6 +72,12 @@ export function SignStatusBadge({
    * nút chính của `SignActionBox` (tránh 1 hành động xuất hiện 2 lần).
    */
   chipOnly?: boolean
+  /**
+   * Hồ sơ bị trả về: thay link "Sửa & ký lại" (mở màn ký cũ) bằng "Gửi ký lại" — gọi hàm này (trang chi tiết)
+   * hoặc mở `resignHref` (danh sách). Dùng cho module mà nội dung phải sửa rồi dựng PDF mới (Bảo trì GĐ6).
+   */
+  onResign?: () => void
+  resignHref?: string
 }) {
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -209,12 +217,22 @@ export function SignStatusBadge({
           <span className="flex flex-wrap items-center gap-1.5">
             <StatusBadge tone="returned" label="Trả về" />
             {canResign && !chipOnly && (
-              <Link
-                href={`/dashboard/ky/${status.yeuCauId}`}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-bold text-rose-700 hover:underline"
-              >
-                <RotateCcw size={12} /> Sửa &amp; ký lại
-              </Link>
+              onResign ? (
+                <button
+                  type="button"
+                  onClick={onResign}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-bold text-rose-700 hover:underline"
+                >
+                  <RotateCcw size={12} /> Gửi ký lại
+                </button>
+              ) : (
+                <Link
+                  href={resignHref || `/dashboard/ky/${status.yeuCauId}`}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-bold text-rose-700 hover:underline"
+                >
+                  <RotateCcw size={12} /> {resignHref ? "Sửa & gửi ký lại" : <>Sửa &amp; ký lại</>}
+                </Link>
+              )
             )}
             {cancelButton}
           </span>

@@ -547,6 +547,8 @@ export default function ExportPage() {
   }, [exportGroupIds, form.nguoi_xuat_hang_ids, staffNameById]);
   const [editId, setEditId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // GĐ3 — bấm Lưu khi chưa chọn người trực xuất hàng: ghi khoá form (view + đơn) để chỉ tô đỏ đúng form đó.
+  const [dutyMissingKey, setDutyMissingKey] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [statusTab, setStatusTab] = useState<ExportStatusTab>("all");
   const [scanning, setScanning] = useState(false);
@@ -2189,6 +2191,12 @@ export default function ExportPage() {
       showToast("Chưa có mã đơn - cần chọn KH + số thông báo + ngày", "error");
       return;
     }
+    // GĐ3 (2026-11-30): người trực xuất hàng BẮT BUỘC (tạo mới + sửa; server chặn khi tạo mới — migration 20261229).
+    if (form.nguoi_xuat_hang_ids.length === 0) {
+      setDutyMissingKey(`${view}:${editId ?? ""}`);
+      showToast("Chọn người trực xuất hàng", "error");
+      return;
+    }
     setSaving(true);
     try {
       // Server-side validation: ngăn over-commit khi nhiều đơn cùng assign một lô
@@ -3515,8 +3523,9 @@ export default function ExportPage() {
 
               <div>
                 <label className="text-xs font-bold text-slate-600 block mb-1.5">
-                  Người trực xuất hàng <span className="font-normal text-slate-400">(không bắt buộc)</span>
+                  Người trực xuất hàng <span className="text-red-500">*</span>
                 </label>
+                <div className={dutyMissingKey === `${view}:${editId ?? ""}` && form.nguoi_xuat_hang_ids.length === 0 ? "rounded-xl ring-2 ring-rose-300" : undefined}>
                 <FilterMultiSelect
                   fullWidth
                   options={exportStaffOptions.map((s) => s.id)}
@@ -3526,6 +3535,14 @@ export default function ExportPage() {
                   placeholder={exportStaffOptions.length ? "Chọn người trực xuất hàng" : "Nhóm “Xuất hàng” chưa có thành viên"}
                   searchPlaceholder="Tìm người..."
                 />
+                </div>
+                {dutyMissingKey === `${view}:${editId ?? ""}` && form.nguoi_xuat_hang_ids.length === 0 ? (
+                  <p className="mt-1 text-[11px] font-semibold text-rose-600">
+                    {exportStaffOptions.length
+                      ? "Bắt buộc chọn người trực xuất hàng."
+                      : "Bắt buộc — nhóm “Xuất hàng” chưa có thành viên: thêm ở Cài đặt → Nhân sự rồi chọn lại."}
+                  </p>
+                ) : null}
                 <p className="mt-1 text-[11px] text-slate-400">
                   Lấy từ nhóm nhân sự “Xuất hàng” (Cài đặt → Nhân sự). In vào dòng “Trực xuất hàng” của phiếu điểm danh F01/F02 cùng ngày.
                 </p>

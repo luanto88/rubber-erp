@@ -25,6 +25,7 @@ import { TimelineProgress, TimelineSteps, type TimelineStepItem } from "@/app/da
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
+import { useSigningReturn } from "@/app/dashboard/_components/use-signing-return"
 
 /**
  * Trang chi tiết Phiếu KQKN theo NGÀY kiểm nghiệm (rule 29 mục C, U3 2026-10-14).
@@ -187,6 +188,16 @@ export default function QualityDateDetailPage() {
       {toast.msg}
     </div>
   )
+
+  // GĐ7: "Trả về" ngay ở trang chi tiết.
+  const signingReturn = useSigningReturn({
+    yeuCauId: st?.trangThai === "dang_luan_chuyen" ? st.yeuCauId : null,
+    userId: user?.id,
+    onReturned: () => {
+      showToast("Đã trả về — người ký trước cần sửa & ký lại.")
+      if (factoryId) void loadSign(factoryId)
+    },
+  })
 
   if (!DATE_RE.test(date)) {
     return <div className="rounded-xl border border-slate-200 bg-white"><ListState kind="error" message="Ngày kiểm nghiệm không hợp lệ" /></div>
@@ -413,7 +424,7 @@ export default function QualityDateDetailPage() {
                 </span>
               ) : undefined}
             />
-            <SignActionBox primary={primary} secondary={secondary} danger={[]} />
+            <SignActionBox primary={primary} secondary={secondary} danger={signingReturn.action ? [signingReturn.action] : []} />
             <InspectorCard
               title="Tiến trình ký"
               icon={FileText}
@@ -435,6 +446,7 @@ export default function QualityDateDetailPage() {
           </>
         }
       />
+      {signingReturn.dialog}
       {signModal && factoryId && user && (
         <QualitySignModal
           open

@@ -31,12 +31,15 @@ export function MaintenanceSignCell({
   onCancelled,
   showToast,
   blocked,
+  resignHref,
 }: {
   sign: SignState
   user: SessionUser | null
   canCreate: boolean
   /** Biên bản còn thiếu vật tư mua ngoài / gia công chưa xong ⇒ thay nút "Gửi ký duyệt" bằng nhãn chờ. */
   blocked?: { label: string; reason: string } | null
+  /** Biên bản bị trả về ⇒ "Sửa & gửi ký lại" mở trang chi tiết (sửa rồi dựng PDF mới), không mở màn ký cũ. */
+  resignHref?: string
   onRetry: () => void
   onOpenSignPrompt: () => void
   onCancelled: () => void
@@ -81,6 +84,7 @@ export function MaintenanceSignCell({
       hideWhenCannotCreate
       cancelMessage="Hủy yêu cầu ký biên bản này? Sau khi hủy, có thể bấm “Gửi ký duyệt” để tạo yêu cầu mới từ đầu."
       dataChangedTitle="Biên bản đã được sửa SAU khi ký duyệt xong — file đã ký không còn khớp dữ liệu hiện tại."
+      resignHref={resignHref}
     />
   )
 }

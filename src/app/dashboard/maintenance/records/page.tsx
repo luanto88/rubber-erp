@@ -12,7 +12,15 @@ import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUs
 import { supabase } from "@/lib/supabase"
 import { getFirstDayOfMonthISO, getTodayISODate } from "@/lib/date-utils"
 import { MaintenanceShell } from "../_components/maintenance-shell"
-import { BO_PHAN_LIST, HANG_MUC_LIST, canSeeMaintenanceRecordCost } from "../_components/maintenance-data"
+import {
+  BO_PHAN_LIST,
+  HANG_MUC_LIST,
+  canSeeMaintenanceRecordCost,
+  canViewAllMaintenanceRecords,
+  isMyMaintenanceRecord,
+  loadMySignerRecordIds,
+} from "../_components/maintenance-data"
+import { ListScopeBar, type ListScope } from "@/app/dashboard/_components/list-scope-bar"
 import { FilterBar } from "@/app/dashboard/_components/filter-bar"
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
@@ -88,6 +96,9 @@ export default function MaintenanceRecordsPage() {
   const router = useRouter()
   const [factoryId, setFactoryId] = useState<string | null>(null)
   const [user, setUser] = useState<SessionUser | null>(null)
+  // GĐ9: phạm vi danh sách — mặc định "Của tôi"; signerIds = biên bản tôi có tên trong luồng ký.
+  const [scope, setScope] = useState<ListScope>("mine")
+  const [signerIds, setSignerIds] = useState<Set<string>>(() => new Set())
   const [loading, setLoading] = useState(true)
   const [records, setRecords] = useState<RecordRow[]>([])
   const [signingStatusByRecord, setSigningStatusByRecord] = useState<Map<string, MaintenanceSigningStatus>>(new Map())
@@ -355,6 +366,7 @@ export default function MaintenanceRecordsPage() {
         const fid = authState.user?.factory_id || (await getActiveFactoryId())
         if (!fid) { setLoading(false); return }
         setFactoryId(fid)
+        void loadMySignerRecordIds("maintenance").then(setSignerIds)
         await loadAssets(fid)
       } catch {
         setLoading(false)
@@ -380,7 +392,10 @@ export default function MaintenanceRecordsPage() {
   const canOwnerAct = (r: RecordRow) =>
     isAdmin || (r.created_by != null && r.created_by === user?.id)
 
+  const canViewAll = canViewAllMaintenanceRecords(user)
+  const effectiveScope: ListScope = canViewAll ? scope : "mine"
   const filtered = records.filter((r) => {
+    if (effectiveScope === "mine" && !isMyMaintenanceRecord(user, r, signerIds)) return false
     if (!filterSearch) return true
     const q = filterSearch.toLowerCase()
     return (r.ma_bb || "").toLowerCase().includes(q) || r.bo_phan.toLowerCase().includes(q)
@@ -626,6 +641,13 @@ export default function MaintenanceRecordsPage() {
         </div>
       )}
 
+      <ListScopeBar
+        canViewAll={canViewAll}
+        value={scope}
+        onChange={setScope}
+        mineHint="Đang hiện biên bản bạn lập, phụ trách hoặc có tên trong luồng ký"
+      />
+
       {/* Table */}
       <ResponsiveTableWrapper>
         {loading && records.length === 0 ? (
@@ -710,6 +732,7 @@ export default function MaintenanceRecordsPage() {
                       onCancelled={() => { if (factoryId) void loadSigningStatuses(factoryId, records) }}
                       showToast={(msg, ok = true) => setToast({ msg, ok })}
                       blocked={ktBlocked[r.id] || null}
+                      resignHref={`/dashboard/maintenance/records/${r.id}`}
                     />
                   </td>
                 </ExpandableRow>

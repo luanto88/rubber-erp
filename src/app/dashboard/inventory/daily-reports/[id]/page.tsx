@@ -36,6 +36,7 @@ import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 import { useIsDesktop } from "@/app/dashboard/_components/doc-ui/use-is-desktop"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
 import { openSecureFile } from "@/app/dashboard/_components/secure-file-open"
+import { useSigningReturn } from "@/app/dashboard/_components/use-signing-return"
 import { DailyReportSendDialog } from "../_components/daily-report-send"
 import { dailyErrText } from "../_components/daily-ui"
 
@@ -109,6 +110,13 @@ export default function InventoryDailyReportDetailPage({ params }: { params: Pro
     // chỉ kiểm 1 lần khi mở báo cáo đã ký
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [report?.trang_thai])
+
+  // GĐ7: "Trả về" ngay ở trang chi tiết (báo cáo đang chờ ký).
+  const signingReturn = useSigningReturn({
+    yeuCauId: report?.trang_thai === "cho_ky" ? report.yeu_cau_ky_id : null,
+    userId: user?.id,
+    onReturned: () => { if (factoryId) void load(factoryId) },
+  })
 
   if (loading && !report) return <ListState kind="loading" />
   if (error || !report) return <ListState kind="error" message={error || "Không tìm thấy báo cáo."} onRetry={factoryId ? () => void load(factoryId) : undefined} />
@@ -263,7 +271,7 @@ export default function InventoryDailyReportDetailPage({ params }: { params: Pro
               meta={report.gui_ky_luc ? `Gửi ký ${fmtDateVN(report.gui_ky_luc)}` : undefined}
               badge={dataChanged ? <StatusBadge tone="warn" label="Đã ký — dữ liệu đã đổi" /> : undefined}
             />
-            <SignActionBox title="Hành động" primary={primary} secondary={secondary} danger={danger} />
+            <SignActionBox title="Hành động" primary={primary} secondary={secondary} danger={signingReturn.action ? [signingReturn.action, ...danger] : danger} />
             <InspectorCard title="Thông tin báo cáo">
               <MetaList>
                 <MetaRow label="Loại" value={DAILY_REPORT_KIEU_LABEL[report.template_kieu]} />
@@ -278,6 +286,7 @@ export default function InventoryDailyReportDetailPage({ params }: { params: Pro
           </div>
         }
       />
+      {signingReturn.dialog}
       {sendOpen && (
         <DailyReportSendDialog
           report={report}

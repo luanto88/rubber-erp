@@ -981,8 +981,11 @@ export async function POST(req: NextRequest) {
       // sửa mẫu giữa chừng không làm lệch vị trí của văn bản đang luân chuyển dở.
       let seededPlacementKy: Record<string, unknown> = {}
       const isPdfSource = getFileExt(d.file_goc_url) === "pdf"
+      // GĐ7: văn bản CHỈ Lãnh đạo ký (0 bước) không dùng mẫu vị trí — Lãnh đạo tự kéo-thả chữ ký,
+      // tên và QR khi phê duyệt (luồng ký tự do, placement_ky rỗng).
+      const leaderOnly = d.so_buoc_tong === 0
       try {
-        if (isPdfSource) {
+        if (isPdfSource && !leaderOnly) {
           const templateKey = d.loai_van_ban || d.phong_ban || "KHONG_MA"
           const template = await getLatestSignTemplate(factoryId, templateKey)
           if (template?.khung?.length) {
@@ -999,10 +1002,11 @@ export async function POST(req: NextRequest) {
         seededPlacementKy = {}
       }
 
-      const effectivePlacementKy =
-        Object.keys(seededPlacementKy).length > 0 ? seededPlacementKy : (d.placement_ky || {})
+      const effectivePlacementKy = leaderOnly
+        ? {}
+        : Object.keys(seededPlacementKy).length > 0 ? seededPlacementKy : (d.placement_ky || {})
 
-      if (isPdfSource && Object.keys(effectivePlacementKy).length === 0) {
+      if (isPdfSource && !leaderOnly && Object.keys(effectivePlacementKy).length === 0) {
         return NextResponse.json(
           { error: "Văn bản PDF chưa được cài đặt vị trí ký. Vui lòng vào màn Cài đặt vị trí ký để thiết lập trước khi gửi đi." },
           { status: 400 },

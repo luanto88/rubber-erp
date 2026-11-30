@@ -2,7 +2,7 @@
 // Phiếu ngày (attendance_daily_sheets) gồm các phần (attendance_sheet_sections), mỗi phần nhiều dòng (attendance_sheet_lines).
 
 import { EQUIPMENT_QR_DEFAULT_ORIGIN } from "@/lib/equipment-qr"
-import type { AttendanceCa, AttendanceDayChuyen, AttendanceToNhom } from "./types"
+import type { AttendanceCa, AttendanceDayChuyen, AttendanceJobType, AttendanceToNhom } from "./types"
 
 export type SheetStatus = "dang_lap" | "da_gui" | "da_duyet" | "tra_ve"
 export type SectionStatus = "dang_lam" | "da_gui" | "da_duyet" | "tra_ve"
@@ -297,6 +297,57 @@ export function workHoursLabel(bd: string | null | undefined, kt: string | null 
 export function linesMissingHours(lines: SheetLineDraft[], mode: KhungMode | null | undefined): SheetLineDraft[] {
   if (!mode) return []
   return lines.filter((l) => l.cong_viec_ids.length > 0 && (!l.gio_bd || !l.gio_kt))
+}
+
+// ── GĐ3 (2026-11-30) — xe bắt buộc cho việc có loại xe ─────────────────────────
+type JobXe = Pick<AttendanceJobType, "id" | "ten" | "loai_xe">
+type VehicleLite = { id: string; vehicle_type: string | null; is_active: boolean | null }
+
+const normXe = (v: string | null | undefined) => (v || "").trim().toLowerCase()
+
+/** Loại xe (chuẩn hoá) các việc của dòng cần. */
+export function jobVehicleTypes(jobIds: string[], jobById: Map<string, JobXe>): Set<string> {
+  const set = new Set<string>()
+  for (const id of jobIds) {
+    const t = normXe(jobById.get(id)?.loai_xe)
+    if (t) set.add(t)
+  }
+  return set
+}
+
+/** Dòng cần xe: có việc mang loại xe VÀ có người làm (có mặt, hoặc vắng có người thay). Khớp RPC submit (20261229). */
+export function lineNeedsVehicle(l: SheetLineDraft, jobById: Map<string, JobXe>): boolean {
+  const working = l.diem_danh === "co" || !!l.thay_the_staff_id || !!l.thay_the_ten.trim()
+  return working && jobVehicleTypes(l.cong_viec_ids, jobById).size > 0
+}
+
+/** Dòng cần xe mà chưa chọn xe. */
+export function linesMissingVehicle(lines: SheetLineDraft[], jobById: Map<string, JobXe>): SheetLineDraft[] {
+  return lines.filter((l) => !l.vehicle_id && lineNeedsVehicle(l, jobById))
+}
+
+/** Tên các việc cần xe của dòng (cho câu báo). */
+export function vehicleJobNames(l: SheetLineDraft, jobById: Map<string, JobXe>): string {
+  return l.cong_viec_ids.map((id) => jobById.get(id)).filter((j) => j?.loai_xe).map((j) => j!.ten).join(", ")
+}
+
+/**
+ * Xe mặc định của người cho các việc cần xe: duyệt xe người đó lái (tài xế CHÍNH trước, PHỤ sau), lấy xe đang dùng
+ * đầu tiên có loại khớp loại xe của việc. Không có ⇒ "" (không lấy xe khác loại).
+ */
+export function pickDriverVehicle(
+  staffId: string | null | undefined,
+  types: Set<string>,
+  vehicleIdsByStaff: Map<string, string[]>,
+  vehicles: VehicleLite[],
+): string {
+  if (!staffId || types.size === 0) return ""
+  const byId = new Map(vehicles.map((v) => [v.id, v]))
+  for (const vid of vehicleIdsByStaff.get(staffId) || []) {
+    const v = byId.get(vid)
+    if (v && v.is_active !== false && types.has(normXe(v.vehicle_type))) return vid
+  }
+  return ""
 }
 
 /**

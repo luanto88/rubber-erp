@@ -5,7 +5,8 @@ Người dùng báo 7 lỗi / yêu cầu sau test production (Chấm công ↔ T
 trong `cung_cap_dl/sua_bug.md` (đã kiểm chứng với code — 4 nhận định trong file sai, đã điều chỉnh bên dưới). Chia 7 giai
 đoạn độc lập, mỗi GĐ tự kiểm `npx tsc --noEmit` + `npx eslint <file>`, test tay, rồi mới sang GĐ sau. Migration chạy tay
 TRƯỚC deploy. Thứ tự đề xuất: GĐ1 → GĐ4 (PDF mờ, ảnh hưởng mọi module) → GĐ2 → GĐ3 → GĐ5 → GĐ8 (dùng lại helper PNG
-của GĐ5) → GĐ6 → GĐ9 → GĐ7. Bổ sung theo phản hồi: GĐ8 Điều xe bỏ ký số → phê duyệt + PNG; GĐ9 lọc "chỉ dòng của tôi".
+của GĐ5) → GĐ6 → GĐ9 → GĐ7 → GĐ10. Bổ sung theo phản hồi: GĐ8 Điều xe bỏ ký số → phê duyệt + PNG; GĐ9 lọc "chỉ dòng của
+tôi"; GĐ10 Kho nguyên liệu báo cáo kỳ theo bộ lọc (`cung_cap_dl/ngan_nl_bug.md`).
 
 Quyết định đã chốt: (#5) `attendance.mark_all` = chấm/điểm danh TOÀN ĐƠN VỊ của người đó (cùng phòng ban/nhà máy với hồ sơ
 của họ), không còn toàn nhà máy; (#7) lô Gia công / Thanh lý thêm cột riêng chỉ khi có; (Bảo trì) "Gửi ký lại" huỷ luồng
@@ -141,6 +142,12 @@ theo cùng số. `kpi-month-tua-card.tsx:64, 141-146`: đổi tháng/nhóm ⇒ �
 `api/documents/sign/route.ts:1005` bỏ yêu cầu mẫu khi `so_buoc_tong === 0`; khi đó KHÔNG gieo `placement_ky` từ mẫu
 (986-996) ⇒ Lãnh đạo đi luồng kéo-thả tự do sẵn có (`allowQrPlacement`, `mergeQrBox` 1270-1272) đặt cả chữ ký, tên, QR.
 Không sửa mẫu dùng chung theo loại văn bản. Màn `ky/mau-vi-tri` không đổi.
+**Bổ sung sau test GĐ2 mục 5 (2026-11-30, đã xác nhận trong code)**: (a) văn bản `so_buoc_tong = 0` vẫn vào màn mẫu vị trí và
+bị bắt đặt khung bước ký phòng ban (`handleGuiKy` không xét `so_buoc_tong`) — chính lỗi mục này; (b) "Sửa thông tin" (cây bút,
+`documents/_components/edit-doc-modal.tsx`) chỉ thêm/bớt bước, KHÔNG đổi được người phê duyệt ⇒ thêm ô người phê duyệt (+ KT.)
+khi Nháp / Bị trả về: Công ty ⇒ `/api/documents/approvers`, Đơn vị ⇒ `/api/documents/dept-leader`; loại người đang là người ký
+bước; lưu `phe_duyet_user_id`, `phe_duyet`, `phe_duyet_is_kt`. ISO đã kiểm: KHÔNG bị tương tự (mẫu vị trí ISO dựng theo đúng
+N bước thật; người phê duyệt ISO sửa được khi Nháp / Trả về).
 
 ## GĐ8 — Điều xe: bỏ ký số, thay bằng luồng phê duyệt + chia sẻ PNG
 Hiện tại: ký số qua `yeu_cau_ky` (`dispatch-sign-modal.tsx`, `/api/dispatch/signing-status`, khoá sửa/xoá khi `hoan_tat`,
@@ -183,6 +190,20 @@ sách (RLS giữ theo nhà máy — các màn khác như ký, chuông, kho tồn
   chỉ hiện với view_all. Thẻ thống kê cùng phạm vi; toggle "Của tôi | Tất cả".
 - Trang chi tiết mở bằng QR/link vẫn mở được (không chặn theo người lập — chỉ lọc danh sách).
 
+## GĐ10 — Kho nguyên liệu: báo cáo kỳ theo bộ lọc + FilterBar 1 dòng (`cung_cap_dl/ngan_nl_bug.md`, 2026-11-30)
+File: `src/app/dashboard/storage/page.tsx`. Không migration.
+- **Bug**: "Xuất báo cáo theo kỳ" (`handleExportPeriodReport`) lọc lại từ mảng gốc `ngans` ⇒ bỏ qua Ký hiệu KT
+  (`filterGhiChu`, vd TM), Trạng thái (`filterTT`), tab đang xem (`nganTab`), ô tìm (`search`); ngăn "Đang nhận" chưa có
+  `ngay_kt` bị loại dù bảng vẫn hiện.
+- Bước 1: lấy danh sách xuất từ tab đang xem — `historyNgans` khi `nganTab === "history"`, `activeNgans` khi "active"/"print"
+  (đã đủ mọi bộ lọc + khoảng ngày); ngày cuối = `ngay_kt || ngay_bd` (khớp `filtered`); rỗng ⇒ báo "Không có ngăn nào khớp bộ
+  lọc hiện tại để xuất báo cáo." Cập nhật câu chú thích dưới FilterBar + rule `storage.md` (mục 6 kỳ báo cáo).
+- Bước 2: `reportLoaiNL` → `string[]` + `FilterMultiSelect fullWidth` (placeholder "Tất cả loại NL"), reset `[]` khi đổi dây
+  chuyền; lọc `reportLoaiNL.length > 0 && !reportLoaiNL.includes(n.loai_nl)`. Rà mọi chỗ khác đọc `reportLoaiNL` (PDF kỳ, tiêu đề).
+- Bước 3: FilterBar 1 dòng trên desktop (xl): bỏ `sm:col-span-2` ô tìm (placeholder "Tìm tên, mã...", Quét QR gọn), thứ tự
+  Tìm · Trạng thái · Ký hiệu KT · Loại NL · Từ ngày · Đến ngày · [Xóa lọc + Xuất báo cáo theo kỳ] (`shrink-0 whitespace-nowrap`);
+  mọi ô `min-w-0`, không cắt chữ ở 1280–1440 px, tự xuống dòng trên tablet/mobile. Chú thích kỳ báo cáo `text-[11px]` dưới chân.
+
 ---
 
 ## File chính
@@ -209,3 +230,6 @@ sách (RLS giữ theo nhà máy — các màn khác như ký, chuông, kho tồn
   dưới, phiếu khoá; Trả về có lý do; Chia sẻ ảnh ra 1 PNG; phiếu cũ đã ký số vẫn xem file ký và hiện "Đã duyệt".
 - GĐ9: tài khoản không có view_all chỉ thấy dòng mình lập (+ việc chờ mình ký/duyệt); có view_all thấy toggle Tất cả;
   mở QR biên bản/phiếu của người khác vẫn xem được chi tiết.
+- GĐ10: tab Đang hoạt động lọc Ký hiệu KT = TM + Trạng thái "Đang sản xuất" ⇒ PDF kỳ chỉ đúng các ngăn trên bảng; tab Lịch sử
+  lọc TM ⇒ chỉ ngăn Đã SX TM; ngăn "Đang nhận" (chưa có ngày kết thúc) vẫn vào báo cáo; lọc ra 0 ngăn ⇒ thông báo, không tạo
+  file; chọn 2 loại NL cùng lúc; FilterBar 1 hàng ở 1366 px không cắt chữ, 390 px thu gọn đúng.

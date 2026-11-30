@@ -11,7 +11,8 @@
 
 import { supabase } from "@/lib/supabase"
 import { getFreshAuthSession, hasPermission, type SessionUser } from "@/lib/auth"
-import { getIsoWeekStart } from "@/lib/date-utils"
+import { getFactoryTodayISO, getIsoWeekStart, normalizeDateInput } from "@/lib/date-utils"
+import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { buildEffectiveStockBalances } from "@/app/dashboard/inventory/_components/inventory-stock"
 import type {
   InventoryItemOption,
@@ -453,6 +454,74 @@ export async function getNormsTasks(factoryId: string, user: SessionUser): Promi
   return { moduleLabel: "Định mức KTKT", items }
 }
 
+// ── Điều xe — phê duyệt phiếu (GĐ8 2026-11-30, thay ký số) ─────────────────────
+export async function getDispatchTasks(factoryId: string, user: SessionUser): Promise<ModuleTaskSummary> {
+  const items: ModuleTaskItem[] = []
+  const isAdmin = user.role === "admin"
+  if (isAdmin || hasPermission(user, "dispatch.phe_duyet")) {
+    let q = supabase
+      .from("dispatch_entries")
+      .select("id", { count: "exact", head: true })
+      .eq("factory_id", factoryId)
+      .eq("trang_thai_duyet", "cho_duyet")
+    // Không tự duyệt phiếu mình lập (trừ admin) — khớp RPC dispatch_review.
+    if (!isAdmin) q = q.or(`created_by.is.null,created_by.neq.${user.id}`)
+    const { count, error } = await q
+    items.push({ label: "Phiếu điều xe chờ bạn duyệt", count: error ? 0 : count || 0, link: "/dashboard/dispatch" })
+  }
+  if (isAdmin || hasPermission(user, "dispatch.edit")) {
+    const { count, error } = await supabase
+      .from("dispatch_entries")
+      .select("id", { count: "exact", head: true })
+      .eq("factory_id", factoryId)
+      .eq("trang_thai_duyet", "tra_ve")
+      .eq("created_by", user.id)
+    items.push({ label: "Phiếu điều xe của bạn bị trả về", count: error ? 0 : count || 0, link: "/dashboard/dispatch" })
+  }
+  return { moduleLabel: "Điều xe", items }
+}
+
+// ── Sản lượng — duyệt sản lượng ngày (GĐ8b 2026-11-30) ────────────────────────
+// Ngày (60 ngày gần nhất) có bản ghi, chưa duyệt, mọi phiếu điều xe ngày đó đã duyệt, và (không admin) người xem
+// không nhập bản ghi nào của ngày đó — khớp điều kiện RPC output_approve_day.
+export async function getOutputTasks(factoryId: string, user: SessionUser): Promise<ModuleTaskSummary> {
+  const items: ModuleTaskItem[] = []
+  const isAdmin = user.role === "admin"
+  if (!isAdmin && !hasPermission(user, "output.phe_duyet")) return { moduleLabel: "Sản lượng", items }
+  const today = getFactoryTodayISO()
+  const fromDate = new Date(`${today}T00:00:00Z`)
+  fromDate.setUTCDate(fromDate.getUTCDate() - 60)
+  const from = fromDate.toISOString().slice(0, 10)
+  try {
+    const recs = await fetchAllPaginated<{ ngay: string; created_by: string | null }>((a, b) =>
+      supabase.from("production_records").select("ngay, created_by, id").eq("factory_id", factoryId)
+        .gte("ngay", from).order("ngay").order("id").range(a, b))
+    const days = new Map<string, boolean>() // ngày → có bản ghi do chính mình nhập
+    for (const r of recs) days.set(r.ngay, (days.get(r.ngay) ?? false) || r.created_by === user.id)
+    const { data: appr } = await supabase.from("output_day_approvals").select("ngay")
+      .eq("factory_id", factoryId).eq("trang_thai", "da_duyet").gte("ngay", from)
+    const approved = new Set(((appr || []) as { ngay: string }[]).map((a) => String(a.ngay).slice(0, 10)))
+    const entries = await fetchAllPaginated<{ ngay: string | null; trang_thai_duyet: string | null }>((a, b) =>
+      supabase.from("dispatch_entries").select("ngay, trang_thai_duyet, id").eq("factory_id", factoryId)
+        .gte("created_at", `${from}T00:00:00Z`).order("id").range(a, b))
+    const pendingDispatchDays = new Set<string>()
+    for (const e of entries) {
+      const iso = normalizeDateInput(e.ngay || "")
+      if (iso && (e.trang_thai_duyet || "nhap") !== "da_duyet") pendingDispatchDays.add(iso)
+    }
+    let count = 0
+    for (const [ngay, mine] of days) {
+      if (approved.has(ngay) || pendingDispatchDays.has(ngay)) continue
+      if (!isAdmin && mine) continue
+      count += 1
+    }
+    items.push({ label: "Ngày sản lượng chờ duyệt", count, link: "/dashboard/output" })
+  } catch {
+    items.push({ label: "Ngày sản lượng chờ duyệt", count: 0, link: "/dashboard/output" })
+  }
+  return { moduleLabel: "Sản lượng", items }
+}
+
 // ── Chấm công — phiếu điểm danh ca (rule 31 GĐ C2) ─────────────────────────────
 export async function getAttendanceTasks(factoryId: string, user: SessionUser): Promise<ModuleTaskSummary> {
   const items: ModuleTaskItem[] = []
@@ -680,5 +749,7 @@ export async function getModuleTasks(
   if (isUnderRoute(pathname, "/dashboard/purchase")) return getPurchaseTasks(factoryId, user)
   if (isUnderRoute(pathname, "/dashboard/norms")) return getNormsTasks(factoryId, user)
   if (isUnderRoute(pathname, "/dashboard/attendance")) return getAttendanceTasks(factoryId, user)
+  if (isUnderRoute(pathname, "/dashboard/dispatch")) return getDispatchTasks(factoryId, user)
+  if (isUnderRoute(pathname, "/dashboard/output")) return getOutputTasks(factoryId, user)
   return null
 }

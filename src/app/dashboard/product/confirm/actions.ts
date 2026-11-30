@@ -1,6 +1,6 @@
 "use server";
 
-import { defaultLotNoteForMaLo, type LotSuffixRow } from "@/lib/lot-source";
+import { defaultLotNoteForMaLo, makeNguonResolver, nguonShortCode, suffixOfMaLo, type LotSuffixRow } from "@/lib/lot-source";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import type { KienLetter } from "@/lib/product-label";
 import {
@@ -24,7 +24,7 @@ import {
 import { normalizeLotStatus } from "@/app/dashboard/product/shared";
 import { dayChuyenForCsr, getLoaiBanhConfig } from "@/lib/product-lot-config";
 import { shiftAttendanceStatus, type ShiftAttendanceStatus } from "@/app/dashboard/product/confirm/shift-attendance";
-import type { PackagingConfig } from "@/lib/product-packaging";
+import { bocItemCode, type PackagingConfig } from "@/lib/product-packaging";
 import { loadPackagingConfigServer } from "@/lib/product-packaging-server";
 import { loadPalletComponentsServer } from "@/lib/pallet-components-server";
 import { loadProductionCumulative, type ProductionCumulativeNote, type ProductionCumulativeRow } from "@/app/dashboard/product/confirm/daily-report-actions";
@@ -1173,6 +1173,8 @@ export type ShiftReportLotRow = {
   nganMa: string;
   hoanThanhAt: string | null;
   nguoiNhap: string;
+  /** GĐ5 — nguồn theo hậu tố mã lô: "NT" | "TM" | "GC" | "TL" (hoặc nhãn hậu tố lạ). */
+  nguon: string;
 };
 
 export type ShiftReportGroupRow = {
@@ -1197,6 +1199,8 @@ export type ShiftReportCaSection = {
   rows: ShiftReportLotRow[];
   tongBanh: number;
   tongKg: number;
+  /** GĐ5 — tổng theo nguồn của ca (thứ tự NT, TM, GC, TL, khác). */
+  tongTheoNguon: { nguon: string; soBanh: number; soKg: number }[];
 };
 
 // 1 lô HOÀN THÀNH trong ngày báo cáo (lots.ngay_ht = ngày) — nguồn của mục 1 "Tên lô sản xuất"
@@ -1225,6 +1229,8 @@ export type ShiftReportData = {
   cumulative?: ProductionCumulativeRow[];
   /** Ghi chú dưới khối lũy kế (Thay bọc trong năm, dòng tồn đầu kỳ được tick). */
   cumulativeNotes?: ProductionCumulativeNote[];
+  /** GĐ5 — mã vật tư bọc theo `${loaiCsr}||${boc}` (bảng tổng hợp F09); thiếu ⇒ nhãn rút gọn. */
+  bocCodes?: Record<string, string>;
 };
 
 function joinUniqueSlash(values: (string | null | undefined)[]): string {
@@ -1396,6 +1402,21 @@ function resolveCaName(names: Record<string, string>, ca: string): string {
 //
 // `purpose` quyết định quyền cần kiểm: "shift" = Phiếu báo thành phẩm F09 (quyền tạo thành phẩm);
 // "daily" = Báo cáo lô F11 (dựng từ CHÍNH dữ liệu này, nên nhận quyền product.report_daily).
+const NGUON_ORDER = ["NT", "TM", "GC", "TL"];
+function sumByNguon(rows: ShiftReportLotRow[]): ShiftReportCaSection["tongTheoNguon"] {
+  const m = new Map<string, { nguon: string; soBanh: number; soKg: number }>();
+  for (const r of rows) {
+    const acc = m.get(r.nguon) || { nguon: r.nguon, soBanh: 0, soKg: 0 };
+    acc.soBanh += r.soBanh;
+    acc.soKg += r.soKg;
+    m.set(r.nguon, acc);
+  }
+  const rank = (n: string) => (NGUON_ORDER.includes(n) ? NGUON_ORDER.indexOf(n) : NGUON_ORDER.length);
+  return [...m.values()]
+    .map((x) => ({ ...x, soKg: Math.round(x.soKg * 100) / 100 }))
+    .sort((a, b) => rank(a.nguon) - rank(b.nguon) || a.nguon.localeCompare(b.nguon, "vi"));
+}
+
 export async function loadShiftReportData(
   factoryId: string,
   ngaySx: string,
@@ -1408,11 +1429,14 @@ export async function loadShiftReportData(
     purpose === "shift" ? REPORT_SHIFT_PERMISSIONS : REPORT_DAILY_PERMISSIONS,
     purpose === "shift" ? "phiếu báo thành phẩm" : "báo cáo sản xuất hằng ngày",
   );
-  const [rows, shiftNames, completedLots] = await Promise.all([
+  const [rows, shiftNames, completedLots, suffixRes] = await Promise.all([
     loadDayTransactions(factoryId, ngaySx),
     loadFactoryShiftNames(factoryId, ngaySx),
     loadCompletedLotsForDay(factoryId, ngaySx),
+    getSupabaseAdmin().from("suffixes").select("code,nguon,name").eq("factory_id", factoryId),
   ]);
+  if (suffixRes.error) throw new Error(suffixRes.error.message);
+  const nguonOfSuffix = makeNguonResolver((suffixRes.data || []) as LotSuffixRow[]);
   const nameMap = await resolveProfileNames(rows.map((r) => r.created_by || ""));
 
   // Nhóm theo (ca + ma_lo + boc + pallet) của ĐÚNG giao dịch — KHÔNG chỉ theo ma_lo. Trước đây gộp
@@ -1533,6 +1557,7 @@ export async function loadShiftReportData(
       nganMa: [...new Set(nganMaList)].join(", ") || "—",
       hoanThanhAt: entry.hoanThanhAt,
       nguoiNhap: entry.nguoiNhap,
+      nguon: nguonShortCode(nguonOfSuffix(suffixOfMaLo(entry.maLo))),
     };
     const list = bySection.get(entry.ca) || [];
     list.push(row);
@@ -1563,6 +1588,7 @@ export async function loadShiftReportData(
         rows: caRows,
         tongBanh: caRows.reduce((s, r) => s + r.soBanh, 0),
         tongKg: Math.round(caRows.reduce((s, r) => s + r.soKg, 0) * 100) / 100,
+        tongTheoNguon: sumByNguon(caRows),
       };
     });
 
@@ -1593,6 +1619,33 @@ export async function loadShiftReportData(
       console.warn("[F09] không tính được lũy kế:", err);
     }
   }
+  // GĐ5 — mã vật tư bọc cho bảng tổng hợp ("CSR10 - B004VC10 - 35kg"). Lỗi ⇒ bỏ qua (dùng nhãn rút gọn).
+  let bocCodes: Record<string, string> | undefined;
+  if (cumulative && cumulative.length > 0) {
+    try {
+      const cfg = await loadPackagingConfigServer(factoryId);
+      const itemIds = [...new Set(cfg.items.filter((i) => i.kind === "boc").flatMap((i) => i.inventory_item_ids))];
+      const itemsById = new Map<string, { code: string | null; name: string | null }>();
+      for (let i = 0; i < itemIds.length; i += 200) {
+        const { data, error } = await getSupabaseAdmin()
+          .from("inventory_items")
+          .select("id,code,name")
+          .eq("factory_id", factoryId)
+          .in("id", itemIds.slice(i, i + 200));
+        if (error) throw new Error(error.message);
+        for (const it of (data || []) as { id: string; code: string | null; name: string | null }[]) itemsById.set(it.id, it);
+      }
+      bocCodes = {};
+      for (const r of cumulative) {
+        const k = `${r.loaiCsr}||${r.boc}`;
+        if (k in bocCodes) continue;
+        const code = bocItemCode(r.boc, r.loaiCsr, cfg, itemsById);
+        if (code) bocCodes[k] = code;
+      }
+    } catch (err) {
+      console.warn("[F09] không tra được mã bọc:", err);
+    }
+  }
 
   return {
     ngay: ngaySx,
@@ -1604,6 +1657,7 @@ export async function loadShiftReportData(
     completedLots,
     cumulative,
     cumulativeNotes,
+    bocCodes,
   };
 }
 

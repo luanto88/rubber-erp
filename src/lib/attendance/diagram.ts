@@ -228,8 +228,8 @@ export function buildDiagram(args: {
 export type LineEditOptions = {
   /** Giờ làm mặc định của tổ ghi giờ (null = đơn vị không ghi giờ). */
   hours: { bd: string; kt: string } | null
-  /** Xe mặc định của người (tài xế chính / phụ). */
-  vehicleOf: (staffId: string) => string
+  /** Xe mặc định của người cho các việc (tài xế chính trước, phụ sau — đúng loại xe của việc; GĐ3). */
+  vehicleOf: (staffId: string, jobIds: string[]) => string
   jobById: Map<string, AttendanceJobType>
   /** A4 — tổ phân ca: ca của dòng được giao (undefined = đơn vị không phân ca). */
   caPhanCong?: string
@@ -254,11 +254,13 @@ export function removeJobFromLine(lines: SheetLineDraft[], lineId: string, jobId
 function withJob(l: SheetLineDraft, jobId: string, opt: LineEditOptions, workerId: string): SheetLineDraft {
   if (l.cong_viec_ids.includes(jobId)) return l
   const ids = [...l.cong_viec_ids, jobId]
-  const needsVehicle = !!opt.jobById.get(jobId)?.loai_xe
+  // GĐ3: việc mới cần xe ⇒ xe đúng loại người đó lái (giữ xe cũ nếu không tìm được); không việc nào cần xe ⇒ bỏ xe.
+  const addNeeds = !!opt.jobById.get(jobId)?.loai_xe
+  const anyNeeds = ids.some((x) => !!opt.jobById.get(x)?.loai_xe)
   return {
     ...l,
     cong_viec_ids: ids,
-    vehicle_id: l.vehicle_id || (needsVehicle ? opt.vehicleOf(workerId) : ""),
+    vehicle_id: !anyNeeds ? "" : addNeeds ? opt.vehicleOf(workerId, ids) || l.vehicle_id : l.vehicle_id,
     gio_bd: l.gio_bd || opt.hours?.bd || "",
     gio_kt: l.gio_kt || opt.hours?.kt || "",
   }
@@ -300,7 +302,7 @@ export function addJobForWorker(lines: SheetLineDraft[], workerId: string, jobId
         cong_viec_ids: [jobId],
         diem_danh: "co",
         xep_loai: "A",
-        vehicle_id: needsVehicle ? opt.vehicleOf(workerId) : "",
+        vehicle_id: needsVehicle ? opt.vehicleOf(workerId, [jobId]) : "",
         gio_bd: opt.hours?.bd || "",
         gio_kt: opt.hours?.kt || "",
         ca_phan_cong: ca || "",

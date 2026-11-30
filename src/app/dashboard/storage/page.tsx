@@ -227,7 +227,7 @@ export default function StoragePage() {
   const [requiredNotes, setRequiredNotes] = useState<string[]>([])
   const [reportFrom, setReportFrom] = useState("")
   const [reportTo, setReportTo] = useState("")
-  const [reportLoaiNL, setReportLoaiNL] = useState("")
+  const [reportLoaiNL, setReportLoaiNL] = useState<string[]>([])
   const [suffixes, setSuffixes] = useState<SuffixOption[]>(DEFAULT_SUFFIXES)
   const [selectedSuffixCode, setSelectedSuffixCode] = useState<string>("")
 
@@ -658,7 +658,7 @@ export default function StoragePage() {
   const filtered = ngans.filter(n => {
     if (!dcLoaiNL.includes(n.loai_nl)) return false
     if (filterTT && n.trang_thai !== filterTT) return false
-    if (reportLoaiNL && n.loai_nl !== reportLoaiNL) return false
+    if (reportLoaiNL.length > 0 && !reportLoaiNL.includes(n.loai_nl)) return false
     if (!matchesNoteFilterMulti(n.ghi_chu, filterGhiChu)) return false
     if (search &&
       !n.ten_ngan?.toLowerCase().includes(search.toLowerCase()) &&
@@ -913,7 +913,7 @@ export default function StoragePage() {
     window.history.replaceState(null, "", window.location.pathname)
     const target = ngans.find(n => n.id === editId)
     if (!target) return
-    if (target.loai_nl === "Mủ nước") setDayChuyen("Mủ nước")
+    if (target.loai_nl === "Mủ nước") { setDayChuyen("Mủ nước"); setReportLoaiNL([]) }
     openEdit(target)
     // openEdit đổi identity mỗi render; ref đảm bảo chỉ chạy 1 lần.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -967,19 +967,17 @@ export default function StoragePage() {
       return
     }
 
+    // GĐ10: xuất đúng các ngăn đang hiện trên bảng của tab hiện tại — activeNgans / historyNgans đã lọc
+    // đủ dây chuyền, trạng thái, ký hiệu KT, loại NL, ô tìm và khoảng ngày (ngày cuối = ngay_kt || ngay_bd).
+    const matchedNgans = [...(nganTab === "history" ? historyNgans : activeNgans)]
+    if (matchedNgans.length === 0) {
+      setSaveError(`Không có ${subTerm.toLowerCase()} nào khớp bộ lọc hiện tại để xuất báo cáo.`)
+      return
+    }
+
     setExportingPeriod(true)
     setSaveError(null)
     try {
-      const matchedNgans = ngans
-        .filter((ngan) => dcLoaiNL.includes(ngan.loai_nl))
-        .filter((ngan) => !reportLoaiNL || ngan.loai_nl === reportLoaiNL)
-        .filter((ngan) => {
-          const from = ngan.ngay_bd?.slice(0, 10) || ""
-          const to = (ngan.ngay_kt || "").slice(0, 10)
-          if (!from || !to) return false
-          return from >= reportFrom && to <= reportTo
-        })
-
       const nganIds = matchedNgans.map((ngan) => ngan.id)
       let lotMap: Record<string, ProducedLot[]> = {}
       if (nganIds.length > 0) {
@@ -1174,7 +1172,7 @@ export default function StoragePage() {
         </label>
         <div className="flex gap-3">
           {(["Mủ tạp", "Mủ nước"] as const).map(dc => (
-            <button key={dc} onClick={() => { setDayChuyen(dc); setFilterTT("") }}
+            <button key={dc} onClick={() => { setDayChuyen(dc); setFilterTT(""); setReportLoaiNL([]) }}
               className={`px-4 py-2 rounded-xl text-sm font-bold border-2 transition-all ${
                 dayChuyen === dc
                   ? "border-emerald-500 bg-emerald-50 text-emerald-700"
@@ -1249,15 +1247,17 @@ export default function StoragePage() {
         <FilterBar
           className="mb-5"
           layout="grid"
+          gridCols="lg:grid-cols-4 xl:grid-cols-[minmax(170px,1.2fr)_minmax(130px,1fr)_minmax(140px,1fr)_minmax(140px,1fr)_minmax(120px,0.9fr)_minmax(120px,0.9fr)_auto]"
           activeCount={
-            [search, filterTT, reportFrom, reportTo, reportLoaiNL].filter(Boolean).length +
-            (filterGhiChu.length > 0 ? 1 : 0)
+            [search, filterTT, reportFrom, reportTo].filter(Boolean).length +
+            (filterGhiChu.length > 0 ? 1 : 0) +
+            (reportLoaiNL.length > 0 ? 1 : 0)
           }
         >
-          <div className="flex h-10 w-full items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 focus-within:border-mod-600 sm:col-span-2">
+          <div className="flex h-10 w-full min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 focus-within:border-mod-600">
             <Search size={15} className="shrink-0 text-slate-400" />
             <input value={search} onChange={e => setSearch(e.target.value)}
-              placeholder={`Tìm tên ${subTerm.toLowerCase()}, mã...`}
+              placeholder="Tìm tên, mã..."
               className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
             {search && (
               <button type="button" onClick={() => setSearch("")} aria-label="Xóa ô tìm"
@@ -1276,7 +1276,7 @@ export default function StoragePage() {
           <select value={filterTT} onChange={e => setFilterTT(e.target.value)}
             disabled={nganTab === "history"}
             title={nganTab === "history" ? "Tab Lịch sử chỉ gồm ngăn Đã sản xuất" : undefined}
-            className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-mod-600 disabled:cursor-not-allowed disabled:opacity-50">
+            className="h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-mod-600 disabled:cursor-not-allowed disabled:opacity-50">
             <option value="">Tất cả trạng thái</option>
             {TRANG_THAI_OPTS.filter(t => t !== STORAGE_STATUS_PRODUCED).map(t => <option key={t}>{t}</option>)}
           </select>
@@ -1289,61 +1289,56 @@ export default function StoragePage() {
             searchPlaceholder="Tìm ký hiệu KT..."
             fullWidth
           />
-          <select
-            value={reportLoaiNL}
-            onChange={e => setReportLoaiNL(e.target.value)}
-            title="Loại nguyên liệu"
-            className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-mod-600"
-          >
-            <option value="">Tất cả loại nguyên liệu</option>
-            {dcLoaiNL.map((item) => (
-              <option key={item} value={item}>{item}</option>
-            ))}
-          </select>
+          <FilterMultiSelect
+            options={dcLoaiNL}
+            selected={reportLoaiNL}
+            onChange={setReportLoaiNL}
+            placeholder="Tất cả loại NL"
+            searchPlaceholder="Tìm loại NL..."
+            fullWidth
+          />
           <DateTextInput
             value={reportFrom}
             onChange={setReportFrom}
             title="Từ ngày"
-            className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-mod-600"
+            className="h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-mod-600"
           />
           <DateTextInput
             value={reportTo}
             onChange={setReportTo}
             title="Đến ngày"
-            className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-mod-600"
+            className="h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-mod-600"
           />
-          <div className="col-span-full flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-slate-400">
-              Báo cáo theo kỳ chỉ lấy các {subTerm.toLowerCase()} có toàn bộ thời gian nguyên liệu nằm trọn trong kỳ lọc.
-            </p>
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
-              <button
-                type="button"
-                disabled={!(search || filterTT || filterGhiChu.length > 0 || reportFrom || reportTo || reportLoaiNL)}
-                onClick={() => {
-                  setSearch("")
-                  setFilterTT("")
-                  setFilterGhiChu([])
-                  setReportFrom("")
-                  setReportTo("")
-                  setReportLoaiNL("")
-                }}
-                className="flex h-10 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-600 hover:border-red-300 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:text-slate-600"
-              >
-                <X size={14} /> Xóa lọc
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExportPeriodReport()}
-                disabled={exportingPeriod}
-                className="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-brand-600 px-3.5 text-sm font-bold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50"
-              >
-                <FileText size={14} />
-                {exportingPeriod ? "Đang xuất..." : "Xuất báo cáo theo kỳ"}
-              </button>
-            </div>
+          <div className="grid grid-cols-2 gap-2 sm:col-span-2 sm:flex sm:justify-end lg:col-span-2 xl:col-span-1 xl:shrink-0">
+            <button
+              type="button"
+              disabled={!(search || filterTT || filterGhiChu.length > 0 || reportFrom || reportTo || reportLoaiNL.length > 0)}
+              onClick={() => {
+                setSearch("")
+                setFilterTT("")
+                setFilterGhiChu([])
+                setReportFrom("")
+                setReportTo("")
+                setReportLoaiNL([])
+              }}
+              className="flex h-10 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-600 hover:border-red-300 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:text-slate-600"
+            >
+              <X size={14} /> Xóa lọc
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportPeriodReport()}
+              disabled={exportingPeriod}
+              className="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-brand-600 px-3.5 text-sm font-bold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50"
+            >
+              <FileText size={14} />
+              {exportingPeriod ? "Đang xuất..." : "Xuất báo cáo theo kỳ"}
+            </button>
           </div>
         </FilterBar>
+        <p className="-mt-3 mb-4 px-1 text-[11px] text-slate-400">
+          Báo cáo theo kỳ xuất đúng các {subTerm.toLowerCase()} đang hiện trên bảng của tab hiện tại (theo mọi bộ lọc, cần chọn Từ ngày và Đến ngày).
+        </p>
 
         {/* Bảng ngăn — tab Đang hoạt động (dòng xổ ExpandableRow, rule 29 mục A.4) */}
         {nganTab === "active" && (loading ? (

@@ -1236,3 +1236,11 @@ Modal Trả về khoá nút khi lý do rỗng; route `api/documents/sign` action
 `computeNextVanBanSo` = max(`so_van_ban` của văn bản cùng loại/phòng/năm, số báo cáo định mức qua RPC
 `tech_norm_report_used_numbers`) + 1; `checkMaExists` (Soạn thảo) cũng chặn mã đã cấp cho báo cáo định mức (rule 30 GĐ4).
 Báo cáo định mức "Ký nhiều bước qua Văn bản nội bộ" tạo văn bản NHÁP đúng số (loại BC, NMCB) — sửa bước ký bằng "Sửa thông tin".
+
+## Văn bản chỉ Lãnh đạo ký + đổi người phê duyệt (GĐ7, 2026-11-30, chờ test tay, không migration)
+- `so_buoc_tong = 0`: nút "Gửi phê duyệt" gọi thẳng `gui_ky`, KHÔNG vào `ky/mau-vi-tri`; route `gui_ky` (`leaderOnly`) không gieo
+  mẫu, ghi `placement_ky = {}`, bỏ chặn "chưa cài đặt vị trí" ⇒ Lãnh đạo ký bằng luồng kéo-thả tự do (chữ ký + tên + QR,
+  `allowQrPlacement` + `mergeQrBox`). Mẫu dùng chung theo loại văn bản không đổi.
+- "Sửa thông tin" (`edit-doc-modal.tsx`, Nháp / Bị trả về) có ô **Người phê duyệt**: Công ty ⇒ `/api/documents/approvers`, Đơn vị
+  ⇒ `/api/documents/dept-leader`; loại người đang ký bước; lưu `phe_duyet_user_id` + `phe_duyet` (tên). KT./TM./TL./TUQ. vẫn chọn
+  lúc ký (`phe_duyet_is_kt` là LEGACY, không sửa).

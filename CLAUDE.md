@@ -491,6 +491,32 @@ Vi du:
 - Kế hoạch khắc phục 8 báo cáo (2026-11-29): `.claude/plans/ke-hoach-khac-phuc-2026-11-29.md`. GĐ1 (quét TP ↔ điểm danh)
   test PASS; GĐ4 (PDF nét trên mobile) + GĐ2 (mark_all = toàn đơn vị, migration 20261228 — chạy TRƯỚC deploy) đã push
   2026-11-30, chờ test production. Bàn giao: `.claude/plans/ban-giao-khac-phuc-2026-11-30.md`.
+  2026-11-30 (phiên 2): GĐ2 (trừ mục 5) + GĐ4 test PASS; mục 5 (Văn bản chỉ Lãnh đạo ký + cây bút không đổi người phê duyệt)
+  gộp vào GĐ7. GĐ3 (TKSX người thay / tên tạm, xe bắt buộc, người trực xuất hàng bắt buộc) ĐÃ CODE, CHƯA commit — chạy
+  `20261229_attendance_submit_require_vehicle.sql` TRƯỚC deploy rồi test tay (bàn giao mục "Cập nhật phiên 2").
+  2026-11-30 (phiên 3): GĐ3 test PASS trừ mục 2 (đã sửa: tên tạm nghiêng + gạch dưới). GĐ5 F09 tách nguồn NT/TM + bảng tổng hợp
+  mẫu tp.png ĐÃ CODE, CHƯA commit, không migration — test tay (bàn giao "Cập nhật phiên 3", rule 06 mục 4.29).
+  2026-11-30 (phiên 4): GĐ3 + GĐ5 test PASS; F09 tổng ca tách theo tổ hợp CSR · bọc · bành · nguồn. GĐ8 Điều xe bỏ ký số → phê
+  duyệt inline (Gửi duyệt / Duyệt / Trả về, dấu "Phiếu được duyệt bởi" + chia sẻ PNG) ĐÃ CODE, CHƯA commit — chạy
+  `20261230_dispatch_approval.sql` TRƯỚC deploy rồi test tay (bàn giao "Cập nhật phiên 4", rule 19 mục GĐ8).
+  2026-11-30 (phiên 5): GĐ8 test PASS 1–8 (20261230 ĐÃ CHẠY localhost). GĐ8b ĐÃ CODE, CHƯA commit: F09 dòng Tổng 1 tổ hợp + bỏ "–",
+  ô Duyệt ĐX 1 hàng, khoá cứng chuyến ĐX đã duyệt + "Duyệt sản lượng ngày" (quyền `output.phe_duyet`), PDF sản lượng ngày A4 ngang
+  1 trang có dấu duyệt — chạy `20261231_dispatch_output_approval_lock.sql` sau 20261230, TRƯỚC deploy, rồi test tay (bàn giao
+  "Cập nhật phiên 5", rule 15 + 19 GĐ8b).
+  2026-11-30 (phiên 6): 20261230 → 20261231 ĐÃ CHẠY localhost, test GĐ8b 1–3 PASS; bước 4 "Duyệt SL" lỗi `column e.ma_dx does
+  not exist` (ma_dx chỉ tính ở client) — đã sửa: chạy `20261232_output_approve_day_fix.sql` rồi test lại từ bước 4. Thêm GĐ10
+  (Kho nguyên liệu: báo cáo kỳ theo bộ lọc + FilterBar 1 dòng, `cung_cap_dl/ngan_nl_bug.md`) vào kế hoạch khắc phục.
+  2026-11-30 (phiên 7): 20261232 ĐÃ CHẠY, GĐ8b test PASS (chưa commit). GĐ6 Bảo trì (hết nháy nút, mở khoá khi Trả về, "Gửi ký lại"
+  qua route mới `api/maintenance/records/[id]/resend`) ĐÃ CODE, CHƯA commit, không migration — test tay (bàn giao "Cập nhật phiên 7",
+  rule 14 mục "GĐ6 khắc phục").
+  2026-11-30 (phiên 8): GĐ6 test PASS 9/9. GĐ9 (Bảo trì / Đề nghị mua / Kho mặc định "Của tôi", quyền `maintenance.view_all` /
+  `inventory.view_all`, toggle "Của tôi | Tất cả") ĐÃ CODE, CHƯA commit — chạy `20261233_view_all_permissions.sql` TRƯỚC deploy
+  rồi test tay (bàn giao "Cập nhật phiên 8"). Kế tiếp: GĐ7 → GĐ10.
+  2026-11-30 (phiên 9): GĐ9 test PASS. GĐ7 (Trả về ở 5 trang chi tiết, công chuẩn Lịch công / Bảng công theo tua tháng, Văn bản
+  chỉ Lãnh đạo ký + đổi người phê duyệt) ĐÃ CODE, CHƯA commit — chạy `20261234_attendance_tua_for_month.sql` TRƯỚC deploy rồi test
+  tay (bàn giao "Cập nhật phiên 9"). Kế tiếp: GĐ10.
+  2026-11-30 (phiên 10): GĐ10 Kho nguyên liệu (báo cáo kỳ = đúng danh sách tab đang xem + mọi bộ lọc, Loại NL chọn nhiều, FilterBar 1
+  hàng, prop `gridCols`) ĐÃ CODE, CHƯA commit, không migration — test tay (bàn giao "Cập nhật phiên 10", rule storage.md mục 19).
 
 ## Nhật ký các phiên cũ
 
@@ -499,5 +525,5 @@ Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguy�
 
 ## Prompt mở đầu phiên sau
 
-Dùng "Prompt phiên sau" trong `.claude/plans/ban-giao-khac-phuc-2026-11-30.md` (kế hoạch khắc phục, tiếp GĐ3). Rà soát D:
+Dùng "Prompt phiên sau" trong `.claude/plans/ban-giao-khac-phuc-2026-11-30.md` (kế hoạch khắc phục: test GĐ7 + GĐ10 → commit). Rà soát D:
 "Prompt phiên sau (D)" trong `.claude/plans/ban-giao-u11-kpi-2026-11-28.md` (chỉ khi đã có file quyết định rà soát).

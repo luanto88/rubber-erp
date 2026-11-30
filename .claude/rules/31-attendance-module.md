@@ -517,3 +517,27 @@ Người dùng chốt: "chấm công & điểm danh toàn đơn vị (nhân sự
   của mình; chưa có phòng ban ⇒ không thấy ai), Sổ phép (RLS tự lọc: view ⇒ chỉ mình).
 - KHÔNG đổi quyền mở / sửa phiếu điểm danh Ca/Tổ (`attendance_can_edit_any_section`) — Ca/Tổ đều thuộc nhà máy chế biến.
 - Người có mark_all mà hồ sơ chưa có phòng ban ⇒ không chấm được ai (câu SQL kiểm cuối file migration).
+
+## GĐ3 khắc phục — TKSX người thay / tên tạm + xe bắt buộc (2026-11-30, chờ chạy migration 20261229 + test tay)
+- TKSX (`f01-sheet.ts`): người thay là nhân sự ⇒ in nghiêng; tên thay gõ tay ⇒ nghiêng + GẠCH DƯỚI, bỏ chữ "(tạm)"
+  (`F01Person.tam`, `sheet-report-actions.ts` `personOf` lấy `thay_the_ten` gốc). `linePerson` không đổi (C2b chi tiết lô vẫn
+  hiện "(tạm)"). Bản cứng đã lưu bất biến.
+- Việc có `attendance_job_types.loai_xe` (Vận hành xe xúc, Xe xúc tiếp liệu → "Xúc sản xuất"; Lái xe nâng → "Nâng sản xuất")
+  BẮT BUỘC chọn xe khi dòng có người làm (có mặt, hoặc vắng có người thay). Hàm thuần `shift.ts`: `jobVehicleTypes`,
+  `lineNeedsVehicle`, `linesMissingVehicle`, `vehicleJobNames`, `pickDriverVehicle` (xe người đó lái — tài xế CHÍNH trước,
+  PHỤ sau — đang dùng, ĐÚNG loại xe của việc; không có ⇒ trống, không lấy xe khác loại). `vehicleByStaff` = `Map<staff, xe[]>`;
+  `LineEditOptions.vehicleOf(staffId, jobIds)`.
+- Tấm chọn việc: ô Xe không còn "Không xe", viền đỏ khi trống, nút Xong khoá + câu "Chọn xe cho việc …". Sơ đồ: giao việc cần
+  xe mà thiếu xe ⇒ phiếu đang mở tự mở tấm chọn việc của người đó; Ca/Tổ khác ⇒ báo "mở … để chọn xe". Bước gửi + "Gửi tất cả"
+  chặn ("Chưa chọn xe cho: …"). Tự lưu nháp KHÔNG chặn.
+- Migration `20261229_attendance_submit_require_vehicle.sql` (**chạy tay TRƯỚC deploy**): `attendance_submit_section` chép
+  20261225 + khối kiểm xe (khớp `lineNeedsVehicle`). Mọi `CREATE OR REPLACE attendance_submit_section` về sau chép từ file này.
+  Cùng file: trigger INSERT `export_orders` bắt buộc người trực xuất hàng (rule 08).
+
+## Công chuẩn Lịch công / Bảng công theo tua tháng (GĐ7, 2026-11-30, chờ chạy migration 20261234 + test tay)
+Cột "Chuẩn" (Lịch công) và "Công chuẩn" (Bảng công + Excel) = `greatest(1, ngày lịch − tua)` THEO TỪNG NGƯỜI, tua lấy từ RPC
+`attendance_tua_for_month(factory, năm, tháng)` (migration `20261234_attendance_tua_for_month.sql`, chạy tay TRƯỚC deploy; quyền
+attendance.*; 1 dòng group_id NULL + 1 dòng / nhóm, thứ tự y hệt KPI 20261224: tháng nhóm → tháng chung → trọng số nhóm → trọng
+số chung → 6). Client: `buildTuaMap` / `tuaFor` / `standardDaysFor` (`src/lib/attendance/calendar.ts`), nhóm = nhóm chính
+(`personnel_group_members.is_primary`). RPC lỗi / chưa chạy ⇒ 6 như cũ. Mọi `CREATE OR REPLACE kpi_attendance_summary_internal`
+đổi thứ tự tra tua ⇒ sửa cả RPC này.

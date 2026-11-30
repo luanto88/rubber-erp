@@ -96,6 +96,12 @@ export function KpiMonthTuaCard({
 
   const thangIso = thang ? `${thang}-01` : ""
   const existing = rows.find((r) => r.thang === thangIso && (r.group_id || "") === groupId)
+  // GĐ7: đổi tháng / nhóm ⇒ ô số ngày hiện đúng giá trị đang lưu (chưa có ⇒ 6).
+  const existingValue = existing ? String(existing.so_ngay_nghi_tua_chuan) : null
+  useEffect(() => {
+    setSoNgay(existingValue ?? "6")
+    setFormError("")
+  }, [thangIso, groupId, existingValue])
   const soNgayNum = Number(soNgay)
   const soNgayValid = soNgay.trim() !== "" && Number.isInteger(soNgayNum) && soNgayNum >= 0 && soNgayNum <= 10
 

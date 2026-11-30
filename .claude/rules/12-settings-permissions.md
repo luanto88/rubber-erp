@@ -244,3 +244,7 @@ if (!hasPermission(authState.user, "module.view")) {
 - `manager`: nghiệp vụ rộng, không mặc định quản trị user/config nếu không được cấp thêm
 - `user`: quyền theo cấp phát
 - `customer`: xem khu vực được mở, chủ yếu là truy xuất
+
+## GĐ9 — danh sách mặc định "Của tôi" (2026-11-30, chờ chạy migration 20261233 + test tay)
+Quyền mới (migration 20261233): `maintenance.view_all` "xem tất cả biên bản bảo trì", `inventory.view_all` "xem tất cả phiếu
+nhập / xuất / chuyển kho" — không có trong ROLE_DEFAULTS manager/user. Chỉ lọc danh sách (rule 13 / 14 mục GĐ9).

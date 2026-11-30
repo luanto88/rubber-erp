@@ -28,6 +28,7 @@ import { useIsDesktop } from "@/app/dashboard/_components/doc-ui/use-is-desktop"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
 import { openSecureFile } from "@/app/dashboard/_components/secure-file-open"
+import { useSigningReturn } from "@/app/dashboard/_components/use-signing-return"
 import { NormsReportSendDialog } from "../../_components/norms-report-send"
 import { btnCls, btnPrimaryCls, errText, inputCls } from "../../_components/norms-ui"
 
@@ -118,6 +119,13 @@ export default function NormReportDetailPage({ params }: { params: Promise<{ id:
 
   const snap = batch?.snapshot
   const over = useMemo(() => (snap ? overLines(snap) : []), [snap])
+  // GĐ7: "Trả về" ngay ở trang chi tiết (báo cáo đang chờ ký).
+  const signingReturn = useSigningReturn({
+    yeuCauId: report?.trang_thai === "cho_ky" ? report.yeu_cau_ky_id : null,
+    userId: user?.id,
+    onReturned: () => { if (factoryId) void load(factoryId) },
+  })
+
   if (loading && !report) return <ListState kind="loading" />
   if (error || !report || !batch || !snap) return <ListState kind="error" message={error || "Không tìm thấy báo cáo."} onRetry={factoryId ? () => void load(factoryId) : undefined} />
 
@@ -267,7 +275,7 @@ export default function NormReportDetailPage({ params }: { params: Promise<{ id:
               meta={report.van_ban_document_id ? "Ký nhiều bước qua Văn bản nội bộ" : report.khoa_tu && report.khoa_den ? `Khoá nhập liệu ${fmtDateVN(report.khoa_tu)} – ${fmtDateVN(report.khoa_den)}` : undefined}
               badge={dataChanged ? <StatusBadge tone="warn" label="Đã ký — dữ liệu đã đổi" /> : undefined}
             />
-            <SignActionBox title="Hành động" primary={primary} secondary={secondary} danger={danger} />
+            <SignActionBox title="Hành động" primary={primary} secondary={secondary} danger={signingReturn.action ? [signingReturn.action, ...danger] : danger} />
             <InspectorCard title="Thông tin bộ báo cáo">
               <MetaList>
                 <MetaRow label="Kỳ" value={`${fmtDateVN(snap.from)} – ${fmtDateVN(snap.to)}`} />
@@ -283,6 +291,7 @@ export default function NormReportDetailPage({ params }: { params: Promise<{ id:
           </div>
         }
       />
+      {signingReturn.dialog}
       {sendOpen && (
         <NormsReportSendDialog
           reports={[report]}

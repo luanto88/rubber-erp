@@ -13,6 +13,8 @@ type FilterBarProps = {
    * `w-full`; ô cần rộng gấp đôi dùng `sm:col-span-2`, hàng hành động dùng `col-span-full`.
    */
   layout?: "flex" | "grid"
+  /** Chỉ với layout="grid": lớp số cột từ lg trở lên (mặc định "lg:grid-cols-4 xl:grid-cols-6"). */
+  gridCols?: string
 }
 
 /**
@@ -20,7 +22,7 @@ type FilterBarProps = {
  * thu gọn trên mobile thành 1 nút "Bộ lọc" để không chiếm hết màn hình trước bảng dữ liệu.
  * Trên md+ luôn hiển thị đầy đủ như trước, không đổi hành vi desktop.
  */
-export function FilterBar({ children, activeCount, defaultOpen = false, className = "", layout = "flex" }: FilterBarProps) {
+export function FilterBar({ children, activeCount, defaultOpen = false, className = "", layout = "flex", gridCols = "lg:grid-cols-4 xl:grid-cols-6" }: FilterBarProps) {
   const [open, setOpen] = useState(defaultOpen)
 
   return (
@@ -43,7 +45,7 @@ export function FilterBar({ children, activeCount, defaultOpen = false, classNam
       <div
         className={
           layout === "grid"
-            ? `grid-cols-1 items-end gap-3 p-4 sm:grid-cols-2 md:grid md:pt-4 lg:grid-cols-4 xl:grid-cols-6 ${open ? "grid border-t border-slate-100 md:border-t-0" : "hidden"}`
+            ? `grid-cols-1 items-end gap-3 p-4 sm:grid-cols-2 md:grid md:pt-4 ${gridCols} ${open ? "grid border-t border-slate-100 md:border-t-0" : "hidden"}`
             : `flex-wrap items-center gap-3 p-4 md:flex md:pt-4 ${open ? "flex border-t border-slate-100 md:border-t-0" : "hidden"}`
         }
       >

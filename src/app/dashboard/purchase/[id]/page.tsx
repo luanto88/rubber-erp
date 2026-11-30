@@ -39,6 +39,7 @@ import { PurchaseApproverModal } from "../_components/purchase-approver-modal"
 import { ImageLightbox, PurchaseImagePicker } from "../_components/purchase-image-picker"
 import { PurchaseInsightPanel } from "../_components/purchase-insight-panel"
 import { LineAllocationBlock } from "../_components/line-allocation"
+import { useSigningReturn } from "@/app/dashboard/_components/use-signing-return"
 import { AdjustModal, ClosePurchaseModal, CompleteServiceModal, PurchaseFulfillmentPanel, ReceiveModal } from "../_components/purchase-fulfillment"
 
 type FulfillStep = "receive" | "service"
@@ -316,6 +317,13 @@ function PurchaseDetailInner() {
       setBusy(false)
     }
   }
+
+  // GĐ7: "Trả về" ngay ở trang chi tiết.
+  const signingReturn = useSigningReturn({
+    yeuCauId: detail?.request.trang_thai === "cho_ky" ? detail.request.yeu_cau_ky_id : null,
+    userId: user?.id,
+    onReturned: () => void load(),
+  })
 
   if (loading && !detail) {
     return <div className="p-12 text-center text-slate-400"><Loader2 className="mx-auto animate-spin mb-2" />Đang tải phiếu...</div>
@@ -676,6 +684,7 @@ function PurchaseDetailInner() {
   const danger: SignAction[] = detail.perms.canCancel
     ? [{ key: "cancel", label: "Huỷ phiếu", icon: <Ban size={16} />, onClick: () => setCancelOpen(true) }]
     : []
+  if (signingReturn.action) danger.unshift(signingReturn.action)
 
   const inspectorNode = (
     <>
@@ -917,6 +926,7 @@ function PurchaseDetailInner() {
           onConfirm={(g, k) => void handleApproverConfirm(g, k)}
         />
       )}
+      {signingReturn.dialog}
       {cancelOpen && (
         <ModalShell
           title={`Huỷ phiếu ${soPhieu}`}

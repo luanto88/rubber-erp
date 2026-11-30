@@ -1680,3 +1680,25 @@ Chi tiết: rule 28 mục "Gắn phiếu ĐÃ DUYỆT (lập riêng) cho biên b
   cho nút "Gửi ký duyệt". Dữ liệu lấy từ chính `KtShortageBanner` (`onRecords` → `buildKtBlockedMap`), không gọi API lần 2.
 - "Không tải được phiếu đề nghị liên quan" ở localhost 18/11 là do cache Turbopack hỏng (route trả HTML 500 "Failed
   to restore task data"), không phải lỗi code — tắt dev, xoá `.next/dev/cache/turbopack`, chạy lại.
+
+## GĐ6 khắc phục — hết nháy nút + mở khoá khi Trả về + "Gửi ký lại" (2026-11-30, chờ test tay, không migration)
+- Trang chi tiết (`records/[id]/page.tsx`): `signingReady = effectiveIsNew || !signBundle || signingStatusChecked`; "Chỉnh sửa"
+  (`isEditable` gồm `signingReady`) và "Gửi ký duyệt" chỉ hiện khi đã tải xong trạng thái ký. Tải lỗi (`signingStatusError`) ⇒
+  không đoán "chưa ký": khung vàng + nút "Tải lại trạng thái ký".
+- `isSigningReturned = dang_luan_chuyen && traVeLyDo` (signField tự xoá `tra_ve_ly_do` khi có người ký tiếp). `isSigningInProgress`
+  loại trừ trả về ⇒ biên bản bị trả về MỞ KHOÁ sửa (quyền sửa như thường: người tạo / admin). Khung đỏ "Biên bản bị trả về — lý do".
+  Giá vật tư mua ngoài vẫn đứng yên khi còn yêu cầu ký (`isSigningActive`).
+- Nút chính "Gửi ký lại" (`canCreateSign`: người tạo / NV phụ trách có maintenance.create / admin): đang ở chế độ sửa ⇒ báo lưu
+  trước; gọi `POST /api/maintenance/records/[id]/resend` (`resolveIsoActor` + `isoActorHasPermission(maintenance.create)` +
+  `isMaintenanceRecordTeam`; chỉ biên bản `cho_duyet`, chỉ yêu cầu ký đang trả về) ⇒ `cancelSigningRequest` (force, lý do "Gửi ký
+  lại sau khi bị trả về: …", ghi `nhat_ky_ky`) rồi mở `MaintenanceSignModal` dựng PDF mới ⇒ `create-request` (hash mới, ký từ bước 1,
+  vẫn kiểm KT + tồn). Đóng modal không gửi ⇒ biên bản về "chưa gửi ký" (bấm Gửi ký duyệt lại).
+- Người đến lượt ký mà bị trả về không cần sửa: phụ "Ký tiếp (không sửa)" (màn ký cũ; sửa rồi thì signField chặn do lệch hash).
+- `SignStatusBadge` prop mới `onResign` (trang chi tiết, thẻ ký ở chế độ sửa) / `resignHref` (danh sách Tổng quan + Biên bản →
+  "Sửa & gửi ký lại" mở trang chi tiết). Module khác không truyền ⇒ link màn ký cũ như trước.
+
+## GĐ9 — danh sách mặc định "Của tôi" (2026-11-30, chờ chạy migration 20261233 + test tay)
+Danh sách Biên bản + Tổng quan (KPI, "Gần đây") chỉ hiện biên bản tôi lập / phụ trách (`created_by` hoặc tên `nguoi_tao`,
+`nv_phu_trach`, `phu_trach_bao_tri`) / có tên trong luồng ký (`GET /api/signing/my-records?modun=maintenance`, mọi trạng thái trừ
+yêu cầu huỷ). Admin | `maintenance.view_all` (seed theo `maintenance.approve`) có toggle "Của tôi | Tất cả" (`ListScopeBar`).
+Lọc ở client (`isMyMaintenanceRecord`, `maintenance-data.ts`); RLS không đổi, chi tiết qua QR / link vẫn mở được.

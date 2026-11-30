@@ -75,6 +75,7 @@ import { TimelineProgress, TimelineSteps, type TimelineStepItem } from "@/app/da
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
 import { openSecureFile } from "@/app/dashboard/_components/secure-file-open"
+import { useSigningReturn } from "@/app/dashboard/_components/use-signing-return"
 import { buildMaintenanceDraftPdfBytes, withMaintenancePdfCostVisible, type MaintenanceSignBundle } from "@/lib/maintenance-pdf"
 
 type InventoryItemOption = {
@@ -269,6 +270,9 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
   const [signModalOpen, setSignModalOpen] = useState(false)
   // Đã tải xong trạng thái ký lần nào chưa — chỉ khi biết chắc CHƯA có file ký mới dựng bản xem trước.
   const [signingStatusChecked, setSigningStatusChecked] = useState(false)
+  // Tải trạng thái ký lỗi ⇒ KHÔNG đoán "chưa ký": ẩn Chỉnh sửa / Gửi ký, hiện "Tải lại" (GĐ6).
+  const [signingStatusError, setSigningStatusError] = useState(false)
+  const [resending, setResending] = useState(false)
 
   // "Gắn bản ghi tại chỗ" — gợi ý gắn biên bản vừa lưu vào công việc KPI đang mở. `navigateTo`
   // chỉ có ở nhánh tạo mới — điều hướng bị DELAY tới khi banner đóng (onDone), vì đổi params.id
@@ -645,7 +649,14 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
   // click atomic), luồng ký nhiều bước có thể kéo dài qua nhiều ngày; sửa nội dung biên bản
   // giữa lúc đó sẽ làm các chữ ký đã đóng dấu không còn khớp dữ liệu. Mirror khóa sửa/xóa đã
   // áp dụng cho Kiểm nghiệm/Điều xe.
-  const isSigningInProgress = signingStatus?.trangThai === "dang_luan_chuyen"
+  // Có yêu cầu ký đang luân chuyển (kể cả đang bị trả về).
+  const isSigningActive = signingStatus?.trangThai === "dang_luan_chuyen"
+  // Bị trả về (signField tự xoá tra_ve_ly_do khi có người ký tiếp ⇒ cờ tin được): MỞ KHOÁ sửa cho người có
+  // quyền sửa như bình thường; sửa xong "Gửi ký lại" (huỷ yêu cầu cũ, dựng PDF mới, ký lại từ bước 1).
+  const isSigningReturned = isSigningActive && !!signingStatus?.traVeLyDo
+  const isSigningInProgress = isSigningActive && !isSigningReturned
+  // Chưa biết trạng thái ký (đang tải / lỗi) ⇒ chưa hiện Chỉnh sửa / Gửi ký (hết "nháy" nút 1 giây).
+  const signingReady = effectiveIsNew || !signBundle || signingStatusChecked
   // Biên bản KẸT: ký số hoàn tất nhưng tự xuất kho lỗi ⇒ vẫn cho_duyet (bug.md #3).
   const isStockStuck = record?.trang_thai === "cho_duyet" && signingStatus?.trangThai === "hoan_tat"
   // Đang luân chuyển ký / kẹt xuất kho ⇒ KHOÁ cả admin (sửa giữa chừng ⇒ ký xong xuất kho theo số đã sửa,
@@ -662,7 +673,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
   // Xóa biên bản: người tạo chỉ được xóa khi Chờ duyệt và không đang luân chuyển ký; admin xóa
   // được mọi trạng thái.
   const canDelete = isAdmin || (isCreator && record?.trang_thai === "cho_duyet" && !isSigningInProgress)
-  const isEditable = !isReadOnly
+  const isEditable = !isReadOnly && signingReady
   const inEditMode = effectiveIsNew || isEditMode
 
   const costByCurrency = useMemo(() => {
@@ -854,16 +865,18 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
     try {
       const { data: sessionData } = await supabase.auth.getSession()
       const accessToken = sessionData.session?.access_token
-      if (!accessToken) return
+      if (!accessToken) { setSigningStatusError(true); return }
       const res = await fetch(`/api/maintenance/signing-status?factoryId=${fid}&recordIds=${recordId}`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       })
       const json = (await res.json()) as MaintenanceSigningStatus[] | { error?: string }
-      if (!res.ok || !Array.isArray(json)) return
+      if (!res.ok || !Array.isArray(json)) { setSigningStatusError(true); return }
       setSigningStatus(json[0])
       setSigningStatusChecked(true)
+      setSigningStatusError(false)
     } catch {
-      // Badge chỉ là thông tin phụ — lỗi tải không được chặn trang chi tiết biên bản.
+      // Lỗi tải không chặn xem biên bản, nhưng Chỉnh sửa / Gửi ký chờ tới khi biết chắc trạng thái ký.
+      setSigningStatusError(true)
     }
   }, [])
 
@@ -1118,7 +1131,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
   // GĐ4 — giá vật tư mua ngoài / gia công chỉ "sống" khi biên bản còn soạn được và CHƯA gửi ký: biên bản
   // đã gửi ký / đã duyệt / kẹt xuất kho giữ nguyên giá đã chốt (PDF bất biến), kể cả với admin.
   const extPriceLive = !isReadOnly && record?.trang_thai !== "da_duyet" && record?.trang_thai !== "huy" &&
-    !isSigningInProgress && !isStockStuck && (effectiveIsNew || !signBundle || signingStatusChecked)
+    !isSigningActive && !isStockStuck && signingReady
   const extItemIdsKey = useMemo(() => {
     const ids = new Set<string>()
     for (const l of lines) for (const m of l.materials) {
@@ -1285,6 +1298,30 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
     } finally {
       setSaving(false)
       setDangerDialog(null)
+    }
+  }
+
+  // "Gửi ký lại" biên bản bị trả về: huỷ yêu cầu ký cũ ở server rồi mở modal ký dựng PDF mới (GĐ6).
+  const handleResend = async () => {
+    if (!factoryId || effectiveIsNew) return
+    if (isEditMode) {
+      setSaveError("Đang ở chế độ chỉnh sửa — bấm “Lưu biên bản” (hoặc “Hủy sửa”) trước khi gửi ký lại.")
+      return
+    }
+    if (ktBlockedReason) { setSaveError(ktBlockedReason); return }
+    setResending(true); setSaveError(null)
+    try {
+      const res = await authFetch(`/api/maintenance/records/${effectiveId}/resend`, { method: "POST" })
+      const data = (await res.json().catch(() => ({}))) as { error?: string }
+      if (!res.ok) { setSaveError(data.error || "Không gửi ký lại được"); return }
+      setSigningStatus(undefined)
+      setSigningStatusChecked(true)
+      setSigningStatusError(false)
+      setSignModalOpen(true)
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Không gửi ký lại được")
+    } finally {
+      setResending(false)
     }
   }
 
@@ -1718,6 +1755,19 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
     return `${window.location.origin}/dashboard/maintenance/records/${record.id}`
   }, [record?.id])
 
+  // GĐ7: "Trả về" ngay ở trang chi tiết (người ký đến lượt, đã có người ký trước).
+  const signingReturn = useSigningReturn({
+    yeuCauId: signingStatus?.trangThai === "dang_luan_chuyen" ? signingStatus.yeuCauId : null,
+    userId: user?.id,
+    onReturned: () => {
+      setSaveSuccess("Đã trả về — người ký trước cần sửa & ký lại.")
+      setSigningStatus(undefined)
+      setSigningStatusChecked(false)
+      setSigningStatusError(false)
+      if (factoryId) void loadSigningStatus(factoryId, effectiveId)
+    },
+  })
+
   if (loading) return <MaintenanceShell><div className="p-12 text-center text-slate-400">Đang tải...</div></MaintenanceShell>
 
   const statusBadge = <StatusBadge domain="maintenance" status={record?.trang_thai || "cho_duyet"} />
@@ -1741,6 +1791,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
   const reloadSigningStatus = () => {
     setSigningStatus(undefined)
     setSigningStatusChecked(false)
+    setSigningStatusError(false)
     if (factoryId) void loadSigningStatus(factoryId, effectiveId)
   }
   const showToast = (msg: string, ok = true) => {
@@ -3224,6 +3275,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
                 hideWhenCannotCreate
                 blockedReason={ktBlockedReason}
                 cancelMessage={signCancelMessage}
+                onResign={canCreateSign ? () => void handleResend() : undefined}
                 onOpenSignPrompt={() => setSignModalOpen(true)}
                 onCancelled={reloadSigningStatus}
                 showToast={showToast}
@@ -3654,13 +3706,20 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
     if (signingStatus) router.push(`/dashboard/ky/${signingStatus.yeuCauId}`)
   }
   let primaryAction: SignAction | null = null
-  if (signingStatus?.trangThai === "dang_luan_chuyen") {
-    if (signingStatus.traVeLyDo && (isAdmin || user?.id === signingStatus.nguoiTao)) {
-      primaryAction = { key: "resign", label: "Sửa & ký lại", icon: <RotateCcw size={16} />, onClick: goToSignScreen }
-    } else if (myTurn) {
+  if (isSigningReturned && canCreateSign) {
+    primaryAction = {
+      key: "resend",
+      label: resending ? "Đang chuẩn bị..." : "Gửi ký lại",
+      icon: <RotateCcw size={16} />,
+      onClick: () => void handleResend(),
+      disabled: !!ktBlockedReason || saving || resending,
+      title: ktBlockedReason || "Huỷ yêu cầu ký bị trả về, dựng PDF từ nội dung hiện tại và ký lại từ bước 1",
+    }
+  } else if (signingStatus?.trangThai === "dang_luan_chuyen") {
+    if (myTurn) {
       primaryAction = { key: "sign", label: "Ký ngay", icon: <PenTool size={16} />, onClick: goToSignScreen }
     }
-  } else if (!signingStatus && signBundle && canCreateSign) {
+  } else if (signingReady && !signingStatus && signBundle && canCreateSign) {
     primaryAction = {
       key: "send",
       label: "Gửi ký duyệt",
@@ -3670,8 +3729,14 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
       title: ktBlockedReason || undefined,
     }
   }
-  const busy = saving || isUploadingAnyImage
+  const busy = saving || isUploadingAnyImage || resending
   const secondaryActions: SignAction[] = []
+  if (isSigningReturned && myTurn) {
+    secondaryActions.push({ key: "sign-old", label: "Ký tiếp (không sửa)", icon: <PenTool size={14} />, onClick: goToSignScreen, disabled: busy })
+  }
+  if (signBundle && !effectiveIsNew && signingStatusError && !signingStatusChecked) {
+    secondaryActions.push({ key: "retry-status", label: "Tải lại trạng thái ký", icon: <RefreshCw size={14} />, onClick: reloadSigningStatus, disabled: busy })
+  }
   // Đã có file ký ⇒ KHÔNG còn "In bản chưa ký" (người dùng chốt 2026-10-14: gây nhầm với bản đã ký).
   if (record?.trang_thai === "tu_choi" && isCreator) {
     secondaryActions.push({ key: "resubmit", label: "Gửi duyệt lại", icon: <Send size={14} />, onClick: () => void handleResubmit(), disabled: busy })
@@ -3712,6 +3777,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
       title: "Huỷ yêu cầu ký đang luân chuyển (kể cả đã có người ký) để sửa biên bản rồi gửi ký lại từ đầu",
     })
   }
+  if (signingReturn.action) dangerActions.unshift(signingReturn.action)
   if (canDelete) {
     dangerActions.push({ key: "delete", label: "Xóa biên bản", icon: <Trash2 size={14} />, onClick: () => void handleDeleteRecord(), disabled: busy })
   }
@@ -3893,6 +3959,22 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
               ) : undefined
             }
           />
+          {isSigningReturned && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+              <p className="font-bold">Biên bản bị trả về — {signingStatus?.traVeLyDo}</p>
+              <p className="mt-1">
+                {canCreateSign
+                  ? "Sửa nội dung (nếu cần), lưu, rồi bấm “Gửi ký lại” — PDF dựng lại từ nội dung mới và ký lại từ bước 1."
+                  : "Người tạo / nhân viên phụ trách biên bản sửa rồi gửi ký lại."}
+              </p>
+            </div>
+          )}
+          {signBundle && !effectiveIsNew && signingStatusError && !signingStatusChecked && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              <p className="font-bold">Không tải được trạng thái ký</p>
+              <p className="mt-1">Nút Chỉnh sửa / Gửi ký tạm ẩn. Bấm “Tải lại trạng thái ký”.</p>
+            </div>
+          )}
           {isSigningInProgress && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
               <p className="font-bold">Đang ký duyệt — biên bản bị khoá sửa</p>
@@ -4234,6 +4316,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
           onCancel={() => setDangerDialog(null)}
         />
       )}
+      {signingReturn.dialog}
       {dangerDialog === "cancel-sign" && (
         <ReasonConfirmDialog
           title="Huỷ yêu cầu ký để sửa biên bản"

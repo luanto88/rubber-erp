@@ -251,3 +251,35 @@ Chi tiết đầy đủ cơ chế + component dùng chung xem `.claude/rules/04-
 - **Badge "Đã ký — dữ liệu đã đổi"**: trước đây so `updated_at > tao_luc`, bị `writeBackToDispatch` ghi `updated_at` cho MỌI phiếu ⇒ báo sai. Nay lưu `yeu_cau_ky.du_lieu_hash` (migration `20261004_yeu_cau_ky_du_lieu_hash.sql`, **chạy tay**) lúc tạo yêu cầu ký (`src/lib/signing/data-fingerprint.ts`, chỉ băm trường in lên PDF ngày) và so lại khi xem trạng thái. Yêu cầu cũ không có hash ⇒ không bao giờ báo đổi.
 - `writeBackToDispatch` chỉ UPDATE phiếu có dòng đúng ngày và khi `rows` thật sự đổi; các chỗ gọi nhiều ngày chạy **tuần tự** (trước là `Promise.all` → đọc-ghi toàn bộ phiếu ghi đè lẫn nhau, nguy cơ mất KL).
 - Cột "Ký duyệt" ổn định: chỉ tải `loadData` sau khi điểm GN DB tải xong (`deliveryPointsLoaded`), effect trạng thái ký theo `entryIdsKey` + `entriesLoaded`, không reset `signingStatusLoaded`, không gỡ bảng khi tải lại.
+
+## GĐ8 — BỎ ký số, thay bằng PHÊ DUYỆT (2026-11-30, chờ chạy migration 20261230 + test tay)
+Người dùng chốt: có bước "Gửi duyệt"; Gửi duyệt / Duyệt / Trả về ngay TRÊN DÒNG danh sách (cột "Duyệt") và trang chi tiết;
+không tự duyệt phiếu mình lập (trừ admin); sau duyệt PDF có "✓ Phiếu được duyệt bởi {Tên} dd/mm/yyyy hh:mm:ss" góc phải dưới
+(cùng kiểu F09, `drawApprovalStampPdf`); dòng danh sách hiện "✓ Tên dd/mm/yyyy hh:mm:ss".
+- Migration `20261230_dispatch_approval.sql` (**chạy tay TRƯỚC deploy** — trang đọc `trang_thai_duyet`): cột
+  `trang_thai_duyet` (nhap | cho_duyet | da_duyet | tra_ve), `gui_duyet_luc/boi`, `nguoi_duyet_id/ten`, `duyet_luc`,
+  `tra_ve_ly_do`; bảng `dispatch_approval_logs` (insert-only). RPC: `dispatch_submit_approval` (người lập có dispatch.edit |
+  admin), `dispatch_review(entry, approve|return, lý do)` (dispatch.phe_duyet | admin), `dispatch_unapprove` (admin, lý do),
+  `dispatch_back_to_draft` (gọi khi người lập sửa phiếu đang chờ duyệt). Chuông `notifications` cho người duyệt / người lập.
+- Trigger `trg_dispatch_entries_approval_guard`: client không sửa thẳng cột duyệt; phiếu đã duyệt chặn đổi ngày / chứng nhận /
+  dây chuyền + chặn xoá (trừ admin). Cột `rows` KHÔNG chặn ở DB (writeBackToDispatch của Sản lượng vẫn ghi KL) — sửa chuyến
+  chặn ở giao diện. auth.uid() NULL (SQL Editor / service role) ⇒ cho qua.
+- Chuyển dữ liệu: yêu cầu ký `hoan_tat` ⇒ `da_duyet` (người ký phe_duyet + giờ ký), `dang_luan_chuyen` ⇒ `cho_duyet`.
+- PDF (`dispatch-pdf.ts`): `buildDispatchEntryPdfDoc({entry, trips, factoryName, approval})` — bỏ khối 2 ô ký; chưa duyệt ⇒
+  chữ xám "BẢN CHƯA DUYỆT". `buildDispatchEntryPdfForSigning` / `DispatchSignModal` không còn dùng (giữ file).
+- Chia sẻ ảnh PNG: `src/lib/pdf-share-image.ts` (chuyển từ shift-report-pdf.ts, re-export ở chỗ cũ).
+- Phiếu cũ đã ký số: vẫn xem file ký ở tab "File ký số cũ" (chi tiết) + nút xem/tải trên dòng.
+- Chuông (`getDispatchTasks`): "Phiếu điều xe chờ bạn duyệt", "Phiếu điều xe của bạn bị trả về".
+- Test localhost PASS 1–8 (2026-11-30). Ô "Duyệt" danh sách: badge + nút CÙNG 1 HÀNG (không xuống dòng), dòng 2 "✓ Tên giờ" /
+  lý do trả về.
+
+## GĐ8b — Khoá cứng chuyến + Duyệt sản lượng ngày (2026-11-30, chờ chạy migration 20261231 + test tay)
+Người dùng chốt phương án 2 tầng. Migration `20261231_dispatch_output_approval_lock.sql` (**chạy tay sau 20261230, TRƯỚC deploy**;
+mọi `CREATE OR REPLACE dispatch_entries_approval_guard / dispatch_unapprove` về sau chép từ file này).
+- Tầng 1: phiếu ĐÃ DUYỆT ⇒ trigger chặn mọi thay đổi `rows` trừ khoá `kl_*` / `drc_*` (so `dispatch_rows_without_kl(new) ≠ (old)`),
+  admin không bị chặn. writeBackToDispatch (Sản lượng) vẫn ghi KL vào phiếu của người khác.
+- Tầng 2: ngày đã "Duyệt sản lượng" (rule 15) ⇒ mọi thay đổi `rows` của phiếu ngày đó bị chặn KỂ CẢ admin (KL đứng yên);
+  `dispatch_unapprove` báo phải Huỷ duyệt sản lượng ngày trước. Ngày phiếu chuẩn hoá bằng `dispatch_entry_iso_date(text)`.
+- ⚠️ `ma_dx` KHÔNG phải cột của `dispatch_entries` — chỉ tính ở trình duyệt (`dispatch/page.tsx`, `DX-ddmmyy/<thứ tự created_at
+  trong ngày>`). SQL muốn hiện mã phải tự tính bằng `row_number() over (order by created_at nulls first, id)` (lỗi đã gặp:
+  `output_approve_day`, sửa ở 20261232).

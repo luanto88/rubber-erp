@@ -55,6 +55,7 @@ import {
   type InventoryWarehouseOption,
 } from "./inventory-data"
 import { resolveCanApproveInventory } from "./inventory-approval"
+import { ListScopeBar, type ListScope } from "@/app/dashboard/_components/list-scope-bar"
 import { getErrorMessage } from "@/lib/error-message"
 
 export type InventoryDocumentKind = "import" | "export" | "transfer"
@@ -73,6 +74,8 @@ type DocumentRow = {
   status: DocStatus
   approved_at: string | null
   approved_by_name: string | null
+  created_by?: string | null
+  approved_by?: string | null
   created_at: string | null
   /** Phiếu điều chỉnh tồn (migration 20261126) — không tính báo cáo sử dụng / định mức. */
   la_dieu_chinh?: boolean | null
@@ -174,7 +177,7 @@ function formatDate(value: string | null) {
 }
 
 const BASE_DOC_COLUMNS =
-  "id, document_code, document_date, source_warehouse_id, target_warehouse_id, source_name, recipient_name, requester_name, status, approved_at, approved_by_name, created_at"
+  "id, document_code, document_date, source_warehouse_id, target_warehouse_id, source_name, recipient_name, requester_name, status, approved_at, approved_by_name, created_at, created_by, approved_by"
 const ADJUSTMENT_DOC_COLUMNS = ", la_dieu_chinh, ly_do_dieu_chinh"
 // Chưa chạy migration 20261126 ⇒ cột chưa có: tự rơi về bộ cột cũ (nhớ cho các lần tải sau).
 let adjustmentColumnsAvailable = true
@@ -248,6 +251,10 @@ export function InventoryDocumentList({ kind }: { kind: InventoryDocumentKind })
   const [factoryId, setFactoryId] = useState<string | null>(null)
   const [user, setUser] = useState<SessionUser | null>(null)
   const [canApprove, setCanApprove] = useState(false)
+  // GĐ9: phạm vi danh sách — mặc định "Của tôi" (phiếu tôi lập / tôi duyệt / chờ tôi duyệt).
+  const [scope, setScope] = useState<ListScope>("mine")
+  const canViewAll = !!user && (user.role === "admin" || hasPermission(user, "inventory.view_all"))
+  const mineOnly = !canViewAll || scope === "mine"
   const [warehouses, setWarehouses] = useState<InventoryWarehouseOption[]>([])
   const [categories, setCategories] = useState<InventoryCategoryOption[]>([])
   const [items, setItems] = useState<InventoryItemOption[]>([])
@@ -392,7 +399,15 @@ export function InventoryDocumentList({ kind }: { kind: InventoryDocumentKind })
     // Lọc ngày cả ở máy (theo ô đang hiển thị) — không phụ thuộc lượt tải nào về sau cùng.
     const from = isCompleteISODate(fromDate) ? fromDate : ""
     const to = isCompleteISODate(toDate) ? toDate : ""
+    const myId = user?.id || ""
     return documents.filter((doc) => {
+      if (mineOnly) {
+        const mine =
+          (!!doc.created_by && doc.created_by === myId) ||
+          (!!doc.approved_by && doc.approved_by === myId) ||
+          (config.supportsApproval && canApprove && doc.status === "posted" && !doc.approved_at)
+        if (!mine) return false
+      }
       const day = String(doc.document_date || "").slice(0, 10)
       if (from && day < from) return false
       if (to && day > to) return false
@@ -418,13 +433,15 @@ export function InventoryDocumentList({ kind }: { kind: InventoryDocumentKind })
       }
       return true
     })
-  }, [documents, statuses, warehouseIds, approvalStates, itemIds, categoryIds, linesByDocument, itemById, config.supportsApproval, search, fromDate, toDate, docKinds])
+  }, [documents, statuses, warehouseIds, approvalStates, itemIds, categoryIds, linesByDocument, itemById, config.supportsApproval, search, fromDate, toDate, docKinds, mineOnly, user, canApprove])
 
   const legacyDocuments = useMemo(() => groupLegacyDocuments(legacyRows, makeLegacyWarehouseResolver(warehouses)), [legacyRows, warehouses])
 
   // Phiếu cũ: cùng bộ lọc ngày / tìm mã / kho / vật tư; lọc Trạng thái / Phê duyệt ⇒ ẩn (phiếu cũ không có hai thứ đó).
   const filteredLegacy = useMemo(() => {
     if (kind === "transfer") return []
+    // Phiếu cũ (AppSheet) không có người lập theo tài khoản ⇒ chỉ hiện ở chế độ "Tất cả".
+    if (mineOnly) return []
     if (docKinds.length > 0 && !docKinds.includes("legacy")) return []
     if (statuses.length > 0 || approvalStates.length > 0) return []
     const itemSet = new Set(itemIds)
@@ -445,7 +462,7 @@ export function InventoryDocumentList({ kind }: { kind: InventoryDocumentKind })
       }
       return true
     })
-  }, [kind, legacyDocuments, docKinds, statuses, approvalStates, itemIds, categoryIds, search, fromDate, toDate, warehouseIds, itemById])
+  }, [kind, mineOnly, legacyDocuments, docKinds, statuses, approvalStates, itemIds, categoryIds, search, fromDate, toDate, warehouseIds, itemById])
 
   // Danh sách hiển thị: phiếu thật + phiếu cũ, mới nhất trước (phiếu thật đã sắp sẵn; trộn theo ngày, giữ thứ tự cùng ngày).
   const displayRows = useMemo(() => {
@@ -808,6 +825,17 @@ export function InventoryDocumentList({ kind }: { kind: InventoryDocumentKind })
           </div>
         ) : null}
       </div>
+
+      <ListScopeBar
+        canViewAll={canViewAll}
+        value={scope}
+        onChange={setScope}
+        mineHint={
+          config.supportsApproval && canApprove
+            ? "Đang hiện phiếu bạn lập, bạn đã duyệt và phiếu đang chờ duyệt"
+            : "Đang hiện phiếu bạn lập"
+        }
+      />
 
       <StatGrid cols={4}>
         <StatCard icon={FileText} label="Tổng phiếu" value={counts.total} loading={loading} />

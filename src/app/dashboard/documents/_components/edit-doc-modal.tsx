@@ -100,6 +100,10 @@ export function EditDocModal({
   const [unitUsers, setUnitUsers] = useState<EditDeptUser[]>([])
   const [deptLeaders, setDeptLeaders] = useState<Record<string, EditDeptUser[]>>({})
   const [approverDept, setApproverDept] = useState("")
+  // GĐ7: đổi được Người phê duyệt khi Nháp / Bị trả về (trước chỉ sửa được các bước ký).
+  const [approverId, setApproverId] = useState(doc.phe_duyet_user_id || "")
+  const [approverOptions, setApproverOptions] = useState<EditDeptUser[]>([])
+  const [approverLoaded, setApproverLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [savingText, setSavingText] = useState("")
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -107,26 +111,44 @@ export function EditDocModal({
   useEffect(() => {
     const load = async () => {
       if (isDonVi) {
-        if (!doc.phong_ban) return
+        if (!doc.phong_ban) { setApproverLoaded(true); return }
         try {
-          const res = await fetch(
-            `/api/documents/dept-users?factoryId=${factoryId}&dept=${encodeURIComponent(doc.phong_ban)}&leadership=false`,
-          )
-          if (res.ok) setUnitUsers((await res.json()) as EditDeptUser[])
+          const [usersRes, leaderRes] = await Promise.all([
+            fetch(`/api/documents/dept-users?factoryId=${factoryId}&dept=${encodeURIComponent(doc.phong_ban)}&leadership=false`),
+            fetch(`/api/documents/dept-leader?factoryId=${factoryId}&dept=${encodeURIComponent(doc.phong_ban)}`),
+          ])
+          if (usersRes.ok) setUnitUsers((await usersRes.json()) as EditDeptUser[])
+          if (leaderRes.ok) setApproverOptions((await leaderRes.json()) as EditDeptUser[])
         } catch { /* bỏ qua */ }
-      } else if (doc.phe_duyet_user_id) {
+      } else {
         try {
           const res = await fetch(`/api/documents/approvers?factoryId=${factoryId}`)
           if (res.ok) {
             const list = (await res.json()) as EditDeptUser[]
+            setApproverOptions(list)
             const approver = list.find((a) => a.id === doc.phe_duyet_user_id)
             setApproverDept(approver?.department || "")
           }
         } catch { /* bỏ qua */ }
       }
+      setApproverLoaded(true)
     }
     void load()
   }, [factoryId, isDonVi, doc.phong_ban, doc.phe_duyet_user_id])
+
+  const changeApprover = (id: string) => {
+    setApproverId(id)
+    if (!isDonVi) setApproverDept(approverOptions.find((a) => a.id === id)?.department || "")
+  }
+  // Người đang là người ký bước không được làm Người phê duyệt.
+  const stepSignerIds = new Set(isDonVi ? selectedUnitUserIds : steps.map((s) => s.user_id).filter(Boolean))
+  const approverChoices = (() => {
+    const list = approverOptions.filter((a) => !stepSignerIds.has(a.id) || a.id === approverId)
+    if (approverId && !list.some((a) => a.id === approverId)) {
+      list.unshift({ id: approverId, full_name: doc.phe_duyet || "(người phê duyệt hiện tại)", username: "" })
+    }
+    return list
+  })()
 
   const loadDeptLeaders = async (deptCode: string) => {
     if (!deptCode || deptLeaders[deptCode]) return
@@ -172,6 +194,11 @@ export function EditDocModal({
 
   const handleSave = async () => {
     if (!tenVanBan.trim()) { setSaveError("Vui lòng nhập Tên / Trích yếu."); return }
+    if (!approverId) { setSaveError("Vui lòng chọn Người phê duyệt."); return }
+    if (stepSignerIds.has(approverId)) {
+      setSaveError("Người phê duyệt không được đồng thời là người ký bước.")
+      return
+    }
 
     let thuTuKyJson: ThuTuKyStep[]
     if (isDonVi) {
@@ -228,6 +255,11 @@ export function EditDocModal({
         so_buoc_tong: thuTuKyJson.length,
         che_do_xem: isDonVi ? "cong_khai" : cheDoXem,
         updated_at: new Date().toISOString(),
+      }
+      if (approverId !== (doc.phe_duyet_user_id || "")) {
+        const a = approverChoices.find((x) => x.id === approverId)
+        updatePayload.phe_duyet_user_id = approverId
+        updatePayload.phe_duyet = a?.full_name || a?.username || null
       }
 
       if (fileReplaced) {
@@ -422,6 +454,33 @@ export function EditDocModal({
               Đính kèm tệp văn bản (PDF, DOCX, XLSX)
             </button>
           )}
+        </div>
+
+        {/* GĐ7: Người phê duyệt — đổi được khi Nháp / Bị trả về */}
+        <div>
+          <label className="text-xs font-bold text-slate-600 block mb-1.5">
+            Người phê duyệt <span className="text-red-500">*</span>
+          </label>
+          <select
+            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 bg-white disabled:bg-slate-50"
+            value={approverId}
+            disabled={!approverLoaded}
+            onChange={(e) => changeApprover(e.target.value)}
+          >
+            <option value="">{approverLoaded ? "— Chọn người phê duyệt —" : "Đang tải..."}</option>
+            {approverChoices.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.full_name || a.username}
+                {a.department ? ` · ${a.department}` : ""}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-[11px] text-slate-400">
+            {isDonVi
+              ? "Lãnh đạo phòng ban có quyền phê duyệt văn bản."
+              : "Người có quyền phê duyệt văn bản."}{" "}
+            Tiền tố ký thay (KT./TM./TL./TUQ.) chọn lúc ký.
+          </p>
         </div>
 
         {/* Phạm vi lưu hành chỉ đọc (luồng ký đã cố định khi tạo) — hiện để cân 2 cột với Phạm vi hiển thị */}

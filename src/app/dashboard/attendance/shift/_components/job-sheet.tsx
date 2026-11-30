@@ -13,7 +13,18 @@ import { Check, Lock, UserMinus, UserX, X } from "lucide-react"
 import { GenderIcon } from "./gender-icon"
 import { bilingual, type AttLang } from "@/lib/attendance/i18n"
 import type { AttendanceJobType } from "@/lib/attendance/types"
-import { CA_NGAY, emptyLine, lineConflicts, workHoursLabel, type SheetLineDraft, type ShiftStaff } from "@/lib/attendance/shift"
+import {
+  CA_NGAY,
+  emptyLine,
+  jobVehicleTypes,
+  lineConflicts,
+  lineNeedsVehicle,
+  pickDriverVehicle,
+  vehicleJobNames,
+  workHoursLabel,
+  type SheetLineDraft,
+  type ShiftStaff,
+} from "@/lib/attendance/shift"
 import { normalizeSearchText } from "@/lib/text-normalize"
 
 export type SheetVehicle = { id: string; code: string | null; name: string | null; vehicle_type: string | null; is_active: boolean | null }
@@ -54,7 +65,8 @@ export function JobSheet({
   /** Việc của dây chuyền đang điểm danh (đang dùng + việc đã có trên dòng). */
   jobs: AttendanceJobType[]
   vehicles: SheetVehicle[]
-  vehicleByStaff: Map<string, string>
+  /** GĐ3 — mọi xe người đó lái (tài xế chính trước, phụ sau). */
+  vehicleByStaff: Map<string, string[]>
   /** Người có thể làm người thay (đã loại chính người này + người đã có trong phiếu). */
   candidates: ShiftStaff[]
   staffById: Map<string, ShiftStaff>
@@ -240,8 +252,10 @@ export function JobSheet({
       if (adding === has) return d
       const ids = adding ? [...d.cong_viec_ids, id] : d.cong_viec_ids.filter((x) => x !== id)
       const w = d.thay_the_staff_id || (d.thay_the_ten ? "" : person.id)
-      const needsVehicle = ids.some((x) => jobById.get(x)?.loai_xe)
-      const vehicle = needsVehicle ? d.vehicle_id || (w ? vehicleByStaff.get(w) || "" : "") : ""
+      // GĐ3: thêm việc cần xe ⇒ xe đúng loại người đó lái (giữ xe đã chọn nếu không tìm được); không việc nào cần xe ⇒ bỏ xe.
+      const types = jobVehicleTypes(ids, jobById)
+      const addNeeds = adding && !!jobById.get(id)?.loai_xe
+      const vehicle = types.size === 0 ? "" : addNeeds ? pickDriverVehicle(w, types, vehicleByStaff, vehicles) || d.vehicle_id : d.vehicle_id
       // A2: có việc mà chưa có giờ làm ⇒ điền giờ mặc định; bỏ hết việc ⇒ xoá giờ.
       const gio =
         ids.length === 0
@@ -256,8 +270,8 @@ export function JobSheet({
 
   const pickReplacement = (s: ShiftStaff) => {
     setDraft((d) => {
-      const needsVehicle = d.cong_viec_ids.some((x) => jobById.get(x)?.loai_xe)
-      return { ...d, thay_the_staff_id: s.id, thay_the_ten: "", vehicle_id: needsVehicle ? vehicleByStaff.get(s.id) || "" : "" }
+      const types = jobVehicleTypes(d.cong_viec_ids, jobById)
+      return { ...d, thay_the_staff_id: s.id, thay_the_ten: "", vehicle_id: pickDriverVehicle(s.id, types, vehicleByStaff, vehicles) }
     })
     setSearch("")
   }
@@ -268,8 +282,8 @@ export function JobSheet({
   }
   const clearReplacement = () => {
     setDraft((d) => {
-      const needsVehicle = d.cong_viec_ids.some((x) => jobById.get(x)?.loai_xe)
-      return { ...d, thay_the_staff_id: "", thay_the_ten: "", vehicle_id: needsVehicle ? vehicleByStaff.get(person.id) || "" : "" }
+      const types = jobVehicleTypes(d.cong_viec_ids, jobById)
+      return { ...d, thay_the_staff_id: "", thay_the_ten: "", vehicle_id: pickDriverVehicle(person.id, types, vehicleByStaff, vehicles) }
     })
     setSearch("")
   }
@@ -337,8 +351,19 @@ export function JobSheet({
     }
     return null
   })()
+  /** GĐ3 — phân công đang soạn có việc cần xe (xe xúc, xe nâng…) mà chưa chọn xe ⇒ câu báo, khoá "Xong". */
+  const vehicleMsg = (() => {
+    for (const k of Object.keys(drafts)) {
+      const d = drafts[k]
+      const orig = origByCa.get(k)
+      if (!d || (orig && !can(orig))) continue
+      const f = finalize(d, orig)
+      if (f && !f.vehicle_id && lineNeedsVehicle(f, jobById)) return T("thieuXe", { ten: vehicleJobNames(f, jobById) })
+    }
+    return null
+  })()
   const done = () => {
-    if (needCa || conflictMsg) return
+    if (needCa || conflictMsg || vehicleMsg) return
     applyAll()
   }
 
@@ -543,9 +568,12 @@ export function JobSheet({
                 value={draft.vehicle_id}
                 disabled={jobsReadOnly}
                 onChange={(e) => setVehicle(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
+                className={`w-full rounded-xl border bg-white px-3 py-2.5 text-sm ${!draft.vehicle_id && lineNeedsVehicle(draft, jobById) ? "border-rose-400 ring-1 ring-rose-200" : "border-slate-300"}`}
               >
-                <option value="">{T("khongXe")}</option>
+                {/* GĐ3: việc có loại xe ⇒ BẮT BUỘC chọn xe (không còn lựa chọn "Không xe"). */}
+                <option value="" disabled>
+                  {T("chonXe")}
+                </option>
                 {vehicleOptions.map((v) => (
                   <option key={v.id} value={v.id}>
                     {[v.code, v.name].filter(Boolean).join(" · ")}
@@ -629,8 +657,8 @@ export function JobSheet({
           </section>
         </div>
 
-        {conflictMsg ? (
-          <div className="border-t border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700">{conflictMsg}</div>
+        {conflictMsg || vehicleMsg ? (
+          <div className="border-t border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700">{conflictMsg || vehicleMsg}</div>
         ) : null}
         {!readOnly ? (
           <div className="grid grid-cols-2 gap-2 border-t border-slate-100 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
@@ -640,7 +668,7 @@ export function JobSheet({
             <button type="button" onClick={removeCurrent} disabled={jobsReadOnly} className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2.5 text-sm font-bold text-slate-600 disabled:opacity-40">
               <UserMinus size={16} /> {T("boGiao")}
             </button>
-            <button type="button" onClick={done} disabled={!!conflictMsg || needCa} className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-3 text-base font-bold text-white disabled:opacity-40">
+            <button type="button" onClick={done} disabled={!!conflictMsg || !!vehicleMsg || needCa} className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-3 text-base font-bold text-white disabled:opacity-40">
               <Check size={18} /> {T("xong")}
             </button>
           </div>

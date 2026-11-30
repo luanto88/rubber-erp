@@ -10,6 +10,15 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.resolve(__dirname),
   },
+  experimental: {
+    optimizePackageImports: [
+      "lucide-react",
+      "recharts",
+      "@supabase/supabase-js",
+      "leaflet",
+      "react-leaflet",
+    ],
+  },
   // Trang tra cứu QR mở trực tiếp từ nhãn hiện trường — dữ liệu (ngăn, ca SX, đạt hạng...)
   // đổi liên tục. Thẻ <meta http-equiv> chỉ là gợi ý cho WebView (Zalo/Facebook), Chrome và
   // các trình duyệt thật sự dựa vào response header thật để quyết định cache — nếu thiếu,

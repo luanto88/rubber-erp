@@ -491,3 +491,7 @@ không tính lại. Việc định kỳ chép độ khó xuống mỗi việc si
 `kpi/_components/kpi-do-kho-picker.tsx` (form giao việc + việc định kỳ), nhãn ở danh sách / chi tiết / việc định kỳ; "Chi tiết cách
 tính điểm" (`kpi-score-breakdown.ts`) tính cùng công thức. ⚠️ Mọi `CREATE OR REPLACE kpi_compute_monthly_scores` /
 `kpi_ensure_today_task_instances` về sau chép từ `20261227_c8_device_activity_difficulty.sql`.
+
+## Cài đặt tua tháng (GĐ7, 2026-11-30)
+`kpi-month-tua-card.tsx`: đổi tháng / nhóm ⇒ ô số ngày hiện giá trị đã lưu (chưa có ⇒ 6). Lịch công / Bảng công đọc cùng tua qua
+RPC `attendance_tua_for_month` (rule 31 mục cuối).

@@ -624,3 +624,8 @@ Người dùng chốt: lồng vào tab Nhập / Xuất (không tab riêng); Kho 
 - Sổ chi tiết KHÔNG lồng: là thẻ kho có tồn lũy kế + mẫu Excel thẻ kho, dữ liệu cũ không có balance.
 - Kiểm code thật: 739 dòng xuất → 352 phiếu, 32 dòng nhập → 20 phiếu (= 372 mã NX), 6 tên kho đều khớp (KA, KB, KDDX, KDMFL,
   KNH, KBO).
+
+## GĐ9 — danh sách mặc định "Của tôi" (2026-11-30, chờ chạy migration 20261233 + test tay)
+Danh sách Nhập / Xuất / Chuyển (`inventory-document-list.tsx`) mặc định chỉ phiếu tôi lập (`created_by`) | tôi duyệt (`approved_by`) |
+(người duyệt được theo `resolveCanApproveInventory`) phiếu đã ghi sổ chờ duyệt. Phiếu cũ AppSheet chỉ hiện ở "Tất cả". Admin |
+`inventory.view_all` (seed theo `inventory.post`) có toggle "Của tôi | Tất cả". Thẻ thống kê theo phạm vi. Chỉ lọc ở client.

@@ -16,7 +16,7 @@ import { ATTENDANCE_CA, ATTENDANCE_DAY_CHUYEN } from "@/lib/attendance/types"
 import {
   ATTENDANCE_SOURCE_LABEL,
   ATTENDANCE_STATUS_LABEL,
-  DEFAULT_TUA_DAYS,
+  buildTuaMap,
   activitiesOf,
   formatActivities,
   classifyActivityDay,
@@ -25,7 +25,8 @@ import {
   monthDays,
   monthRange,
   shiftMonth,
-  standardDays,
+  standardDaysFor,
+  type TuaMap,
   summarizeStaffMonth,
   weekdayOf,
   worksInMonth,
@@ -137,6 +138,9 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
   const [records, setRecords] = useState<AttendanceRecord[]>([])
   /** B: nguồn thao tác của nhóm chính theo nhân sự (tính "ngày chuyên cần"). */
   const [primarySources, setPrimarySources] = useState<Map<string, string[]>>(new Map())
+  /** GĐ7: nhóm chính theo nhân sự + tua chuẩn tháng (RPC attendance_tua_for_month) ⇒ cột Chuẩn khớp KPI. */
+  const [primaryGroup, setPrimaryGroup] = useState<Map<string, string>>(new Map())
+  const [tuaMap, setTuaMap] = useState<TuaMap>(new Map())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
@@ -302,13 +306,22 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
         }
         // B: nguồn thao tác của nhóm chính (cột 20261224; chưa chạy migration ⇒ rỗng, không đếm chuyên cần).
         const srcMap = new Map<string, string[]>()
+        const groupMap = new Map<string, string>()
+        let tua: TuaMap = new Map()
         {
-          const { data: pgm } = await supabase
-            .from("personnel_group_members")
-            .select("staff_id, personnel_groups(*)")
-            .eq("factory_id", factoryId)
-            .eq("is_primary", true)
-          for (const row of (pgm || []) as Array<{ staff_id: string; personnel_groups: unknown }>) {
+          const [y, m] = month.split("-").map(Number)
+          const [{ data: pgm }, tuaRes] = await Promise.all([
+            supabase
+              .from("personnel_group_members")
+              .select("staff_id, group_id, personnel_groups(*)")
+              .eq("factory_id", factoryId)
+              .eq("is_primary", true),
+            supabase.rpc("attendance_tua_for_month", { p_factory_id: factoryId, p_nam: y, p_thang: m }),
+          ])
+          // Chưa chạy migration 20261234 / lỗi ⇒ bản đồ rỗng ⇒ tua 6 như cũ.
+          if (!tuaRes.error) tua = buildTuaMap(tuaRes.data as Array<{ group_id: string | null; tua_chuan: number }>)
+          for (const row of (pgm || []) as Array<{ staff_id: string; group_id: string; personnel_groups: unknown }>) {
+            if (row.group_id) groupMap.set(row.staff_id, row.group_id)
             const g = (Array.isArray(row.personnel_groups) ? row.personnel_groups[0] : row.personnel_groups) as
               | { nguon_hoat_dong?: string[] | null }
               | null
@@ -318,6 +331,8 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
         }
         if (!alive) return
         setPrimarySources(srcMap)
+        setPrimaryGroup(groupMap)
+        setTuaMap(tua)
         setMonthLocked(locked)
         setStaff((staffRes.data || []) as StaffRow[])
         setDepts((deptRes.data || []) as Dept[])
@@ -365,7 +380,8 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
   }, [records, primarySources])
 
   const days = useMemo(() => monthDays(month), [month])
-  const stdDays = standardDays(month, DEFAULT_TUA_DAYS)
+  const stdDaysOf = (staffId: string) => standardDaysFor(month, primaryGroup.get(staffId), tuaMap)
+  const stdDaysCommon = standardDaysFor(month, null, tuaMap)
   const deptName = useMemo(() => new Map(depts.map((d) => [d.id, d.name])), [depts])
   const nameByProfile = useMemo(() => new Map(staff.filter((s) => s.profile_id).map((s) => [s.profile_id as string, s.ten])), [staff])
 
@@ -731,7 +747,7 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
           icon={UserCheck}
           label="Ngày có mặt"
           value={totals.coMat}
-          hint={`Công chuẩn nhân viên ${stdDays} ngày/người (công nhân: theo công thực tế)`}
+          hint={`Công chuẩn nhân viên ${stdDaysCommon} ngày/người theo tua tháng (nhóm có tua riêng tính theo nhóm; công nhân: theo công thực tế)`}
           loading={loading}
           valueTone="good"
           onClick={() => toggleCard("co_mat")}
@@ -965,7 +981,7 @@ export function AttendanceCalendar({ factoryId, user }: { factoryId: string; use
                         className="border-b border-slate-100 px-2 text-right text-slate-500"
                         title={s.loai_nhan_su === "cong_nhan" ? "Công nhân hưởng lương theo công thực tế — không có công chuẩn" : undefined}
                       >
-                        {partial || s.loai_nhan_su === "cong_nhan" ? "—" : stdDays}
+                        {partial || s.loai_nhan_su === "cong_nhan" ? "—" : stdDaysOf(s.id)}
                       </td>
                     </tr>
                   </Fragment>

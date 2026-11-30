@@ -230,3 +230,37 @@ export function palletComponentsFromConfig(
   if (hit) return hit.thanh_phan as PalletComponent[]
   return palletComponents(palletName)
 }
+
+/**
+ * GĐ5 (2026-11-30) — mã vật tư kho của 1 chuỗi bọc đã lưu trên giao dịch (vd "Bọc nhãn 0,04 VRG CSR10" → "B004VC10"),
+ * dùng cho bảng tổng hợp F09. Tra mục bọc có tên (sau khi thay {CSR}) trùng chuỗi bọc; mục gắn 1 mã ⇒ mã đó; nhiều mã ⇒
+ * chỉ giữ mã mà mọi từ trong tên vật tư (bỏ "Bọc", "PE") đều có trong chuỗi bọc (loại "Green", CSR khác…). Không xác
+ * định được đúng 1 mã ⇒ null (nơi gọi dùng nhãn rút gọn).
+ */
+export function bocItemCode(
+  boc: string | null | undefined,
+  loaiCsr: string | null | undefined,
+  cfg: PackagingConfig | null | undefined,
+  itemsById: Map<string, { code: string | null; name: string | null }>,
+): string | null {
+  const norm = (v: string) => v.trim().toLowerCase().replace(/\s+/g, " ")
+  const target = norm(boc || "")
+  if (!target) return null
+  const ids = new Set<string>()
+  for (const it of ensurePackagingConfig(cfg).items) {
+    if (it.kind !== "boc") continue
+    if (norm(applyCsrToken(it.ten, loaiCsr || "")) !== target) continue
+    for (const id of it.inventory_item_ids) ids.add(id)
+  }
+  const cands = [...ids].map((id) => itemsById.get(id)).filter((x): x is { code: string; name: string | null } => !!x?.code)
+  if (cands.length === 1) return cands[0].code
+  if (cands.length === 0) return null
+  const words = new Set(target.split(" "))
+  const fit = cands.filter((c) =>
+    norm(c.name || "")
+      .split(" ")
+      .filter((w) => w && w !== "bọc" && w !== "pe")
+      .every((w) => words.has(w)),
+  )
+  return fit.length === 1 ? fit[0].code : null
+}

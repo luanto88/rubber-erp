@@ -15,6 +15,7 @@ import {
 import { describeNoteFilterMulti } from "@/lib/note-filter"
 import { DOI_NHO_UNASSIGNED } from "@/lib/dispatch-master"
 import { addQrImage } from "@/lib/pdf-qr-shared"
+import { drawApprovalStampPdf, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
 
 /**
  * QR tra cứu Phiếu điều xe ngày: `/dashboard/dispatch?entry={id}` — trang danh sách tự mở chi tiết
@@ -589,28 +590,57 @@ function renderEntrySignatures(doc: jsPDF, makerName?: string): DispatchEntrySig
   }
 }
 
-export async function downloadDispatchEntryPdf(params: {
-  entry: DispatchAnalyticsEntry
-  trips: DispatchFlatTrip[]
-  factoryName: string
-  makerName?: string
-}) {
-  const doc = await buildDispatchEntryDoc(params)
-  renderEntrySignatures(doc, params.makerName)
-  footer(doc)
-  doc.save(`phieu-dieu-xe-ngay-${safeName(params.entry.ngay)}.pdf`)
+/**
+ * GĐ8 (2026-11-30) — Điều xe bỏ ký số: phiếu ngày KHÔNG còn khối 2 ô ký. Đã duyệt ⇒ dấu
+ * "✓ Phiếu được duyệt bởi {Tên} dd/mm/yyyy hh:mm:ss" góc PHẢI dưới trang cuối (cùng kiểu F09);
+ * chưa duyệt ⇒ chữ xám "BẢN CHƯA DUYỆT" cùng vị trí.
+ */
+function renderEntryApproval(doc: jsPDF, approval: ApprovalStamp | null | undefined) {
+  const pdf = doc as PdfWithTable
+  const pageW = doc.internal.pageSize.getWidth()
+  const pageH = doc.internal.pageSize.getHeight()
+  const stampY = pageH - 15
+  const endY = pdf.lastAutoTable?.finalY || 0
+  doc.setPage(doc.getNumberOfPages())
+  if (endY > stampY - 5) doc.addPage()
+  doc.setFont(PDF_FONT_NAME, "normal")
+  if (approval) {
+    drawApprovalStampPdf(doc, approval, pageW - 14, stampY)
+  } else {
+    doc.setFontSize(9)
+    doc.setTextColor(148, 163, 184)
+    doc.text("BẢN CHƯA DUYỆT", pageW - 14, stampY + 1, { align: "right" })
+    doc.setTextColor(0, 0, 0)
+  }
 }
 
-/** Bản CHƯA ký (giống "Xuất PDF ngày") trả về bytes — cho khung xem nhúng ở trang chi tiết. */
-export async function buildDispatchEntryDraftPdfBytes(params: {
+export type DispatchEntryPdfParams = {
   entry: DispatchAnalyticsEntry
   trips: DispatchFlatTrip[]
   factoryName: string
-  makerName?: string
-}): Promise<Uint8Array> {
+  approval?: ApprovalStamp | null
+}
+
+/** Phiếu điều xe ngày (jsPDF) — dùng cho xem nhúng, tải PDF, chia sẻ ảnh PNG. */
+export async function buildDispatchEntryPdfDoc(params: DispatchEntryPdfParams): Promise<jsPDF> {
   const doc = await buildDispatchEntryDoc(params)
-  renderEntrySignatures(doc, params.makerName)
+  renderEntryApproval(doc, params.approval)
   footer(doc)
+  return doc
+}
+
+export function dispatchEntryPdfFileName(entry: { ma_dx?: string | null; ngay: string }): string {
+  return `Phieu-dieu-xe-${safeName(entry.ma_dx || entry.ngay)}.pdf`
+}
+
+export async function downloadDispatchEntryPdf(params: DispatchEntryPdfParams) {
+  const doc = await buildDispatchEntryPdfDoc(params)
+  doc.save(dispatchEntryPdfFileName(params.entry))
+}
+
+/** Bytes cho khung xem nhúng ở trang chi tiết (có dấu duyệt nếu đã duyệt). */
+export async function buildDispatchEntryDraftPdfBytes(params: DispatchEntryPdfParams): Promise<Uint8Array> {
+  const doc = await buildDispatchEntryPdfDoc(params)
   return new Uint8Array(doc.output("arraybuffer") as ArrayBuffer)
 }
 

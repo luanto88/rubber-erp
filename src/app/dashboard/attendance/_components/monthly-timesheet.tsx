@@ -14,13 +14,14 @@ import { getErrorMessage } from "@/lib/error-message"
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { matchesSearchQuery } from "@/lib/text-normalize"
 import {
-  DEFAULT_TUA_DAYS,
+  buildTuaMap,
   classifyActivityDay,
   isPartialMonth,
   monthDays,
   monthRange,
   shiftMonth,
-  standardDays,
+  standardDaysFor,
+  type TuaMap,
   summarizeStaffMonth,
   worksInMonth,
   type AttendanceRecord,
@@ -101,6 +102,9 @@ export function MonthlyTimesheet({ factoryId, user }: { factoryId: string; user:
   const [vehicles, setVehicles] = useState<Map<string, string>>(new Map())
   const [records, setRecords] = useState<AttendanceRecord[]>([])
   const [primarySources, setPrimarySources] = useState<Map<string, string[]>>(new Map())
+  /** GĐ7: nhóm chính + tua chuẩn tháng (RPC attendance_tua_for_month) ⇒ Công chuẩn khớp KPI. */
+  const [primaryGroup, setPrimaryGroup] = useState<Map<string, string>>(new Map())
+  const [tuaMap, setTuaMap] = useState<TuaMap>(new Map())
   const [approvedLines, setApprovedLines] = useState<TimesheetLine[]>([])
   const [pending, setPending] = useState<PendingSection[]>([])
   const [close, setClose] = useState<MonthClose | null>(null)
@@ -216,9 +220,17 @@ export function MonthlyTimesheet({ factoryId, user }: { factoryId: string; user:
 
         // Nhóm chính ⇒ phân loại ô mâu thuẫn (cùng quy tắc Lịch công).
         const srcMap = new Map<string, string[]>()
-        const { data: pgm } = await supabase
-          .from("personnel_group_members").select("staff_id, personnel_groups(*)").eq("factory_id", factoryId).eq("is_primary", true)
-        for (const row of (pgm || []) as Array<{ staff_id: string; personnel_groups: unknown }>) {
+        const groupMap = new Map<string, string>()
+        const [ty, tm] = month.split("-").map(Number)
+        const [{ data: pgm }, tuaRes] = await Promise.all([
+          supabase
+            .from("personnel_group_members").select("staff_id, group_id, personnel_groups(*)").eq("factory_id", factoryId).eq("is_primary", true),
+          supabase.rpc("attendance_tua_for_month", { p_factory_id: factoryId, p_nam: ty, p_thang: tm }),
+        ])
+        // Chưa chạy migration 20261234 / lỗi ⇒ tua 6 như cũ.
+        const tua: TuaMap = tuaRes.error ? new Map() : buildTuaMap(tuaRes.data as Array<{ group_id: string | null; tua_chuan: number }>)
+        for (const row of (pgm || []) as Array<{ staff_id: string; group_id: string; personnel_groups: unknown }>) {
+          if (row.group_id) groupMap.set(row.staff_id, row.group_id)
           const g = (Array.isArray(row.personnel_groups) ? row.personnel_groups[0] : row.personnel_groups) as
             | { nguon_hoat_dong?: string[] | null } | null
           const src = Array.isArray(g?.nguon_hoat_dong) ? g!.nguon_hoat_dong! : []
@@ -235,6 +247,8 @@ export function MonthlyTimesheet({ factoryId, user }: { factoryId: string; user:
         setApprovedLines(approved)
         setPending(pend)
         setPrimarySources(srcMap)
+        setPrimaryGroup(groupMap)
+        setTuaMap(tua)
         setClose(closeRow)
         setLogs(logRows)
         setCloseReady(ready)
@@ -255,7 +269,6 @@ export function MonthlyTimesheet({ factoryId, user }: { factoryId: string; user:
   const locked = close?.trang_thai === "da_chot"
   const finished = isMonthFinished(month, today)
   const days = useMemo(() => monthDays(month), [month])
-  const stdDays = standardDays(month, DEFAULT_TUA_DAYS)
   const deptName = useMemo(() => new Map(depts.map((d) => [d.id, d.name])), [depts])
   const nameByProfile = useMemo(
     () => new Map(staff.filter((s) => s.profile_id).map((s) => [s.profile_id as string, s.ten])),
@@ -324,7 +337,7 @@ export function MonthlyTimesheet({ factoryId, user }: { factoryId: string; user:
           sum,
           xepA: sum.coMat - sum.xepB,
           phepThuong,
-          congChuan: isWorker ? null : stdDays,
+          congChuan: isWorker ? null : standardDaysFor(month, primaryGroup.get(s.id), tuaMap),
           note: notes.join(" · "),
           grid: days.map((d) => timesheetSymbol(byDay.get(d))),
           jobList,
@@ -333,7 +346,7 @@ export function MonthlyTimesheet({ factoryId, user }: { factoryId: string; user:
       .sort((a, b) => a.dept.localeCompare(b.dept, "vi") || Number(a.isWorker) - Number(b.isWorker) ||
         a.caTo.localeCompare(b.caTo) || a.s.ten.localeCompare(b.s.ten, "vi"))
   }, [staff, month, recordsByStaff, deptFilter, loaiFilter, caFilter, search, today, jobsByStaff, jobs, vehicles, deptName,
-    unitLabel, stdDays, days, scopeDept])
+    unitLabel, primaryGroup, tuaMap, days, scopeDept])
 
   const totals = useMemo(() => {
     const t = { nguoi: rows.length, coMat: 0, khongPhep: 0, chua: 0 }

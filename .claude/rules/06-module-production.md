@@ -919,3 +919,25 @@ Trang `/dashboard/product/lot/[id]` có tab "Nhân sự ca" + thẻ "Ca sản xu
 ## 4.28. Phải điểm danh Ca trước khi quét thành phẩm (2026-11-26, chờ test tay)
 Lưu tạm kiện bị từ chối khi phiếu điểm danh Ca sản xuất (ngày + ca + dây chuyền) chưa có người; Hub có banner + khoá nút quét.
 Mất mạng không chặn. Chi tiết: rule 31 mục "Sửa sau test A2".
+
+## 4.29. F09 tách nguồn NT/TM + bảng tổng hợp mẫu tp.png (GĐ5 khắc phục, 2026-11-30, chờ test tay)
+- Mỗi dòng lô F09 có `nguon` (`ShiftReportLotRow.nguon`) = mã ngắn theo hậu tố mã lô (`suffixOfMaLo` + `makeNguonResolver` →
+  `nguonShortCode` trong `src/lib/lot-source.ts`: Công ty/Chế biến → NT, Thu mua → TM, Gia công → GC, Thanh lý → TL). Mỗi ca có
+  `tongTheoNguon`; ca có ≥ 2 nguồn ⇒ dưới dòng "Tổng" in "– NT", "– TM"… (nền nhạt).
+- Khối "Tổng hợp" + "Lũy kế thành phẩm" cũ ĐÃ THAY bằng 1 bảng theo mẫu `cung_cap_dl/tp.png` (`renderSummaryTable` trong
+  `shift-report-pdf.ts`): Loại thành phẩm "CSR10 - <mã bọc> - 35kg" | Chế biến trong ngày | Lũy kế tháng | Lũy kế năm, mỗi kỳ
+  NT, TM (+ GC / TL / nguồn lạ CHỈ khi có số) + Tổng, kg kiểu `9,725,940`; dòng Tổng đậm; ô trống khi cả kỳ không có số; Tồn ĐK
+  được tick cộng vào NT năm kèm "*". Chân bảng: ghi chú Thay bọc / Tồn ĐK bên trái, "Tính đến hết ngày dd/mm/yyyy" bên phải.
+  Nguồn số = `data.cumulative` (`loadProductionCumulative`, bọc LÚC SẢN XUẤT). Không tính được lũy kế ⇒ giữ bảng "Tổng hợp" cũ
+  (`renderLegacyGroupTable`). `data.byGroup` vẫn dựng (F11 dùng).
+- Mã bọc: `bocItemCode` (`src/lib/product-packaging.ts`) — mục bọc của Quy cách đóng gói TP có tên (thay {CSR}) trùng chuỗi bọc
+  ⇒ mã vật tư đã gắn; nhiều mã ⇒ giữ mã mà mọi từ trong tên vật tư (bỏ "Bọc", "PE") có trong chuỗi bọc. Không xác định ⇒
+  `shortBocLabel`. Kiểm DB thật: "Bọc nhãn 0,04 VRG CSR10" → B004VC10, "Bọc PE 0,04 VRG Green CSR10" → B004VRC10, "Bọc trơn
+  0,04" → B004K. Server tra trong `loadShiftReportData` → `data.bocCodes`.
+- Bản cứng F09 đã lưu bất biến; bản mới khi ngày khoá đủ ca. Thứ tự dòng: CSR → mã bọc (chữ cái) → bành.
+- Cập nhật 2026-11-30 (sau test GĐ5, người dùng chốt): dưới dòng "Tổng" mỗi ca in 1 dòng cho MỖI TỔ HỢP CSR · mã bọc · bành ·
+  nguồn (vd "– CSR10 · B004VC10 · 35 kg · NT"), chỉ khi ca có ≥ 2 tổ hợp — thay dòng "– NT / – TM" cũ (`sumCaByCombo`,
+  `bocLabelOf` trong `shift-report-pdf.ts`). `tongTheoNguon` vẫn có trong dữ liệu nhưng PDF không in. Bản cứng cũ bất biến.
+- Sau test GĐ8 (2026-11-30, chờ test tay): ca CHỈ 1 tổ hợp ⇒ dòng Tổng ghi luôn tổ hợp "Tổng CSR10 · B004VRC10 · 35 kg · TM"
+  (ô gộp 2 cột); dòng tổ hợp (≥ 2) KHÔNG còn "– ". Nhãn tổ hợp + cột Bọc của dòng lô luôn 1 dòng — co chữ theo bề rộng ô
+  (`fitFontSize`, 7,6 → tối thiểu 5 pt, overflow visible).

@@ -50,6 +50,8 @@ import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-sele
 import { loadRequiredNotes } from "@/lib/required-notes"
 import { EMPTY_NOTE_FILTER, isBlankNoteContent, matchesNoteFilterMulti } from "@/lib/note-filter"
 import { downloadOutputDayPdf } from "@/lib/output-pdf"
+import { friendlyOutputLockError, loadOutputDayApprovals, type OutputDayApprovalMap } from "@/lib/output-approval"
+import { OutputDayApprovalCell } from "./_components/output-day-approval"
 import { formatDateDisplay, getFactoryTodayISO, getFirstDayOfMonthISO } from "@/lib/date-utils"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { DateTextInput } from "@/app/dashboard/_components/date-text-input"
@@ -203,6 +205,9 @@ export default function OutputPage() {
   const [filterLoai, setFilterLoai] = useState<string[]>([])
   const [filterWarnOnly, setFilterWarnOnly] = useState(false)
   const [requiredNotes, setRequiredNotes] = useState<string[]>([])
+  // GĐ8b — ngày sản lượng đã duyệt (khoá cứng ở CSDL).
+  const [dayApprovals, setDayApprovals] = useState<OutputDayApprovalMap>(new Map())
+  const isDayLocked = (ngay: string) => dayApprovals.has(ngay)
 
   // "Gắn bản ghi tại chỗ" — gợi ý gắn bản ghi vừa lưu vào công việc KPI đang mở hôm nay
   const [kpiPrompt, setKpiPrompt] = useState<null | { recordId: string; recordLabel: string }>(null)
@@ -242,6 +247,14 @@ export default function OutputPage() {
       setLoading(false)
     }
   }, [fetchRecords])
+
+  const loadApprovals = useCallback(async (fid: string) => {
+    try {
+      setDayApprovals(await loadOutputDayApprovals(supabase, fid, filterFrom, filterTo))
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Không tải được trạng thái duyệt sản lượng.")
+    }
+  }, [filterFrom, filterTo])
 
   const loadSupportData = useCallback(async (fid: string) => {
     const { data: dp } = await supabase
@@ -320,6 +333,10 @@ export default function OutputPage() {
   useEffect(() => {
     if (factoryId) void refreshAll(factoryId)
   }, [factoryId, refreshAll])
+
+  useEffect(() => {
+    if (factoryId) void loadApprovals(factoryId)
+  }, [factoryId, loadApprovals])
 
   // Đội nhỏ của từng bản ghi: lấy từ chuyến điều xe cùng ngày + xe + chuyến, chỉ giữ điểm GN
   // thuộc đúng đội lớn của bản ghi. Sản lượng nhập theo chuyến nên chuyến đi qua nhiều đội nhỏ
@@ -519,6 +536,7 @@ export default function OutputPage() {
       await downloadOutputDayPdf({
         ngay,
         records: dayRecords,
+        approval: dayApprovals.get(ngay) ?? null,
         makerName: currentUser?.full_name,
         qrUrl: `${window.location.origin}${DAY_HREF(ngay)}`,
       })
@@ -650,7 +668,7 @@ export default function OutputPage() {
       delete fallback.ma_nguon
       res = await executeSave(fallback)
     }
-    if (res.error) throw new Error(res.error.message)
+    if (res.error) throw new Error(friendlyOutputLockError(res.error.message))
     const savedId = res.data?.id ?? editRecord?.id ?? null
 
     // Đã lưu xong ⇒ đóng form. Ghi ngược điều xe chạy SAU; lỗi ở bước này phải báo ra (không nuốt)
@@ -682,7 +700,7 @@ export default function OutputPage() {
       setDelConfirm(null)
       if (record) await writeBackToDispatch(factoryId, record.ngay, supabase)
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : "Không thể xóa bản ghi sản lượng.")
+      setSaveError(error instanceof Error ? friendlyOutputLockError(error.message) : "Không thể xóa bản ghi sản lượng.")
     } finally {
       await loadRecords(factoryId)
     }
@@ -698,7 +716,7 @@ export default function OutputPage() {
       setDetailDay(null)
       await writeBackToDispatch(factoryId, detailGroup.ngay, supabase)
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : "Không thể xóa các dòng đã chọn.")
+      setSaveError(error instanceof Error ? friendlyOutputLockError(error.message) : "Không thể xóa các dòng đã chọn.")
     } finally {
       setDeletingRows(false)
       await loadRecords(factoryId)
@@ -934,14 +952,27 @@ export default function OutputPage() {
                   <span>·</span>
                   <span>Khô {fmtNum(detailGroup.totalKho, 0)} kg</span>
                 </p>
-                <p className="mt-2 text-xs text-slate-400">Chọn 1 dòng để sửa hoặc chọn nhiều dòng để xóa.</p>
+                <p className="mt-2 text-xs text-slate-400">
+                  {isDayLocked(detailGroup.ngay)
+                    ? "Sản lượng ngày này đã duyệt — khoá thêm / sửa / xoá (admin Huỷ duyệt để mở lại)."
+                    : "Chọn 1 dòng để sửa hoặc chọn nhiều dòng để xóa."}
+                </p>
+                <div className="mt-2">
+                  <OutputDayApprovalCell
+                    ngay={detailGroup.ngay}
+                    approval={dayApprovals.get(detailGroup.ngay) ?? null}
+                    currentUser={currentUser}
+                    onChanged={() => { if (factoryId) void loadApprovals(factoryId) }}
+                    onError={setSaveError}
+                  />
+                </div>
               </div>
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <button onClick={() => void handleExportDayPdf(detailGroup.ngay, detailGroup.records)} className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-100">
                   <FileText size={14} />
                   PDF ngày
                 </button>
-                {(isAdmin || canCreate || canEdit || canDelete) && (
+                {(isAdmin || canCreate || canEdit || canDelete) && !isDayLocked(detailGroup.ngay) && (
                   <>
                     {(isAdmin || canCreate) && (
                       <button onClick={() => openCreateForDate(detailGroup.ngay)} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">
@@ -978,7 +1009,7 @@ export default function OutputPage() {
               <table className="enterprise-table dense w-full min-w-[1080px]">
                 <thead>
                   <tr>
-                    {(isAdmin || canEdit || canDelete) && (
+                    {(isAdmin || canEdit || canDelete) && !isDayLocked(detailGroup.ngay) && (
                       <th className="w-10">
                         <input
                           type="checkbox"
@@ -991,7 +1022,7 @@ export default function OutputPage() {
                     {["Xe", "Chuyến", "Đội / Nguồn", "Tài xế", "Nguyên liệu", "KL tươi", "KL khô", "Cảnh báo", "Ký hiệu KT", "Ghi chú", "Người Upload"].map((header) => (
                       <th key={header}>{header}</th>
                     ))}
-                    {(isAdmin || canEdit || canDelete) && <th className="text-right">Thao tác</th>}
+                    {(isAdmin || canEdit || canDelete) && !isDayLocked(detailGroup.ngay) && <th className="text-right">Thao tác</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -1009,7 +1040,7 @@ export default function OutputPage() {
                           : ""
                     return (
                       <tr key={record.id} className={rowClass}>
-                        {(isAdmin || canEdit || canDelete) && (
+                        {(isAdmin || canEdit || canDelete) && !isDayLocked(record.ngay) && (
                           <td>
                             <input type="checkbox" checked={selectedRowIds.includes(record.id)} onChange={() => toggleRowSelection(record.id)} className="h-4 w-4 rounded border-slate-300 text-blue-600" />
                           </td>
@@ -1047,7 +1078,7 @@ export default function OutputPage() {
                           {record.ghi_chu_tu_do || <span className="text-slate-300">—</span>}
                         </td>
                         <td className="text-slate-500">{record.nguoi_upload || "—"}</td>
-                        {(isAdmin || canEdit || canDelete) && (
+                        {(isAdmin || canEdit || canDelete) && !isDayLocked(record.ngay) && (
                           <td className="text-right">
                             <IconActionGroup>
                               {(isAdmin || canEdit) && (
@@ -1085,7 +1116,7 @@ export default function OutputPage() {
               />
             </div>
             <ResponsiveTableWrapper className="rounded-none border-t-0">
-              <table className="enterprise-table dense min-w-[980px]">
+              <table className="enterprise-table dense min-w-[1100px]">
                 <thead>
                   <tr>
                     <th>Ngày</th>
@@ -1095,6 +1126,7 @@ export default function OutputPage() {
                     <th>Cảnh báo</th>
                     <th className="text-right">Tổng tươi</th>
                     <th className="text-right">Tổng khô</th>
+                    <th>Duyệt</th>
                     <ExpandHeaderCell>Thao tác</ExpandHeaderCell>
                   </tr>
                 </thead>
@@ -1115,7 +1147,7 @@ export default function OutputPage() {
                         expanded={isExpanded}
                         onToggle={() => toggleDate(ngay)}
                         canExpand={dayRecords.length > 0}
-                        colSpan={8}
+                        colSpan={9}
                         endCell={
                           <IconActionGroup>
                             <RowAction
@@ -1128,7 +1160,7 @@ export default function OutputPage() {
                               label="Xuất PDF ngày"
                               onClick={(e) => { e.stopPropagation(); void handleExportDayPdf(ngay, dayRecords) }}
                             />
-                            {(isAdmin || canCreate) && (
+                            {(isAdmin || canCreate) && !isDayLocked(ngay) && (
                               <RowAction
                                 kind="add"
                                 label="Thêm dòng cho ngày này"
@@ -1165,7 +1197,7 @@ export default function OutputPage() {
                                   <th>Ký hiệu KT</th>
                                   <th>Ghi chú</th>
                                   <th>Người Upload</th>
-                                  {(isAdmin || canEdit || canDelete) && <th className="text-right">Thao tác</th>}
+                                  {(isAdmin || canEdit || canDelete) && !isDayLocked(ngay) && <th className="text-right">Thao tác</th>}
                                 </tr>
                               </thead>
                               <tbody>
@@ -1209,7 +1241,7 @@ export default function OutputPage() {
                                         {record.ghi_chu_tu_do || <span className="text-slate-300">—</span>}
                                       </td>
                                       <td className="text-slate-500">{record.nguoi_upload || "—"}</td>
-                                      {(isAdmin || canEdit || canDelete) && (
+                                      {(isAdmin || canEdit || canDelete) && !isDayLocked(record.ngay) && (
                                         <td className="text-right">
                                           <IconActionGroup>
                                             {(isAdmin || canEdit) && (
@@ -1250,6 +1282,15 @@ export default function OutputPage() {
                         </td>
                         <td className="text-right font-medium text-slate-700">{fmtNum(totalTuoi, 0)} kg</td>
                         <td className="text-right font-bold text-mod-800">{fmtNum(totalKho, 0)} kg</td>
+                        <td className="whitespace-nowrap">
+                          <OutputDayApprovalCell
+                            ngay={ngay}
+                            approval={dayApprovals.get(ngay) ?? null}
+                            currentUser={currentUser}
+                            onChanged={() => { if (factoryId) void loadApprovals(factoryId) }}
+                            onError={setSaveError}
+                          />
+                        </td>
                       </ExpandableRow>
                     )
                   })}

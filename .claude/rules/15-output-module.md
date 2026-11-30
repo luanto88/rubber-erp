@@ -445,3 +445,21 @@ Chi tiết đầy đủ cơ chế + component dùng chung xem `.claude/rules/04-
 - Tab "Hướng dẫn import" viết lại thành component `_components/output-import-guide.tsx` (InspectorCard): 2 cách nhập,
   cột sl_mau, cách ghi chuyến, SLRpt, ký hiệu KT, nguồn, bảng cảnh báo + cột "chặn lưu?", lưu & ghi ngược. Đổi logic
   import thì sửa luôn trang này.
+
+## Duyệt sản lượng ngày — khoá cứng (GĐ8b 2026-11-30, chờ chạy migration 20261231 + test tay)
+Người dùng chốt: quyền mới `output.phe_duyet` (seed admin); chỉ duyệt được ngày X khi MỌI phiếu điều xe ngày X đã duyệt; không
+tự duyệt ngày có bản ghi do chính mình nhập (trừ admin); Huỷ duyệt chỉ admin + lý do.
+- Bảng `output_day_approvals` (1 dòng `da_duyet` / ngày, huỷ = `da_huy`) + `output_day_approval_logs` (insert-only). RPC
+  `output_approve_day(p_ngay)`, `output_unapprove_day(p_ngay, p_ly_do)`; hàm `output_day_locked(factory, ngay)`.
+- Sửa lỗi 2026-11-30: chạy `20261232_output_approve_day_fix.sql` SAU 20261231 (bản cũ dùng `e.ma_dx` ⇒ "column e.ma_dx does
+  not exist"). Mã phiếu ĐX chưa duyệt trong câu báo lỗi = `DX-ddmmyy/N` (N = thứ tự `created_at` trong ngày, y hệt màn Điều xe).
+  Mọi `CREATE OR REPLACE output_approve_day` về sau chép từ 20261232.
+- Trigger `trg_production_records_day_lock`: ngày đã duyệt ⇒ mọi thêm / sửa / xoá / import báo `OUTPUT_DAY_LOCKED: …` (mọi người,
+  kể cả admin); khối lượng phiếu điều xe ngày đó cũng đứng yên (rule 19 GĐ8b).
+- Thư viện `src/lib/output-approval.ts` (`loadOutputDayApprovals`, `approveOutputDay`, `unapproveOutputDay`,
+  `friendlyOutputLockError`); ô duyệt `_components/output-day-approval.tsx` (badge + nút 1 hàng, dòng 2 "✓ Tên giờ") ở cột "Duyệt"
+  danh sách, bảng chi tiết ngày và trang `/dashboard/output/day/[date]` (thẻ "Duyệt sản lượng ngày"). Ngày đã duyệt ẩn Thêm / Sửa /
+  Xoá; import chặn trước khi ghi, nêu ngày bị khoá. Chuông `getOutputTasks`: "Ngày sản lượng chờ duyệt" (60 ngày gần nhất).
+- PDF ngày (`src/lib/output-pdf.ts`): A4 NGANG, tự giảm mật độ (`DAY_DENSITY`) cho vừa 1 trang; Xe / Chuyến / Đội / Tài xế + cột số
+  `cellWidth: "wrap"` (không xuống dòng); dấu "✓ Phiếu được duyệt bởi …" góc phải dưới (`drawApprovalStampPdf`), chưa duyệt ⇒
+  "BẢN CHƯA DUYỆT"; số trang góc trái dưới.

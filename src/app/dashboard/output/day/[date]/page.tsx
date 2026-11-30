@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { useParams, useRouter } from "next/navigation"
-import { CalendarDays, Download, Droplet, FileText, Pencil, Plus, Table2 } from "lucide-react"
+import { CalendarDays, Download, Droplet, FileText, Pencil, Plus, ShieldCheck, Table2 } from "lucide-react"
+import { loadOutputDayApproval } from "@/lib/output-approval"
+import type { ApprovalStamp } from "@/lib/pdf-approval-stamp"
+import { OutputDayApprovalCell } from "../../_components/output-day-approval"
 import { supabase } from "@/lib/supabase"
 import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { formatDateDisplay } from "@/lib/date-utils"
@@ -67,6 +70,16 @@ export default function OutputDayDetailPage() {
   const [docTab, setDocTab] = useState<"file" | "content">("file")
   const [toast, setToast] = useState<string | null>(null)
   const [origin, setOrigin] = useState("")
+  const [factoryId, setFactoryId] = useState<string | null>(null)
+  const [approval, setApproval] = useState<ApprovalStamp | null>(null)
+
+  const loadApproval = useCallback(async (fid: string) => {
+    try {
+      setApproval(await loadOutputDayApproval(supabase, fid, ngay))
+    } catch {
+      setApproval(null)
+    }
+  }, [ngay])
 
   useEffect(() => {
     setOrigin(window.location.origin)
@@ -92,6 +105,8 @@ export default function OutputDayDetailPage() {
         setLoadError("Không xác định được nhà máy đang đăng nhập.")
         return
       }
+      setFactoryId(fid)
+      await loadApproval(fid)
       const rows = await fetchAllPaginated<ProductionRecord>((from, to) =>
         supabase
           .from("production_records")
@@ -115,7 +130,7 @@ export default function OutputDayDetailPage() {
     } finally {
       setLoading(false)
     }
-  }, [ngay, validDate])
+  }, [ngay, validDate, loadApproval])
 
   useEffect(() => {
     void load()
@@ -174,9 +189,10 @@ export default function OutputDayDetailPage() {
   }
 
   const isAdmin = user?.role === "admin"
-  const canCreate = isAdmin || hasPermission(user, "output.create")
-  const canEditOrDelete = isAdmin || hasPermission(user, "output.edit") || hasPermission(user, "output.delete")
-  const pdfParams = { ngay, records, makerName: user?.full_name, qrUrl: detailUrl || null }
+  // Ngày đã duyệt sản lượng ⇒ khoá thêm / sửa / xoá (CSDL cũng chặn).
+  const canCreate = !approval && (isAdmin || hasPermission(user, "output.create"))
+  const canEditOrDelete = !approval && (isAdmin || hasPermission(user, "output.edit") || hasPermission(user, "output.delete"))
+  const pdfParams = { ngay, records, makerName: user?.full_name, qrUrl: detailUrl || null, approval }
 
   const downloadPdf = async () => {
     try {
@@ -314,7 +330,7 @@ export default function OutputDayDetailPage() {
                 key={`output-day-${ngay}`}
                 active={isDesktop || mobileTab === "doc"}
                 loadBytes={() => buildOutputDayPdfBytes(pdfParams)}
-                sourceKey={`output-day-${ngay}-${records.length}-${summary.lastUpdate}-${detailUrl}`}
+                sourceKey={`output-day-${ngay}-${records.length}-${summary.lastUpdate}-${detailUrl}-${approval?.luc ?? "nhap"}`}
                 kind="pdf"
                 fileExt="pdf"
                 label={`Sản lượng ngày ${formatDateDisplay(ngay)} · Bản xem trước PDF`}
@@ -334,6 +350,20 @@ export default function OutputDayDetailPage() {
                   : <StatusBadge tone="valid" label="Không cảnh báo" size="md" />
               }
             />
+            <InspectorCard title="Duyệt sản lượng ngày" icon={ShieldCheck}>
+              <OutputDayApprovalCell
+                ngay={ngay}
+                approval={approval}
+                currentUser={user}
+                onChanged={() => { if (factoryId) void loadApproval(factoryId) }}
+                onError={(message) => { setToast(message); window.setTimeout(() => setToast(null), 6000) }}
+              />
+              <p className="mt-2 text-xs text-slate-500">
+                {approval
+                  ? "Đã khoá thêm / sửa / xoá / import sản lượng ngày này và khối lượng phiếu điều xe ngày này."
+                  : "Duyệt khi mọi phiếu điều xe của ngày đã duyệt. Duyệt xong sẽ khoá cứng sản lượng ngày."}
+              </p>
+            </InspectorCard>
             <SignActionBox title="Hành động" primary={null} secondary={secondary} danger={[]} />
             <InspectorCard title="Tổng hợp theo loại mủ (kg)" icon={Droplet}>
               <MetaList>

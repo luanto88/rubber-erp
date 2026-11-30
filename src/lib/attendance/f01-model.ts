@@ -7,8 +7,10 @@ export type F01Person = {
   ten: string
   /** "A" / "B" — trống với người trực xuất hàng lấy từ đơn xuất. */
   xepLoai: string
-  /** Người vắng mà người này thay. */
+  /** Người vắng mà người này thay — in nghiêng. */
   thayCho?: string
+  /** Tên thay gõ tay (không phải nhân sự) — in nghiêng + gạch dưới. */
+  tam?: boolean
 }
 
 export type F01JobRow = { ten: string; tenKm: string | null; people: F01Person[] }

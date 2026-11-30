@@ -739,6 +739,7 @@ const PERMISSION_ACTION_LABELS: Record<string, string> = {
 
 const PERMISSION_CODE_LABELS: Record<string, string> = {
   "output.tech_support": "hỗ trợ kỹ thuật sản lượng",
+  "output.phe_duyet": "duyệt sản lượng ngày (khoá cứng sản lượng + khối lượng điều xe)",
   "quality.tech_support": "hỗ trợ kỹ thuật KQKN",
   "quality.import": "tải lên phiếu KN",
   "quality.create": "tạo phiếu KN",
@@ -757,6 +758,8 @@ const PERMISSION_CODE_LABELS: Record<string, string> = {
   "export.view_own": "xem đơn được cấp",
   "inventory.cancel": "hủy phiếu đã ghi sổ (hoàn tồn)",
   "inventory.daily_report": "lập & gửi ký báo cáo sử dụng theo ngày (55-BC, 46-BC)",
+  "inventory.view_all": "xem tất cả phiếu nhập / xuất / chuyển kho",
+  "maintenance.view_all": "xem tất cả biên bản bảo trì",
   "maintenance.qr_lookup": "tra cứu lý lịch thiết bị bằng QR",
   "maintenance.view_cost": "xem giá / chi phí bảo trì",
   "settings.manage_config": "quản trị cấu hình hệ thống",

@@ -234,8 +234,13 @@ function drawJobRows(p: Painter, rows: F01JobRow[]) {
     const job = r.tenKm ? `${r.tenKm}/${r.ten}` : r.ten
     p.text(job, MX + 5, cy, p.fitSize(job, ws[0] - 10, 12, 7))
 
-    // Ô người thực hiện: cùng 1 cỡ chữ cho cả dòng; người thay in nghiêng.
-    const segs = r.people.map((pp, i) => ({ t: `${pp.ten}${i < r.people.length - 1 ? ", " : ""}`, italic: !!pp.thayCho }))
+    // Ô người thực hiện: cùng 1 cỡ chữ cho cả dòng; người thay in nghiêng; tên tạm (gõ tay) nghiêng + gạch dưới.
+    const segs = r.people.map((pp, i) => ({
+      t: `${pp.ten}${i < r.people.length - 1 ? ", " : ""}`,
+      name: pp.ten,
+      italic: !!pp.thayCho || !!pp.tam,
+      underline: !!pp.tam,
+    }))
     const widthAt = (s: number) =>
       segs.reduce((sum, sg) => {
         p.ctx.font = `${sg.italic ? "italic " : ""}${s}px ${FONT}`
@@ -253,6 +258,12 @@ function drawJobRows(p: Painter, rows: F01JobRow[]) {
       p.ctx.fillStyle = "#000000"
       p.ctx.textAlign = "left"
       p.ctx.fillText(sg.t, px, cy)
+      if (sg.underline) {
+        // Gạch dưới tên (không gạch dấu ", " phía sau). textBaseline "middle" ⇒ chân chữ ≈ cy + 0,4 × cỡ chữ.
+        const w = p.ctx.measureText(sg.name).width
+        const th = Math.max(1, size * 0.07)
+        p.ctx.fillRect(px, cy + size * 0.45, w, th)
+      }
       px += p.ctx.measureText(sg.t).width
     }
     p.ctx.restore()

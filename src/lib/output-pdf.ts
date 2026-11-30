@@ -2,6 +2,7 @@ import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
 import { OUTPUT_MATERIALS, type ProductionRecord } from "@/app/dashboard/output/_components/output-types"
 import { PDF_FONT_NAME, addQrImage, ensurePdfFont, safeName } from "@/lib/pdf-qr-shared"
+import { drawApprovalStampPdf, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
 
 const ORG_LINE_1 = "Nhà máy chế biến"
 const ORG_LINE_2 = "Báo cáo sản lượng"
@@ -67,13 +68,13 @@ function renderHeader(doc: jsPDF, title: string, contextLine?: string) {
 
 function renderFooter(doc: jsPDF) {
   const pageCount = doc.getNumberOfPages()
-  const pageW = doc.internal.pageSize.getWidth()
   const pageH = doc.internal.pageSize.getHeight()
   doc.setFont(PDF_FONT_NAME, "normal")
   doc.setFontSize(8)
   for (let i = 1; i <= pageCount; i++) {
     doc.setPage(i)
-    doc.text(`Trang ${i}/${pageCount}`, pageW - 12, pageH - 8, { align: "right" })
+    // Góc TRÁI dưới — góc phải dưới dành cho dấu duyệt.
+    doc.text(`Trang ${i}/${pageCount}`, 12, pageH - 8)
   }
 }
 
@@ -83,10 +84,31 @@ export type OutputDayPdfParams = {
   makerName?: string | null
   /** URL trang chi tiết ngày — in QR góc phải trên trang đầu (rule 29 D2). */
   qrUrl?: string | null
+  /** Ngày đã duyệt sản lượng (GĐ8b) ⇒ dấu "✓ Phiếu được duyệt bởi …" góc phải dưới; null ⇒ "BẢN CHƯA DUYỆT". */
+  approval?: ApprovalStamp | null
 }
 
+// A4 NGANG, cố gắng vừa 1 trang: thử lần lượt từng mức mật độ, mức đầu tiên ra đúng 1 trang được dùng.
+const DAY_DENSITY = [
+  { font: 7.6, pad: 1.8, sumFont: 9, sumPad: 2.2 },
+  { font: 6.9, pad: 1.4, sumFont: 8, sumPad: 1.6 },
+  { font: 6.2, pad: 1.05, sumFont: 7.4, sumPad: 1.2 },
+  { font: 5.6, pad: 0.8, sumFont: 6.8, sumPad: 1 },
+  { font: 5, pad: 0.6, sumFont: 6.2, sumPad: 0.8 },
+]
+const STAMP_RESERVE = 16
+
 async function buildOutputDayDoc(params: OutputDayPdfParams) {
-  const { ngay, records, makerName, qrUrl } = params
+  let doc: jsPDF | null = null
+  for (const density of DAY_DENSITY) {
+    doc = await buildOutputDayDocAt(params, density)
+    if (doc.getNumberOfPages() === 1) break
+  }
+  return doc as jsPDF
+}
+
+async function buildOutputDayDocAt(params: OutputDayPdfParams, density: (typeof DAY_DENSITY)[number]) {
+  const { ngay, records, makerName, qrUrl, approval } = params
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" })
   await ensurePdfFont(doc)
 
@@ -112,9 +134,10 @@ async function buildOutputDayDoc(params: OutputDayPdfParams) {
   }
 
   autoTable(doc, {
-    startY: 30,
+    startY: 28,
+    margin: { left: 10, right: 10, bottom: STAMP_RESERVE },
     theme: "grid",
-    styles: { font: PDF_FONT_NAME, fontSize: 9, cellPadding: 2.2, textColor: [30, 41, 59] },
+    styles: { font: PDF_FONT_NAME, fontSize: density.sumFont, cellPadding: density.sumPad, textColor: [30, 41, 59] },
     headStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: "bold" },
     body: [
       ["Ngày", fmtDate(ngay), "Số dòng", String(records.length), "Cảnh báo", String(warnings)],
@@ -125,11 +148,19 @@ async function buildOutputDayDoc(params: OutputDayPdfParams) {
   const materialHead = MATERIAL_COLUMNS.flatMap((material) => [`${material.label} tươi`, `${material.label} khô`])
 
   autoTable(doc, {
-    startY: ((doc as PdfWithTable).lastAutoTable?.finalY || 45) + 8,
+    startY: ((doc as PdfWithTable).lastAutoTable?.finalY || 45) + 4,
+    margin: { left: 10, right: 10, bottom: STAMP_RESERVE },
     theme: "striped",
-    styles: { font: PDF_FONT_NAME, fontSize: 7.6, cellPadding: 1.8, valign: "middle" },
+    styles: { font: PDF_FONT_NAME, fontSize: density.font, cellPadding: density.pad, valign: "middle" },
     headStyles: { fillColor: [15, 118, 110], textColor: [255, 255, 255], fontStyle: "bold" },
     bodyStyles: { textColor: [30, 41, 59] },
+    // Xe / Chuyến / Đội / Tài xế + các cột số: rộng theo nội dung, KHÔNG xuống dòng; Ghi chú / Cảnh báo nhận phần còn lại.
+    columnStyles: Object.fromEntries(
+      Array.from({ length: 4 + MATERIAL_COLUMNS.length * 2 + 2 }, (_, i) => [
+        i,
+        i < 4 ? { cellWidth: "wrap" as const } : { cellWidth: "wrap" as const, halign: "right" as const },
+      ]),
+    ),
     head: [[
       "Xe",
       "Chuyến",
@@ -156,6 +187,20 @@ async function buildOutputDayDoc(params: OutputDayPdfParams) {
       record.warn_codes.join(", ") || "-",
     ]),
   })
+
+  // Dấu duyệt (cùng kiểu Điều xe / F09) góc phải dưới TRANG CUỐI.
+  doc.setPage(doc.getNumberOfPages())
+  const pageW = doc.internal.pageSize.getWidth()
+  const pageH = doc.internal.pageSize.getHeight()
+  doc.setFont(PDF_FONT_NAME, "normal")
+  if (approval) {
+    drawApprovalStampPdf(doc, approval, pageW - 12, pageH - 10)
+  } else {
+    doc.setFontSize(8.5)
+    doc.setTextColor(148, 163, 184)
+    doc.text("BẢN CHƯA DUYỆT", pageW - 12, pageH - 9, { align: "right" })
+    doc.setTextColor(0, 0, 0)
+  }
 
   renderFooter(doc)
   return doc

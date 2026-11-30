@@ -2,6 +2,7 @@ import { supabase } from "@/lib/supabase"
 import { convertCurrency, currencySymbol as sharedCurrencySymbol } from "@/lib/currency"
 import { classifyRepairByUsd } from "@/lib/maintenance-threshold"
 import { hasPermission, type SessionUser } from "@/lib/auth"
+import { authFetch } from "@/lib/auth-fetch"
 
 // Re-export để không phải sửa các import cũ trong module Bảo trì đang dùng currencySymbol từ đây.
 export const currencySymbol = sharedCurrencySymbol
@@ -36,6 +37,40 @@ export function canSeeMaintenanceRecordCost(
   if (rec.created_by && rec.created_by === user.id) return true
   const myNames = [user.full_name, user.username].map((n) => (n || "").trim()).filter(Boolean)
   return [rec.nguoi_tao, rec.nv_phu_trach, rec.phu_trach_bao_tri].some((n) => !!n && myNames.includes(n.trim()))
+}
+
+// ── Phạm vi danh sách "Của tôi" (GĐ9, 2026-11-30) ─────────────────────────────────────────────
+// Chỉ lọc DANH SÁCH ở giao diện — RLS không đổi, mở chi tiết bằng QR / link vẫn xem được.
+
+/** Admin hoặc `maintenance.view_all` ⇒ có toggle "Của tôi | Tất cả". */
+export function canViewAllMaintenanceRecords(user: SessionUser | null | undefined): boolean {
+  return !!user && (user.role === "admin" || hasPermission(user, "maintenance.view_all"))
+}
+
+/** "Của tôi" = tôi lập / tôi phụ trách (so `created_by` hoặc tên như `canSeeMaintenanceRecordCost`)
+ *  HOẶC tôi có tên trong luồng ký của biên bản (kể cả đã ký xong — `signerRecordIds`). */
+export function isMyMaintenanceRecord(
+  user: SessionUser | null | undefined,
+  rec: MaintenanceCostOwnerFields & { id: string },
+  signerRecordIds: ReadonlySet<string>,
+): boolean {
+  if (!user) return false
+  if (signerRecordIds.has(rec.id)) return true
+  if (rec.created_by && rec.created_by === user.id) return true
+  const myNames = [user.full_name, user.username].map((n) => (n || "").trim()).filter(Boolean)
+  return [rec.nguoi_tao, rec.nv_phu_trach, rec.phu_trach_bao_tri].some((n) => !!n && myNames.includes(n.trim()))
+}
+
+/** Id bản ghi mà người đăng nhập có tên trong luồng ký (route service role). Lỗi ⇒ tập rỗng, không ném. */
+export async function loadMySignerRecordIds(modun: string): Promise<Set<string>> {
+  try {
+    const res = await authFetch(`/api/signing/my-records?modun=${encodeURIComponent(modun)}`)
+    if (!res.ok) return new Set()
+    const json = (await res.json()) as { banGhiIds?: string[] }
+    return new Set(json.banGhiIds || [])
+  } catch {
+    return new Set()
+  }
 }
 
 export const HANG_MUC_LIST = ["Sửa chữa", "Bảo dưỡng"] as const

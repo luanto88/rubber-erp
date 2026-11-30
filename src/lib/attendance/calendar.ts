@@ -154,6 +154,37 @@ export function standardDays(month: string, tuaDays = DEFAULT_TUA_DAYS): number 
   return Math.max(0, monthDays(month).length - tuaDays)
 }
 
+/** Khoá nhóm "không có nhóm chính" trong bản đồ tua (RPC trả group_id NULL). */
+export const TUA_NO_GROUP = ""
+
+/**
+ * Tua chuẩn của tháng theo nhóm chính (RPC `attendance_tua_for_month`, GĐ7) — bản đồ group_id → số ngày tua.
+ * Thứ tự tra đã làm ở SQL (tháng nhóm → tháng chung → trọng số nhóm → trọng số chung → 6).
+ */
+export type TuaMap = Map<string, number>
+
+/** Tua của 1 nhân sự: nhóm chính → dòng chung (NULL) → 6. */
+export function tuaFor(groupId: string | null | undefined, tuaMap: TuaMap): number {
+  if (groupId && tuaMap.has(groupId)) return tuaMap.get(groupId)!
+  if (tuaMap.has(TUA_NO_GROUP)) return tuaMap.get(TUA_NO_GROUP)!
+  return DEFAULT_TUA_DAYS
+}
+
+/** Công chuẩn nhân viên = greatest(1, số ngày lịch − tua) — khớp `cong_chuan` của KPI (20261224). */
+export function standardDaysFor(month: string, groupId: string | null | undefined, tuaMap: TuaMap): number {
+  return Math.max(1, monthDays(month).length - tuaFor(groupId, tuaMap))
+}
+
+/** Rows RPC → TuaMap. */
+export function buildTuaMap(rows: Array<{ group_id: string | null; tua_chuan: number }> | null | undefined): TuaMap {
+  const m: TuaMap = new Map()
+  for (const r of rows || []) {
+    const n = Number(r.tua_chuan)
+    if (Number.isFinite(n)) m.set(r.group_id || TUA_NO_GROUP, n)
+  }
+  return m
+}
+
 type WorkRange = { ngay_vao_lam?: string | null; ngay_nghi_viec?: string | null }
 
 export function isInWorkRange(staff: WorkRange, iso: string): boolean {

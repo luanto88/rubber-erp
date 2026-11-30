@@ -480,6 +480,8 @@ export const DEFAULT_PERMISSION_CODES = [
   "inventory.analytics",
   "inventory.settings",
   "inventory.daily_report",
+  // Xem tất cả phiếu nhập / xuất / chuyển (mặc định chỉ "Của tôi") — migration 20261233
+  "inventory.view_all",
   "product.view",
   "product.create",
   "product.edit",
@@ -563,12 +565,15 @@ export const DEFAULT_PERMISSION_CODES = [
   "maintenance.qr_lookup",
   // Xem giá / chi phí trên trang QR thiết bị — migration 20261113
   "maintenance.view_cost",
+  // Xem tất cả biên bản (mặc định chỉ "Của tôi") — migration 20261233. KHÔNG đưa vào ROLE_DEFAULTS.
+  "maintenance.view_all",
   "output.view",
   "output.create",
   "output.edit",
   "output.delete",
   "output.import",
   "output.tech_support",
+  "output.phe_duyet",
   "process.view",
   "process.create",
   "process.edit",
