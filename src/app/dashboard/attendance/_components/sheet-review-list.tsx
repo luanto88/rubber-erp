@@ -11,6 +11,7 @@ import { getFactoryTodayISO } from "@/lib/date-utils"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { ATTENDANCE_DAY_CHUYEN } from "@/lib/attendance/types"
 import { SECTION_SELECT, UNIT_SELECT, sectionLabel, type AttendanceSection, type AttendanceUnit } from "@/lib/attendance/shift"
+import { isEmptyOpenSection } from "@/lib/attendance/section-people"
 import { FilterBar } from "@/app/dashboard/_components/filter-bar"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
@@ -109,10 +110,10 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
       const unitMap = new Map(((unitRows || []) as AttendanceUnit[]).map((u) => [u.code, u]))
       setUnits(unitMap)
       secs.sort((a, b) => (unitMap.get(a.ca || "")?.sort_order ?? 9999) - (unitMap.get(b.ca || "")?.sort_order ?? 9999))
-      // Phiếu ca trống (đang lập, chưa có dòng — Ca/Tổ không làm việc / chỉ mở xem) không hiện, không tính (migration 20261212).
+      // Phiếu ca trống (đang lập / trả về, chưa có dòng — chỉ mở xem) không hiện, không tính (migration 20261235).
       const withLines = new Set(lc.map((l) => l.section_id))
       setSheets(sh)
-      setSections(secs.filter((s) => !(s.trang_thai === "dang_lam" && !withLines.has(s.id))))
+      setSections(secs.filter((s) => !isEmptyOpenSection(s, withLines)))
       setCounts(lc)
       setNames(nm)
     } catch (err) {
@@ -147,7 +148,8 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
   }, [counts])
 
   const filtered = sheets.filter((s) => (!dayChuyen || s.day_chuyen === dayChuyen) && (!status || s.trang_thai === status || (secBySheet.get(s.id) || []).some((x) => x.trang_thai === status)))
-  const pending = sections.filter((s) => s.trang_thai === "da_gui").length
+  /** Chờ văn phòng: đã gửi + báo nghỉ chưa duyệt xác nhận (20261235). */
+  const pending = sections.filter((s) => s.trang_thai === "da_gui" || (s.trang_thai === "nghi" && !s.duyet_luc)).length
   const returned = sections.filter((s) => s.trang_thai === "tra_ve").length
   const approved = sections.filter((s) => s.trang_thai === "da_duyet").length
 
@@ -167,6 +169,8 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
     try {
       const r = await resolveF01Pdf(factoryId, s.id)
       await downloadF01(r, factoryId)
+      // Bản xem trước: nói rõ vì sao chưa có dấu duyệt (trước đây cảnh báo bị bỏ khi tải từ danh sách).
+      if (r.kind !== "hard" && r.warning) setActionError(`Đã tải ${s.ma_phieu} — ${r.warning}`)
     } catch (err) {
       setActionError(getErrorMessage(err, "Không tải được phiếu TKSX."))
     } finally {
@@ -175,8 +179,13 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
   }
   const canEditSection = (x: AttendanceSection) =>
     (x.trang_thai === "dang_lam" || x.trang_thai === "tra_ve") && (canEditAny || (!!user && x.truc_ca_user_id === user.id))
+  /** "Để sau" (20261235): đã báo nghỉ ⇒ không; đã gửi / đã duyệt ⇒ chỉ admin; còn lại người chấm công / người lập. */
   const canDiscardSection = (x: AttendanceSection) =>
-    x.trang_thai === "da_duyet" ? isAdmin : canEditAny || (!!user && x.truc_ca_user_id === user.id)
+    x.trang_thai === "nghi"
+      ? false
+      : x.trang_thai === "da_duyet" || x.trang_thai === "da_gui"
+        ? isAdmin
+        : canEditAny || (!!user && x.truc_ca_user_id === user.id)
 
   const runConfirm = async (lyDo: string) => {
     if (!confirm) return
@@ -232,6 +241,7 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
           <select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm">
             <option value="">Tất cả</option>
             <option value="dang_lam">Đang điểm danh</option>
+            <option value="nghi">Báo nghỉ</option>
             <option value="da_gui">Chờ duyệt</option>
             <option value="tra_ve">Bị trả về</option>
             <option value="da_duyet">Đã duyệt</option>
@@ -342,13 +352,13 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
                                     {canDiscardSection(x) ? (
                                       <RowAction
                                         kind="delete"
-                                        label="Bỏ phiếu ca (Ca/Tổ không làm việc)"
+                                        label="Để sau (xoá bản nháp, chưa điểm danh)"
                                         onClick={() =>
                                           setConfirm({
                                             kind: "section",
                                             id: x.id,
                                             label: `${sectionLabel(x.loai, x.ca, s.day_chuyen, units)} · ${s.ma_phieu}`,
-                                            approved: x.trang_thai === "da_duyet",
+                                            approved: x.trang_thai === "da_duyet" || x.trang_thai === "da_gui",
                                           })
                                         }
                                       />
@@ -385,18 +395,18 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
 
       {confirm ? (
         <ReasonConfirmDialog
-          title={confirm.kind === "sheet" ? "Xoá phiếu điểm danh ngày" : "Bỏ phiếu ca"}
+          title={confirm.kind === "sheet" ? "Xoá phiếu điểm danh ngày" : "Để sau — xoá bản nháp phiếu ca"}
           subtitle={confirm.label}
           points={
             confirm.kind === "sheet"
               ? ["Xoá mọi phiếu ca và dòng điểm danh của ngày này.", "Ngày công lấy từ phiếu này được tính lại (chấm tay giữ nguyên)."]
               : [
-                  "Dùng khi Ca/Tổ này không làm việc trong ngày — mọi dòng của phiếu ca bị xoá.",
-                  confirm.approved ? "Phiếu ca ĐÃ DUYỆT: ngày công lấy từ phiếu này được tính lại." : "Phiếu ca chưa duyệt nên chưa ghi ngày công nào.",
+                  "Xoá các dòng đang nhập — Ca/Tổ KHÔNG bị khoá, điểm danh lại lúc nào cũng được. Ca/Tổ không làm việc cả ngày: dùng \"Báo nghỉ\" ở màn điểm danh.",
+                  confirm.approved ? "Phiếu ca ĐÃ GỬI / ĐÃ DUYỆT: ngày công lấy từ phiếu này được tính lại." : "Phiếu ca chưa duyệt nên chưa ghi ngày công nào.",
                 ]
           }
           requireReason={confirm.kind === "sheet" || confirm.approved}
-          confirmLabel={confirm.kind === "sheet" ? "Xoá phiếu" : "Bỏ phiếu ca"}
+          confirmLabel={confirm.kind === "sheet" ? "Xoá phiếu" : "Để sau"}
           busy={busy}
           onConfirm={(r) => void runConfirm(r)}
           onCancel={() => setConfirm(null)}

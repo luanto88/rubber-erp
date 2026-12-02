@@ -7,7 +7,7 @@ import {
   getExistingRealKg,
   loadSwapCandidateNgans,
   markLotPredictionRealized,
-} from "@/app/dashboard/product/predict/actions";
+} from "@/app/dashboard/product/predict/prediction-server";
 import {
   adminUpdateLotTransaction,
   deleteLotTransaction,
@@ -16,6 +16,7 @@ import {
 import {
   assertProductAccess,
   assertReportAccess,
+  resolveProductActor,
   PRODUCT_CREATE_PERMISSIONS,
   PRODUCT_SWAP_NGAN_PERMISSIONS,
   REPORT_DAILY_PERMISSIONS,
@@ -43,6 +44,7 @@ import {
   type KienLookupContext,
   type KienLookupDraft,
   type KienLookupLot,
+  type KienLookupNganChange,
   type KienLookupPredicted,
   type KienLookupSource,
   type KienLookupTx,
@@ -121,7 +123,7 @@ export async function resolveKienForConfirm(
   if (!factoryId || !maLo) return notFoundLookup(maLo, kien);
 
   const supabase = getSupabaseAdmin();
-  const [{ data: lot }, { data: predicted }, { data: draftRows }] = await Promise.all([
+  const [{ data: lot }, { data: predicted }, { data: draftRows }, { data: changeRows }] = await Promise.all([
     supabase
       .from("lots")
       .select("id,ma_lo,loai_csr,loai_banh,day_chuyen,boc,tham,pallet,chi_thi,ghi_chu,ngan_id")
@@ -135,6 +137,8 @@ export async function resolveKienForConfirm(
       )
       .eq("factory_id", factoryId)
       .eq("ma_lo", maLo)
+      // P3: lô dự đoán đã Hủy không còn là dự kiến (quét tem cũ không được lưu).
+      .neq("trang_thai", "Hủy")
       .maybeSingle(),
     // Nháp CHƯA GỬI của cả lô, từ BẤT KỲ ai — vừa là "kiện trước" để kiểm đồng nhất lô, vừa để ca sau
     // thấy đúng phần ca trước đã giữ chỗ dù chưa Gửi.
@@ -144,6 +148,13 @@ export async function resolveKienForConfirm(
       .eq("factory_id", factoryId)
       .eq("ma_lo", maLo)
       .order("created_at", { ascending: true }),
+    supabase
+      .from("lot_prediction_ngan_changes")
+      .select("kien,old_ngan_id,new_ngan_id,created_at")
+      .eq("factory_id", factoryId)
+      .eq("ma_lo", maLo)
+      .order("created_at", { ascending: false })
+      .limit(20),
   ]);
   if (!lot && !predicted) return notFoundLookup(maLo, kien);
 
@@ -155,7 +166,7 @@ export async function resolveKienForConfirm(
   const txPromise = lot
     ? supabase
         .from("lot_transactions")
-        .select("kien_a,kien_b,kien_c,kien_d,boc,pallet,created_at")
+        .select("kien_a,kien_b,kien_c,kien_d,boc,pallet,created_at,ngan_id")
         .eq("lot_id", lot.id)
         .order("created_at", { ascending: true })
     : Promise.resolve({ data: [] as KienLookupTx[] });
@@ -164,19 +175,31 @@ export async function resolveKienForConfirm(
   const predictedNganId = predicted
     ? ((predicted as Record<string, unknown>)[`kien_${kienKey}_ngan_id`] as string | null)
     : null;
-  const nganIds = [...new Set([lot?.ngan_id, predictedNganId].filter((v): v is string => !!v))];
+  const nganChanges = (changeRows || []) as KienLookupNganChange[];
   const drafts = (draftRows || []) as KienLookupDraft[];
   const creatorIds = drafts.filter((d) => d.kien === kien).map((d) => d.created_by || "");
 
-  const [{ data: batch }, { data: txRows }, nganRes, nameMap, suggestedChiThi] = await Promise.all([
+  const [{ data: batch }, { data: txRows }, nameMap, suggestedChiThi] = await Promise.all([
     batchPromise,
     txPromise,
-    nganIds.length > 0
-      ? supabase.from("ngans").select("id,ma_ngan,ten_ngan").in("id", nganIds)
-      : Promise.resolve({ data: [] as Array<{ id: string; ma_ngan: string | null; ten_ngan: string | null }> }),
     resolveProfileNames(creatorIds),
     !lot ? loadSuggestedChiThiForNewLot(factoryId) : Promise.resolve(""),
   ]);
+  // Ngăn cần tên: ngăn lô, ngăn kế hoạch, ngăn giao dịch của kiện (P4), ngăn cũ của lần chuyển gần nhất.
+  const nganIds = [
+    ...new Set(
+      [
+        lot?.ngan_id,
+        predictedNganId,
+        ...((txRows || []) as KienLookupTx[]).map((t) => t.ngan_id),
+        ...nganChanges.filter((c) => c.kien === kien).slice(0, 1).map((c) => c.old_ngan_id),
+      ].filter((v): v is string => !!v),
+    ),
+  ];
+  const nganRes =
+    nganIds.length > 0
+      ? await supabase.from("ngans").select("id,ma_ngan,ten_ngan").eq("factory_id", factoryId).in("id", nganIds)
+      : { data: [] as Array<{ id: string; ma_ngan: string | null; ten_ngan: string | null }> };
 
   const source: KienLookupSource = {
     lot: (lot as KienLookupLot | null) ?? null,
@@ -184,6 +207,7 @@ export async function resolveKienForConfirm(
     batchDayChuyen: batch?.day_chuyen ?? null,
     txRows: (txRows || []) as KienLookupTx[],
     drafts,
+    nganChanges,
   };
   const ctx: KienLookupContext = {
     nganInfo: Object.fromEntries((nganRes.data || []).map((n) => [n.id, { ma_ngan: n.ma_ngan, ten_ngan: n.ten_ngan }])),
@@ -363,7 +387,7 @@ async function swapKienNganInternal(input: {
     if (!target) {
       return {
         success: false,
-        error: "Ngăn này không nằm trong danh sách ngăn được đổi (chưa từng có dự đoán, khác dây chuyền, hết nguyên liệu hoặc không ở trạng thái Chờ/Đang sản xuất).",
+        error: "Ngăn này không nằm trong danh sách ngăn được đổi (khác dây chuyền, hết nguyên liệu hoặc không ở trạng thái Chờ/Đang sản xuất).",
       };
     }
     if (!target.fits) {
@@ -916,11 +940,13 @@ async function getLotIdsWithQcResults(lotIds: string[]): Promise<Set<string>> {
 // còn theo thời gian quét — nếu quét kiện D trước A/B/C, D không còn bị đẩy xuống cuối danh sách,
 // dễ theo dõi tiến độ theo lô hơn — mục 4). `isAdmin` cần truyền vào để tính đúng canEdit.
 export async function loadShiftHistory(
+  accessToken: string | null,
   factoryId: string,
   ngaySx: string,
   ca: string,
-  isAdmin: boolean,
 ): Promise<ShiftHistoryEntry[]> {
+  // P1: quyền sửa / xoá tính từ chủ token, không tin cờ isAdmin trình duyệt gửi.
+  const { isAdmin } = await resolveProductActor(accessToken, factoryId);
   const rows = await loadShiftTransactions(factoryId, ngaySx, ca);
   const nameMap = await resolveProfileNames(rows.map((r) => r.created_by || ""));
 
@@ -1699,6 +1725,8 @@ export type SaveDraftKienInput = {
   unverified?: boolean;
   /** A2: mục lưu lúc mất mạng ⇒ không kiểm "đã điểm danh Ca" (người dùng chốt 2026-11-26). */
   savedOffline?: boolean;
+  /** Đợt 2 (P2): giờ quét trên máy (ISO) — chỉ tin `savedOffline` khi đã quét trước lúc gửi ≥ 30 giây. */
+  queuedAt?: string | null;
 };
 
 // GĐ3B: kiểm nắp của nháp ở server — mã phải là thành phần nắp; pallet không cần nắp ⇒ bỏ nắp.
@@ -1719,8 +1747,24 @@ async function resolveDraftNap(
 }
 
 export type SaveDraftKienResult =
-  | { success: true; draftId: string; alreadySaved?: boolean }
+  | {
+      success: true;
+      draftId: string;
+      alreadySaved?: boolean;
+      /** Đợt 2: kiện quét lúc mất mạng theo ngăn cũ — đã ghi theo ngăn kế hoạch mới. */
+      nganChanged?: { fromMa: string | null; toMa: string | null };
+    }
   | { success: false; error: string };
+
+/** P2: `savedOffline` do máy tự khai ⇒ chỉ tin khi giờ quét cách lúc gửi ≥ 30 giây và ngày SX không ở tương lai. */
+function trustOfflineFlag(input: { savedOffline?: boolean; queuedAt?: string | null; ngaySx: string }): boolean {
+  if (!input.savedOffline || !input.queuedAt) return false;
+  const t = Date.parse(input.queuedAt);
+  if (!Number.isFinite(t)) return false;
+  const age = Date.now() - t;
+  if (age < 30_000 || age > 7 * 24 * 3600_000) return false;
+  return input.ngaySx <= getFactoryTodayISO();
+}
 
 const DRAFT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -1762,10 +1806,14 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
 
     // A2 (chốt 2026-11-26): phải điểm danh Ca trước khi quét thành phẩm — phiếu Ca này (ngày + dây chuyền của kiện) phải có
     // ít nhất 1 người. Không ngoại lệ (kể cả admin); mục lưu lúc mất mạng thì bỏ qua.
-    if (!input.savedOffline) {
+    {
       const dc = input.dayChuyen || dayChuyenForCsr(input.loaiCsr, await loadGradeConfigServer(input.factoryId));
       const att = await shiftAttendanceStatus(input.factoryId, input.ngaySx, input.ca, dc ? [dc] : []);
-      if (att.applies && !att.taken) {
+      // 20261235 — Ca đã "Báo nghỉ" ⇒ chặn cứng (kể cả mục lưu lúc mất mạng, kể cả Tổ phân ca có dòng Cả ngày).
+      if (att.applies && (att.offDayChuyens || []).length > 0) {
+        return { success: false, error: `Ca ${input.ca} ngày ${input.ngaySx.split("-").reverse().join("/")}${dc ? ` (${dc})` : ""} đã báo nghỉ${att.offReason ? ` (${att.offReason})` : ""} — không quét thành phẩm được. Cần thay đổi: báo quản trị viên mở lại ca.` };
+      }
+      if (!trustOfflineFlag(input) && att.applies && !att.taken) {
         return { success: false, error: `Chưa điểm danh Ca ${input.ca} ngày ${input.ngaySx.split("-").reverse().join("/")}${dc ? ` (${dc})` : ""} — trực ca điểm danh trước rồi mới quét thành phẩm.` };
       }
     }
@@ -1798,6 +1846,7 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
         .select(`loai_csr, loai_banh, kien_${kienKey}_ngan_id`)
         .eq("factory_id", input.factoryId)
         .eq("ma_lo", maLo)
+        .neq("trang_thai", "Hủy")
         .maybeSingle(),
     ]);
 
@@ -1811,14 +1860,6 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
     // lệch thì từ chối kèm giá trị đúng (không tự sửa âm thầm).
     if (input.unverified && predictedLot) {
       const plan = predictedLot as Record<string, unknown>;
-      const planNganId = plan[`kien_${kienKey}_ngan_id`] as string | null;
-      if (planNganId && planNganId !== input.nganId) {
-        const { data: planNgan } = await supabase.from("ngans").select("ma_ngan").eq("id", planNganId).maybeSingle();
-        return {
-          success: false,
-          error: `Kiện ${input.kien} lô ${maLo} theo kế hoạch lấy từ ngăn ${planNgan?.ma_ngan || "khác"} — sửa lại ngăn rồi đồng bộ.`,
-        };
-      }
       if (!existingLot && plan.loai_csr && plan.loai_csr !== input.loaiCsr) {
         return { success: false, error: `Lô ${maLo} dự đoán chủng loại "${plan.loai_csr}", đang chọn "${input.loaiCsr}".` };
       }
@@ -1876,6 +1917,32 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
       };
     }
 
+    // Đợt 2: kiện chưa có bành thật mà ngăn gửi lên ≠ ngăn kế hoạch (kế hoạch vừa bị chuyển / đổi ngăn).
+    //  - mục quét lúc mất mạng / "Chưa kiểm tra" ⇒ ghi theo ngăn kế hoạch mới + báo lại cho máy;
+    //  - đang có mạng ⇒ từ chối, quét lại để thấy ngăn mới.
+    let nganIdToSave = input.nganId;
+    let nganChanged: { fromMa: string | null; toMa: string | null } | undefined;
+    {
+      const planNganId = predictedLot ? ((predictedLot as Record<string, unknown>)[`kien_${kienKey}_ngan_id`] as string | null) : null;
+      if (planNganId && planNganId !== input.nganId && committedBanh === 0) {
+        const { data: nRows } = await supabase
+          .from("ngans")
+          .select("id, ma_ngan")
+          .eq("factory_id", input.factoryId)
+          .in("id", [planNganId, input.nganId]);
+        const maOf = (id: string) => (nRows || []).find((n) => n.id === id)?.ma_ngan ?? null;
+        if (input.savedOffline || input.unverified) {
+          nganIdToSave = planNganId;
+          nganChanged = { fromMa: maOf(input.nganId), toMa: maOf(planNganId) };
+        } else {
+          return {
+            success: false,
+            error: `Kiện ${input.kien} lô ${maLo} vừa được chuyển sang ngăn ${maOf(planNganId) || "khác"} — quét lại tem để lấy đúng ngăn.`,
+          };
+        }
+      }
+    }
+
     const napCheck = await resolveDraftNap(input.factoryId, input.nap, input.pallet);
     if (!napCheck.ok) return { success: false, error: napCheck.error };
 
@@ -1901,7 +1968,7 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
         kien: input.kien,
         // Tính ở server, không tin client (mục lưu khi mất mạng có thể đoán sai).
         is_new_lot: !existingLot,
-        ngan_id: input.nganId,
+        ngan_id: nganIdToSave,
         loai_csr: input.loaiCsr,
         loai_banh: input.loaiBanh,
         day_chuyen: input.dayChuyen,
@@ -1921,7 +1988,7 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
     // Hai lần bấm gần như đồng thời cùng id: lần sau đụng khoá chính ⇒ coi như đã lưu.
     if (error?.code === "23505" && draftId) return { success: true, draftId, alreadySaved: true };
     if (error || !data) return { success: false, error: error?.message || "Không lưu được nháp." };
-    return { success: true, draftId: data.id };
+    return { success: true, draftId: data.id, ...(nganChanged ? { nganChanged } : {}) };
   } catch (error) {
     return {
       success: false,
@@ -1957,7 +2024,9 @@ export type ConfirmDraftRow = {
 };
 
 // Danh sách nháp CHƯA gửi của đúng user hiện tại — dùng cho khối "Đang chờ gửi" trong Hub.
-export async function loadDrafts(factoryId: string, userId: string): Promise<ConfirmDraftRow[]> {
+export async function loadDrafts(accessToken: string | null, factoryId: string): Promise<ConfirmDraftRow[]> {
+  // P1: người xem = chủ token (không tin userId trình duyệt gửi).
+  const { userId } = await resolveProductActor(accessToken, factoryId);
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
     .from("product_confirm_drafts")
@@ -1973,7 +2042,7 @@ export async function loadDrafts(factoryId: string, userId: string): Promise<Con
   const nganIds = [...new Set(rows.map((r) => r.ngan_id).filter(Boolean))];
   let nganInfoById = new Map<string, { ma_ngan: string; ten_ngan: string }>();
   if (nganIds.length > 0) {
-    const { data: nganRows } = await supabase.from("ngans").select("id, ma_ngan, ten_ngan").in("id", nganIds);
+    const { data: nganRows } = await supabase.from("ngans").select("id, ma_ngan, ten_ngan").eq("factory_id", factoryId).in("id", nganIds);
     nganInfoById = new Map((nganRows || []).map((n) => [n.id, { ma_ngan: n.ma_ngan, ten_ngan: n.ten_ngan }]));
   }
 
@@ -2006,13 +2075,15 @@ export async function loadDrafts(factoryId: string, userId: string): Promise<Con
 export type DeleteDraftResult = { success: true } | { success: false; error: string };
 
 // Xóa 1 nháp CHƯA gửi — chỉ chủ nháp mới xóa được (re-check qua created_by, không tin caller).
-export async function deleteDraft(draftId: string, userId: string): Promise<DeleteDraftResult> {
+export async function deleteDraft(accessToken: string | null, factoryId: string, draftId: string): Promise<DeleteDraftResult> {
   try {
+    const { userId } = await resolveProductActor(accessToken, factoryId);
     const supabase = getSupabaseAdmin();
     const { data, error } = await supabase
       .from("product_confirm_drafts")
       .delete()
       .eq("id", draftId)
+      .eq("factory_id", factoryId)
       .eq("created_by", userId)
       .select("id");
     if (error) return { success: false, error: error.message };
@@ -2199,18 +2270,26 @@ export async function updateDraftKien(input: UpdateDraftKienInput): Promise<Upda
 }
 
 export type SubmitDraftBatchResult =
-  | { success: true; count: number; touchedLots: Array<{ maLo: string; lotId: string; isNewLot: boolean }> }
+  | {
+      success: true;
+      count: number;
+      touchedLots: Array<{ maLo: string; lotId: string; isNewLot: boolean }>;
+      /** Đợt 2: kiện được ghi theo ngăn kế hoạch mới thay cho ngăn trên nháp. */
+      nganChanges: Array<{ maLo: string; kien: string; fromMa: string | null }>;
+    }
   | { success: false; error: string };
 
 // "Gửi tất cả" — validate + ghi atomic toàn bộ nháp đã chọn qua RPC submit_confirm_draft_batch.
 // All-or-nothing: 1 nháp lỗi thì toàn bộ batch rollback ở tầng DB, không nháp nào bị xóa/ghi.
 export async function submitConfirmDraftBatch(
+  accessToken: string | null,
   factoryId: string,
-  userId: string,
   draftIds: string[],
 ): Promise<SubmitDraftBatchResult> {
   if (draftIds.length === 0) return { success: false, error: "Không có nháp nào để gửi." };
   try {
+    // P1: người gửi = chủ token, phải có quyền tạo thành phẩm (trước đây tin userId trình duyệt gửi).
+    const userId = await assertProductAccess(accessToken, factoryId, PRODUCT_CREATE_PERMISSIONS, "gửi thành phẩm");
     const supabase = getSupabaseAdmin();
     const { data: draftRows, error: draftError } = await supabase
       .from("product_confirm_drafts")
@@ -2252,6 +2331,7 @@ export async function submitConfirmDraftBatch(
       ma_lo: string;
       kien: string;
       so_kg: number;
+      ngan_doi_tu?: string | null;
     }>;
     const draftById = new Map(draftRows.map((d) => [d.id, d]));
     const touchedLotsMap = new Map<string, { maLo: string; lotId: string; isNewLot: boolean }>();
@@ -2274,7 +2354,17 @@ export async function submitConfirmDraftBatch(
       touchedLots.filter((t) => t.isNewLot).map((t) => markLotPredictionRealized(factoryId, t.maLo, t.lotId)),
     );
 
-    return { success: true, count: rows.length, touchedLots };
+    const fromIds = [...new Set(rows.map((r) => r.ngan_doi_tu).filter((v): v is string => !!v))];
+    let fromMa = new Map<string, string>();
+    if (fromIds.length > 0) {
+      const { data: nRows } = await supabase.from("ngans").select("id, ma_ngan").eq("factory_id", factoryId).in("id", fromIds);
+      fromMa = new Map((nRows || []).map((n) => [n.id, n.ma_ngan]));
+    }
+    const nganChanges = rows
+      .filter((r) => !!r.ngan_doi_tu)
+      .map((r) => ({ maLo: r.ma_lo, kien: r.kien, fromMa: fromMa.get(r.ngan_doi_tu as string) ?? null }));
+
+    return { success: true, count: rows.length, touchedLots, nganChanges };
   } catch (error) {
     return {
       success: false,
@@ -2383,7 +2473,7 @@ export async function loadConfirmOfflinePack(
       const rows = await fetchAllPaginated<TxRow>((from, to) =>
         supabase
           .from("lot_transactions")
-          .select("id,lot_id,kien_a,kien_b,kien_c,kien_d,boc,pallet,nap,created_at")
+          .select("id,lot_id,kien_a,kien_b,kien_c,kien_d,boc,pallet,nap,created_at,ngan_id")
           .in("lot_id", part)
           .order("created_at", { ascending: true })
           .order("id", { ascending: true })
@@ -2439,6 +2529,22 @@ export async function loadConfirmOfflinePack(
       s.lot = lot;
       s.txRows = txByLot.get(l.id) || [];
     }
+    // Nhật ký đổi / chuyển ngăn kế hoạch (badge "Đã chuyển ngăn" khi mất mạng) — chỉ mã đã có trong gói.
+    for (const part of chunkIds(Object.keys(sources))) {
+      const { data: chRows, error: chErr } = await supabase
+        .from("lot_prediction_ngan_changes")
+        .select("ma_lo,kien,old_ngan_id,new_ngan_id,created_at")
+        .eq("factory_id", factoryId)
+        .in("ma_lo", part)
+        .order("created_at", { ascending: false });
+      if (chErr) throw new Error(chErr.message);
+      for (const c of (chRows || []) as Array<KienLookupNganChange & { ma_lo: string }>) {
+        const src = sources[c.ma_lo];
+        if (!src) continue;
+        (src.nganChanges ||= []).push({ kien: c.kien, old_ngan_id: c.old_ngan_id, new_ngan_id: c.new_ngan_id, created_at: c.created_at });
+      }
+    }
+
     for (const d of draftRows) {
       // Chỉ gắn nháp vào mã đã có trong gói — mã lạ đằng nào cũng ra "không tìm thấy".
       if (!sources[d.ma_lo]) continue;
@@ -2458,12 +2564,14 @@ export async function loadConfirmOfflinePack(
         s.predicted?.kien_b_ngan_id,
         s.predicted?.kien_c_ngan_id,
         s.predicted?.kien_d_ngan_id,
+        ...s.txRows.map((t) => t.ngan_id),
+        ...(s.nganChanges || []).map((c) => c.old_ngan_id),
       ]) {
         if (id && !nganInfo[id]) extraNganIds.add(id);
       }
     }
     for (const part of chunkIds([...extraNganIds])) {
-      const { data } = await supabase.from("ngans").select("id,ma_ngan,ten_ngan").in("id", part);
+      const { data } = await supabase.from("ngans").select("id,ma_ngan,ten_ngan").eq("factory_id", factoryId).in("id", part);
       for (const n of data || []) nganInfo[n.id] = { ma_ngan: n.ma_ngan, ten_ngan: n.ten_ngan };
     }
 

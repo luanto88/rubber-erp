@@ -5,12 +5,14 @@ import { createPortal } from "react-dom"
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Calendar, ChevronDown, ClipboardList, Filter, Plus, QrCode, Search, X } from "lucide-react"
+import { Calendar, ChevronDown, ClipboardList, Plus, QrCode, Search, X } from "lucide-react"
 import { parseEquipmentQrToken } from "@/lib/equipment-qr"
 import { resolveScannedEquipment } from "../_components/equipment-scan"
 import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { supabase } from "@/lib/supabase"
 import { getFirstDayOfMonthISO, getTodayISODate } from "@/lib/date-utils"
+import { fetchAllPaginated } from "@/lib/supabase-helpers"
+import { matchesSearchQuery } from "@/lib/text-normalize"
 import { MaintenanceShell } from "../_components/maintenance-shell"
 import {
   BO_PHAN_LIST,
@@ -25,7 +27,7 @@ import { FilterBar } from "@/app/dashboard/_components/filter-bar"
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
 import { type MaintenanceSigningStatus } from "./_components/maintenance-sign-types"
-import { MaintenanceLinesDetail, MaintenanceRowActions, MaintenanceSignCell } from "../_components/maintenance-row-cells"
+import { MaintenanceLinesDetail, MaintenanceRowActions, MaintenanceSignCell, type MaintenanceMaterialSummary } from "../_components/maintenance-row-cells"
 import { HangMucLabel } from "../_components/hang-muc-label"
 import { BannerAction } from "../_components/banner-action"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
@@ -59,9 +61,18 @@ type RecordRow = {
   nv_phu_trach: string | null
   phu_trach_bao_tri: string | null
   created_at: string
+  // Trường phụ phục vụ ô tìm toàn diện (Đợt 2 GĐ3 Phần 4).
+  nguoi_thuc_hien?: string[] | null
+  bgd_phu_trach?: string | null
+  giam_doc?: string | null
+  ghi_chu?: string | null
+  noi_dung_chung?: string | null
+  nguyen_nhan_chung?: string | null
+  cac_khac_phuc_chung?: string | null
   maintenance_record_lines: {
     ma_tb: string | null
     ten_tb: string | null
+    nguyen_nhan?: string | null
     noi_dung: string | null
     cac_khac_phuc: string | null
     chi_phi_dk: number | null
@@ -101,6 +112,8 @@ export default function MaintenanceRecordsPage() {
   const [signerIds, setSignerIds] = useState<Set<string>>(() => new Set())
   const [loading, setLoading] = useState(true)
   const [records, setRecords] = useState<RecordRow[]>([])
+  // Vật tư từng biên bản (mã + tên) — để tìm theo vật tư / mã vật tư và hiện ở dòng xổ.
+  const [materialsByRecord, setMaterialsByRecord] = useState<Map<string, MaintenanceMaterialSummary[]>>(new Map())
   const [signingStatusByRecord, setSigningStatusByRecord] = useState<Map<string, MaintenanceSigningStatus>>(new Map())
   const [signingStatusLoaded, setSigningStatusLoaded] = useState(false)
   // Lỗi tải trạng thái ký: GIỮ map cũ + nút thử lại, không coi như "chưa gửi ký" (bug 2026-09-26).
@@ -289,22 +302,58 @@ export default function MaintenanceRecordsPage() {
         }
       }
 
-      let q = supabase
-        .from("maintenance_records")
-        .select("id, ma_bb, hang_muc, bo_phan, ngay, tu_gio, den_gio, trang_thai, nguoi_tao, created_by, nv_phu_trach, phu_trach_bao_tri, created_at, maintenance_record_lines(ma_tb, ten_tb, noi_dung, cac_khac_phuc, chi_phi_dk, loai_tien, ten_tai_xe, loai_sua_chua, sort_order)")
-        .eq("factory_id", fid)
-        .order("ngay", { ascending: false })
-        .order("created_at", { ascending: false })
+      // Phân trang (PostgREST cắt 1000 dòng / lần gọi).
+      const recs = await fetchAllPaginated<RecordRow>((from, to) => {
+        let q = supabase
+          .from("maintenance_records")
+          .select("id, ma_bb, hang_muc, bo_phan, ngay, tu_gio, den_gio, trang_thai, nguoi_tao, created_by, nv_phu_trach, phu_trach_bao_tri, created_at, nguoi_thuc_hien, bgd_phu_trach, giam_doc, ghi_chu, noi_dung_chung, nguyen_nhan_chung, cac_khac_phuc_chung, maintenance_record_lines(ma_tb, ten_tb, nguyen_nhan, noi_dung, cac_khac_phuc, chi_phi_dk, loai_tien, ten_tai_xe, loai_sua_chua, sort_order)")
+          .eq("factory_id", fid)
+          .order("ngay", { ascending: false })
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(from, to)
+        if (filterHangMuc.length > 0) q = q.in("hang_muc", filterHangMuc)
+        if (filterBoPhan.length > 0) q = q.in("bo_phan", filterBoPhan)
+        if (filterTrangThai) q = q.eq("trang_thai", filterTrangThai)
+        if (filterFrom) q = q.gte("ngay", filterFrom)
+        if (filterTo) q = q.lte("ngay", filterTo)
+        if (recordIdFilter) q = q.in("id", recordIdFilter)
+        return q
+      })
+      setRecords(recs)
 
-      if (filterHangMuc.length > 0) q = q.in("hang_muc", filterHangMuc)
-      if (filterBoPhan.length > 0) q = q.in("bo_phan", filterBoPhan)
-      if (filterTrangThai) q = q.eq("trang_thai", filterTrangThai)
-      if (filterFrom) q = q.gte("ngay", filterFrom)
-      if (filterTo) q = q.lte("ngay", filterTo)
-      if (recordIdFilter) q = q.in("id", recordIdFilter)
-
-      const { data } = await q
-      setRecords((data || []) as RecordRow[])
+      // Vật tư theo biên bản (không có FK sang inventory_items ⇒ tra mã riêng, id rác bỏ qua).
+      type MatRow = { record_id: string; inventory_item_id: string | null; ten_vat_tu: string | null; dvt: string | null; so_luong: number | null; nguon: string | null }
+      const mats: MatRow[] = []
+      const recIds = recs.map((r) => r.id)
+      for (let i = 0; i < recIds.length; i += 100) {
+        const chunk = recIds.slice(i, i + 100)
+        mats.push(...(await fetchAllPaginated<MatRow>((from, to) =>
+          supabase
+            .from("maintenance_materials")
+            .select("record_id, inventory_item_id, ten_vat_tu, dvt, so_luong, nguon")
+            .eq("factory_id", fid)
+            .in("record_id", chunk)
+            .order("record_id")
+            .order("sort_order")
+            .order("id")
+            .range(from, to),
+        )))
+      }
+      const itemIds = [...new Set(mats.map((m) => m.inventory_item_id).filter((v): v is string => !!v))]
+      const itemById = new Map<string, { code: string | null; name: string }>()
+      for (let i = 0; i < itemIds.length; i += 200) {
+        const { data: items } = await supabase.from("inventory_items").select("id, code, name").in("id", itemIds.slice(i, i + 200))
+        for (const it of (items || []) as { id: string; code: string | null; name: string }[]) itemById.set(it.id, { code: it.code, name: it.name })
+      }
+      const byRec = new Map<string, MaintenanceMaterialSummary[]>()
+      for (const m of mats) {
+        const it = m.inventory_item_id ? itemById.get(m.inventory_item_id) : undefined
+        const arr = byRec.get(m.record_id) || []
+        arr.push({ code: it?.code || null, name: m.ten_vat_tu || it?.name || "", dvt: m.dvt, soLuong: m.so_luong, nguon: m.nguon })
+        byRec.set(m.record_id, arr)
+      }
+      setMaterialsByRecord(byRec)
     } finally {
       setLoading(false)
     }
@@ -396,9 +445,16 @@ export default function MaintenanceRecordsPage() {
   const effectiveScope: ListScope = canViewAll ? scope : "mine"
   const filtered = records.filter((r) => {
     if (effectiveScope === "mine" && !isMyMaintenanceRecord(user, r, signerIds)) return false
-    if (!filterSearch) return true
-    const q = filterSearch.toLowerCase()
-    return (r.ma_bb || "").toLowerCase().includes(q) || r.bo_phan.toLowerCase().includes(q)
+    if (!filterSearch.trim()) return true
+    const lines = r.maintenance_record_lines || []
+    const mats = materialsByRecord.get(r.id) || []
+    return matchesSearchQuery(filterSearch, [
+      r.ma_bb, r.bo_phan, r.hang_muc,
+      ...mats.flatMap((m) => [m.code, m.name]),
+      r.noi_dung_chung, r.nguyen_nhan_chung, r.cac_khac_phuc_chung, r.ghi_chu,
+      ...lines.flatMap((l) => [l.ma_tb, l.ten_tb, l.ten_tai_xe, l.noi_dung, l.nguyen_nhan, l.cac_khac_phuc]),
+      r.nguoi_tao, r.nv_phu_trach, r.phu_trach_bao_tri, r.bgd_phu_trach, r.giam_doc, ...(r.nguoi_thuc_hien || []),
+    ])
   })
 
   return (
@@ -452,14 +508,44 @@ export default function MaintenanceRecordsPage() {
           totalDeviceSelected +
           [filterTrangThai, filterSearch].filter(Boolean).length
         }
+        layout="grid"
       >
-        <Filter size={15} className="text-slate-400 self-center" />
+        <div className="flex h-10 w-full items-center gap-2 rounded-xl border border-slate-300 bg-white pl-3 pr-1 focus-within:border-mod-600 sm:col-span-2">
+          <Search size={14} className="shrink-0 text-slate-400" />
+          <input
+            value={filterSearch}
+            onChange={(e) => setFilterSearch(e.target.value)}
+            placeholder="Tìm mã BB, vật tư, mã VT, nội dung, thiết bị..."
+            className="min-w-0 flex-1 py-1 text-sm outline-none bg-transparent"
+          />
+          {filterSearch && (
+            <button
+              type="button"
+              aria-label="Xoá tìm kiếm"
+              onClick={() => setFilterSearch("")}
+              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            >
+              <X size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => { setScanError(null); setScanning(true) }}
+            title="Quét tem QR thiết bị hoặc QR biên bản"
+            aria-label="Quét tem QR thiết bị hoặc QR biên bản"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-mod-50 px-2.5 text-xs font-bold text-mod-800 transition-colors hover:bg-mod-200"
+          >
+            <QrCode size={15} />
+            <span className="hidden sm:inline">Quét QR</span>
+          </button>
+        </div>
         <FilterMultiSelect
           options={HANG_MUC_LIST}
           selected={filterHangMuc}
           onChange={setFilterHangMuc}
           placeholder="Hạng mục"
           searchPlaceholder="Tìm hạng mục..."
+          fullWidth
         />
         <FilterMultiSelect
           options={BO_PHAN_LIST}
@@ -467,10 +553,11 @@ export default function MaintenanceRecordsPage() {
           onChange={setFilterBoPhan}
           placeholder="Bộ phận"
           searchPlaceholder="Tìm bộ phận..."
+          fullWidth
         />
 
         {/* Thiết bị / Xe — picker gộp asset + vehicle, lọc theo Bộ phận đã chọn ở trên */}
-        <div className="relative w-full min-w-0 sm:w-auto sm:min-w-56" ref={pickerRef}>
+        <div className="relative w-full min-w-0" ref={pickerRef}>
           <button
             type="button"
             onClick={() => setPickerOpen((o) => !o)}
@@ -560,7 +647,7 @@ export default function MaintenanceRecordsPage() {
         <select
           value={filterTrangThai}
           onChange={(e) => setFilterTrangThai(e.target.value)}
-          className="px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
+          className="h-10 w-full px-3 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
         >
           <option value="">Tất cả trạng thái</option>
           <option value="cho_duyet">Chờ duyệt</option>
@@ -569,52 +656,23 @@ export default function MaintenanceRecordsPage() {
           <option value="huy">Đã hủy</option>
         </select>
 
-        <div className="flex items-center gap-2">
+        <div className="grid h-10 grid-cols-[auto_1fr_auto_1fr] items-center gap-2 sm:col-span-2">
           <Calendar size={14} className="text-slate-400" />
           <input
             type="date"
             value={filterFrom}
             onChange={(e) => setFilterFrom(e.target.value)}
-            className="px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
+            className="h-10 w-full min-w-0 px-3 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           />
           <span className="text-slate-400 text-sm">–</span>
           <input
             type="date"
             value={filterTo}
             onChange={(e) => setFilterTo(e.target.value)}
-            className="px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
+            className="h-10 w-full min-w-0 px-3 border border-slate-300 rounded-xl text-sm outline-none focus:border-mod-600"
           />
         </div>
 
-        <div className="flex items-center gap-2 border border-slate-300 rounded-xl pl-3 pr-1 py-1 flex-1 min-w-[180px] focus-within:border-mod-600">
-          <Search size={14} className="shrink-0 text-slate-400" />
-          <input
-            value={filterSearch}
-            onChange={(e) => setFilterSearch(e.target.value)}
-            placeholder="Tìm mã biên bản, bộ phận..."
-            className="min-w-0 flex-1 py-1 text-sm outline-none bg-transparent"
-          />
-          {filterSearch && (
-            <button
-              type="button"
-              aria-label="Xoá tìm kiếm"
-              onClick={() => setFilterSearch("")}
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-            >
-              <X size={13} />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => { setScanError(null); setScanning(true) }}
-            title="Quét tem QR thiết bị hoặc QR biên bản"
-            aria-label="Quét tem QR thiết bị hoặc QR biên bản"
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-mod-50 px-2.5 text-xs font-bold text-mod-800 transition-colors hover:bg-mod-200"
-          >
-            <QrCode size={15} />
-            <span className="hidden sm:inline">Quét QR</span>
-          </button>
-        </div>
       </FilterBar>
 
       {/* Selected devices chips */}
@@ -698,7 +756,7 @@ export default function MaintenanceRecordsPage() {
                   : codes.length > 2 ? `${codes.slice(0, 2).join(", ")} +${codes.length - 2} khác` : codes.join(", ")
                 const lines = r.maintenance_record_lines || []
                 const detail = (
-                  <MaintenanceLinesDetail lines={lines} isXe={r.bo_phan === "Đội xe"} showCost={canSeeMaintenanceRecordCost(user, r)} />
+                  <MaintenanceLinesDetail lines={lines} isXe={r.bo_phan === "Đội xe"} showCost={canSeeMaintenanceRecordCost(user, r)} materials={materialsByRecord.get(r.id)} />
                 )
                 return (
                 <ExpandableRow

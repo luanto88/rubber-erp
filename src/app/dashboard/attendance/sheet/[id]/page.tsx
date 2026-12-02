@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useParams } from "next/navigation"
-import { CheckCircle2, ClipboardCheck, Download, FileText, RotateCcw, Trash2, Undo2 } from "lucide-react"
+import { CalendarOff, CheckCircle2, ClipboardCheck, Download, FileText, RotateCcw, Trash2, Undo2 } from "lucide-react"
 import { DocViewer } from "@/app/dashboard/_components/doc-ui/doc-viewer"
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { downloadF01, resolveF01Pdf, type F01Result } from "@/lib/attendance/f01-client"
@@ -30,6 +30,7 @@ import {
   type DbLine,
 } from "@/lib/attendance/shift"
 import { at } from "@/lib/attendance/i18n"
+import { isEmptyOpenSection } from "@/lib/attendance/section-people"
 import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme"
 import { DetailPageHeader, HeaderButton } from "@/app/dashboard/_components/doc-ui/detail-page-header"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
@@ -73,6 +74,8 @@ export default function AttendanceSheetDetailPage() {
   const [returnTarget, setReturnTarget] = useState<AttendanceSection | null>(null)
   const [approveTargets, setApproveTargets] = useState<AttendanceSection[] | null>(null)
   const [reopenTarget, setReopenTarget] = useState<AttendanceSection | null>(null)
+  /** 20261235 — admin mở lại Ca/Tổ đã báo nghỉ. */
+  const [reopenOffTarget, setReopenOffTarget] = useState<AttendanceSection | null>(null)
   const [recallTarget, setRecallTarget] = useState<AttendanceSection | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [viewTab, setViewTab] = useState<"content" | "pdf">("content")
@@ -137,9 +140,10 @@ export default function AttendanceSheetDetailPage() {
       const unitMap = new Map(((unitRes.data || []) as AttendanceUnit[]).map((u) => [u.code, u]))
       setUnits(unitMap)
       const order = (s: AttendanceSection) => unitMap.get(s.ca || "")?.sort_order ?? 9999
-      // Phiếu ca trống (đang lập, chưa có dòng) không hiện — Ca/Tổ không làm việc / chỉ mở xem (migration 20261212).
+      // Phiếu ca trống (đang lập / trả về, chưa có dòng) không hiện — Ca/Tổ chỉ mở xem (migration 20261235).
+      // Ca/Tổ đã "Báo nghỉ" vẫn hiện (khối riêng).
       const withLines = new Set(((lnRes.data || []) as DbLine[]).map((l) => l.section_id))
-      setSections(((secRes.data || []) as AttendanceSection[]).filter((s) => !(s.trang_thai === "dang_lam" && !withLines.has(s.id))).sort((a, b) => order(a) - order(b) || (a.ca || "").localeCompare(b.ca || "")))
+      setSections(((secRes.data || []) as AttendanceSection[]).filter((s) => !isEmptyOpenSection(s, withLines)).sort((a, b) => order(a) - order(b) || (a.ca || "").localeCompare(b.ca || "")))
       setLines((lnRes.data || []) as DbLine[])
       setStaffNames(new Map(((staffRes.data || []) as Named[]).map((r) => [r.id, r.ten])))
       setProfileNames(
@@ -167,7 +171,8 @@ export default function AttendanceSheetDetailPage() {
     for (const l of lines) m.set(l.section_id, [...(m.get(l.section_id) || []), l])
     return m
   }, [lines])
-  const pendingSections = sections.filter((s) => s.trang_thai === "da_gui")
+  /** Phần chờ văn phòng: đã gửi, hoặc đã báo nghỉ chưa duyệt xác nhận (20261235). */
+  const pendingSections = sections.filter((s) => s.trang_thai === "da_gui" || (s.trang_thai === "nghi" && !s.duyet_luc))
   // Dựng lại phiếu khi trạng thái / thời điểm duyệt / số dòng đổi (duyệt, mở lại, trực ca sửa).
   const f01SourceKey = `${sheetId}|${sections.map((s) => `${s.id}:${s.trang_thai}:${s.duyet_luc || ""}:${s.ket_thuc_luc || ""}`).join(",")}|${lines.length}`
   const name = (id: string | null) => (id ? staffNames.get(id) || "—" : "—")
@@ -213,6 +218,23 @@ export default function AttendanceSheetDetailPage() {
     } catch (err) {
       setError(getErrorMessage(err, "Không thu hồi được phiếu."))
       setRecallTarget(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reopenOff = async (target: AttendanceSection, lyDo: string) => {
+    setBusy(true)
+    setError(null)
+    try {
+      const { error: e } = await supabase.rpc("attendance_reopen_off_section", { p_section_id: target.id, p_ly_do: lyDo })
+      if (e) throw e
+      setNotice(`Đã mở lại ${sectionLabel(target.loai, target.ca, sheet?.day_chuyen || "", units)} — trực ca điểm danh lại được.`)
+      setReopenOffTarget(null)
+      void load()
+    } catch (err) {
+      setError(getErrorMessage(err, "Không mở lại được."))
+      setReopenOffTarget(null)
     } finally {
       setBusy(false)
     }
@@ -277,7 +299,7 @@ export default function AttendanceSheetDetailPage() {
         actions={
           <>
             {canReview && pendingSections.length > 0 ? (
-              <HeaderButton tone="brand" icon={<CheckCircle2 size={15} />} label={`Duyệt mọi ca đã gửi (${pendingSections.length})`} onClick={() => setApproveTargets(pendingSections)} disabled={busy} />
+              <HeaderButton tone="brand" icon={<CheckCircle2 size={15} />} label={`Duyệt mọi phần đã gửi (${pendingSections.length})`} onClick={() => setApproveTargets(pendingSections)} disabled={busy} />
             ) : null}
             {isAdmin && !monthLocked ? (
               <HeaderButton tone="danger" icon={<Trash2 size={15} />} label="Xoá phiếu" onClick={() => setDeleteOpen(true)} disabled={busy} />
@@ -308,7 +330,7 @@ export default function AttendanceSheetDetailPage() {
             {f01Result ? (
               <StatusBadge
                 tone={f01Result.kind === "hard" ? "valid" : f01Result.kind === "preview" ? "draft" : "warn"}
-                label={f01Result.kind === "hard" ? "Bản cứng đã lưu (có dấu duyệt)" : f01Result.kind === "preview" ? "Bản xem trước — chưa duyệt đủ các ca" : "Đã duyệt đủ — chưa lưu bản cứng"}
+                label={f01Result.kind === "hard" ? "Bản cứng đã lưu (có dấu duyệt)" : f01Result.kind === "preview" ? "Bản xem trước — chưa đủ duyệt" : "Đã duyệt đủ — chưa lưu bản cứng"}
               />
             ) : null}
             {f01Result?.snapshot ? (
@@ -349,7 +371,36 @@ export default function AttendanceSheetDetailPage() {
         const khungMode = secUnit?.khung_mac_dinh || null
         const secIsTo = secUnit?.loai === "to"
         const secPhanCa = secIsTo && !!secUnit?.phan_ca
-        const canRecallSec = isAdmin && !monthLocked && secIsTo && sec.trang_thai !== "da_duyet" && (sec.trang_thai === "da_gui" || ls.some((l) => !!l.gui_luc))
+        const canRecallSec = isAdmin && !monthLocked && secIsTo && sec.trang_thai !== "da_duyet" && sec.trang_thai !== "nghi" && (sec.trang_thai === "da_gui" || ls.some((l) => !!l.gui_luc))
+        if (sec.trang_thai === "nghi") {
+          return (
+            <section key={sec.id} className="rounded-2xl border border-slate-300 bg-slate-50 p-4 shadow-sm">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div className="space-y-1">
+                  <h2 className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-800">
+                    <CalendarOff size={17} className="text-orange-600" />
+                    {sectionLabel(sec.loai, sec.ca, sheet.day_chuyen, units)}
+                    <StatusBadge tone={sec.duyet_luc ? "valid" : "pending"} label={sec.duyet_luc ? "Đã duyệt nghỉ" : "Báo nghỉ · chờ duyệt"} size="xs" />
+                  </h2>
+                  <div className="text-sm font-semibold text-slate-700">NGHỈ — Lý do: {sec.nghi_ly_do || "—"}</div>
+                  <div className="flex flex-wrap gap-x-4 text-xs text-slate-500">
+                    <span>Người báo: <b className="text-slate-700">{sec.nghi_boi ? profileNames.get(sec.nghi_boi) || "—" : "—"}</b></span>
+                    {sec.nghi_luc ? <span>Lúc: {fmtTime(sec.nghi_luc)}</span> : null}
+                    {sec.duyet_luc ? <span>Duyệt: {fmtTime(sec.duyet_luc)}</span> : null}
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  {canReview && !sec.duyet_luc ? (
+                    <HeaderButton tone="brand" icon={<CheckCircle2 size={14} />} label="Duyệt xác nhận nghỉ" onClick={() => setApproveTargets([sec])} disabled={busy} />
+                  ) : null}
+                  {isAdmin && !monthLocked ? (
+                    <HeaderButton tone="danger" icon={<RotateCcw size={14} />} label="Mở lại để điểm danh" onClick={() => setReopenOffTarget(sec)} disabled={busy} />
+                  ) : null}
+                </div>
+              </div>
+            </section>
+          )
+        }
         return (
           <section key={sec.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -562,12 +613,25 @@ export default function AttendanceSheetDetailPage() {
           onCancel={() => setReopenTarget(null)}
         />
       ) : null}
+      {reopenOffTarget ? (
+        <ReasonConfirmDialog
+          title="Mở lại Ca/Tổ đã báo nghỉ"
+          subtitle={`${sheet.ma_phieu} · ${sectionLabel(reopenOffTarget.loai, reopenOffTarget.ca, sheet.day_chuyen, units)}`}
+          points={["Ca/Tổ về trạng thái đang điểm danh — trực ca điểm danh và gửi lại như thường.", "Có ghi nhật ký kèm lý do."]}
+          requireReason
+          confirmLabel="Mở lại"
+          busy={busy}
+          onConfirm={(r) => void reopenOff(reopenOffTarget, r)}
+          onCancel={() => setReopenOffTarget(null)}
+        />
+      ) : null}
       {approveTargets ? (
         <ReasonConfirmDialog
-          title={approveTargets.length > 1 ? `Duyệt ${approveTargets.length} phiếu ca đã gửi` : "Duyệt phiếu ca"}
+          title={approveTargets.length > 1 ? `Duyệt ${approveTargets.length} phần đã gửi` : approveTargets[0]?.trang_thai === "nghi" ? "Duyệt xác nhận nghỉ" : "Duyệt phiếu ca"}
           subtitle={approveTargets.map((t) => sectionLabel(t.loai, t.ca, sheet.day_chuyen, units)).join(" · ")}
           points={[
             "Ghi ngày công nguồn trực ca cho mọi người trong phiếu ca (có mặt + xếp loại A/B, vắng có / không phép).",
+            "Phần đã báo nghỉ: chỉ xác nhận nghỉ (không ghi ngày công); muốn đổi phải nhờ admin mở lại.",
             "Người thay có trong Nhân sự được tính có mặt (A); người thay gõ tay (tạm) không ghi ngày công.",
             "Ngày đã chấm tay trước đó được giữ nguyên.",
             "Sau khi duyệt KHÔNG sửa được nữa (ở cả phiếu lẫn Lịch công) — chỉ admin sửa, có lý do.",

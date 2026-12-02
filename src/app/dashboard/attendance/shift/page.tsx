@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { AlertTriangle, ArrowLeft, Check, ClipboardCheck, CloudOff, Eraser, Loader2, LogOut, RefreshCw, Send, SendHorizontal, Sparkles, Trash2, Undo2, X } from "lucide-react"
+import { AlertTriangle, ArrowLeft, CalendarOff, Check, CheckCircle2, ChevronDown, ClipboardCheck, Clock, CloudOff, Eraser, Loader2, LogOut, MapPin, RefreshCw, Send, SendHorizontal, Sparkles, Undo2, X } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { getActiveFactoryId, getFreshAuthSession, hasPermission, hydrateActiveSession, signOutEverywhere, type SessionUser } from "@/lib/auth"
 import { getErrorMessage } from "@/lib/error-message"
@@ -58,6 +58,14 @@ import {
   lineConflicts,
   splitVisibleLines,
   type AttendanceSection,
+  QR_ALL_UNITS,
+  QR_POINT_SELECT,
+  computeMissingQrUnits,
+  pickQrPoint,
+  qrPointUnitCodes,
+  qrUnitProgress,
+  type DaySectionLite,
+  type QrPoint,
   type DbLine,
   type PositionKey,
   type SectionPositions,
@@ -94,13 +102,17 @@ import { loadProductionWindows } from "./diagram-actions"
 /** Lỗi đọc được — bỏ tiền tố mã lỗi khoá tháng (C6, migration 20261226). */
 const errMsg = (err: unknown, fallback: string) => friendlyLockError(getErrorMessage(err, fallback))
 
-const STATUS_KEY: Record<string, string> = { dang_lam: "stDangLam", da_gui: "stDaGui", da_duyet: "stDaDuyet", tra_ve: "stTraVe" }
+const STATUS_KEY: Record<string, string> = { dang_lam: "stDangLam", da_gui: "stDaGui", da_duyet: "stDaDuyet", tra_ve: "stTraVe", nghi: "ttBaoNghi" }
 const STATUS_CLS: Record<string, string> = {
   dang_lam: "bg-sky-100 text-sky-700",
   da_gui: "bg-amber-100 text-amber-800",
   da_duyet: "bg-emerald-100 text-emerald-700",
   tra_ve: "bg-rose-100 text-rose-700",
+  nghi: "bg-slate-200 text-slate-700",
 }
+const QR_STATE_KEY: Record<string, string> = { da_duyet: "ttDaDuyet", da_gui: "ttDaGui", dang_cham: "ttDangCham", nghi: "ttBaoNghi", chua: "ttChuaDiemDanh" }
+/** Điểm QR chọn lần gần nhất (theo tài khoản) — nhớ trên máy; đổi máy thì lấy từ phiếu gần nhất (qr_point_id). */
+const QR_POINT_STORAGE = (uid: string) => `attendance_qr_point:${uid}`
 const AUTOSAVE_MS = 2000
 const RETRY_MS = 8000
 
@@ -164,6 +176,24 @@ export default function AttendanceShiftPage() {
   /** Mở từ màn quét thành phẩm ("Điểm danh ngay"): ?ngay=&ca=&from=product (2026-11-29). */
   const urlNgayRef = useRef<string | null>(null)
   const urlCaRef = useRef<string | null>(null)
+  /** 20261235 — dây chuyền gợi ý từ màn quét TP (&dc=). */
+  const urlDcRef = useRef<string | null>(null)
+  /** Mở bằng ?qr= ⇒ khoá cứng điểm QR (không đổi được). */
+  const viaQrRef = useRef(false)
+  /** Mở thẳng ?section= (từ chuông) ⇒ không bắt chọn điểm QR. */
+  const viaSectionRef = useRef(false)
+  const [qrPoints, setQrPoints] = useState<QrPoint[]>([])
+  const [qrPointsLoaded, setQrPointsLoaded] = useState(false)
+  /** Điểm QR đang dùng (id) hoặc QR_ALL_UNITS; null = chưa chọn. */
+  const [qrPointId, setQrPointId] = useState<string | null>(null)
+  const [qrPickerOpen, setQrPickerOpen] = useState(false)
+  const [daySections, setDaySections] = useState<DaySectionLite[]>([])
+  const [offOpen, setOffOpen] = useState(false)
+  const [offBusy, setOffBusy] = useState(false)
+  const [reopenOffOpen, setReopenOffOpen] = useState(false)
+  const [reopenOffBusy, setReopenOffBusy] = useState(false)
+  /** "Gửi chấm công & quay lại quét": gửi xong thì về màn quét. */
+  const returnAfterSubmitRef = useRef(false)
   const [fromProduct, setFromProduct] = useState(false)
   const fromProductRef = useRef(false)
   const [confirmingStaff, setConfirmingStaff] = useState(false)
@@ -261,12 +291,15 @@ export default function AttendanceShiftPage() {
         const params = new URLSearchParams(window.location.search)
         const qr = params.get("qr")
         initialSectionRef.current = params.get("section")
+        viaSectionRef.current = !!params.get("section")
         const pNgay = params.get("ngay")
         if (pNgay && /^\d{4}-\d{2}-\d{2}$/.test(pNgay) && pNgay <= addDaysISO(getFactoryTodayISO(), 1)) {
           urlNgayRef.current = pNgay
           setNgay(pNgay)
         }
         urlCaRef.current = params.get("ca") || params.get("unit")
+        const pDc = params.get("dc")
+        if (pDc && (ATTENDANCE_DAY_CHUYEN as readonly string[]).includes(pDc)) urlDcRef.current = pDc
         if (params.get("from") === "product") {
           fromProductRef.current = true
           setFromProduct(true)
@@ -276,6 +309,8 @@ export default function AttendanceShiftPage() {
           if (qrErr) setError(at(loadAttLang(), "qrInvalid"))
           const point = Array.isArray(data) ? data[0] : null
           if (point) {
+            viaQrRef.current = true
+            setQrPointId((point.id as string | null) || null)
             setQrName(point.ten_diem as string)
             qrDayChuyenRef.current = (point.day_chuyen_mac_dinh as string | null) || null
             qrUnitRef.current = (point.unit_code as string | null) || null
@@ -350,13 +385,14 @@ export default function AttendanceShiftPage() {
       if (fromProductRef.current) {
         // Mở từ màn quét TP: Ca/Tổ của CHÍNH người đang quét (vd Tổ cơ điện – bảo trì – xe nâng) — Ca/Tổ mặc định
         // trong hồ sơ → ca/tổ được phân công → ca đang quét ở Hub.
+        // 20261235 — ưu tiên Ca đang quét ở Hub (nếu được phép) → Ca/Tổ mặc định hồ sơ → được phân công.
         const own = me?.ca_mac_dinh && allowed.includes(me.ca_mac_dinh) ? me.ca_mac_dinh : null
         const urlCa = urlCaRef.current && allowed.includes(urlCaRef.current) ? urlCaRef.current : null
-        pick = own || cas.find((c) => allowed.includes(c)) || urlCa || pick
+        pick = urlCa || own || cas.find((c) => allowed.includes(c)) || pick
       }
       if (pick) setCa(pick)
       // QR có dây chuyền ⇒ khoá theo QR (ưu tiên hơn dây chuyền mặc định của người đăng nhập).
-      const dc = qrDayChuyenRef.current || me?.day_chuyen_mac_dinh
+      const dc = qrDayChuyenRef.current || urlDcRef.current || me?.day_chuyen_mac_dinh
       const fixedDc = unitRows.find((u) => u.code === pick)?.day_chuyen || null
       if (fixedDc) setDayChuyen(fixedDc)
       else if (dc && (ATTENDANCE_DAY_CHUYEN as readonly string[]).includes(dc)) setDayChuyen(dc)
@@ -448,7 +484,9 @@ export default function AttendanceShiftPage() {
       }
       // A4: phiếu TỔ đã gửi vẫn sửa được (thêm ca sau) — chỉ khoá khi đã duyệt.
       const editableNow =
-        secUnit?.loai === "to"
+        s.trang_thai === "nghi"
+          ? false
+          : secUnit?.loai === "to"
           ? s.trang_thai !== "da_duyet" && (canEditAny || s.truc_ca_user_id === user?.id || assignedCas.includes(sheetCa) || (secPhanCa && myCaCodes.length > 0))
           : (s.trang_thai === "dang_lam" || s.trang_thai === "tra_ve") && (canEditAny || s.truc_ca_user_id === user?.id)
       // Tổ phân ca: dòng cũ (trước A4, chưa có ca) trùng người với dòng đã có ca ⇒ gộp, bỏ dòng cũ (tự lưu ngay).
@@ -604,6 +642,7 @@ export default function AttendanceShiftPage() {
   const toEditor = toFullScope || (phanCa && myCaCodes.length > 0)
   const editable =
     !!section &&
+    section.trang_thai !== "nghi" &&
     (isToSection
       ? section.trang_thai !== "da_duyet" && toEditor
       : (section.trang_thai === "dang_lam" || section.trang_thai === "tra_ve") && (canEditAny || isMine))
@@ -638,7 +677,7 @@ export default function AttendanceShiftPage() {
     }
     return null
   }
-  const lockReason = !section
+  const lockReason = !section || section.trang_thai === "nghi"
     ? null
     : section.trang_thai === "da_duyet"
       ? T("khoaDaDuyet")
@@ -827,6 +866,10 @@ export default function AttendanceShiftPage() {
       const { data: subRes, error: rpcErr } = await supabase.rpc("attendance_submit_section", { p_section_id: section.id })
       if (rpcErr) throw rpcErr
       setReviewOpen(false)
+      if (returnAfterSubmitRef.current) {
+        window.location.href = "/dashboard/product/confirm"
+        return
+      }
       await loadSection(section.id)
       // A4b — phiếu tổ: còn phân công người khác giao chưa gửi ⇒ phiếu chưa sang văn phòng.
       const part = typeof subRes === "string" && subRes.startsWith("mot_phan:") ? Number(subRes.split(":")[1]) || 0 : 0
@@ -911,14 +954,8 @@ export default function AttendanceShiftPage() {
             header: { ghi_chu: s.ghi_chu || "", vi_tri: pos },
           }
         })
-      // QR có danh sách Ca/Tổ ⇒ cảnh báo các đơn vị (đang dùng, đúng dây chuyền) chưa có phiếu ca nào có người.
-      const doneCodes = new Set<string>(items.filter((it) => it.lines.length > 0 || it.holders.length > 0 || it.status !== "dang_lam").map((it) => String(list.find((s) => s.id === it.sectionId)?.ca || "")))
-      setSendAllMissing(
-        qrLock.units
-          .map((c) => unitByCode.get(c))
-          .filter((u): u is AttendanceUnit => !!u && u.is_active && (!u.day_chuyen || u.day_chuyen === dayChuyen) && !doneCodes.has(u.code))
-          .map((u) => bilingual(lang, u.ten, u.ten_khmer)),
-      )
+      // 20261235 — Ca/Tổ của điểm QR đã chọn chưa điểm danh, chưa báo nghỉ (cùng cơ chế với "Gửi chấm công").
+      setSendAllMissing(computeMissingQrUnits(qrProgress).map((x) => unitText(x.code)))
       setSendAllItems(items)
     } catch (err) {
       setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không tải được các phiếu ca."))
@@ -956,30 +993,73 @@ export default function AttendanceShiftPage() {
   }
 
   // ── Bỏ phiếu ca (Ca/Tổ không làm việc hôm đó) ──
+  // ── 20261235: "Để sau" (xoá nháp, không khoá) / "Báo nghỉ" (khoá, văn phòng duyệt) / admin mở lại ──
   const isAdmin = user?.role === "admin"
-  const canDiscard = !!section && (section.trang_thai === "da_duyet" ? isAdmin : canEditAny || isMine)
+  const sectionSent = !!section && (section.trang_thai === "da_gui" || section.trang_thai === "da_duyet")
+  const canActOnSection = !!section && section.trang_thai !== "nghi" && (sectionSent ? isAdmin : canEditAny || isMine || (isToSection && toEditor))
+  const canDiscard = canActOnSection
+  const canMarkOff = canActOnSection
   const confirmDiscard = async (lyDo: string) => {
     if (!section) return
     setDiscarding(true)
     setError(null)
     try {
-      const { error: rpcErr } = await supabase.rpc("attendance_discard_section", { p_section_id: section.id, p_ly_do: lyDo })
+      const { data, error: rpcErr } = await supabase.rpc("attendance_discard_section", { p_section_id: section.id, p_ly_do: lyDo })
       if (rpcErr) throw rpcErr
       setDiscardOpen(false)
-      setSection(null)
-      setLines([])
-      linesRef.current = []
-      setHiddenLines([])
-      hiddenLinesRef.current = []
-      setPositions({})
-      positionsRef.current = {}
-      setSavedVersion(versionRef.current)
-      setVersion(versionRef.current)
-      setNotice(T("daBoPhieuCa"))
+      if ((data as { mode?: string } | null)?.mode === "own_lines") {
+        // Phiếu Tổ có phân công người khác ⇒ chỉ xoá phần của mình, phiếu vẫn còn.
+        await loadSection(section.id)
+      } else {
+        setSection(null)
+        setLines([])
+        linesRef.current = []
+        setHiddenLines([])
+        hiddenLinesRef.current = []
+        setPositions({})
+        positionsRef.current = {}
+        loadedKeyRef.current = null
+        setSavedVersion(versionRef.current)
+        setVersion(versionRef.current)
+      }
+      setNotice(T("daDeSau"))
+      void loadDaySections().catch(() => undefined)
     } catch (err) {
-      setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không bỏ được phiếu ca."))
+      setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không để sau được."))
     } finally {
       setDiscarding(false)
+    }
+  }
+  const confirmMarkOff = async (lyDo: string) => {
+    if (!section) return
+    setOffBusy(true)
+    setError(null)
+    try {
+      if (editable && dirty) await doSave()
+      const { error: rpcErr } = await supabase.rpc("attendance_mark_section_off", { p_section_id: section.id, p_ly_do: lyDo })
+      if (rpcErr) throw rpcErr
+      setOffOpen(false)
+      await loadSection(section.id)
+      setNotice(T("daBaoNghi"))
+    } catch (err) {
+      setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không báo nghỉ được."))
+    } finally {
+      setOffBusy(false)
+    }
+  }
+  const confirmReopenOff = async (lyDo: string) => {
+    if (!section) return
+    setReopenOffBusy(true)
+    setError(null)
+    try {
+      const { error: rpcErr } = await supabase.rpc("attendance_reopen_off_section", { p_section_id: section.id, p_ly_do: lyDo })
+      if (rpcErr) throw rpcErr
+      setReopenOffOpen(false)
+      await loadSection(section.id)
+    } catch (err) {
+      setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không mở lại được."))
+    } finally {
+      setReopenOffBusy(false)
     }
   }
 
@@ -1030,6 +1110,197 @@ export default function AttendanceShiftPage() {
       (canEditAny || assignedCas.includes(u.code) || (u.loai === "to" && !!u.phan_ca && myCaCodes.length > 0)) &&
       (qrLock.units.length === 0 || qrLock.units.includes(u.code)),
   )
+
+  // ── 20261235: điểm QR điểm danh + tiến độ Ca/Tổ ──
+  useEffect(() => {
+    if (!factoryId || !catalogReady || qrPointsLoaded) return
+    let alive = true
+    void (async () => {
+      try {
+        const { data, error: qpErr } = await supabase.from("attendance_qr_points").select(QR_POINT_SELECT).eq("factory_id", factoryId).order("sort_order")
+        if (qpErr) throw qpErr
+        const pts = (data || []) as QrPoint[]
+        if (!alive) return
+        setQrPoints(pts)
+        if (viaQrRef.current || viaSectionRef.current) return
+        if (!pts.some((x) => x.is_active)) return // Chưa có điểm QR nào ⇒ chạy như cũ.
+        const uid = user?.id || ""
+        let lastId: string | null = null
+        try {
+          lastId = uid ? localStorage.getItem(QR_POINT_STORAGE(uid)) : null
+        } catch {
+          lastId = null
+        }
+        if (!lastId && uid) {
+          // Đổi máy vẫn nhớ: điểm QR của phiếu gần nhất người này đã chọn (cột qr_point_id, migration 20261235).
+          const { data: last } = await supabase
+            .from("attendance_sheet_sections")
+            .select("qr_point_id")
+            .eq("factory_id", factoryId)
+            .eq("qr_point_set_by", uid)
+            .not("qr_point_id", "is", null)
+            .order("updated_at", { ascending: false })
+            .limit(1)
+          lastId = ((last || [])[0] as { qr_point_id?: string } | undefined)?.qr_point_id || null
+        }
+        if (!alive) return
+        if (lastId === QR_ALL_UNITS && canEditAny) {
+          setQrPointId(QR_ALL_UNITS)
+          return
+        }
+        const want = fromProductRef.current ? { dayChuyen: urlDcRef.current, ca: urlCaRef.current } : undefined
+        const pick = lastId || want ? pickQrPoint(pts, lastId, units, want) : null
+        if (pick) {
+          setQrPointId(pick.id)
+          const targetDc = pick.day_chuyen_mac_dinh || null
+          if (targetDc) setDayChuyen(targetDc)
+          setCa((curCa) => {
+            const dcForCodes = targetDc || units.find((u) => u.code === curCa)?.day_chuyen || "Mủ tạp"
+            const codes = qrPointUnitCodes(pick, units, dcForCodes)
+            if (codes.length === 0 || codes.includes(curCa)) return curCa
+            const allowedSet = new Set(
+              units
+                .filter((u) => u.is_active && (canEditAny || assignedCas.includes(u.code) || (u.loai === "to" && !!u.phan_ca)))
+                .map((u) => u.code),
+            )
+            const nextCa =
+              (pick.unit_code && codes.includes(pick.unit_code) && allowedSet.has(pick.unit_code) ? pick.unit_code : null) ||
+              codes.find((c) => allowedSet.has(c)) ||
+              codes[0]
+            return nextCa || curCa
+          })
+        } else {
+          setQrPickerOpen(true)
+        }
+      } catch {
+        /* Bảng / cột chưa có ⇒ chạy như cũ. */
+      } finally {
+        if (alive) setQrPointsLoaded(true)
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [factoryId, catalogReady, qrPointsLoaded, user, canEditAny, assignedCas, units])
+
+  // Ghi điểm QR đã chọn lên phiếu Ca/Tổ đang mở (đổi máy vẫn nhớ). Lỗi bỏ qua.
+  useEffect(() => {
+    if (!section || !qrPointId || qrPointId === QR_ALL_UNITS || section.trang_thai === "nghi") return
+    if (section.qr_point_id === qrPointId) return
+    const secId = section.id
+    void supabase.rpc("attendance_section_set_qr_point", { p_section_id: secId, p_qr_point_id: qrPointId }).then(({ error: e }) => {
+      if (!e) setSection((cur) => (cur && cur.id === secId ? { ...cur, qr_point_id: qrPointId } : cur))
+    })
+  }, [section, qrPointId])
+
+  const loadDaySections = useCallback(async () => {
+    if (!factoryId) return
+    const { data: sh, error: shErr } = await supabase
+      .from("attendance_daily_sheets")
+      .select("id")
+      .eq("factory_id", factoryId)
+      .eq("ngay", ngay)
+      .eq("day_chuyen", dayChuyen)
+      .maybeSingle()
+    if (shErr) throw shErr
+    if (!sh) {
+      setDaySections([])
+      return
+    }
+    const [{ data: secs, error: secErr }, { data: ln, error: lnErr }] = await Promise.all([
+      supabase.from("attendance_sheet_sections").select("*").eq("sheet_id", sh.id).eq("loai", "ca_san_xuat"),
+      supabase.from("attendance_sheet_lines").select("section_id").eq("sheet_id", sh.id).range(0, 9999),
+    ])
+    if (secErr) throw secErr
+    if (lnErr) throw lnErr
+    const withLines = new Set(((ln || []) as { section_id: string }[]).map((l) => l.section_id))
+    setDaySections(
+      ((secs || []) as AttendanceSection[]).map((x) => ({
+        id: x.id,
+        ca: x.ca,
+        trang_thai: x.trang_thai,
+        duyet_luc: x.duyet_luc,
+        nghi_ly_do: x.nghi_ly_do ?? null,
+        hasLines: withLines.has(x.id),
+      })),
+    )
+  }, [factoryId, ngay, dayChuyen])
+  useEffect(() => {
+    void loadDaySections().catch(() => undefined)
+  }, [loadDaySections, section?.id, section?.trang_thai, savedVersion])
+
+  const activeQrPoint = qrPointId && qrPointId !== QR_ALL_UNITS ? qrPoints.find((x) => x.id === qrPointId) || null : null
+  const qrProgressCodes = useMemo(() => {
+    if (qrPointId === QR_ALL_UNITS) return qrPointUnitCodes(null, units, dayChuyen)
+    if (activeQrPoint) return qrPointUnitCodes(activeQrPoint, units, dayChuyen)
+    return []
+  }, [qrPointId, activeQrPoint, units, dayChuyen])
+  const qrProgress = useMemo(() => {
+    // Phiếu đang mở dùng trạng thái sống (dòng chưa kịp lưu vẫn tính là "đang chấm").
+    const merged = daySections.filter((x) => !section || x.id !== section.id)
+    if (section) {
+      merged.push({
+        id: section.id,
+        ca: section.ca,
+        trang_thai: section.trang_thai,
+        duyet_luc: section.duyet_luc,
+        nghi_ly_do: section.nghi_ly_do ?? null,
+        hasLines: lines.length > 0 || hiddenLines.length > 0,
+      })
+    }
+    return qrUnitProgress(qrProgressCodes, units, merged)
+  }, [qrProgressCodes, units, daySections, section, lines, hiddenLines])
+  const unitText = (code: string) => {
+    const u = unitByCode.get(code)
+    return u ? bilingual(lang, u.ten, u.ten_khmer) : code
+  }
+  const qrMissingExceptCurrent = computeMissingQrUnits(qrProgress, ca).map((x) => ({ code: x.code, label: unitText(x.code) }))
+  const qrOffLabels = qrProgress
+    .filter((x) => x.state === "nghi")
+    .map((x) => `${unitText(x.code)}${x.nghiLyDo ? ` (${x.nghiLyDo})` : ""}`)
+
+  const chooseQrPoint = (id: string) => {
+    setQrPointId(id)
+    setQrPickerOpen(false)
+    try {
+      if (user?.id) localStorage.setItem(QR_POINT_STORAGE(user.id), id)
+    } catch {
+      /* WebView chặn storage */
+    }
+    if (id === QR_ALL_UNITS) return
+    const pt = qrPoints.find((x) => x.id === id)
+    if (!pt) return
+    const dc = pt.day_chuyen_mac_dinh || dayChuyen
+    const codes = qrPointUnitCodes(pt, units, dc)
+    const nextCa =
+      codes.includes(ca) && (!unitByCode.get(ca)?.day_chuyen || unitByCode.get(ca)?.day_chuyen === dc)
+        ? ca
+        : (pt.unit_code && codes.includes(pt.unit_code) && unitChoices.some((u) => u.code === pt.unit_code) ? pt.unit_code : null) ||
+          codes.find((c) => unitChoices.some((u) => u.code === c)) ||
+          codes[0] ||
+          ca
+    if (dc !== dayChuyen || nextCa !== ca) {
+      const fixedDc = unitByCode.get(nextCa)?.day_chuyen || null
+      void flushThen(() => {
+        setCa(nextCa)
+        setDayChuyen(fixedDc || dc)
+      })
+    }
+  }
+  /** Chuyển sang điểm danh 1 Ca/Tổ của điểm QR (chip / cảnh báo thiếu). */
+  const goUnit = (code: string) => {
+    if (!unitChoices.some((u) => u.code === code)) {
+      setError(T("chuaPhanCongCaTo"))
+      return
+    }
+    setReviewOpen(false)
+    returnAfterSubmitRef.current = false
+    const fixedDc = unitByCode.get(code)?.day_chuyen || null
+    void flushThen(() => {
+      setCa(code)
+      if (fixedDc) setDayChuyen(fixedDc)
+    })
+  }
 
   const jobsForSheet = useCallback(
     // Mọi người (kể cả người thay mượn từ ca/tổ khác) chỉ nhận việc của Ca/Tổ đang điểm danh.
@@ -1183,7 +1454,7 @@ export default function AttendanceShiftPage() {
     const st = diagStatusByUnit.get(unitCode)
     const u = unitByCode.get(unitCode)
     // A4: phiếu TỔ đã gửi vẫn thêm được (dòng đã gửi bị khoá ở từng thao tác) — chỉ khoá khi đã duyệt.
-    if (u?.loai === "to" ? st === "da_duyet" : st && st !== "dang_lam" && st !== "tra_ve") return false
+    if (u?.loai === "to" ? st === "da_duyet" || st === "nghi" : st && st !== "dang_lam" && st !== "tra_ve") return false
     if (canEditAny) return true
     return unitCode === ca && editable
   }
@@ -1547,13 +1818,57 @@ export default function AttendanceShiftPage() {
         ? bilingual(lang, currentUnit.ten, currentUnit.ten_khmer)
         : ca
 
+  const hasQrPointsUi = Boolean(qrPointId || (qrPointsLoaded && qrPoints.some((x) => x.is_active) && !viaSectionRef.current))
+  const qrDisplayName = qrPointId === QR_ALL_UNITS ? T("tatCaCaTo") : activeQrPoint?.ten_diem || qrName || ""
+  const effectiveQrDc = qrLock.dc || activeQrPoint?.day_chuyen_mac_dinh || null
+  const canSwitchDc = !effectiveQrDc && !currentUnit?.day_chuyen
+  const showUnitSelectFallback = qrProgress.length === 0 || !qrProgress.some((p) => p.code === ca)
+  const qrDoneCount = qrProgress.filter((p) => p.state === "da_duyet" || p.state === "da_gui" || p.state === "nghi").length
+
   return (
     <div className="min-h-screen bg-slate-50 pb-28">
-      <header className="sticky top-0 z-30 bg-gradient-to-r from-[#1c3a32] to-[#2f5d52] text-white shadow">
-        {/* Dòng 1: tiêu đề · ngày · nút đổi ngôn ngữ · avatar */}
-        <div className="mx-auto flex max-w-5xl items-center gap-1.5 px-3 pt-2.5">
+      <header className="sticky top-0 z-30 bg-gradient-to-r from-[#1c3a32] to-[#2f5d52] text-white shadow-sm">
+        {/* Dòng 1: Tiêu đề + Điểm QR · (Dây chuyền nếu mở) · Ngày · Ngôn ngữ · Avatar */}
+        <div className="mx-auto flex max-w-5xl items-center gap-1.5 px-3 py-2">
           <ClipboardCheck size={18} className="shrink-0 text-emerald-200" />
-          <div className="min-w-0 flex-1 whitespace-nowrap text-sm font-bold">{T("qrDiemDanhNgan")}</div>
+          <span className={`${hasQrPointsUi ? "hidden sm:inline" : "inline"} shrink-0 whitespace-nowrap text-sm font-bold`}>
+            {T("qrDiemDanhNgan")}
+          </span>
+          {hasQrPointsUi ? (
+            !viaQrRef.current ? (
+              <button
+                type="button"
+                onClick={() => setQrPickerOpen(true)}
+                title={`${T("diemQr")}: ${qrDisplayName || "—"} (${T("doiDiemQr")})`}
+                className="flex h-8 min-w-0 max-w-[160px] items-center gap-1 rounded-lg border border-white/25 bg-white/15 px-2 text-xs font-bold text-white transition-colors hover:bg-white/25 sm:max-w-[230px]"
+              >
+                <MapPin size={13} className="shrink-0 text-emerald-200" />
+                <span className="truncate">{qrDisplayName || T("chonDiemQr")}</span>
+                <ChevronDown size={13} className="shrink-0 text-emerald-200" />
+              </button>
+            ) : (
+              <span className="flex h-8 min-w-0 max-w-[170px] items-center gap-1 rounded-lg bg-white/10 px-2 text-xs font-bold text-emerald-100 sm:max-w-[230px]">
+                <MapPin size={13} className="shrink-0 text-emerald-200" />
+                <span className="truncate">{qrDisplayName || "—"}</span>
+              </span>
+            )
+          ) : null}
+          <div className="min-w-0 flex-1" />
+          {/* Dây chuyền trên desktop khi không bị khóa bởi QR/tổ */}
+          {canSwitchDc && !showUnitSelectFallback ? (
+            <div className="hidden h-8 shrink-0 overflow-hidden rounded-lg border border-white/30 text-xs sm:flex">
+              {ATTENDANCE_DAY_CHUYEN.map((dc) => (
+                <button
+                  key={dc}
+                  type="button"
+                  onClick={() => void flushThen(() => setDayChuyen(dc))}
+                  className={`whitespace-nowrap px-2.5 font-bold transition-colors ${dayChuyen === dc ? "bg-white text-[#1c3a32]" : "text-white hover:bg-white/10"}`}
+                >
+                  {dcLabel(dc)}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <input
             type="date"
             value={ngay}
@@ -1565,7 +1880,6 @@ export default function AttendanceShiftPage() {
             aria-label={T("ngaySx")}
             className="h-8 shrink-0 rounded-lg border border-white/30 bg-white/10 px-1.5 text-xs font-semibold text-white [color-scheme:dark]"
           />
-          {/* 1 nút: hiện ngôn ngữ SẼ chuyển sang (đang VI ⇒ "ខ្មែរ", đang Khmer ⇒ "VI") — gọn để dòng 1 không rớt ở 360 px. */}
           {(() => {
             const next = ATT_LANG_OPTIONS.find((o) => o.code !== lang) || ATT_LANG_OPTIONS[0]
             return (
@@ -1574,7 +1888,7 @@ export default function AttendanceShiftPage() {
                 onClick={() => changeLang(next.code)}
                 title={next.code === "km" ? "ភាសាខ្មែរ" : "Tiếng Việt"}
                 aria-label={next.code === "km" ? "ភាសាខ្មែរ" : "Tiếng Việt"}
-                className="flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-white/30 bg-white/10 px-2 text-xs font-bold text-white"
+                className="flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-white/30 bg-white/10 px-2 text-xs font-bold text-white hover:bg-white/20"
               >
                 {next.label}
               </button>
@@ -1609,101 +1923,210 @@ export default function AttendanceShiftPage() {
             ) : null}
           </div>
         </div>
-        {/* Dòng 2: Ca/Tổ (giãn) · dây chuyền */}
-        <div className="mx-auto flex max-w-5xl items-center gap-1.5 px-3 pb-2.5 pt-2">
-          <select
-            value={ca}
-            onChange={(e) => {
-              const v = e.target.value
-              const fixedDc = unitByCode.get(v)?.day_chuyen || null
-              void flushThen(() => {
-                setCa(v)
-                if (fixedDc) setDayChuyen(fixedDc)
-              })
-            }}
-            aria-label={T("caTo")}
-            className="h-9 min-w-0 flex-1 rounded-lg border border-white/30 bg-white/10 px-2 text-xs font-bold text-white [&>option]:text-slate-800"
-          >
-            {unitChoices.map((u) => {
-              // Ca/Tổ người đăng nhập được phân công: in đậm + ★ (mobile bỏ qua font-weight trong option).
-              const mine = assignedCas.includes(u.code)
-              return (
-                <option key={u.code} value={u.code} style={{ fontWeight: mine ? 700 : 400 }}>
-                  {bilingual(lang, u.ten, u.ten_khmer)}
-                  {mine ? " ★" : ""}
-                </option>
-              )
-            })}
-            {!unitChoices.some((u) => u.code === ca) ? <option value={ca}>{currentUnit ? bilingual(lang, currentUnit.ten, currentUnit.ten_khmer) : ca}</option> : null}
-          </select>
-          <div className="flex h-9 shrink-0 overflow-hidden rounded-lg border border-white/30 text-xs">
-            {ATTENDANCE_DAY_CHUYEN.map((dc) => (
-              <button
-                key={dc}
-                type="button"
-                disabled={(!!currentUnit?.day_chuyen && currentUnit.day_chuyen !== dc) || (!!qrLock.dc && qrLock.dc !== dc)}
-                title={
-                  qrLock.dc && qrLock.dc !== dc
-                    ? T("qrKhoaDayChuyen", { dc: qrLock.dc })
-                    : currentUnit?.day_chuyen && currentUnit.day_chuyen !== dc
-                      ? ` chỉ thuộc ${currentUnit.day_chuyen}`
-                      : undefined
-                }
-                onClick={() => void flushThen(() => setDayChuyen(dc))}
-                className={`whitespace-nowrap px-2.5 font-bold disabled:cursor-not-allowed disabled:opacity-30 ${dayChuyen === dc ? "bg-white text-[#1c3a32]" : "text-white"}`}
-              >
-                {dcLabel(dc)}
-              </button>
-            ))}
+        {/* Dòng 2 (CHỈ hiện khi chưa có dải chip Ca/Tổ, hoặc trên mobile khi cần đổi dây chuyền tự do) */}
+        {showUnitSelectFallback ? (
+          <div className="mx-auto flex max-w-5xl items-center gap-1.5 px-3 pb-2.5 pt-0.5">
+            <select
+              value={ca}
+              onChange={(e) => {
+                const v = e.target.value
+                const fixedDc = unitByCode.get(v)?.day_chuyen || null
+                void flushThen(() => {
+                  setCa(v)
+                  if (fixedDc) setDayChuyen(fixedDc)
+                })
+              }}
+              aria-label={T("caTo")}
+              className="h-9 min-w-0 flex-1 rounded-lg border border-white/30 bg-white/10 px-2 text-xs font-bold text-white [&>option]:text-slate-800"
+            >
+              {unitChoices.map((u) => {
+                const mine = assignedCas.includes(u.code)
+                return (
+                  <option key={u.code} value={u.code} style={{ fontWeight: mine ? 700 : 400 }}>
+                    {bilingual(lang, u.ten, u.ten_khmer)}
+                    {mine ? " ★" : ""}
+                  </option>
+                )
+              })}
+              {!unitChoices.some((u) => u.code === ca) ? <option value={ca}>{currentUnit ? bilingual(lang, currentUnit.ten, currentUnit.ten_khmer) : ca}</option> : null}
+            </select>
+            {canSwitchDc ? (
+              <div className="flex h-9 shrink-0 overflow-hidden rounded-lg border border-white/30 text-xs">
+                {ATTENDANCE_DAY_CHUYEN.map((dc) => (
+                  <button
+                    key={dc}
+                    type="button"
+                    onClick={() => void flushThen(() => setDayChuyen(dc))}
+                    className={`whitespace-nowrap px-2.5 font-bold ${dayChuyen === dc ? "bg-white text-[#1c3a32]" : "text-white"}`}
+                  >
+                    {dcLabel(dc)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
-        </div>
+        ) : canSwitchDc ? (
+          <div className="mx-auto flex max-w-5xl items-center justify-end px-3 pb-2 pt-0.5 sm:hidden">
+            <div className="flex h-7 overflow-hidden rounded-lg border border-white/30 text-xs">
+              {ATTENDANCE_DAY_CHUYEN.map((dc) => (
+                <button
+                  key={dc}
+                  type="button"
+                  onClick={() => void flushThen(() => setDayChuyen(dc))}
+                  className={`whitespace-nowrap px-2.5 font-bold ${dayChuyen === dc ? "bg-white text-[#1c3a32]" : "text-white"}`}
+                >
+                  {dcLabel(dc)}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </header>
 
       <main className="mx-auto max-w-5xl space-y-3 px-3 py-3">
-        {section || maPhieu || qrName ? (
-          // 1 hàng, không xuống dòng (kể cả 360 px): trạng thái + mã phiếu co lại bên trái, "Bỏ qua" cố định bên phải.
-          <div className="flex items-center gap-2 text-xs">
-            <div className="flex min-w-0 flex-1 items-center gap-x-2 overflow-hidden">
-              {section ? (
-                <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 font-bold ${STATUS_CLS[section.trang_thai]}`}>{T(STATUS_KEY[section.trang_thai])}</span>
-              ) : null}
-              {maPhieu ? <span className="truncate font-mono font-semibold text-slate-500">{maPhieu}</span> : null}
-              {qrName ? <span className="hidden truncate text-slate-400 md:inline">· {T("qrPoint")}: {qrName}</span> : null}
-            </div>
-            {!showBottomBar && saveBadge ? <span className="shrink-0">{saveBadge}</span> : null}
-            {section && canDiscard ? (
-              <button
-                type="button"
-                onClick={() => setDiscardOpen(true)}
-                title={T("boQuaPhieu")}
-                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-white px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50"
-              >
-                <Trash2 size={13} />
-                <span className="sm:hidden">{T("boQua")}</span>
-                <span className="hidden sm:inline">{T("boQuaPhieu")}</span>
-              </button>
+        {/* Card gộp: Điều hướng Ca/Tổ (không trùng dropdown, không scrollbar thô) + Trạng thái phiếu & nút Để sau / Báo nghỉ */}
+        {section || maPhieu || qrProgress.length > 0 ? (
+          <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm">
+            {qrProgress.length > 0 ? (
+              <div className="border-b border-slate-100 bg-slate-50/70 px-3 py-2">
+                <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] sm:flex-wrap sm:overflow-visible [&::-webkit-scrollbar]:hidden">
+                  {qrProgress.map((pr) => {
+                    const active = pr.code === ca
+                    const mine = assignedCas.includes(pr.code)
+                    const tooltip =
+                      `${unitText(pr.code)} · ${T(QR_STATE_KEY[pr.state])}` +
+                      (pr.state === "nghi" ? ` (${T(pr.nghiApproved ? "ttDaDuyet" : "nghiChoDuyet")})` : "") +
+                      (pr.nghiLyDo ? ` — ${pr.nghiLyDo}` : "")
+                    const inactiveCls =
+                      pr.state === "da_duyet"
+                        ? "border-emerald-200 bg-emerald-50/80 text-emerald-800 hover:bg-emerald-100/80"
+                        : pr.state === "da_gui"
+                          ? "border-sky-200 bg-sky-50/80 text-sky-800 hover:bg-sky-100/80"
+                          : pr.state === "dang_cham"
+                            ? "border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70"
+                            : pr.state === "nghi"
+                              ? "border-slate-200 bg-slate-100 text-slate-500 hover:bg-slate-200/70"
+                              : "border-rose-200/90 bg-white text-slate-700 hover:border-rose-300 hover:bg-rose-50/40"
+                    return (
+                      <button
+                        key={pr.code}
+                        type="button"
+                        onClick={() => (active ? undefined : goUnit(pr.code))}
+                        title={tooltip}
+                        className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-1.5 text-xs font-bold transition-all ${
+                          active
+                            ? "border-[#1c3a32] bg-[#1c3a32] text-white shadow-sm"
+                            : inactiveCls
+                        }`}
+                      >
+                        {pr.state === "da_duyet" ? (
+                          <CheckCircle2 size={13} className={active ? "text-emerald-300" : "text-emerald-600"} />
+                        ) : pr.state === "da_gui" ? (
+                          <Send size={12} className={active ? "text-sky-300" : "text-sky-600"} />
+                        ) : pr.state === "dang_cham" ? (
+                          <span className={`h-2 w-2 rounded-full ${active ? "bg-teal-300" : "bg-teal-500"}`} />
+                        ) : pr.state === "nghi" ? (
+                          <span className="relative inline-flex items-center">
+                            <CalendarOff size={12} className={active ? "text-amber-300" : "text-slate-400"} />
+                            <span
+                              className={`-mr-0.5 ml-0.5 h-1.5 w-1.5 rounded-full ${
+                                pr.nghiApproved ? "bg-emerald-500" : "bg-amber-500"
+                              }`}
+                            />
+                          </span>
+                        ) : (
+                          <span className={`h-2 w-2 rounded-full ${active ? "bg-rose-300" : "bg-rose-500"}`} />
+                        )}
+                        <span>{unitText(pr.code)}</span>
+                        {mine ? <span className={active ? "text-amber-300" : "text-amber-500"}>★</span> : null}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
             ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+              <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                {section ? (
+                  <span className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 font-bold ${STATUS_CLS[section.trang_thai]}`}>
+                    {T(STATUS_KEY[section.trang_thai])}
+                  </span>
+                ) : null}
+                {maPhieu ? (
+                  <span className={`${canDiscard || canMarkOff ? "hidden sm:inline" : "inline"} truncate font-mono font-semibold text-slate-500`}>
+                    {maPhieu}
+                  </span>
+                ) : null}
+                {qrProgress.length > 0 ? (
+                  <span
+                    className={`hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold sm:inline-block ${
+                      qrDoneCount === qrProgress.length ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {qrDoneCount}/{qrProgress.length}
+                  </span>
+                ) : null}
+                {!showBottomBar && saveBadge ? <span className="shrink-0">{saveBadge}</span> : null}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {section && canDiscard ? (
+                  <button
+                    type="button"
+                    onClick={() => setDiscardOpen(true)}
+                    title={T("deSauY1")}
+                    className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-50"
+                  >
+                    <Clock size={13} /> {T("deSau")}
+                  </button>
+                ) : null}
+                {section && canMarkOff ? (
+                  <button
+                    type="button"
+                    onClick={() => setOffOpen(true)}
+                    title={T("baoNghiY1")}
+                    className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-orange-200 bg-orange-50 px-2.5 text-xs font-bold text-orange-700 transition-colors hover:bg-orange-100"
+                  >
+                    <CalendarOff size={13} /> {T("baoNghi")}
+                  </button>
+                ) : null}
+              </div>
+            </div>
           </div>
         ) : null}
         {fromProduct ? (
-          <div className="flex flex-col gap-2 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm sm:flex-row sm:items-center">
-            <span className="flex-1 font-semibold text-brand-800">{T("tuManQuetGoiY")}</span>
-            <div className="flex shrink-0 gap-2">
+          <div className="space-y-2 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm">
+            <span className="block font-semibold text-brand-800">{T("tuManQuetGoiY")}</span>
+            <div className="flex flex-wrap gap-2">
               <a href="/dashboard/product/confirm" className="flex items-center justify-center rounded-lg border border-brand-300 bg-white px-3 py-2 text-xs font-bold text-brand-700">
                 {T("quayLaiQuet")}
               </a>
               {section && editable ? (
-                <button
-                  type="button"
-                  disabled={confirmingStaff}
-                  onClick={() => void confirmStaffAndReturn()}
-                  className="flex items-center justify-center gap-1 rounded-lg bg-brand-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
-                >
-                  {confirmingStaff ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                  {T("xacNhanNhanSuQuet")}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={confirmingStaff}
+                    onClick={() => void confirmStaffAndReturn()}
+                    className="flex items-center justify-center gap-1 rounded-lg border border-brand-300 bg-white px-3 py-2 text-xs font-bold text-brand-700 disabled:opacity-60"
+                  >
+                    {confirmingStaff ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                    {T("luuTamQuayLaiQuet")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      returnAfterSubmitRef.current = true
+                      openReview()
+                    }}
+                    className="flex items-center justify-center gap-1 rounded-lg bg-brand-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
+                  >
+                    <Send size={13} /> {T("guiQuayLaiQuet")}
+                  </button>
+                </>
               ) : null}
             </div>
+            {section && editable ? <p className="text-xs text-brand-700">{T("luuTamGhiChu")}</p> : null}
           </div>
         ) : null}
         {fatal ? <div className="rounded-xl bg-rose-50 p-4 text-sm font-semibold text-rose-700">{fatal}</div> : null}
@@ -1735,6 +2158,33 @@ export default function AttendanceShiftPage() {
             <button type="button" onClick={() => void openCurrent()} className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-rose-700">
               <RefreshCw size={13} /> {T("retry")}
             </button>
+          </div>
+        ) : section && section.trang_thai === "nghi" ? (
+          <div className="space-y-2 rounded-xl border border-slate-300 bg-slate-100 p-4 text-sm">
+            <div className="flex items-center gap-2 text-base font-black text-slate-800">
+              <CalendarOff size={18} className="shrink-0 text-orange-600" />
+              {T("caDaBaoNghi", { ten: unitText(ca) })}
+            </div>
+            <div className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${section.duyet_luc ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-800"}`}>
+              {T(section.duyet_luc ? "nghiDaDuyet" : "nghiChoDuyet")}
+            </div>
+            <p className="font-semibold text-slate-700">
+              {T("nghiChiTiet", {
+                lydo: section.nghi_ly_do || "—",
+                ten: section.nghi_boi ? ownerName(section.nghi_boi) : "—",
+                gio: section.nghi_luc ? `${fmtHm(new Date(section.nghi_luc))} ${fmtDdMm(section.nghi_luc.slice(0, 10))}` : "",
+              })}
+            </p>
+            <p className="text-xs text-slate-500">{T("nghiNhoAdmin")}</p>
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => setReopenOffOpen(true)}
+                className="flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-50"
+              >
+                <Undo2 size={13} /> {T("moLaiCaNghi")}
+              </button>
+            ) : null}
           </div>
         ) : section ? (
           <>
@@ -1988,6 +2438,7 @@ export default function AttendanceShiftPage() {
           meta={`${dcLabel(dayChuyen)} · ${fmtDdMm(ngay)}${maPhieu ? ` · ${maPhieu}` : ""}`}
           busy={sendAllBusy}
           missingUnits={sendAllMissing}
+          offUnits={qrOffLabels}
           onCancel={() => setSendAllItems(null)}
           onConfirm={() => void confirmSendAll()}
         />
@@ -2009,17 +2460,92 @@ export default function AttendanceShiftPage() {
 
       {discardOpen && section ? (
         <ReasonConfirmDialog
-          title={T("boPhieuCa")}
-          subtitle={`${currentUnit ? bilingual(lang, currentUnit.ten, currentUnit.ten_khmer) : ca} · ${dcLabel(dayChuyen)} · ${fmtDdMm(ngay)}`}
-          points={[T("boPhieuY1"), section.trang_thai === "da_duyet" ? T("boPhieuY2Duyet") : T("boPhieuY2")]}
-          requireReason={section.trang_thai === "da_duyet"}
+          title={T("deSauTieuDe", { ten: unitText(ca) })}
+          subtitle={`${dcLabel(dayChuyen)} · ${fmtDdMm(ngay)}`}
+          points={[T("deSauY1"), isToSection ? T("deSauY2") : sectionSent ? T("boPhieuY2Duyet") : T("boPhieuY2")]}
+          requireReason={sectionSent}
           reasonPlaceholder={T("boPhieuLyDo")}
-          confirmLabel={T("boPhieuCa")}
+          confirmLabel={T("deSau")}
           busy={discarding}
           onConfirm={(r) => void confirmDiscard(r)}
           onCancel={() => setDiscardOpen(false)}
         />
       ) : null}
+
+      {offOpen && section ? (
+        <ReasonConfirmDialog
+          title={T("baoNghiTieuDe", { ten: unitText(ca) })}
+          subtitle={`${dcLabel(dayChuyen)} · ${fmtDdMm(ngay)}`}
+          points={[T("baoNghiY1"), T("baoNghiY2")]}
+          requireReason
+          reasonPlaceholder={T("baoNghiLyDo")}
+          confirmLabel={T("baoNghi")}
+          busy={offBusy}
+          onConfirm={(r) => void confirmMarkOff(r)}
+          onCancel={() => setOffOpen(false)}
+        />
+      ) : null}
+
+      {reopenOffOpen && section ? (
+        <ReasonConfirmDialog
+          title={T("moLaiCaNghi")}
+          subtitle={`${unitText(ca)} · ${dcLabel(dayChuyen)} · ${fmtDdMm(ngay)}`}
+          points={[T("nghiNhoAdmin")]}
+          requireReason
+          reasonPlaceholder={T("moLaiCaNghiLyDo")}
+          confirmLabel={T("moLaiCaNghi")}
+          busy={reopenOffBusy}
+          onConfirm={(r) => void confirmReopenOff(r)}
+          onCancel={() => setReopenOffOpen(false)}
+        />
+      ) : null}
+
+      {qrPickerOpen
+        ? createPortal(
+            <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/45 sm:items-center" onClick={() => (qrPointId ? setQrPickerOpen(false) : undefined)}>
+              <div className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
+                  <MapPin size={18} className="text-emerald-600" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-base font-bold text-slate-800">{T("chonDiemQr")}</div>
+                    <div className="text-xs text-slate-500">{T("chonDiemQrY")}</div>
+                  </div>
+                  {qrPointId ? (
+                    <button type="button" onClick={() => setQrPickerOpen(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label={T("close")}>
+                      <X size={18} />
+                    </button>
+                  ) : null}
+                </div>
+                <div className="flex-1 space-y-1.5 overflow-y-auto p-3">
+                  {qrPoints
+                    .filter((x) => x.is_active)
+                    .map((x) => (
+                      <button
+                        key={x.id}
+                        type="button"
+                        onClick={() => chooseQrPoint(x.id)}
+                        className={`flex w-full items-center gap-2 rounded-xl border px-3 py-3 text-left text-sm font-bold ${qrPointId === x.id ? "border-emerald-500 bg-emerald-50 text-emerald-800" : "border-slate-200 text-slate-700 hover:bg-slate-50"}`}
+                      >
+                        <MapPin size={15} className="shrink-0" />
+                        <span className="min-w-0 flex-1">{x.ten_diem}</span>
+                        {x.day_chuyen_mac_dinh ? <span className="shrink-0 text-xs font-semibold text-slate-500">{dcLabel(x.day_chuyen_mac_dinh)}</span> : null}
+                      </button>
+                    ))}
+                  {canEditAny ? (
+                    <button
+                      type="button"
+                      onClick={() => chooseQrPoint(QR_ALL_UNITS)}
+                      className={`flex w-full items-center gap-2 rounded-xl border border-dashed px-3 py-3 text-left text-sm font-bold ${qrPointId === QR_ALL_UNITS ? "border-emerald-500 bg-emerald-50 text-emerald-800" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`}
+                    >
+                      {T("tatCaCaTo")}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
       {reviewOpen ? (
         <SubmitReview
@@ -2045,11 +2571,17 @@ export default function AttendanceShiftPage() {
             return noXe.length > 0 ? T("chuaCoXe", { ten: noXe.map((l) => `${workerNameOf(l)} (${vehicleJobNames(l, jobById)})`).join(", ") }) : undefined
           })()}
           khungLabelOf={phanCa ? (l) => caPhanCongLabel(l.ca_phan_cong, unitByCode, T("caNgay")) : khungMode ? khungTileLabel : undefined}
+          missingQrUnits={qrMissingExceptCurrent}
+          offQrUnits={qrOffLabels}
+          onGoUnit={goUnit}
           staffById={staffById}
           reasons={reasons}
           busy={submitting}
           onAddReason={quickAddReason}
-          onBack={() => setReviewOpen(false)}
+          onBack={() => {
+            returnAfterSubmitRef.current = false
+            setReviewOpen(false)
+          }}
           onConfirm={(u) => void confirmSubmit(u)}
         />
       ) : null}

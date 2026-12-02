@@ -1702,3 +1702,10 @@ Danh sách Biên bản + Tổng quan (KPI, "Gần đây") chỉ hiện biên b�
 `nv_phu_trach`, `phu_trach_bao_tri`) / có tên trong luồng ký (`GET /api/signing/my-records?modun=maintenance`, mọi trạng thái trừ
 yêu cầu huỷ). Admin | `maintenance.view_all` (seed theo `maintenance.approve`) có toggle "Của tôi | Tất cả" (`ListScopeBar`).
 Lọc ở client (`isMyMaintenanceRecord`, `maintenance-data.ts`); RLS không đổi, chi tiết qua QR / link vẫn mở được.
+
+## Đợt 2 GĐ3 — Tìm kiếm toàn diện danh sách Biên bản (2026-12-02, chờ test tay, không migration)
+`records/page.tsx`: FilterBar `layout="grid"`, ô tìm + Quét QR lên ĐẦU (giữ `handleScanDecoded`). `loadRecords` phân trang
+(`fetchAllPaginated`) + nạp thêm nội dung chung, nhân sự, ghi chú, nguyên nhân dòng; `maintenance_materials` theo record_id (lô 100)
+rồi `inventory_items(code, name)` riêng (không FK). Lọc `matchesSearchQuery` (không dấu, mọi từ phải khớp) trên mã BB / bộ phận /
+hạng mục, vật tư (mã + tên), nội dung (dòng + chung), thiết bị / xe / tài xế, nhân sự. Dòng xổ `MaintenanceLinesDetail` có prop
+`materials` (hiện "Vật tư: mã tên (SL ĐVT) — nguồn"). Phạm vi "Của tôi | Tất cả" giữ nguyên.

@@ -1,5 +1,6 @@
 "use client"
 
+import { PurchaseImportUsageNote } from "../../../_components/purchase-import-usage-note"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { Ban, BookCheck, Check, Download, FileText, Package, Pencil, Printer, RotateCcw, Warehouse } from "lucide-react"
@@ -513,6 +514,7 @@ export default function InventoryDocumentDetailPage() {
           <p className="mb-3 text-sm text-slate-600">
             Hủy phiếu <strong>{doc.document_code}</strong> sẽ hoàn nguyên tồn kho. Bắt buộc nhập lý do.
           </p>
+          <div className="mb-3"><PurchaseImportUsageNote documentId={docId} documentType={docType || ""} /></div>
           <textarea
             value={cancelReason}
             onChange={(e) => setCancelReason(e.target.value)}

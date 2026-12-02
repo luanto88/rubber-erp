@@ -4,6 +4,7 @@
 // Ca A/B/C: thành viên chưa giao việc tự ghi VẮNG CÓ PHÉP; Tổ: người chưa giao bỏ qua. Phiếu ca trống (Ca/Tổ không làm việc)
 // không gửi, không chặn duyệt phiếu ngày.
 
+import { useState } from "react"
 import { createPortal } from "react-dom"
 import { AlertTriangle, Loader2, SendHorizontal, X } from "lucide-react"
 import type { SectionPositions, SheetLineDraft } from "@/lib/attendance/shift"
@@ -29,6 +30,7 @@ export function SendAllDialog({
   meta,
   busy,
   missingUnits = [],
+  offUnits = [],
   onCancel,
   onConfirm,
 }: {
@@ -36,12 +38,16 @@ export function SendAllDialog({
   items: SendAllItem[]
   meta: string
   busy: boolean
-  /** Ca/Tổ của QR chưa điểm danh (chỉ cảnh báo, không chặn — chốt 2026-11-27). */
+  /** Ca/Tổ của điểm QR chưa điểm danh, chưa báo nghỉ — 20261235: phải tick xác nhận mới gửi. */
   missingUnits?: string[]
+  /** Ca/Tổ của điểm QR đã báo nghỉ (nhãn kèm lý do). */
+  offUnits?: string[]
   onCancel: () => void
   onConfirm: () => void
 }) {
   const toSend = items.filter((i) => i.send)
+  const [ack, setAck] = useState(false)
+  const needAck = missingUnits.length > 0 && !ack
   return createPortal(
     <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/45 sm:items-center" onClick={busy ? undefined : onCancel}>
       <div className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
@@ -57,9 +63,22 @@ export function SendAllDialog({
         </div>
         <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3">
           {missingUnits.length > 0 ? (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">
-              <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-              <span>{T("chuaDiemDanhDonVi", { ds: missingUnits.join(", ") })}</span>
+            <div className="space-y-1.5 rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-sm font-semibold text-orange-800">
+              <div className="flex items-start gap-2">
+                <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                <span>
+                  {T("thieuCaQr", { n: missingUnits.length })} {missingUnits.join(", ")}
+                </span>
+              </div>
+              <label className="flex items-start gap-2 text-xs">
+                <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 h-4 w-4" />
+                {T("xacNhanThieuCa")}
+              </label>
+            </div>
+          ) : null}
+          {offUnits.length > 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
+              {T("daBaoNghiQr")} {offUnits.join("; ")}
             </div>
           ) : null}
           {items.length === 0 ? <p className="text-sm text-slate-500">{T("chuaMoPhieu")}</p> : null}
@@ -87,7 +106,7 @@ export function SendAllDialog({
           <button
             type="button"
             onClick={onConfirm}
-            disabled={busy || toSend.length === 0}
+            disabled={busy || toSend.length === 0 || needAck}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-base font-bold text-white disabled:opacity-50"
           >
             {busy ? <Loader2 size={18} className="animate-spin" /> : <SendHorizontal size={18} />} {T("guiNPhieu", { n: toSend.length })}

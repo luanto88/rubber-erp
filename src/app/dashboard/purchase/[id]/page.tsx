@@ -40,7 +40,7 @@ import { ImageLightbox, PurchaseImagePicker } from "../_components/purchase-imag
 import { PurchaseInsightPanel } from "../_components/purchase-insight-panel"
 import { LineAllocationBlock } from "../_components/line-allocation"
 import { useSigningReturn } from "@/app/dashboard/_components/use-signing-return"
-import { AdjustModal, ClosePurchaseModal, CompleteServiceModal, PurchaseFulfillmentPanel, ReceiveModal } from "../_components/purchase-fulfillment"
+import { AdjustModal, ClosePurchaseModal, CompleteServiceModal, PurchaseFulfillmentPanel, ReceiveModal, type AdjustPrefill } from "../_components/purchase-fulfillment"
 
 type FulfillStep = "receive" | "service"
 
@@ -106,6 +106,7 @@ function PurchaseDetailInner() {
   const receiveOpen = wizard?.steps[wizard.idx] === "receive"
   const serviceOpen = wizard?.steps[wizard.idx] === "service"
   const [adjustOpen, setAdjustOpen] = useState(false)
+  const [adjustPrefill, setAdjustPrefill] = useState<AdjustPrefill | null>(null)
   const [closeOpen, setCloseOpen] = useState(false)
   const [notice, setNotice] = useState<ReactNode>(null)
   const [lightbox, setLightbox] = useState<string | null>(null)
@@ -610,7 +611,7 @@ function PurchaseDetailInner() {
           </ResponsiveTableWrapper>
           {req.ghi_chu && <p className="px-4 py-3 text-sm text-slate-600 border-t border-slate-100">Ghi chú: {req.ghi_chu}</p>}
         </div>
-        {!isAdjustment && detail.effectiveLines.length > 0 && <PurchaseFulfillmentPanel detail={detail} onChanged={() => void load()} />}
+        {!isAdjustment && detail.effectiveLines.length > 0 && <PurchaseFulfillmentPanel detail={detail} onChanged={() => void load()} onRequestAdjust={(p) => { setAdjustPrefill(p); setAdjustOpen(true) }} />}
     </div>
   )
 
@@ -673,7 +674,7 @@ function PurchaseDetailInner() {
     actions.push({ key: "edit", label: detail.perms.canTakeOver ? "Nhận xử lý" : "Sửa phiếu", icon: <Pencil size={16} />, onClick: () => setEditing(true) })
   }
   if (detail.perms.canAdjust) {
-    actions.push({ key: "adjust", label: "Lập phiếu điều chỉnh", icon: <FilePen size={16} />, onClick: () => setAdjustOpen(true) })
+    actions.push({ key: "adjust", label: "Lập phiếu điều chỉnh", icon: <FilePen size={16} />, onClick: () => { setAdjustPrefill(null); setAdjustOpen(true) } })
   }
   if (detail.perms.canClose) {
     actions.push({ key: "close", label: "Đóng phiếu", icon: <Lock size={16} />, onClick: () => setCloseOpen(true) })
@@ -869,7 +870,7 @@ function PurchaseDetailInner() {
         />
       )}
       {adjustOpen && factoryId && (
-        <AdjustModal detail={detail} factoryId={factoryId} onClose={() => setAdjustOpen(false)} onCreated={handleAdjustmentCreated} />
+        <AdjustModal detail={detail} factoryId={factoryId} prefill={adjustPrefill} onClose={() => setAdjustOpen(false)} onCreated={handleAdjustmentCreated} />
       )}
       {closeOpen && (
         <ClosePurchaseModal detail={detail} onClose={() => setCloseOpen(false)} onDone={() => { setCloseOpen(false); void load() }} />

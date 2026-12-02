@@ -20,10 +20,13 @@ import {
   type F01Model,
   type F01Person,
   type F01Production,
+  type F01ReasonCode,
 } from "@/lib/attendance/f01-model"
 import { assignToProductionCa, workHoursLabel, type KhungMode } from "@/lib/attendance/shift"
 import {
   isEmptyOpenSection,
+  isSectionApproved,
+  sectionStatusShort,
   lineJobIds as jobIds,
   linePerson,
   slotHolderText,
@@ -50,6 +53,9 @@ type SectionRow = {
   duyet_luc: string | null
   duyet_boi: string | null
   vi_tri: { truong?: Slot; pho?: Slot } | null
+  /** 20261235 — báo nghỉ. */
+  nghi_ly_do?: string | null
+  nghi_boi?: string | null
 }
 type LineRow = {
   id: string
@@ -99,47 +105,90 @@ type StaffRow = {
 const fmtHm = (iso: string | null) =>
   iso ? new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)) : ""
 
-type ApprovalSection = { id: string; trang_thai: string; duyet_luc: string | null; duyet_boi: string | null }
+type ApprovalSection = { id: string; ca?: string | null; trang_thai: string; duyet_luc: string | null; duyet_boi: string | null }
 
 /**
- * Có kiện thành phẩm của (ngày, các ca sản xuất) quét SAU mốc `luc` không? Giờ kiện = quet_luc (giờ quét thật, migration
- * 20261213) hoặc created_at (dữ liệu cũ / nhập tay). Không tách dây chuyền — cùng quy tắc khoá ca Thành phẩm.
+ * Có kiện thành phẩm của (ngày, ca, dây chuyền của phiếu) quét SAU mốc `luc` không? Giờ kiện = quet_luc (giờ quét thật,
+ * migration 20261213) hoặc created_at. Dây chuyền kiện = lots.day_chuyen, thiếu thì suy theo CSR (cấu hình chủng loại).
+ * Lỗi truy vấn ⇒ ném lỗi (không lặng lẽ đóng dấu).
  */
-async function hasScanAfter(factoryId: string, ngay: string, caCodes: string[], luc: string): Promise<boolean> {
-  if (caCodes.length === 0) return false
-  const base = () =>
-    getSupabaseAdmin()
-      .from("lot_transactions")
-      .select("id, lots!inner(factory_id)")
-      .eq("lots.factory_id", factoryId)
-      .eq("ngay_nhap", ngay)
-      .in("ca", caCodes)
-      .limit(1)
-  let { data, error } = await base().or(`quet_luc.gt.${luc},and(quet_luc.is.null,created_at.gt.${luc})`)
-  if (error) ({ data, error } = await base().gt("created_at", luc)) // migration 20261213 chưa chạy
+async function hasScanAfter(factoryId: string, ngay: string, dayChuyen: string, ca: string, luc: string): Promise<boolean> {
+  type Row = { id: string; lots: { day_chuyen: string | null; loai_csr: string | null } | null }
+  const { data, error } = await getSupabaseAdmin()
+    .from("lot_transactions")
+    .select("id, lots!inner(factory_id, day_chuyen, loai_csr)")
+    .eq("lots.factory_id", factoryId)
+    .eq("ngay_nhap", ngay)
+    .eq("ca", ca)
+    .or(`quet_luc.gt.${luc},and(quet_luc.is.null,created_at.gt.${luc})`)
+    .limit(500)
   if (error) throw new Error(error.message)
-  return (data || []).length > 0
+  const rows = (data || []) as unknown as Row[]
+  if (rows.length === 0) return false
+  const grade = await loadGradeConfigServer(factoryId)
+  return rows.some((r) => (r.lots?.day_chuyen || (r.lots?.loai_csr ? dayChuyenForCsr(r.lots.loai_csr, grade) : "")) === dayChuyen)
 }
 
-type ApprovalCtx = { factoryId: string; ngay: string; caCodes: string[] }
-type ApprovalResult = { approved: boolean; approval: { ten: string; luc: string } | null; approvalKey: string; warning: string | null }
+type ApprovalCtx = {
+  factoryId: string
+  ngay: string
+  dayChuyen: string
+  unitLoai: Map<string, string>
+  unitTen: Map<string, string>
+  /** Tổ phân ca: section_id → các mã ca có dòng (ca_phan_cong) trong phiếu đó. */
+  phanCaBySection: Map<string, Set<string>>
+}
+type ApprovalResult = {
+  approved: boolean
+  approval: { ten: string; luc: string } | null
+  approvalKey: string
+  warning: string | null
+  reasonCode: F01ReasonCode | null
+  unapprovedDetails: string[]
+}
 
 /**
- * Đủ duyệt = mọi phiếu ca (≥ 1) đã duyệt VÀ giờ duyệt không sớm hơn kiện thành phẩm cuối của các ca sản xuất trong ngày
- * (người dùng chốt 2026-11-25). Người duyệt = duyet_boi của phiếu ca duyệt muộn nhất.
+ * Đủ duyệt = mọi phần Ca/Tổ (≥ 1, bỏ phần trống) đã duyệt — kể cả phần "Báo nghỉ" đã duyệt xác nhận — VÀ không có kiện
+ * thành phẩm của ca nào quét SAU giờ duyệt phần chịu trách nhiệm ca đó (phiếu Ca; Ca không có phiếu thì phiếu Tổ phân ca
+ * có dòng ca đó). Người duyệt = duyet_boi của phần duyệt muộn nhất.
  */
 async function approvalOf(sections: ApprovalSection[], ctx: ApprovalCtx): Promise<ApprovalResult> {
-  const approved = sections.length > 0 && sections.every((s) => s.trang_thai === "da_duyet" && s.duyet_luc)
-  if (!approved) return { approved: false, approval: null, approvalKey: "", warning: null }
-  const last = [...sections].sort((a, b) => (b.duyet_luc || "").localeCompare(a.duyet_luc || ""))[0]
-  if (await hasScanAfter(ctx.factoryId, ctx.ngay, ctx.caCodes, last.duyet_luc as string)) {
-    return {
-      approved: false,
-      approval: null,
-      approvalKey: "",
-      warning: "Có kiện thành phẩm quét sau giờ duyệt điểm danh — quản trị viên mở lại phiếu ca và duyệt lại để in dấu duyệt.",
+  const fail = (reasonCode: F01ReasonCode, unapprovedDetails: string[] = [], warning: string | null = null): ApprovalResult => ({
+    approved: false,
+    approval: null,
+    approvalKey: "",
+    warning,
+    reasonCode,
+    unapprovedDetails,
+  })
+  if (sections.length === 0) return fail("no_sections")
+  const pending = sections.filter((s) => !isSectionApproved(s))
+  if (pending.length > 0) {
+    return fail(
+      "pending_sections",
+      pending.map((s) => `${ctx.unitTen.get(s.ca || "") || `Ca ${s.ca || ""}`} (${sectionStatusShort(s)})`),
+    )
+  }
+  // Mốc duyệt chịu trách nhiệm từng ca sản xuất.
+  const caLuc = new Map<string, string>()
+  for (const s of sections) {
+    if (s.ca && (ctx.unitLoai.get(s.ca) || "ca") === "ca" && s.duyet_luc) caLuc.set(s.ca, s.duyet_luc)
+  }
+  for (const s of sections) {
+    const cas = ctx.phanCaBySection.get(s.id)
+    if (!cas || !s.duyet_luc) continue
+    for (const c of cas) if (!caLuc.has(c) && (ctx.unitLoai.get(c) || "") === "ca") caLuc.set(c, s.duyet_luc)
+  }
+  for (const [ca, luc] of caLuc) {
+    if (await hasScanAfter(ctx.factoryId, ctx.ngay, ctx.dayChuyen, ca, luc)) {
+      return fail(
+        "scan_after_approve",
+        [ctx.unitTen.get(ca) || `Ca ${ca}`],
+        `Có kiện thành phẩm ${ctx.unitTen.get(ca) || `Ca ${ca}`} quét sau giờ duyệt điểm danh — quản trị viên mở lại phiếu và duyệt lại để in dấu duyệt.`,
+      )
     }
   }
+  const last = [...sections].sort((a, b) => (b.duyet_luc || "").localeCompare(a.duyet_luc || ""))[0]
   let ten = "—"
   if (last.duyet_boi) {
     const { data: p } = await getSupabaseAdmin().from("profiles").select("full_name, username").eq("id", last.duyet_boi).maybeSingle()
@@ -148,31 +197,57 @@ async function approvalOf(sections: ApprovalSection[], ctx: ApprovalCtx): Promis
   const approvalKey = createHash("sha256")
     .update(sections.map((s) => `${s.id}:${s.duyet_luc}`).sort().join("|"))
     .digest("hex")
-  return { approved: true, approval: { ten, luc: last.duyet_luc as string }, approvalKey, warning: null }
+  return {
+    approved: true,
+    approval: { ten, luc: last.duyet_luc as string },
+    approvalKey,
+    warning: null,
+    reasonCode: null,
+    unapprovedDetails: [],
+  }
 }
 
-/** Mã ca sản xuất (đơn vị loại 'ca') của các phiếu ca — tổ không có kiện thành phẩm. */
-function productionCaCodes(sections: { ca?: string | null }[], unitLoai: Map<string, string>): string[] {
-  return Array.from(new Set(sections.map((s) => s.ca || "").filter((c) => c && (unitLoai.get(c) || "ca") === "ca")))
+/** section_id → các mã ca (khác CA_NGAY) có dòng ca_phan_cong trong phiếu đó. */
+function phanCaMap(lines: { section_id: string; ca_phan_cong?: string | null }[]): Map<string, Set<string>> {
+  const m = new Map<string, Set<string>>()
+  for (const l of lines) {
+    if (!l.ca_phan_cong || l.ca_phan_cong === "CA_NGAY") continue
+    const s = m.get(l.section_id) || new Set<string>()
+    s.add(l.ca_phan_cong)
+    m.set(l.section_id, s)
+  }
+  return m
 }
 
 async function sheetApproval(factoryId: string, sheetId: string) {
   const sb = getSupabaseAdmin()
-  const { data: sheet, error } = await sb.from("attendance_daily_sheets").select("id, factory_id, ngay").eq("id", sheetId).maybeSingle()
+  const { data: sheet, error } = await sb
+    .from("attendance_daily_sheets")
+    .select("id, factory_id, ngay, day_chuyen")
+    .eq("id", sheetId)
+    .maybeSingle()
   if (error) throw new Error(error.message)
   if (!sheet || sheet.factory_id !== factoryId) throw new Error("Không tìm thấy phiếu điểm danh.")
   const [{ data, error: e2 }, { data: ln, error: e3 }, { data: un, error: e4 }] = await Promise.all([
     sb.from("attendance_sheet_sections").select("id, loai, ca, trang_thai, duyet_luc, duyet_boi").eq("sheet_id", sheetId),
-    sb.from("attendance_sheet_lines").select("section_id").eq("sheet_id", sheetId).range(0, 9999),
-    sb.from("attendance_units").select("code, loai").eq("factory_id", factoryId),
+    sb.from("attendance_sheet_lines").select("section_id, ca_phan_cong").eq("sheet_id", sheetId).range(0, 9999),
+    sb.from("attendance_units").select("code, loai, ten").eq("factory_id", factoryId),
   ])
   for (const e of [e2, e3, e4]) if (e) throw new Error(e.message)
-  const withLines = new Set(((ln || []) as { section_id: string }[]).map((l) => l.section_id))
+  const lineRows = (ln || []) as { section_id: string; ca_phan_cong: string | null }[]
+  const withLines = new Set(lineRows.map((l) => l.section_id))
   const secs = ((data || []) as (ApprovalSection & { loai: string; ca: string | null })[]).filter(
     (s) => s.loai === "ca_san_xuat" && !isEmptyOpenSection(s, withLines),
   )
-  const unitLoai = new Map(((un || []) as { code: string; loai: string }[]).map((u) => [u.code, u.loai]))
-  return approvalOf(secs, { factoryId, ngay: sheet.ngay as string, caCodes: productionCaCodes(secs, unitLoai) })
+  const units = (un || []) as { code: string; loai: string; ten: string }[]
+  return approvalOf(secs, {
+    factoryId,
+    ngay: sheet.ngay as string,
+    dayChuyen: sheet.day_chuyen as string,
+    unitLoai: new Map(units.map((u) => [u.code, u.loai])),
+    unitTen: new Map(units.map((u) => [u.code, u.ten])),
+    phanCaBySection: phanCaMap(lineRows),
+  })
 }
 
 // ── Bản cứng F01/F02 (mục 5, mirror product/confirm/report-snapshots.ts) ──
@@ -301,7 +376,8 @@ export async function loadF01Model(accessToken: string | null, factoryId: string
   const [secRes, lineRes, jobRes, staffRows, facRes, grade, unitRes] = await Promise.all([
     sb
       .from("attendance_sheet_sections")
-      .select("id, loai, ca, ca_truong_ten, to_truong_staff_id, to_pho_staff_id, bat_dau_luc, ket_thuc_luc, trang_thai, duyet_luc, duyet_boi, vi_tri")
+      // "*" để vẫn chạy khi migration 20261235 (cột nghi_*) chưa chạy.
+      .select("*")
       .eq("sheet_id", sheetId),
     sb
       .from("attendance_sheet_lines")
@@ -552,9 +628,39 @@ export async function loadF01Model(accessToken: string | null, factoryId: string
     return out
   }
 
+  // Người báo nghỉ (tên hiển thị).
+  const offByIds = Array.from(new Set(sections.map((s) => s.nghi_boi).filter((x): x is string => !!x)))
+  const offByName = new Map<string, string>()
+  if (offByIds.length > 0) {
+    const { data: pr, error: prErr } = await sb.from("profiles").select("id, full_name, username").in("id", offByIds)
+    if (prErr) throw new Error(prErr.message)
+    for (const p of (pr || []) as { id: string; full_name: string | null; username: string | null }[]) {
+      offByName.set(p.id, p.full_name || p.username || "")
+    }
+  }
+
   const blocks: F01Block[] = sections.map((sec) => {
     const unit = unitMap.get(sec.ca || "")
     const loai: "ca" | "to" = unit?.loai === "to" ? "to" : "ca"
+    if (sec.trang_thai === "nghi") {
+      return {
+        code: sec.ca || "",
+        ten: unit?.ten || `Ca ${sec.ca || ""}`,
+        tenKm: unit?.ten_khmer || null,
+        loai,
+        truong: "",
+        pho: "",
+        coViTri: false,
+        gioBatDau: "",
+        gioKetThuc: "",
+        sanXuat: [],
+        rows: [],
+        isOff: true,
+        offReason: sec.nghi_ly_do || "",
+        offByName: sec.nghi_boi ? offByName.get(sec.nghi_boi) || "" : "",
+        offApproved: !!sec.duyet_luc,
+      }
+    }
     // Ca sản xuất không quét kiện nào ⇒ để trống giờ ca (người dùng chốt 2026-11-25; giờ mở phiếu không phải giờ làm thật).
     const caCoKien = loai === "ca" && lastScanOf(sec.ca) !== null
     const ls = lines.filter((l) => l.section_id === sec.id)
@@ -582,8 +688,8 @@ export async function loadF01Model(accessToken: string | null, factoryId: string
     jobs.find((j) => j.an_diem_danh && (!j.day_chuyen || j.day_chuyen === dayChuyen))
   if (xhJob && exportStaff.size > 0) {
     let target =
-      (xhJob.unit_code ? blocks.find((b) => b.code === xhJob.unit_code) : undefined) ||
-      blocks.find((b) => unitMap.get(b.code)?.to_nhom === "co_dien")
+      (xhJob.unit_code ? blocks.find((b) => b.code === xhJob.unit_code && !b.isOff) : undefined) ||
+      blocks.find((b) => unitMap.get(b.code)?.to_nhom === "co_dien" && !b.isOff)
     if (!target) {
       target = { code: "_XH", ten: xhJob.ten, tenKm: xhJob.ten_khmer, loai: "to", truong: "", pho: "", coViTri: false, gioBatDau: "", gioKetThuc: "", sanXuat: [], rows: [] }
       blocks.push(target)
@@ -606,11 +712,14 @@ export async function loadF01Model(accessToken: string | null, factoryId: string
   }
 
   // ── Duyệt ──
-  const unitLoai = new Map(((unitRes.data || []) as UnitRow[]).map((u) => [u.code, u.loai]))
-  const { approved, approval, approvalKey, warning: approvalWarning } = await approvalOf(sections, {
+  const unitRows = (unitRes.data || []) as UnitRow[]
+  const { approved, approval, approvalKey, warning: approvalWarning, reasonCode, unapprovedDetails } = await approvalOf(sections, {
     factoryId,
     ngay,
-    caCodes: productionCaCodes(sections, unitLoai),
+    dayChuyen,
+    unitLoai: new Map(unitRows.map((u) => [u.code, u.loai])),
+    unitTen: new Map(unitRows.map((u) => [u.code, u.ten])),
+    phanCaBySection: phanCaMap(lines),
   })
 
   return {
@@ -628,5 +737,7 @@ export async function loadF01Model(accessToken: string | null, factoryId: string
     approval,
     approvalKey,
     approvalWarning,
+    reasonCode,
+    unapprovedDetails,
   }
 }

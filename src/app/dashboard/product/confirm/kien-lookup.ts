@@ -62,6 +62,8 @@ export type ConfirmKienLookup = {
   existingLotBoc: string | null;
   // Ngăn KẾ HOẠCH của đúng kiện này (lot_prediction_lots.kien_X_ngan_id) — chỉ có khi lô có dự đoán.
   predictionNganId?: string | null;
+  /** Đợt 2: kiện vừa được chuyển sang ngăn kế hoạch hiện tại từ ngăn này (badge "Đã chuyển ngăn"). */
+  transferredFromNganMa?: string | null;
 };
 
 export type KienLookupLot = {
@@ -96,6 +98,16 @@ export type KienLookupTx = {
   boc: string | null;
   pallet: string[] | null;
   created_at: string | null;
+  /** Ngăn của giao dịch (đợt 2 — kiện đã sản xuất hiện đúng ngăn của chính nó). Gói cũ không có. */
+  ngan_id?: string | null;
+};
+
+/** Nhật ký đổi / chuyển ngăn kế hoạch của lô (lot_prediction_ngan_changes), mới nhất trước. */
+export type KienLookupNganChange = {
+  kien: string;
+  old_ngan_id: string | null;
+  new_ngan_id: string;
+  created_at: string | null;
 };
 
 export type KienLookupDraft = {
@@ -120,6 +132,8 @@ export type KienLookupSource = {
   txRows: KienLookupTx[];
   /** Nháp CHƯA gửi của cả lô (mọi kiện, mọi người), sắp created_at tăng dần. */
   drafts: KienLookupDraft[];
+  /** Nhật ký đổi ngăn kế hoạch (mới nhất trước). Gói cũ không có. */
+  nganChanges?: KienLookupNganChange[];
 };
 
 export type KienLookupContext = {
@@ -188,6 +202,12 @@ export function computeKienLookup(
 
   const predictedNganId = predicted ? predicted[`${kienField}_ngan_id` as keyof KienLookupPredicted] as string | null : null;
   const dayChuyenFromBatch = src.batchDayChuyen;
+  // Kiện vừa chuyển sang ngăn kế hoạch hiện tại ⇒ ngăn cũ (để hiện badge, tem giấy cũ còn ghi ngăn cũ).
+  const lastChange = (src.nganChanges || []).find((c) => c.kien === kien);
+  const transferredFromNganMa =
+    lastChange && predictedNganId && lastChange.new_ngan_id === predictedNganId && lastChange.old_ngan_id
+      ? ctx.nganInfo[lastChange.old_ngan_id]?.ma_ngan ?? null
+      : null;
 
   // Thuộc tính toàn lô: lô thật trước, thiếu thì lấy nháp SỚM NHẤT của lô (mọi kiện).
   let existingLotCsr: string | null = lot?.loai_csr ?? null;
@@ -250,14 +270,16 @@ export function computeKienLookup(
     };
 
     if (existingBanh >= maxPerKien) {
+      // P4: ngăn của CHÍNH kiện (giao dịch gần nhất có bành), không phải lots.ngan_id (= ngăn kiện khác).
+      const producedNganId = lastKienTx?.ngan_id ?? lot.ngan_id;
       return {
         ...common,
         status: "produced",
         dayChuyen: lot.day_chuyen,
         boc: lot.boc,
         pallet: lot.pallet,
-        nganId: lot.ngan_id,
-        ...primaryNganInfo,
+        nganId: producedNganId,
+        ...ngan(producedNganId),
         remainingBanh: 0,
       };
     }
@@ -288,6 +310,7 @@ export function computeKienLookup(
       ...(secondaryNganInfo ?? primaryNganInfo),
       remainingBanh: maxPerKien - totalClaimed,
       predictionNganId: predictedNganId,
+      transferredFromNganMa: nganIdForPartial === predictedNganId ? transferredFromNganMa : null,
     };
   }
 
@@ -329,6 +352,7 @@ export function computeKienLookup(
       status: totalClaimed > 0 ? "partial_kien" : "predicted",
       remainingBanh: config.max_per_kien - totalClaimed,
       predictionNganId: predictedNganId,
+      transferredFromNganMa,
     };
   }
 

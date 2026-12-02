@@ -5,7 +5,7 @@ import { EQUIPMENT_QR_DEFAULT_ORIGIN } from "@/lib/equipment-qr"
 import type { AttendanceCa, AttendanceDayChuyen, AttendanceJobType, AttendanceToNhom } from "./types"
 
 export type SheetStatus = "dang_lap" | "da_gui" | "da_duyet" | "tra_ve"
-export type SectionStatus = "dang_lam" | "da_gui" | "da_duyet" | "tra_ve"
+export type SectionStatus = "dang_lam" | "da_gui" | "da_duyet" | "tra_ve" | "nghi"
 
 export type AttendanceQrPoint = {
   id: string
@@ -53,6 +53,12 @@ export type AttendanceSection = {
   ghi_chu: string | null
   /** Vị trí phụ trách (migration 20261208). {} = chưa từng lưu ⇒ màn trực ca điền mặc định theo hồ sơ nhân sự. */
   vi_tri?: SectionPositions | null
+  /** 20261235 — Ca/Tổ đã "Báo nghỉ" (trang_thai 'nghi'). */
+  nghi_ly_do?: string | null
+  nghi_boi?: string | null
+  nghi_luc?: string | null
+  /** Điểm QR điểm danh người dùng chọn (gợi ý lần sau). */
+  qr_point_id?: string | null
 }
 
 // ── Ca / Tổ (đơn vị điểm danh, migration 20261210) ──
@@ -213,7 +219,7 @@ export type SheetLineDraft = {
 }
 
 export const SECTION_SELECT =
-  "id, sheet_id, factory_id, loai, ca, ca_truong_ten, to_truong_staff_id, to_pho_staff_id, truc_ca_user_id, truc_ca_staff_id, ngoai_phan_cong, bat_dau_luc, ket_thuc_luc, trang_thai, gui_luc, duyet_luc, duyet_boi, tra_ve_ly_do, tra_ve_luc, ghi_chu, vi_tri"
+  "id, sheet_id, factory_id, loai, ca, ca_truong_ten, to_truong_staff_id, to_pho_staff_id, truc_ca_user_id, truc_ca_staff_id, ngoai_phan_cong, bat_dau_luc, ket_thuc_luc, trang_thai, gui_luc, duyet_luc, duyet_boi, tra_ve_ly_do, tra_ve_luc, ghi_chu, vi_tri, nghi_ly_do, nghi_boi, nghi_luc, qr_point_id"
 
 export const LINE_SELECT =
   "id, section_id, stt, staff_id, cong_viec_id, cong_viec_ids, vehicle_id, xep_loai, diem_danh, vang_loai, ly_do_id, ly_do, thay_the_staff_id, thay_the_ten, ghi_chu, la_them_ngoai, giao_luc, gio_bd, gio_kt, ca_phan_cong, gui_luc, lap_boi, gui_boi, chot_ca"
@@ -223,6 +229,7 @@ export const SECTION_STATUS_LABEL: Record<SectionStatus, string> = {
   da_gui: "Chờ duyệt",
   da_duyet: "Đã duyệt",
   tra_ve: "Bị trả về",
+  nghi: "Báo nghỉ",
 }
 
 export function sectionLabel(
@@ -828,4 +835,88 @@ export function groupLinesByStaff(lines: SheetLineDraft[]): Map<string, SheetLin
 export function shortJobLabel(name: string, max = 14): string {
   const t = name.trim()
   return t.length > max ? `${t.slice(0, max - 1)}…` : t
+}
+
+// ── 20261235: điểm QR điểm danh — tiến độ Ca/Tổ + Ca/Tổ còn thiếu ──
+export type QrPoint = {
+  id: string
+  ten_diem: string
+  day_chuyen_mac_dinh: string | null
+  unit_code?: string | null
+  unit_codes?: string[] | null
+  is_active: boolean
+  sort_order: number
+}
+export const QR_POINT_SELECT = "id, ten_diem, day_chuyen_mac_dinh, unit_code, unit_codes, is_active, sort_order"
+/** Mã đặc biệt "Tất cả Ca/Tổ" (chỉ admin / người chấm công tất cả). */
+export const QR_ALL_UNITS = "__ALL__"
+
+export type DaySectionLite = {
+  id: string
+  ca: string | null
+  trang_thai: SectionStatus
+  duyet_luc: string | null
+  nghi_ly_do?: string | null
+  hasLines: boolean
+}
+export type QrUnitState = "da_duyet" | "da_gui" | "dang_cham" | "nghi" | "chua"
+export type QrUnitProgress = { code: string; ten: string; tenKm: string | null; state: QrUnitState; nghiApproved: boolean; nghiLyDo: string | null }
+
+/** Ca/Tổ áp cho 1 điểm QR + dây chuyền: unit_codes của điểm (rỗng ⇒ mọi Ca/Tổ đang dùng), lọc đúng dây chuyền. */
+export function qrPointUnitCodes(point: Pick<QrPoint, "unit_codes"> | null, units: AttendanceUnit[], dayChuyen: string): string[] {
+  const codes = (point?.unit_codes || []).filter(Boolean)
+  return units
+    .filter((u) => u.is_active && (!u.day_chuyen || u.day_chuyen === dayChuyen) && (codes.length === 0 || codes.includes(u.code)))
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .map((u) => u.code)
+}
+
+/** Trạng thái từng Ca/Tổ của điểm QR trong phiếu ngày (ngày + dây chuyền). Phần trống (đang lập / trả về, 0 dòng) = chưa. */
+export function qrUnitProgress(unitCodes: string[], units: AttendanceUnit[], daySections: DaySectionLite[]): QrUnitProgress[] {
+  const unitBy = new Map(units.map((u) => [u.code, u]))
+  return unitCodes.map((code) => {
+    const u = unitBy.get(code)
+    const s = daySections.find((x) => x.ca === code)
+    let state: QrUnitState = "chua"
+    if (s) {
+      if (s.trang_thai === "nghi") state = "nghi"
+      else if (s.trang_thai === "da_duyet") state = "da_duyet"
+      else if (s.trang_thai === "da_gui") state = "da_gui"
+      else if (s.hasLines) state = "dang_cham"
+    }
+    return {
+      code,
+      ten: u?.ten || code,
+      tenKm: u?.ten_khmer || null,
+      state,
+      nghiApproved: state === "nghi" && !!s?.duyet_luc,
+      nghiLyDo: state === "nghi" ? s?.nghi_ly_do || null : null,
+    }
+  })
+}
+
+/** Ca/Tổ của điểm QR chưa điểm danh và chưa báo nghỉ (trừ Ca/Tổ đang mở — sẽ gửi ngay). */
+export function computeMissingQrUnits(progress: QrUnitProgress[], exceptCode?: string): QrUnitProgress[] {
+  return progress.filter((p) => p.state === "chua" && p.code !== exceptCode)
+}
+
+/** Điểm QR gợi ý: điểm lần gần nhất (nếu còn dùng và khớp dây chuyền + Ca/Tổ khi có yêu cầu) → điểm đầu khớp. */
+export function pickQrPoint(
+  points: QrPoint[],
+  lastId: string | null,
+  units: AttendanceUnit[],
+  want?: { dayChuyen?: string | null; ca?: string | null },
+): QrPoint | null {
+  const active = points.filter((p) => p.is_active).sort((a, b) => a.sort_order - b.sort_order)
+  const fits = (p: QrPoint) => {
+    if (want?.dayChuyen && p.day_chuyen_mac_dinh && p.day_chuyen_mac_dinh !== want.dayChuyen) return false
+    if (want?.ca) {
+      const dc = want.dayChuyen || p.day_chuyen_mac_dinh || ""
+      if (!qrPointUnitCodes(p, units, dc || "Mủ tạp").includes(want.ca)) return false
+    }
+    return true
+  }
+  const last = lastId ? active.find((p) => p.id === lastId) : undefined
+  if (last && fits(last)) return last
+  return active.find(fits) || null
 }

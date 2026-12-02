@@ -192,6 +192,8 @@ export const ATTENDANCE_SHEET_STATUS: Record<string, StatusEntry> = {
   da_gui: { label: "Chờ duyệt", tone: "pending" },
   da_duyet: { label: "Đã duyệt", tone: "valid" },
   tra_ve: { label: "Bị trả về", tone: "returned" },
+  /** 20261235 — Ca/Tổ đã báo nghỉ (nhãn đã duyệt / chờ duyệt hiển thị riêng theo duyet_luc). */
+  nghi: { label: "Báo nghỉ", tone: "draft" },
 }
 
 /** kpi_tasks.trang_thai — nhãn khớp KPI_STATUS_LABEL (src/lib/kpi-tasks.ts). */

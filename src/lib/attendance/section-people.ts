@@ -14,10 +14,23 @@ export type SectionLineLike = {
   thay_the_ten: string | null
 }
 
-/** Phiếu ca "trống" = đang lập, chưa có dòng nào (chỉ mở xem / ca không làm việc) ⇒ không tính vào phiếu ngày,
- *  không chặn duyệt — cùng quy tắc với attendance_recompute_sheet (migration 20261212). */
+/** Phiếu ca "trống" = đang lập / bị trả về, chưa có dòng nào (chỉ mở xem / ca không làm việc) ⇒ không tính vào phiếu
+ *  ngày, không chặn duyệt — cùng quy tắc với attendance_recompute_sheet (migration 20261235). Phiếu "Báo nghỉ" không trống. */
 export function isEmptyOpenSection(s: { id: string; trang_thai: string }, sectionIdsWithLines: Set<string>) {
-  return s.trang_thai === "dang_lam" && !sectionIdsWithLines.has(s.id)
+  return (s.trang_thai === "dang_lam" || s.trang_thai === "tra_ve") && !sectionIdsWithLines.has(s.id)
+}
+
+/** Phần Ca/Tổ được tính là ĐÃ DUYỆT: đã duyệt, hoặc đã báo nghỉ và văn phòng đã duyệt xác nhận. */
+export function isSectionApproved(s: { trang_thai: string; duyet_luc: string | null }) {
+  return (s.trang_thai === "da_duyet" || s.trang_thai === "nghi") && !!s.duyet_luc
+}
+
+/** Nhãn ngắn trạng thái phần Ca/Tổ (dùng trong danh sách "chưa duyệt"). */
+export function sectionStatusShort(s: { trang_thai: string; duyet_luc: string | null }): string {
+  if (s.trang_thai === "nghi") return s.duyet_luc ? "Đã duyệt nghỉ" : "Báo nghỉ · chờ duyệt"
+  return (
+    { dang_lam: "Đang chấm", da_gui: "Chờ duyệt", da_duyet: "Đã duyệt", tra_ve: "Bị trả về" } as Record<string, string>
+  )[s.trang_thai] || s.trang_thai
 }
 
 /** Việc của dòng: `cong_viec_ids` (nhiều việc, 20261206); dòng cũ chỉ có `cong_viec_id`. */

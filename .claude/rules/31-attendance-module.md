@@ -541,3 +541,29 @@ attendance.*; 1 dòng group_id NULL + 1 dòng / nhóm, thứ tự y hệt KPI 20
 số chung → 6). Client: `buildTuaMap` / `tuaFor` / `standardDaysFor` (`src/lib/attendance/calendar.ts`), nhóm = nhóm chính
 (`personnel_group_members.is_primary`). RPC lỗi / chưa chạy ⇒ 6 như cũ. Mọi `CREATE OR REPLACE kpi_attendance_summary_internal`
 đổi thứ tự tra tua ⇒ sửa cả RPC này.
+
+## Đợt 2 GĐ1 — "Để sau" / "Báo nghỉ" + điểm QR điểm danh + làm rõ "chưa duyệt đủ" (2026-12-02, chờ chạy migration 20261235 + test tay)
+Nguồn: `cung_cap_dl/sua_bug_2.md` Phần 3. Migration `20261235_attendance_section_off_status.sql` (**chạy tay TRƯỚC deploy** — `SECTION_SELECT`
+đọc cột `nghi_*`, `qr_point_id`). Mọi `CREATE OR REPLACE` recompute_sheet / discard_section / review_sections / lock_section_for_edit về sau
+chép từ file này (save ← 20261223, submit ← 20261229, open ← 20261222 không đổi).
+- **Để sau** (`attendance_discard_section`): chỉ xoá nháp, không khoá. Không phải admin: chỉ phiếu đang lập / trả về không có dòng đã gửi;
+  phiếu Tổ có phân công người khác giao ⇒ chỉ xoá dòng của mình (`mode: own_lines`). Admin bỏ được phiếu đã gửi / đã duyệt (lý do bắt buộc,
+  ngày công tính lại qua `attendance_recompute_staff_days_internal`). Luôn ghi `attendance_section_logs` (`bo_phieu_ca` / `bo_phan_cua_toi`).
+- **Báo nghỉ** (`attendance_mark_section_off`): `trang_thai = 'nghi'` + `nghi_ly_do/boi/luc`, lý do bắt buộc, xoá dòng, KHÔNG xoá phiếu.
+  Ca sản xuất có kiện TP (ngày + ca + `lots.day_chuyen` hoặc NULL) ⇒ chặn. Đã gửi / đã duyệt ⇒ chỉ admin. Phiếu `nghi`: lock_section_for_edit
+  chặn lưu / gửi; open trả nguyên phiếu. Văn phòng CHỈ "Duyệt xác nhận nghỉ" (review 'duyet' ghi `duyet_luc`, 'tra_ve' bị từ chối).
+  Mở lại CHỈ admin (`attendance_reopen_off_section`, lý do). Chuông "Báo nghỉ chờ duyệt xác nhận".
+- **Chặn 2 chiều với Thành phẩm**: Ca đã báo nghỉ ⇒ `shiftAttendanceStatus.offDayChuyens` ⇒ `saveDraftKien` từ chối (kể cả mục offline, kể
+  cả Tổ phân ca có dòng `CA_NGAY`); Hub hiện "đã báo nghỉ".
+- **Đủ duyệt** (`approvalOf`, `sheet-report-actions.ts`): phần duyệt = `da_duyet` hoặc `nghi` có `duyet_luc` (`isSectionApproved`); phần
+  trống = đang lập / trả về, 0 dòng (`isEmptyOpenSection`). Kiện quét sau duyệt: so TỪNG ca với `duyet_luc` của chính phần chịu trách nhiệm
+  (Ca; Ca không có phiếu ⇒ phiếu Tổ phân ca có dòng ca đó), lọc dây chuyền phiếu; lỗi truy vấn ⇒ ném lỗi. `reasonCode` + `unapprovedDetails`
+  ⇒ TKSX in câu đỏ song ngữ đúng lý do; khối Ca/Tổ nghỉ in "NGHỈ (Không làm việc) — Lý do …" (+ "(Chờ duyệt)").
+- **Điểm QR điểm danh** (màn `/dashboard/attendance/shift`): `?qr=` khoá cứng; `?section=` không hỏi; vào thẳng / `from=product` ⇒ điểm QR
+  lần gần nhất (localStorage `attendance_qr_point:{uid}` → `attendance_sheet_sections.qr_point_id` của người đó), `from=product` ưu tiên
+  điểm khớp (dc, ca) (`pickQrPoint`), không có ⇒ hộp chọn. "Đổi điểm QR"; admin / mark / mark_all có "Tất cả Ca/Tổ". Chưa có điểm QR ⇒
+  như cũ. Dải chip tiến độ (`qrUnitProgress`) + cảnh báo thiếu (`computeMissingQrUnits`) ở CẢ "Gửi chấm công" lẫn "Gửi tất cả", phải tick
+  xác nhận mới gửi. Bỏ logic gộp union QR.
+- `from=product`: link mang `&dc=`; ca ưu tiên `ca` URL → Ca/Tổ mặc định hồ sơ → phân công; banner "Lưu tạm & quay lại quét" |
+  "Gửi chấm công & quay lại quét".
+- Thêm / xoá dòng làm phiếu đổi trống ↔ có người ⇒ trigger `trg_attendance_sheet_lines_recompute` tính lại phiếu ngày.

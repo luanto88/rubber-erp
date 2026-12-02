@@ -941,3 +941,30 @@ Mất mạng không chặn. Chi tiết: rule 31 mục "Sửa sau test A2".
 - Sau test GĐ8 (2026-11-30, chờ test tay): ca CHỈ 1 tổ hợp ⇒ dòng Tổng ghi luôn tổ hợp "Tổng CSR10 · B004VRC10 · 35 kg · TM"
   (ô gộp 2 cột); dòng tổ hợp (≥ 2) KHÔNG còn "– ". Nhãn tổ hợp + cột Bọc của dòng lô luôn 1 dòng — co chữ theo bề rộng ô
   (`fitFontSize`, 7,6 → tối thiểu 5 pt, overflow visible).
+
+## 4.30. Đợt 2 GĐ2 — Chuyển ngăn dự kiến + vá quyền màn Dự đoán / quét QR (2026-12-02, chờ chạy migration 20261236 + test tay)
+- Migration `20261236_lot_prediction_bulk_transfer.sql` (**chạy tay TRƯỚC deploy**): `lot_prediction_ngans_used_kg()` (sức chứa SQL =
+  thật + dự kiến + giữ chỗ, PHẢI khớp `computeNganCapacities` — kiểm bằng `scripts/check-prediction-capacity.mjs`),
+  `lot_prediction_assert_ngan_capacity()` (110% trong khoá), RPC `transfer_predicted_kiens_ngan` (chuyển dải kiện, mỗi nhóm thông số
+  tạo 1 "đợt chuyển ngăn" ở ngăn đích: `lot_prediction_batches.transfer_group_id / transfer_from_ngan_id / transfer_reason`, kiện trỏ
+  `kien_X_batch_id` sang đợt đó ⇒ in lại tem theo đợt), `update_predicted_lot_kiens` (sửa lô ở Lịch sử: chặn kiện đã SX / có nháp, ghi
+  nhật ký `nguon = sua_lo`), `swap_predicted_kien_ngan` kiểm 110% trong khoá, `submit_confirm_draft_batch` (chép 20261213 + kiện chưa có
+  bành mà nháp ≠ ngăn kế hoạch ⇒ ghi theo ngăn kế hoạch, trả `ngan_doi_tu`; ngăn phải Chờ/Đang SX trừ admin; CHỈ service_role).
+  `lot_prediction_ngan_changes` thêm `transfer_group_id`, `reason`, `nguon` (doi_ngan | chuyen_ngan | sua_lo).
+  Mọi `CREATE OR REPLACE submit_confirm_draft_batch` về sau chép từ 20261236.
+- Phần tính sức chứa + tra cứu dùng chung chuyển sang `predict/prediction-server.ts` (KHÔNG "use server" — trước đây là server action
+  nhận factoryId tuỳ ý). Mọi server action `predict/actions.ts` nhận access token: xem = `product.predict_view|predict_manage`, tạo /
+  sửa / chuyển / in lại = `predict_manage`, Hủy lô / Xoá đợt / Mở lại ngăn đã đóng = admin. Đợt chuyển ngăn không xoá được; đợt có kiện
+  đã chuyển / nối tiếp sang đợt khác cũng không xoá được.
+- Màn quét QR: `loadDrafts / deleteDraft / submitConfirmDraftBatch / loadShiftHistory` nhận token (bỏ userId / isAdmin client gửi);
+  `savedOffline` chỉ được tin khi `queuedAt` (giờ quét trên máy) cách lúc gửi ≥ 30 giây và ngày SX ≤ hôm nay. Lô dự đoán Hủy không còn
+  là dự kiến (`resolveKienForConfirm`, `saveDraftKien`, `markLotPredictionRealized`). `saveDraftKien`: kiện chưa có bành mà ngăn gửi lên ≠
+  ngăn kế hoạch ⇒ mục mất mạng / "Chưa kiểm tra" tự ghi theo ngăn mới (hàng đợi hiện "Lô X kiện D: đã chuyển ngăn N12 → N11"); đang có
+  mạng ⇒ báo "quét lại tem". Kiện đã sản xuất hiện ngăn của CHÍNH kiện (giao dịch gần nhất), không phải `lots.ngan_id` (P4); kiện vừa
+  chuyển hiện badge "Đã chuyển ngăn N12 → N11".
+- Đổi ngăn khi quét QR (`loadSwapCandidateNgans`) nay gồm cả ngăn chưa từng dự đoán (Chờ/Đang SX, còn nguyên liệu).
+- UI `predict/page.tsx`: banner forest + 3 tab "Tạo dự đoán" (2 cột 65/35, thẻ Xem trước sticky) · "Chuyển ngăn dự kiến"
+  (`_components/transfer-panel.tsx`: ngăn nguồn → ma trận Lô × A–D, Shift chọn dải, bấm mã lô chọn tới hết, "Gợi ý điểm cắt" vừa 110% →
+  ngăn đích (% trước → sau) → lý do bắt buộc, tick "Chuyển luôn nháp", tick "Đóng dự kiến ngăn nguồn" → kết quả + In lại tem) ·
+  "Lịch sử dự đoán" (FilterBar: ngày, ngăn, CSR, loại đợt; `enterprise-table` + dòng xổ lô × ngăn từng kiện; "Tải thêm" 50 đợt/lần;
+  khối "Ngăn đã đóng dự kiến" thu gọn + tìm, "Mở lại" chỉ admin; ngăn vừa mở lại không tick sẵn "đóng dự kiến").

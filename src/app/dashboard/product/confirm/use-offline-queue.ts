@@ -28,7 +28,7 @@ const RETRY_INTERVAL_MS = 60 * 1000;
 export const PACK_STALE_MS = 12 * 60 * 60 * 1000;
 
 export type SendOutcome =
-  | { kind: "ok"; alreadySaved: boolean }
+  | { kind: "ok"; alreadySaved: boolean; nganChanged?: string }
   | { kind: "error"; error: string }
   | { kind: "network" }
   | { kind: "auth" };
@@ -54,6 +54,8 @@ export function useOfflineQueue(params: {
   const [pack, setPack] = useState<ConfirmOfflinePack | null>(null);
   const [syncProgress, setSyncProgress] = useState<{ done: number; total: number } | null>(null);
   const [authExpired, setAuthExpired] = useState(false);
+  /** Đợt 2: kiện quét lúc mất mạng theo ngăn cũ — server đã ghi theo ngăn kế hoạch mới. */
+  const [nganNotices, setNganNotices] = useState<string[]>([]);
 
   const syncingRef = useRef(false);
   const inFlightRef = useRef(new Set<string>());
@@ -127,6 +129,7 @@ export function useOfflineQueue(params: {
             nap: item.nap ?? null,
             unverified: item.unverified,
             savedOffline: item.savedOffline === true,
+            queuedAt: item.scannedAt,
           });
         } catch {
           // Server action ném lỗi = không tới được server (mạng). Lỗi nghiệp vụ luôn là success:false.
@@ -135,7 +138,13 @@ export function useOfflineQueue(params: {
         }
         if (result.success) {
           await deleteConfirmQueueItem(item.id);
-          return { kind: "ok", alreadySaved: !!result.alreadySaved };
+          let nganChanged: string | undefined;
+          if (result.nganChanged) {
+            nganChanged = `Lô ${item.maLo} kiện ${item.kien}: đã chuyển ngăn ${result.nganChanged.fromMa || "?"} → ${result.nganChanged.toMa || "?"}`;
+            const msg = nganChanged;
+            setNganNotices((prev) => [...prev, msg].slice(-20));
+          }
+          return { kind: "ok", alreadySaved: !!result.alreadySaved, nganChanged };
         }
         await setStatus(item, "loi", result.error);
         return { kind: "error", error: result.error };
@@ -284,6 +293,8 @@ export function useOfflineQueue(params: {
     pack,
     syncProgress,
     authExpired,
+    nganNotices,
+    clearNganNotices: () => setNganNotices([]),
     enqueue,
     sendNow,
     syncNow,

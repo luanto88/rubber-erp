@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic"
 type CompletionRow = {
   id: string
   request_id: string
+  line_id: string | null
   item_id: string | null
   item_name: string | null
   unit: string | null
@@ -35,6 +36,7 @@ type RequestRow = {
   giam_doc_user_id: string | null
   ke_toan_user_id: string | null
   created_by: string | null
+  lap_boi_id: string | null
   maintenance_record_id: string | null
 }
 
@@ -50,7 +52,7 @@ export async function GET(req: NextRequest) {
     const completions = await fetchAllPaginated<CompletionRow>((a, b) => {
       let q = supabaseAdmin
         .from("purchase_service_completions")
-        .select("id, request_id, item_id, item_name, unit, so_luong, don_gia, loai_tien, ngay, nha_cung_cap, ghi_chu, image_urls, created_by, created_at")
+        .select("id, request_id, line_id, item_id, item_name, unit, so_luong, don_gia, loai_tien, ngay, nha_cung_cap, ghi_chu, image_urls, created_by, created_at")
         .eq("factory_id", actor.factoryId)
         .order("ngay", { ascending: false })
         .order("id", { ascending: true })
@@ -65,7 +67,7 @@ export async function GET(req: NextRequest) {
     for (let i = 0; i < reqIds.length; i += 200) {
       const { data, error } = await supabaseAdmin
         .from("purchase_requests")
-        .select("id, so, nam, bo_phan, nguoi_de_nghi_id, giam_doc_user_id, ke_toan_user_id, created_by, maintenance_record_id")
+        .select("id, so, nam, bo_phan, nguoi_de_nghi_id, giam_doc_user_id, ke_toan_user_id, created_by, lap_boi_id, maintenance_record_id")
         .eq("factory_id", actor.factoryId)
         .in("id", reqIds.slice(i, i + 200))
       if (error) return NextResponse.json({ error: error.message }, { status: 500 })
@@ -78,11 +80,29 @@ export async function GET(req: NextRequest) {
       if (!r) return false
       if (boPhan.length && !(r.bo_phan && boPhan.includes(r.bo_phan as (typeof boPhan)[number]))) return false
       if (canAll) return true
-      return [r.nguoi_de_nghi_id, r.giam_doc_user_id, r.ke_toan_user_id, r.created_by].includes(u) || c.created_by === u
+      return [r.nguoi_de_nghi_id, r.giam_doc_user_id, r.ke_toan_user_id, r.created_by, r.lap_boi_id].includes(u) || c.created_by === u
     })
 
-    // Biên bản liên kết + tên người xác nhận.
-    const recIds = [...new Set(visible.map((c) => requests.get(c.request_id)?.maintenance_record_id).filter((v): v is string => !!v))]
+    // Biên bản liên kết: theo DÒNG (purchase_request_lines.maintenance_record_id) → phân bổ → biên bản của phiếu.
+    const lineIds = [...new Set(visible.map((c) => c.line_id).filter((v): v is string => !!v))]
+    const recByLine = new Map<string, string>()
+    for (let i = 0; i < lineIds.length; i += 200) {
+      const chunk = lineIds.slice(i, i + 200)
+      const { data: ls } = await supabaseAdmin.from("purchase_request_lines").select("id, maintenance_record_id").in("id", chunk)
+      for (const l of (ls || []) as { id: string; maintenance_record_id: string | null }[]) {
+        if (l.maintenance_record_id) recByLine.set(l.id, l.maintenance_record_id)
+      }
+      const { data: al, error: alErr } = await supabaseAdmin
+        .from("purchase_line_record_allocations").select("line_id, maintenance_record_id").in("line_id", chunk).order("created_at")
+      if (!alErr) {
+        for (const a of (al || []) as { line_id: string; maintenance_record_id: string }[]) {
+          if (!recByLine.has(a.line_id)) recByLine.set(a.line_id, a.maintenance_record_id)
+        }
+      }
+    }
+    const recordOf = (c: { line_id?: string | null; request_id: string }) =>
+      (c.line_id && recByLine.get(c.line_id)) || requests.get(c.request_id)?.maintenance_record_id || null
+    const recIds = [...new Set(visible.map(recordOf).filter((v): v is string => !!v))]
     const maBb = new Map<string, string | null>()
     for (let i = 0; i < recIds.length; i += 200) {
       const { data } = await supabaseAdmin.from("maintenance_records").select("id, ma_bb").in("id", recIds.slice(i, i + 200))
@@ -106,8 +126,8 @@ export async function GET(req: NextRequest) {
         so: r.so,
         nam: r.nam,
         bo_phan: r.bo_phan,
-        maintenance_record_id: r.maintenance_record_id,
-        ma_bb: r.maintenance_record_id ? maBb.get(r.maintenance_record_id) || null : null,
+        maintenance_record_id: recordOf(c),
+        ma_bb: recordOf(c) ? maBb.get(recordOf(c) as string) || null : null,
         nguoi_xac_nhan: c.created_by ? names.get(c.created_by) || "" : "",
       }
     })

@@ -533,6 +533,14 @@ export async function getAttendanceTasks(factoryId: string, user: SessionUser): 
       .eq("factory_id", factoryId)
       .eq("trang_thai", "da_gui")
     items.push({ label: "Phần điểm danh chờ duyệt", count: error ? 0 : count || 0, link: "/dashboard/attendance?tab=sheets" })
+    // 20261235 — Ca/Tổ đã báo nghỉ chờ văn phòng duyệt xác nhận (trước migration: lỗi ⇒ 0).
+    const { count: offCount, error: offErr } = await supabase
+      .from("attendance_sheet_sections")
+      .select("id", { count: "exact", head: true })
+      .eq("factory_id", factoryId)
+      .eq("trang_thai", "nghi")
+      .is("duyet_luc", null)
+    items.push({ label: "Báo nghỉ chờ duyệt xác nhận", count: offErr ? 0 : offCount || 0, link: "/dashboard/attendance?tab=sheets" })
   }
   if (isAdmin || ["attendance.shift_check", "attendance.mark", "attendance.mark_all"].some((p) => hasPermission(user, p))) {
     const { count, error } = await supabase

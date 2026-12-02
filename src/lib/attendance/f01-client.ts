@@ -50,7 +50,12 @@ export async function resolveF01Pdf(factoryId: string, sheetId: string): Promise
   const model = await loadF01Model(t, factoryId, sheetId)
   const bytes = await buildF01PdfBytes(model)
   const fileName = f01FileName(model)
-  if (!model.approved) return { bytes, fileName, kind: "preview", snapshot: null, warning: model.approvalWarning || null, sheetId }
+  if (!model.approved) {
+    // 20261235 — nêu rõ vì sao chưa đủ duyệt (phần nào chưa duyệt / kiện quét sau giờ duyệt).
+    const pending = model.reasonCode === "pending_sections" && model.unapprovedDetails?.length ? `Chưa duyệt đủ các ca: ${model.unapprovedDetails.join(", ")}.` : null
+    const none = model.reasonCode === "no_sections" ? "Chưa có Ca/Tổ nào điểm danh." : null
+    return { bytes, fileName, kind: "preview", snapshot: null, warning: model.approvalWarning || pending || none, sheetId }
+  }
   if (state?.unavailable) {
     return { bytes, fileName, kind: "live", snapshot: null, warning: "Chưa cấu hình lưu bản cứng (migration 20261207) — đang xem bản dựng trực tiếp.", sheetId }
   }

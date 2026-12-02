@@ -11,6 +11,10 @@ export type ShiftAttendanceStatus = {
   taken: boolean
   /** Dây chuyền đã có điểm danh. */
   dayChuyens: string[]
+  /** 20261235 — dây chuyền mà Ca này đã "Báo nghỉ" ⇒ chặn quét thành phẩm (kể cả Tổ phân ca có dòng Cả ngày). */
+  offDayChuyens?: string[]
+  /** Lý do báo nghỉ (phần đầu tiên). */
+  offReason?: string | null
 }
 
 export async function shiftAttendanceStatus(
@@ -49,13 +53,19 @@ export async function shiftAttendanceStatus(
 
   const { data: secs, error: secErr } = await sb
     .from("attendance_sheet_sections")
-    .select("id, sheet_id, ca")
+    // "*" để vẫn chạy khi migration 20261235 (nghi_ly_do) chưa chạy.
+    .select("*")
     .in("sheet_id", sheetList.map((s) => s.id))
     .eq("loai", "ca_san_xuat")
     .in("ca", [ca, ...phanCaCodes])
   if (secErr) return none
-  const secList = (secs || []) as { id: string; sheet_id: string; ca: string }[]
-  if (secList.length === 0) return { applies: true, taken: false, dayChuyens: [] }
+  const secAll = (secs || []) as { id: string; sheet_id: string; ca: string; trang_thai: string; nghi_ly_do?: string | null }[]
+  const dcOfSheet = new Map(sheetList.map((s) => [s.id, s.day_chuyen]))
+  const offSecs = secAll.filter((s) => s.ca === ca && s.trang_thai === "nghi")
+  const offDayChuyens = Array.from(new Set(offSecs.map((s) => dcOfSheet.get(s.sheet_id) || ""))).filter(Boolean)
+  const offReason = offSecs[0]?.nghi_ly_do ?? null
+  const secList = secAll.filter((s) => !offDayChuyens.includes(dcOfSheet.get(s.sheet_id) || ""))
+  if (secList.length === 0) return { applies: true, taken: false, dayChuyens: [], offDayChuyens, offReason }
 
   const { data: lines, error: lnErr } = await sb
     .from("attendance_sheet_lines")
@@ -69,7 +79,6 @@ export async function shiftAttendanceStatus(
       .filter((l) => caOfSec.get(l.section_id) === ca || l.ca_phan_cong === ca || l.ca_phan_cong === "CA_NGAY")
       .map((l) => l.section_id),
   )
-  const dcOfSheet = new Map(sheetList.map((s) => [s.id, s.day_chuyen]))
   const done = Array.from(new Set(secList.filter((s) => withLines.has(s.id)).map((s) => dcOfSheet.get(s.sheet_id) || ""))).filter(Boolean)
-  return { applies: true, taken: done.length > 0, dayChuyens: done }
+  return { applies: true, taken: done.length > 0, dayChuyens: done, offDayChuyens, offReason }
 }

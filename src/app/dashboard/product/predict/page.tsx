@@ -2,13 +2,25 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Trash2, FileText } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, FileText, History, Lock, Printer, ScanLine, Trash2, Unlock } from "lucide-react";
 import {
+  forceRefreshAuthSession,
   getActiveFactoryId,
+  getFreshAuthSession,
   hasPermission,
   hydrateActiveSession,
+  signOutEverywhere,
   type SessionUser,
 } from "@/lib/auth";
+import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner";
+import { FilterBar } from "@/app/dashboard/_components/filter-bar";
+import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme";
+import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs";
+import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge";
+import { ListState } from "@/app/dashboard/_components/doc-ui/list-state";
+import { ExpandableRow, ExpandHeaderCell } from "@/app/dashboard/_components/doc-ui/expandable-row";
+import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action";
+import { TransferPanel } from "@/app/dashboard/product/predict/_components/transfer-panel";
 import { supabase } from "@/lib/supabase";
 import { ModalShell } from "@/app/dashboard/_components/modal-shell";
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper";
@@ -52,7 +64,41 @@ import {
   type PredictionLotRow,
   type PendingCarryLot,
   type ClosedNgan,
+  type PredictionBatchFilter,
 } from "@/app/dashboard/product/predict/actions";
+
+const AUTH_EXPIRED_RE = /Phiên đăng nhập (đã hết hạn|không hợp lệ)/i;
+
+async function tok(): Promise<string | null> {
+  return (await getFreshAuthSession())?.access_token ?? null;
+}
+
+async function withFreshTok<T>(fn: (t: string | null) => Promise<T>): Promise<T> {
+  const first = await tok();
+  try {
+    return await fn(first);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!AUTH_EXPIRED_RE.test(msg)) throw err;
+    const refreshed = await forceRefreshAuthSession();
+    if (!refreshed?.access_token) {
+      throw new Error("Phiên đăng nhập đã hết hạn hoặc bị đăng xuất ở tab khác. Vui lòng đăng nhập lại.");
+    }
+    return await fn(refreshed.access_token);
+  }
+}
+
+async function reloginPredict() {
+  await signOutEverywhere().catch(() => undefined);
+  const next = encodeURIComponent(window.location.pathname + window.location.search);
+  window.location.assign(`/login?next=${next}`);
+}
+
+function fmtDateTime(iso: string) {
+  return new Date(iso).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
+}
+
+const HISTORY_PAGE = 50;
 
 const KIEN_COLS: {
   key: "kien_a_ngan_id" | "kien_b_ngan_id" | "kien_c_ngan_id" | "kien_d_ngan_id";
@@ -91,7 +137,7 @@ export default function ProductPredictPage() {
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
   const [factoryPrefix, setFactoryPrefix] = useState<"CSR" | "SVR">("CSR");
 
-  const [tab, setTab] = useState<"create" | "history">("create");
+  const [tab, setTab] = useState<"create" | "transfer" | "history">("create");
   const [ngans, setNgans] = useState<PredictAvailableNgan[]>([]);
   // Thứ tự trong mảng = thứ tự người dùng bấm chọn (FilterMultiSelect luôn append vào cuối)
   const [selectedNganIds, setSelectedNganIds] = useState<string[]>([]);
@@ -111,8 +157,10 @@ export default function ProductPredictPage() {
   // Số kiện lẻ (0-3) của lô "đuôi" — chỉ có ý nghĩa/hiển thị khi chọn đúng 1 ngăn; multi-ngăn
   // luôn giữ "" (null khi gửi server → RPC tự auto-max như hành vi cũ).
   const [trailingKienCount, setTrailingKienCount] = useState<number | "">("");
-  // Checkbox "đánh dấu ngăn đã dự kiến xong" — mặc định tick theo yêu cầu nghiệp vụ.
+  // Checkbox "đánh dấu ngăn đã dự kiến xong" — mặc định tick theo yêu cầu nghiệp vụ; KHÔNG tick sẵn cho
+  // ngăn vừa được "Mở lại" (P9 — trước đây ngăn vừa mở lại bị đóng ngay ở lần tạo kế tiếp).
   const [closesNganChecked, setClosesNganChecked] = useState(true);
+  const [reopenedNganIds, setReopenedNganIds] = useState<Set<string>>(new Set());
   const [preview, setPreview] = useState<{ kienWeightKg: number; lotWeightKg: number; availableKg: number; suggestedLotCount: number } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [pendingCarry, setPendingCarry] = useState<PendingCarryLot | null>(null);
@@ -133,7 +181,22 @@ export default function ProductPredictPage() {
   const [overrideStartNumChecking, setOverrideStartNumChecking] = useState(false);
 
   const [batches, setBatches] = useState<PredictionBatchRow[]>([]);
+  const [batchesHasMore, setBatchesHasMore] = useState(false);
+  const [batchesLoading, setBatchesLoading] = useState(false);
+  const [batchesError, setBatchesError] = useState<string | null>(null);
+  const [histFrom, setHistFrom] = useState("");
+  const [histTo, setHistTo] = useState("");
+  const [histNgans, setHistNgans] = useState<string[]>([]);
+  const [histCsr, setHistCsr] = useState<string[]>([]);
+  const [histKind, setHistKind] = useState<"all" | "du_doan" | "chuyen_ngan">("all");
+  const [closedOpen, setClosedOpen] = useState(false);
+  const [closedSearch, setClosedSearch] = useState("");
+  const [closedFrom, setClosedFrom] = useState("");
+  const [closedTo, setClosedTo] = useState("");
+  const [closedLoaiNl, setClosedLoaiNl] = useState<string[]>([]);
+  const [closedGhiChu, setClosedGhiChu] = useState<string[]>([]);
   const [closedNgans, setClosedNgans] = useState<ClosedNgan[]>([]);
+  const [nganMaById, setNganMaById] = useState<Record<string, string>>({});
   const [reopeningId, setReopeningId] = useState<string | null>(null);
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
   const [batchLots, setBatchLots] = useState<Record<string, PredictionLotRow[]>>({});
@@ -150,6 +213,8 @@ export default function ProductPredictPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const ngansById = useMemo(() => new Map(ngans.map((n) => [n.id, n])), [ngans]);
+  const nganMaOf = (id: string) =>
+    nganMaById[id] || ngansById.get(id)?.ma_ngan || closedNgans.find((n) => n.id === id)?.ma_ngan || null;
   const selectedNgans = useMemo(
     () => selectedNganIds.map((id) => ngansById.get(id)).filter((n): n is PredictAvailableNgan => !!n),
     [selectedNganIds, ngansById],
@@ -258,26 +323,60 @@ export default function ProductPredictPage() {
   }, []);
 
   const loadNgans = useCallback(async (fid: string) => {
-    const data = await loadPredictAvailableNgans(fid);
-    setNgans(data);
+    try {
+      const data = await withFreshTok((t) => loadPredictAvailableNgans(t, fid));
+      setNgans(data);
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : "Không tải được danh sách ngăn.");
+    }
   }, []);
 
-  const loadHistory = useCallback(async (fid: string) => {
-    const data = await loadPredictionBatches(fid);
-    setBatches(data);
-  }, []);
+  const histFilter = useMemo<PredictionBatchFilter>(
+    () => ({ from: histFrom || null, to: histTo || null, nganIds: histNgans, loaiCsr: histCsr, kind: histKind }),
+    [histFrom, histTo, histNgans, histCsr, histKind],
+  );
+
+  const loadHistory = useCallback(
+    async (fid: string, append = false) => {
+      setBatchesLoading(true);
+      setBatchesError(null);
+      try {
+        const offset = append ? batchesRef.current.length : 0;
+        const res = await withFreshTok((t) => loadPredictionBatches(t, fid, { ...histFilter, offset, limit: HISTORY_PAGE }));
+        setBatches((prev) => (append ? [...prev, ...res.rows] : res.rows));
+        setBatchesHasMore(res.hasMore);
+      } catch (err) {
+        setBatchesError(err instanceof Error ? err.message : "Không tải được lịch sử dự đoán.");
+      } finally {
+        setBatchesLoading(false);
+      }
+    },
+    [histFilter],
+  );
 
   const loadClosed = useCallback(async (fid: string) => {
-    const data = await loadClosedNgans(fid);
-    setClosedNgans(data);
+    try {
+      setClosedNgans(await loadClosedNgans(await tok(), fid));
+    } catch {
+      setClosedNgans([]);
+    }
   }, []);
+
+  const batchesRef = useRef<PredictionBatchRow[]>([]);
+  useEffect(() => {
+    batchesRef.current = batches;
+  }, [batches]);
 
   useEffect(() => {
     if (!factoryId) return;
     void loadNgans(factoryId);
-    void loadHistory(factoryId);
     void loadClosed(factoryId);
-  }, [factoryId, loadNgans, loadHistory, loadClosed]);
+  }, [factoryId, loadNgans, loadClosed]);
+
+  useEffect(() => {
+    if (!factoryId) return;
+    void loadHistory(factoryId);
+  }, [factoryId, loadHistory]);
 
   // Số kiện sẽ được RPC gán cho ngăn tiêu thụ đầu tiên nếu người dùng chọn "Tiếp tục lô dở
   // dang" — dùng cả trong preview effect (tính usedKg) lẫn banner hiển thị breakdown bên dưới.
@@ -302,9 +401,9 @@ export default function ProductPredictPage() {
     // sai lúc chọn ngăn (chỉ đúng sau khi tạo xong, lúc in nhãn mới đọc lại trạng thái ngăn
     // thật). Xem .claude/rules/06-module-production.md mục "Cập nhật 2026-07-21".
     const firstNganId = orderedNganIds[0];
-    Promise.all(
+    tok().then((token) => Promise.all(
       selectedNgans.map((n) =>
-        previewLotPrediction({
+        previewLotPrediction(token, {
           factoryId,
           nganId: n.id,
           tongKho: n.tong_kho,
@@ -313,7 +412,7 @@ export default function ProductPredictPage() {
           continuationKienCount: n.id === firstNganId ? continuationOpenKienCount : 0,
         }),
       ),
-    )
+    ))
       .then((results) => {
         if (!alive || results.length === 0) return;
         const totalAvailableKg = results.reduce((sum, r) => sum + r.availableKg, 0);
@@ -341,6 +440,9 @@ export default function ProductPredictPage() {
           setTrailingKienCount("");
         }
       })
+      .catch((err) => {
+        if (alive) setCreateError(err instanceof Error ? err.message : "Không tính được đề xuất.");
+      })
       .finally(() => {
         if (alive) setPreviewLoading(false);
       });
@@ -350,6 +452,11 @@ export default function ProductPredictPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [factoryId, selectedNganIds, loaiCsr, loaiBanh, continuationOpenKienCount, orderedNganIds]);
 
+  // Ngăn vừa mở lại ⇒ bỏ tick "đóng dự kiến" mặc định.
+  useEffect(() => {
+    if (selectedNganIds.some((id) => reopenedNganIds.has(id))) setClosesNganChecked(false);
+  }, [selectedNganIds, reopenedNganIds]);
+
   // Kiểm tra carry-over pending mỗi khi đổi series (CSR + bành + hậu tố)
   useEffect(() => {
     if (!factoryId || !loaiCsr || !loaiBanh || suffix === null) {
@@ -358,7 +465,7 @@ export default function ProductPredictPage() {
       return;
     }
     const year = currentYear2();
-    void findPendingCarryLot(factoryId, loaiCsr, loaiBanh, suffix, year).then((row) => {
+    void tok().then((token) => findPendingCarryLot(token, factoryId, loaiCsr, loaiBanh, suffix, year)).then((row) => {
       setPendingCarry(row);
       setCarryResolution(row ? null : "skip");
     });
@@ -381,7 +488,7 @@ export default function ProductPredictPage() {
       return;
     }
     let alive = true;
-    void suggestNextLotNum(factoryId, loaiCsr, loaiBanh, suffix, currentYear2()).then((num) => {
+    void tok().then((token) => suggestNextLotNum(token, factoryId, loaiCsr, loaiBanh, suffix, currentYear2())).then((num) => {
       if (!alive) return;
       setOverrideStartNumSuggested(num);
       if (!overrideStartNumTouchedRef.current) setOverrideStartNum(String(num));
@@ -408,7 +515,7 @@ export default function ProductPredictPage() {
     let alive = true;
     setOverrideStartNumChecking(true);
     const timer = window.setTimeout(() => {
-      void checkLotNumTaken(factoryId, suffix ?? "", currentYear2(), num)
+      void tok().then((token) => checkLotNumTaken(token, factoryId, suffix ?? "", currentYear2(), num))
         .then((res) => {
           if (!alive) return;
           setOverrideStartNumError(res.taken ? `Mã lô ${res.maLo} đã tồn tại, vui lòng chọn số khác.` : null);
@@ -476,7 +583,7 @@ export default function ProductPredictPage() {
     setCreating(true);
     setCreateError(null);
     try {
-      const result = await createLotPredictionBatchMulti({
+      const result = await createLotPredictionBatchMulti(await tok(), {
         factoryId,
         nganIds: orderedNganIds,
         dayChuyen,
@@ -488,7 +595,6 @@ export default function ProductPredictPage() {
         year: currentYear2(),
         requestedLotCount: requestedLotCount === "" ? null : Number(requestedLotCount),
         carryResolution: pendingCarry ? carryResolution : null,
-        createdBy: currentUser?.id || null,
         trailingKienCount: singleNgan && trailingKienCount !== "" ? Number(trailingKienCount) : null,
         closesNgan: closesNganChecked,
         overrideStartNum: carryResolution === "skip" && overrideStartNum !== "" ? Number(overrideStartNum) : null,
@@ -538,7 +644,8 @@ export default function ProductPredictPage() {
   const buildLabelItemsForBatches = async (batchIds: string[]): Promise<ProductLabelItem[]> => {
     if (!factoryId || batchIds.length === 0) return [];
     const targetBatchIds = new Set(batchIds);
-    const lots = await loadPredictionLotsForPrint(batchIds);
+    const token = await tok();
+    const lots = await loadPredictionLotsForPrint(token, factoryId, batchIds);
     type RawItem = ProductLabelItem & { nganId: string; kienWeightKg: number }
     const rawItems: RawItem[] = [];
     lots.forEach((lot) => {
@@ -563,7 +670,7 @@ export default function ProductPredictPage() {
     // Loại trừ chính các lô đang in khỏi phần "predicted" của baseline — nếu không, KL của
     // chính các kiện đang in sẽ bị tính TRÙNG vào baseline lẫn vào phần cộng dồn bên dưới.
     const lotIds = Array.from(new Set(lots.map((l) => l.id)));
-    const baselineMap = await loadNganCumulativeBaselines(factoryId, rawItems.map((i) => i.nganId), lotIds);
+    const baselineMap = await loadNganCumulativeBaselines(token, factoryId, rawItems.map((i) => i.nganId), lotIds);
 
     // Group theo ngăn, sort theo đúng thứ tự sản xuất (num tăng dần, rồi A→B→C→D), rồi cộng
     // dồn từ baseline để mỗi kiện hiện đúng tỷ lệ LŨY KẾ tại vị trí của chính nó — khớp cách
@@ -635,8 +742,9 @@ export default function ProductPredictPage() {
       const { data: urlData } = supabase.storage.from("order-files").getPublicUrl(path);
       const url = urlData.publicUrl;
       const nowIso = new Date().toISOString();
+      const token = await tok();
       for (const batchId of batchIds) {
-        void updateBatchPdfUrl(factoryId, batchId, size, url).then((result) => {
+        void updateBatchPdfUrl(token, factoryId, batchId, size, url).then((result) => {
           if (!result.ok) return;
           setBatches((prev) =>
             prev.map((b) =>
@@ -674,23 +782,44 @@ export default function ProductPredictPage() {
       return;
     }
     setExpandedBatchId(batchId);
-    if (!batchLots[batchId]) {
-      const lots = await loadPredictionLotsForBatch(batchId);
-      setBatchLots((prev) => ({ ...prev, [batchId]: lots }));
+    if (!batchLots[batchId] && factoryId) {
+      try {
+        const token = await tok();
+        const lots = await loadPredictionLotsForBatch(token, factoryId, batchId);
+        const missing = [
+          ...new Set(
+            lots.flatMap((l) => [l.kien_a_ngan_id, l.kien_b_ngan_id, l.kien_c_ngan_id, l.kien_d_ngan_id]).filter((v): v is string => !!v),
+          ),
+        ].filter((id) => !nganMaById[id]);
+        if (missing.length > 0) {
+          const extra = await loadNgansByIdsRaw(token, factoryId, missing);
+          setNganMaById((prev) => ({ ...prev, ...Object.fromEntries(extra.map((n) => [n.id, n.ma_ngan])) }));
+        }
+        setBatchLots((prev) => ({ ...prev, [batchId]: lots }));
+      } catch (err) {
+        setPrintError(err instanceof Error ? err.message : "Không tải được lô của đợt.");
+      }
     }
   };
 
-  const handleReprintBatch = async (batchId: string, size: "small" | "large") => {
+  const handleReprintBatch = async (batchId: string | string[], size: "small" | "large") => {
     setPrintError(null);
     setOverflowWarning(null);
-    const items = await buildLabelItemsForBatches([batchId]);
+    const ids = Array.isArray(batchId) ? batchId : [batchId];
+    let items: ProductLabelItem[];
+    try {
+      items = await buildLabelItemsForBatches(ids);
+    } catch (err) {
+      setPrintError(err instanceof Error ? err.message : "Không in được nhãn.");
+      return;
+    }
     if (items.length === 0) {
       setPrintError("Đợt này chưa có kiện nào để in nhãn.");
       return;
     }
     setOverflowWarning(computeOverflowWarning(items));
     const blob = size === "small" ? await downloadProductLabelSmallQrPdf(items) : await downloadProductLabelPdf(items);
-    void persistBatchPdf([batchId], size, blob);
+    void persistBatchPdf(ids, size, blob);
   };
 
   const openEditLot = async (lot: PredictionLotRow) => {
@@ -717,7 +846,8 @@ export default function ProductPredictPage() {
       setEditNganOptions(ngans);
       return;
     }
-    const extra = await loadNgansByIdsRaw(missingIds);
+    if (!factoryId) return;
+    const extra = await loadNgansByIdsRaw(await tok(), factoryId, missingIds);
     setEditNganOptions([...ngans, ...extra]);
   };
 
@@ -734,20 +864,19 @@ export default function ProductPredictPage() {
         // qua như trước (bug cũ: `if (value && ...)` khiến không bao giờ lưu được việc bỏ gán).
         if (value !== original) assignments[key] = value === "" ? null : value;
       });
-      const result = await updatePredictionLot({
+      const result = await updatePredictionLot(await tok(), {
         factoryId,
         predictionLotId: editingLot.id,
         kienAssignments: assignments,
-        isAdmin,
       });
       if (!result.ok) {
         setEditError(result.message);
         return;
       }
       setEditingLot(null);
-      if (editingLot.origin_batch_id) {
-        const lots = await loadPredictionLotsForBatch(editingLot.origin_batch_id);
-        setBatchLots((prev) => ({ ...prev, [editingLot.origin_batch_id]: lots }));
+      if (expandedBatchId) {
+        const lots = await loadPredictionLotsForBatch(await tok(), factoryId, expandedBatchId);
+        setBatchLots((prev) => ({ ...prev, [expandedBatchId]: lots }));
       }
     } finally {
       setEditSaving(false);
@@ -756,9 +885,17 @@ export default function ProductPredictPage() {
 
   const handleCancelLot = async (lot: PredictionLotRow) => {
     if (!factoryId) return;
-    await cancelPredictionLot(factoryId, lot.id, isAdmin);
-    const lots = await loadPredictionLotsForBatch(lot.origin_batch_id);
-    setBatchLots((prev) => ({ ...prev, [lot.origin_batch_id]: lots }));
+    if (!window.confirm(`Hủy dự đoán lô ${lot.ma_lo}? Tem đã in của lô này sẽ không quét lưu được nữa.`)) return;
+    const token = await tok();
+    const res = await cancelPredictionLot(token, factoryId, lot.id);
+    if (!res.ok) {
+      setPrintError(res.message || "Không hủy được.");
+      return;
+    }
+    if (expandedBatchId) {
+      const lots = await loadPredictionLotsForBatch(token, factoryId, expandedBatchId);
+      setBatchLots((prev) => ({ ...prev, [expandedBatchId]: lots }));
+    }
   };
 
   const handleConfirmDeleteBatch = async () => {
@@ -766,7 +903,7 @@ export default function ProductPredictPage() {
     setDeletingBatch(true);
     setDeleteError(null);
     try {
-      const result = await deletePredictionBatch(factoryId, deleteConfirmBatch.id, isAdmin);
+      const result = await deletePredictionBatch(await tok(), factoryId, deleteConfirmBatch.id);
       if (!result.ok) {
         setDeleteError(result.message);
         return;
@@ -788,7 +925,12 @@ export default function ProductPredictPage() {
     if (!factoryId) return;
     setReopeningId(nganId);
     try {
-      await reopenNganPrediction(factoryId, nganId);
+      const res = await reopenNganPrediction(await tok(), factoryId, nganId);
+      if (!res.ok) {
+        setPrintError(res.message || "Không mở lại được.");
+        return;
+      }
+      setReopenedNganIds((prev) => new Set(prev).add(nganId));
       void loadClosed(factoryId);
       void loadNgans(factoryId);
     } finally {
@@ -801,35 +943,33 @@ export default function ProductPredictPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-6">
-      <div className="mb-5 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-extrabold text-slate-800 sm:text-2xl">Dự đoán số lô thành phẩm</h1>
-          <p className="mt-0.5 text-sm text-slate-500">
-            Chọn (1 hoặc nhiều) ngăn sẽ sản xuất tiếp theo, hệ thống tự đề xuất dãy số lô và in nhãn QR theo kiện.
-          </p>
-        </div>
-        <Link
-          href="/dashboard/product"
-          className="rounded-xl border border-slate-200 px-4 py-2.5 text-center text-sm font-bold text-slate-600 hover:bg-slate-50"
-        >
-          ← Quay lại Thành phẩm
-        </Link>
-      </div>
+    <div className={`mx-auto min-w-0 max-w-7xl overflow-x-hidden space-y-4 px-3 py-4 sm:px-4 sm:py-6 ${moduleThemeClass("forest")}`}>
+      <PageHeaderBanner
+        theme="forest"
+        icon={ScanLine}
+        title="Dự đoán số lô thành phẩm"
+        subtitle="Chọn ngăn sẽ sản xuất, hệ thống đề xuất dãy số lô và in nhãn QR theo kiện. Ngăn thực tế không đủ ⇒ chuyển dải kiện dự kiến sang ngăn khác."
+        action={
+          <Link
+            href="/dashboard/product"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/40 bg-white/15 px-3 py-2 text-sm font-bold text-white hover:bg-white/25"
+          >
+            <ArrowLeft size={15} /> Thành phẩm
+          </Link>
+        }
+      />
 
-      <div className="mb-4 flex gap-2">
-        <button
-          onClick={() => setTab("create")}
-          className={`min-h-[40px] flex-1 rounded-xl px-4 py-2.5 text-sm font-bold sm:flex-none ${tab === "create" ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600"}`}
-        >
-          Tạo dự đoán
-        </button>
-        <button
-          onClick={() => setTab("history")}
-          className={`min-h-[40px] flex-1 rounded-xl px-4 py-2.5 text-sm font-bold sm:flex-none ${tab === "history" ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600"}`}
-        >
-          Lịch sử dự đoán
-        </button>
+      <div className="max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <SegmentedTabs
+          value={tab}
+          onChange={(k) => setTab(k)}
+          items={[
+            { key: "create", label: "Tạo dự đoán", icon: ScanLine },
+            ...(canManage ? [{ key: "transfer" as const, label: "Chuyển ngăn dự kiến", icon: ArrowRightLeft }] : []),
+            { key: "history", label: "Lịch sử dự đoán", icon: History },
+          ]}
+          ariaLabel="Chức năng dự đoán"
+        />
       </div>
 
       {tab === "create" && (
@@ -881,7 +1021,7 @@ export default function ProductPredictPage() {
               </div>
             </div>
           ) : (
-            <div className="lg:grid lg:grid-cols-[1.5fr_1fr] lg:items-start lg:gap-6">
+            <div className="lg:grid lg:grid-cols-[65fr_35fr] lg:items-start lg:gap-5">
               {/* Cột trái (PC) / trên cùng (mobile): chọn ngăn + thông số lô */}
               <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                 <div>
@@ -1007,7 +1147,8 @@ export default function ProductPredictPage() {
               </div>
 
               {/* Cột phải (PC, sticky) / dưới cùng (mobile): carry-over + preview + tạo */}
-              <div className="mt-4 space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 lg:sticky lg:top-6 lg:mt-0">
+              <div className="mt-4 space-y-4 rounded-2xl border border-mod-200 bg-white p-4 shadow-sm sm:p-5 lg:sticky lg:top-4 lg:mt-0">
+                <div className="text-sm font-bold text-slate-800">Xem trước &amp; tạo</div>
                 {selectedNgans.length === 0 || mixedDayChuyen || !loaiCsr ? (
                   <div className="p-4 text-center text-sm text-slate-400">
                     Chọn ngăn và loại CSR bên trái để xem đề xuất số lô.
@@ -1144,7 +1285,18 @@ export default function ProductPredictPage() {
                     ) : null}
 
                     {createError && (
-                      <div className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-600">{createError}</div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-red-50 p-3 text-sm font-bold text-red-600">
+                        <span>{createError}</span>
+                        {AUTH_EXPIRED_RE.test(createError) ? (
+                          <button
+                            type="button"
+                            onClick={() => void reloginPredict()}
+                            className="rounded-lg bg-red-600 px-3 py-1 text-xs font-bold text-white hover:bg-red-700"
+                          >
+                            Đăng nhập lại
+                          </button>
+                        ) : null}
+                      </div>
                     )}
 
                     <label className="flex items-start gap-2 text-xs font-bold text-slate-600">
@@ -1181,177 +1333,420 @@ export default function ProductPredictPage() {
         </>
       )}
 
-      {tab === "history" && (
-        <div className="space-y-3">
-          {printError && (
-            <div className="rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-700">{printError}</div>
-          )}
-          {overflowWarning && (
-            <div className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{overflowWarning}</div>
-          )}
-          {closedNgans.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="mb-2 text-xs font-bold text-slate-600">Ngăn đã đóng dự kiến</div>
-              <div className="flex flex-wrap gap-2">
-                {closedNgans.map((n) => (
-                  <div
-                    key={n.id}
-                    className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-600"
-                  >
-                    <span>{n.ma_ngan}</span>
-                    <button
-                      onClick={() => void handleReopenNgan(n.id)}
-                      disabled={reopeningId === n.id}
-                      className="font-bold text-emerald-600 hover:underline disabled:opacity-50"
-                    >
-                      {reopeningId === n.id ? "Đang mở..." : "Mở lại"}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {batches.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-400">
-              Chưa có dự đoán nào.
-            </div>
-          ) : (
-            batches.map((batch) => (
-              <div key={batch.id} className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <button
-                  onClick={() => void toggleExpandBatch(batch.id)}
-                  className="flex min-h-[64px] w-full items-center justify-between gap-3 px-4 py-3 text-left sm:px-5 sm:py-4"
-                >
-                  <div className="min-w-0">
-                    <div className="truncate font-bold text-slate-800">
-                      {batch.ngans?.ma_ngan || "—"} — {batch.loai_csr} / {batch.loai_banh}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {new Date(batch.created_at).toLocaleString("vi-VN")} · Đề xuất {batch.suggested_lot_count} lô
-                    </div>
-                  </div>
-                  <span className="shrink-0 text-xs font-bold text-emerald-600">
-                    {expandedBatchId === batch.id ? "Thu gọn ▲" : "Xem chi tiết ▼"}
-                  </span>
-                </button>
+      {tab === "transfer" && factoryId && canManage && (
+        <>
+          {printError && <div className="rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-700">{printError}</div>}
+          {overflowWarning && <div className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{overflowWarning}</div>}
+          <TransferPanel
+            factoryId={factoryId}
+            onPrintBatches={(ids, size) => handleReprintBatch(ids, size)}
+            onDone={() => {
+              void loadHistory(factoryId);
+              void loadNgans(factoryId);
+              void loadClosed(factoryId);
+            }}
+          />
+        </>
+      )}
 
-                {expandedBatchId === batch.id && (
-                  <div className="border-t border-slate-100 p-4">
-                    <div className="mb-3 flex flex-wrap justify-end gap-2">
-                      {/* Icon mở PDF đã lưu (không render lại) — đặt trước "Xóa đợt" theo yêu
-                          cầu nghiệp vụ. Mờ/disabled nếu chưa từng in loại nhãn đó. */}
-                      {batch.pdf_small_url ? (
-                        <a
-                          href={batch.pdf_small_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Mở PDF nhãn nhỏ đã lưu (không render lại)"
-                          className="flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
-                        >
-                          <FileText size={13} /> PDF nhỏ đã lưu
-                        </a>
-                      ) : (
-                        <span
-                          title="Chưa in nhãn nhỏ lần nào"
-                          className="flex min-h-[36px] cursor-not-allowed items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-300"
-                        >
-                          <FileText size={13} /> PDF nhỏ đã lưu
-                        </span>
-                      )}
-                      {batch.pdf_large_url ? (
-                        <a
-                          href={batch.pdf_large_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Mở PDF nhãn lớn đã lưu (không render lại)"
-                          className="flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
-                        >
-                          <FileText size={13} /> PDF lớn đã lưu
-                        </a>
-                      ) : (
-                        <span
-                          title="Chưa in nhãn lớn lần nào"
-                          className="flex min-h-[36px] cursor-not-allowed items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-300"
-                        >
-                          <FileText size={13} /> PDF lớn đã lưu
-                        </span>
-                      )}
-                      {isAdmin && (
+      {tab === "history" && (
+        <div className="space-y-4">
+          {printError && <div className="rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-700">{printError}</div>}
+          {overflowWarning && <div className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{overflowWarning}</div>}
+
+          {closedNgans.length > 0 && (
+            <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <button
+                type="button"
+                onClick={() => setClosedOpen((v) => !v)}
+                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+              >
+                <span className="flex items-center gap-2 text-sm font-bold text-slate-700">
+                  <Lock size={15} className="text-slate-500" /> Ngăn đã đóng dự kiến
+                  <StatusBadge tone="draft" label={String(closedNgans.length)} size="xs" />
+                </span>
+                <span className="text-xs font-bold text-mod-800">{closedOpen ? "Thu gọn ▲" : "Xem ▼"}</span>
+              </button>
+              {closedOpen && (() => {
+                const loaiNlOpts = [...new Set(closedNgans.map((n) => n.loai_nl).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
+                const ghiChuOpts = [...new Set(closedNgans.map((n) => (n.ghi_chu || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
+                const filteredClosed = closedNgans.filter((n) => {
+                  const q = closedSearch.trim().toLowerCase();
+                  if (q && !n.ma_ngan.toLowerCase().includes(q) && !(n.ten_ngan || "").toLowerCase().includes(q)) return false;
+                  if (closedLoaiNl.length > 0 && !closedLoaiNl.includes(n.loai_nl)) return false;
+                  if (closedGhiChu.length > 0 && !closedGhiChu.includes((n.ghi_chu || "").trim())) return false;
+                  const fromDate = (n.ngay_bd || n.closed_at || "").slice(0, 10);
+                  const toDate = (n.ngay_kt || n.ngay_bd || n.closed_at || "").slice(0, 10);
+                  if (closedFrom && (!fromDate || fromDate < closedFrom)) return false;
+                  if (closedTo && (!toDate || toDate > closedTo)) return false;
+                  return true;
+                });
+                const hasClosedFilter = Boolean(closedSearch || closedFrom || closedTo || closedLoaiNl.length || closedGhiChu.length);
+                const fmtD = (iso: string | null) => {
+                  if (!iso) return "—";
+                  const [y, m, d] = iso.slice(0, 10).split("-");
+                  return y && m && d ? `${d}/${m}/${y}` : iso;
+                };
+                return (
+                  <div className="space-y-3 border-t border-slate-100 p-4">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
+                      <div className="min-w-0">
+                        <label className="mb-1 block text-[11px] font-bold text-slate-500">Tìm nhanh</label>
+                        <input
+                          value={closedSearch}
+                          onChange={(e) => setClosedSearch(e.target.value)}
+                          placeholder="Mã / tên ngăn..."
+                          className="h-9 w-full rounded-xl border border-slate-300 px-3 text-xs outline-none focus:border-mod-600"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <label className="mb-1 block text-[11px] font-bold text-slate-500">Từ ngày</label>
+                        <input
+                          type="date"
+                          value={closedFrom}
+                          onChange={(e) => setClosedFrom(e.target.value)}
+                          className="h-9 w-full rounded-xl border border-slate-300 px-2.5 text-xs outline-none focus:border-mod-600"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <label className="mb-1 block text-[11px] font-bold text-slate-500">Đến ngày</label>
+                        <input
+                          type="date"
+                          value={closedTo}
+                          onChange={(e) => setClosedTo(e.target.value)}
+                          className="h-9 w-full rounded-xl border border-slate-300 px-2.5 text-xs outline-none focus:border-mod-600"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <label className="mb-1 block text-[11px] font-bold text-slate-500">Loại nguyên liệu</label>
+                        <FilterMultiSelect
+                          options={loaiNlOpts}
+                          selected={closedLoaiNl}
+                          onChange={setClosedLoaiNl}
+                          placeholder="Tất cả loại NL"
+                          searchPlaceholder="Tìm loại NL..."
+                          fullWidth
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <label className="mb-1 block text-[11px] font-bold text-slate-500">Ký hiệu KT</label>
+                        <FilterMultiSelect
+                          options={ghiChuOpts}
+                          selected={closedGhiChu}
+                          onChange={setClosedGhiChu}
+                          placeholder="Tất cả ký hiệu KT"
+                          searchPlaceholder="Tìm ký hiệu KT..."
+                          fullWidth
+                        />
+                      </div>
+                      <div className="flex items-end">
                         <button
+                          type="button"
+                          disabled={!hasClosedFilter}
                           onClick={() => {
-                            setDeleteError(null);
-                            setDeleteConfirmBatch(batch);
+                            setClosedSearch("");
+                            setClosedFrom("");
+                            setClosedTo("");
+                            setClosedLoaiNl([]);
+                            setClosedGhiChu([]);
                           }}
-                          className="flex min-h-[36px] items-center gap-1.5 rounded-lg bg-red-50 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-100"
+                          className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
                         >
-                          <Trash2 size={13} /> Xóa đợt
+                          Xóa lọc ({filteredClosed.length}/{closedNgans.length})
                         </button>
-                      )}
-                      <button
-                        onClick={() => void handleReprintBatch(batch.id, "small")}
-                        className="min-h-[36px] rounded-lg bg-slate-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700"
-                      >
-                        In lại nhãn nhỏ
-                      </button>
-                      <button
-                        onClick={() => void handleReprintBatch(batch.id, "large")}
-                        className="min-h-[36px] rounded-lg bg-slate-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
-                      >
-                        In lại nhãn lớn
-                      </button>
+                      </div>
                     </div>
                     <ResponsiveTableWrapper>
-                      <table className="w-full text-sm">
+                      <table className="enterprise-table dense min-w-[760px]">
                         <thead>
-                          <tr className="bg-slate-50 text-left text-xs font-bold text-slate-500">
-                            <th className="p-2">Mã lô</th>
-                            <th className="p-2">Trạng thái</th>
-                            <th className="p-2">Carry-over</th>
-                            <th className="p-2">Hành động</th>
+                          <tr>
+                            <th>Ngăn</th>
+                            <th>Từ – Đến ngày</th>
+                            <th>Loại NL</th>
+                            <th>Ký hiệu KT</th>
+                            <th>Trạng thái ngăn</th>
+                            <th>Đóng dự kiến lúc</th>
+                            <th className="text-right">Thao tác</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {(batchLots[batch.id] || []).length === 0 && (
-                            <tr>
-                              <td colSpan={4} className="p-4 text-center text-xs text-slate-400">
-                                Đợt này chưa có lô nào (có thể chỉ nối tiếp lô dở dang của đợt khác).
-                              </td>
-                            </tr>
+                          {filteredClosed.length === 0 ? (
+                            <ListState kind="empty" message="Không có ngăn đã đóng nào khớp bộ lọc." asRow colSpan={7} />
+                          ) : (
+                            filteredClosed.map((n) => (
+                              <tr key={n.id}>
+                                <td>
+                                  <div className="font-mono font-bold">{n.ma_ngan}</div>
+                                  <div className="text-xs text-slate-500">{n.ten_ngan}</div>
+                                </td>
+                                <td className="whitespace-nowrap text-xs text-slate-600">
+                                  {fmtD(n.ngay_bd)} – {fmtD(n.ngay_kt)}
+                                </td>
+                                <td className="text-xs text-slate-700">{n.loai_nl || "—"}</td>
+                                <td className="text-xs font-semibold text-slate-600">{n.ghi_chu || "—"}</td>
+                                <td><StatusBadge domain="storage" status={n.trang_thai} size="xs" /></td>
+                                <td className="whitespace-nowrap text-xs text-slate-600">{n.closed_at ? fmtDateTime(n.closed_at) : "—"}</td>
+                                <td className="text-right">
+                                  {isAdmin ? (
+                                    <button
+                                      onClick={() => void handleReopenNgan(n.id)}
+                                      disabled={reopeningId === n.id}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-mod-200 px-2.5 py-1 text-xs font-bold text-mod-800 hover:bg-mod-50 disabled:opacity-50"
+                                    >
+                                      <Unlock size={13} /> {reopeningId === n.id ? "Đang mở..." : "Mở lại"}
+                                    </button>
+                                  ) : (
+                                    <span className="text-xs text-slate-400">Chỉ admin mở lại</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))
                           )}
-                          {(batchLots[batch.id] || []).map((lot) => (
-                            <tr key={lot.id} className="border-t border-slate-100">
-                              <td className="p-2 font-mono">{lot.ma_lo}</td>
-                              <td className="p-2">{lot.trang_thai}</td>
-                              <td className="p-2 text-xs text-slate-500">{lot.carry_over_status}</td>
-                              <td className="p-2">
-                                <div className="flex gap-2">
-                                  {canManage && (
-                                    <button
-                                      onClick={() => void openEditLot(lot)}
-                                      className="text-xs font-bold text-emerald-600 hover:underline"
-                                    >
-                                      Sửa
-                                    </button>
-                                  )}
-                                  {isAdmin && !lot.real_lot_id && (
-                                    <button
-                                      onClick={() => void handleCancelLot(lot)}
-                                      className="text-xs font-bold text-red-600 hover:underline"
-                                    >
-                                      Hủy
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
                         </tbody>
                       </table>
                     </ResponsiveTableWrapper>
                   </div>
+                );
+              })()}
+            </section>
+          )}
+
+          <FilterBar
+            layout="grid"
+            activeCount={[histFrom, histTo].filter(Boolean).length + (histNgans.length ? 1 : 0) + (histCsr.length ? 1 : 0) + (histKind !== "all" ? 1 : 0)}
+          >
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">Từ ngày</label>
+              <input type="date" value={histFrom} onChange={(e) => setHistFrom(e.target.value)} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">Đến ngày</label>
+              <input type="date" value={histTo} onChange={(e) => setHistTo(e.target.value)} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">Ngăn</label>
+              <FilterMultiSelect
+                options={[...new Map([...ngans, ...closedNgans].map((n) => [n.id, n.ma_ngan])).keys()]}
+                selected={histNgans}
+                onChange={setHistNgans}
+                labels={Object.fromEntries([...ngans, ...closedNgans].map((n) => [n.id, n.ma_ngan]))}
+                placeholder="Tất cả"
+                searchPlaceholder="Tìm ngăn..."
+                fullWidth
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">Loại CSR</label>
+              <FilterMultiSelect
+                options={[...new Set([...csrOptions, ...batches.map((b) => b.loai_csr)])]}
+                selected={histCsr}
+                onChange={setHistCsr}
+                placeholder="Tất cả"
+                searchPlaceholder="Tìm CSR..."
+                fullWidth
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">Loại đợt</label>
+              <select
+                value={histKind}
+                onChange={(e) => setHistKind(e.target.value as typeof histKind)}
+                className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm"
+              >
+                <option value="all">Tất cả</option>
+                <option value="du_doan">Dự đoán</option>
+                <option value="chuyen_ngan">Chuyển ngăn</option>
+              </select>
+            </div>
+            <div className="flex items-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setHistFrom("");
+                  setHistTo("");
+                  setHistNgans([]);
+                  setHistCsr([]);
+                  setHistKind("all");
+                }}
+                className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm font-bold text-slate-600 hover:bg-slate-50"
+              >
+                Xóa lọc
+              </button>
+            </div>
+          </FilterBar>
+
+          <ResponsiveTableWrapper>
+            <table className="enterprise-table dense min-w-[900px]">
+              <thead>
+                <tr>
+                  <th>Thời gian</th>
+                  <th>Ngăn</th>
+                  <th>Loại đợt</th>
+                  <th>CSR / bành / bọc</th>
+                  <th className="text-right">Số lô</th>
+                  <th>Người tạo</th>
+                  <ExpandHeaderCell>Thao tác</ExpandHeaderCell>
+                </tr>
+              </thead>
+              <tbody>
+                {batchesError ? (
+                  <>
+                    <ListState kind="error" message={batchesError} onRetry={() => factoryId && void loadHistory(factoryId)} asRow colSpan={7} />
+                    {AUTH_EXPIRED_RE.test(batchesError) ? (
+                      <tr>
+                        <td colSpan={7} className="pb-4 text-center">
+                          <button
+                            type="button"
+                            onClick={() => void reloginPredict()}
+                            className="rounded-xl bg-mod-600 px-4 py-2 text-xs font-bold text-white hover:bg-mod-700"
+                          >
+                            Đăng nhập lại
+                          </button>
+                        </td>
+                      </tr>
+                    ) : null}
+                  </>
+                ) : batches.length === 0 && batchesLoading ? (
+                  <ListState kind="loading" asRow colSpan={7} />
+                ) : batches.length === 0 ? (
+                  <ListState kind="empty" message="Chưa có đợt dự đoán nào khớp bộ lọc." asRow colSpan={7} />
+                ) : (
+                  batches.map((batch) => (
+                    <ExpandableRow
+                      key={batch.id}
+                      expanded={expandedBatchId === batch.id}
+                      onToggle={() => void toggleExpandBatch(batch.id)}
+                      colSpan={7}
+                      endCell={
+                        <IconActionGroup>
+                          {batch.pdf_small_url && (
+                            <IconAction icon={FileText} label="Mở PDF nhãn nhỏ đã lưu" href={batch.pdf_small_url} target="_blank" stopPropagation />
+                          )}
+                          {batch.pdf_large_url && (
+                            <IconAction icon={FileText} label="Mở PDF nhãn lớn đã lưu" tone="sky" href={batch.pdf_large_url} target="_blank" stopPropagation />
+                          )}
+                          {canManage && (
+                            <>
+                              <IconAction icon={Printer} label="In lại nhãn nhỏ" onClick={() => void handleReprintBatch(batch.id, "small")} stopPropagation />
+                              <IconAction icon={Printer} label="In lại nhãn lớn" tone="sky" onClick={() => void handleReprintBatch(batch.id, "large")} stopPropagation />
+                            </>
+                          )}
+                          {isAdmin && !batch.transfer_group_id && (
+                            <IconAction
+                              icon={Trash2}
+                              label="Xóa đợt"
+                              tone="danger"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeleteConfirmBatch(batch);
+                              }}
+                              stopPropagation
+                            />
+                          )}
+                        </IconActionGroup>
+                      }
+                      detail={
+                        <div className="py-2">
+                          {batch.transfer_reason && (
+                            <div className="mb-2 text-xs text-slate-600">
+                              <b>Lý do chuyển:</b> {batch.transfer_reason}
+                            </div>
+                          )}
+                          {!batchLots[batch.id] ? (
+                            <div className="text-xs text-slate-400">Đang tải...</div>
+                          ) : batchLots[batch.id].length === 0 ? (
+                            <div className="text-xs text-slate-400">Đợt này chưa có lô nào (có thể chỉ nối tiếp lô dở dang của đợt khác).</div>
+                          ) : (
+                            <table className="enterprise-table dense min-w-[720px]">
+                              <thead>
+                                <tr>
+                                  <th>Mã lô</th>
+                                  {KIEN_COLS.map(({ letter }) => (
+                                    <th key={letter} className="text-center">Kiện {letter}</th>
+                                  ))}
+                                  <th>Trạng thái</th>
+                                  <th className="text-right">Thao tác</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {batchLots[batch.id].map((lot) => (
+                                  <tr key={lot.id}>
+                                    <td className="font-mono font-bold">{lot.ma_lo}</td>
+                                    {KIEN_COLS.map(({ key, batchKey, letter }) => {
+                                      const nid = lot[key];
+                                      const mine = lot[batchKey] === batch.id;
+                                      const ma = nid ? nganMaOf(nid) : null;
+                                      return (
+                                        <td key={letter} className={`text-center text-xs ${mine ? "font-bold text-slate-800" : "text-slate-400"}`}>
+                                          {ma || ((lot.unassignable_kien || []).map((x) => x.toUpperCase()).includes(letter) ? "Đã có" : "—")}
+                                        </td>
+                                      );
+                                    })}
+                                    <td>
+                                      <StatusBadge
+                                        tone={lot.trang_thai === "Hủy" ? "danger" : lot.trang_thai === "Đã dùng" ? "valid" : "info"}
+                                        label={lot.trang_thai}
+                                        size="xs"
+                                      />
+                                    </td>
+                                    <td className="text-right">
+                                      <div className="flex justify-end gap-2">
+                                        {canManage && lot.trang_thai !== "Hủy" && (
+                                          <button onClick={() => void openEditLot(lot)} className="text-xs font-bold text-mod-800 hover:underline">
+                                            Sửa
+                                          </button>
+                                        )}
+                                        {isAdmin && !lot.real_lot_id && lot.trang_thai !== "Hủy" && (
+                                          <button onClick={() => void handleCancelLot(lot)} className="text-xs font-bold text-red-600 hover:underline">
+                                            Hủy
+                                          </button>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                          <div className="mt-1 text-[11px] text-slate-400">Ngăn in đậm = kiện do chính đợt này gán; mờ = kiện thuộc đợt khác (nối tiếp / chuyển ngăn).</div>
+                        </div>
+                      }
+                    >
+                      <td className="whitespace-nowrap text-xs">{fmtDateTime(batch.created_at)}</td>
+                      <td>
+                        <div className="font-mono font-bold">{batch.ngans?.ma_ngan || "—"}</div>
+                        {batch.closes_ngan && <div className="text-[11px] text-slate-500">đã đóng dự kiến</div>}
+                      </td>
+                      <td>
+                        {batch.transfer_group_id ? (
+                          <StatusBadge tone="accent" label={`Chuyển từ ${batch.transfer_from_ma || "?"}`} size="xs" />
+                        ) : (
+                          <StatusBadge tone="info" label="Dự đoán" size="xs" />
+                        )}
+                      </td>
+                      <td className="text-xs">
+                        {batch.loai_csr} · {batch.loai_banh} kg
+                        {batch.boc ? <div className="text-slate-500">{batch.boc}</div> : null}
+                      </td>
+                      <td className="text-right">{batch.suggested_lot_count}</td>
+                      <td className="text-xs">{batch.created_by_name || "—"}</td>
+                    </ExpandableRow>
+                  ))
                 )}
-              </div>
-            ))
+              </tbody>
+            </table>
+          </ResponsiveTableWrapper>
+          {batchesHasMore && (
+            <div className="text-center">
+              <button
+                type="button"
+                disabled={batchesLoading}
+                onClick={() => factoryId && void loadHistory(factoryId, true)}
+                className="rounded-xl border border-slate-300 bg-white px-5 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {batchesLoading ? "Đang tải..." : "Tải thêm"}
+              </button>
+            </div>
           )}
         </div>
       )}

@@ -160,19 +160,33 @@ export type MaintenanceLineSummary = {
   sort_order: number | null
 }
 
+export type MaintenanceMaterialSummary = {
+  code: string | null
+  name: string
+  dvt: string | null
+  soLuong: number | null
+  nguon: string | null
+}
+
+const NGUON_LABEL: Record<string, string> = { trong_kho: "Trong kho", ben_ngoai: "Mua ngoài", gia_cong: "Gia công" }
+
 /** Bảng con thiết bị/xe của 1 biên bản — dùng trong dòng xổ ở Tổng quan và Danh sách biên bản.
  *  `showCost=false` ⇒ bỏ cột chi phí (người xem không có quyền xem giá của biên bản này). */
 export function MaintenanceLinesDetail({
   lines,
   isXe,
   showCost = true,
+  materials,
 }: {
   lines: MaintenanceLineSummary[]
   isXe: boolean
   showCost?: boolean
+  /** Vật tư của biên bản (mã + tên) — hiện dưới bảng thiết bị khi có. */
+  materials?: MaintenanceMaterialSummary[]
 }) {
   const sorted = [...lines].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
   return (
+    <div className="space-y-2">
     <table className="enterprise-table dense min-w-[540px]">
       <thead>
         <tr>
@@ -199,5 +213,20 @@ export function MaintenanceLinesDetail({
         ))}
       </tbody>
     </table>
+    {materials && materials.length > 0 && (
+      <div className="px-1 text-xs text-slate-600">
+        <span className="font-bold text-slate-700">Vật tư: </span>
+        {materials.map((m, k) => (
+          <span key={k}>
+            {k > 0 && " · "}
+            {m.code && <span className="font-code text-slate-500">{m.code} </span>}
+            {m.name}
+            {m.soLuong != null && ` (${Number(m.soLuong).toLocaleString("vi-VN")}${m.dvt ? ` ${m.dvt}` : ""})`}
+            {m.nguon && m.nguon !== "trong_kho" && <span className="text-slate-400"> — {NGUON_LABEL[m.nguon] || m.nguon}</span>}
+          </span>
+        ))}
+      </div>
+    )}
+    </div>
   )
 }

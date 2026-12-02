@@ -12,6 +12,7 @@ import { hasPadesRootCa, applyPadesSignatureToDoc } from "./pades"
 import { checkMaintenanceStock, issueMaintenanceStock } from "@/lib/maintenance-stock-issuance"
 import { hashMaintenanceRecord } from "@/lib/signing/data-fingerprint"
 import { onPurchaseAdjustmentApproved } from "@/lib/purchase/server"
+import { checkAdjustmentItemChanges } from "@/lib/purchase/item-usage"
 // CHỈ import type — không kéo `next/server`/nodemailer vào lõi ký. Việc GỬI thông báo do 3 route
 // handler thực hiện qua scheduleSigningNotify(), file này chỉ DỰNG kế hoạch (xem ./notify.ts).
 import type { SigningNotifyPlan } from "./notify"
@@ -304,6 +305,14 @@ export async function signField(params: {
   const willComplete = ((signersBeforeStamp || []) as { id: string; trang_thai: string }[]).every(
     (s) => s.id === nguoiKy.id || s.trang_thai === "da_ky",
   )
+  // Phiếu điều chỉnh đề nghị mua có ĐỔI MÃ dòng đã nhập kho: duyệt xong sẽ tự tạo cặp phiếu điều chỉnh tồn
+  // (Xuất mã cũ + Nhập mã mới) ⇒ kiểm tồn mã cũ TRƯỚC khi đóng dấu bước cuối, thiếu thì chặn ký.
+  if (willComplete && yeuCau.modun === "purchase" && yeuCau.ban_ghi_id) {
+    const chk = await checkAdjustmentItemChanges(yeuCau.factory_id as string, yeuCau.ban_ghi_id as string)
+    if (!chk.ok) {
+      throw new Error(`Chưa ký được — phiếu điều chỉnh đổi mã vật tư đã nhập kho nhưng chưa đủ điều kiện: ${chk.message}`)
+    }
+  }
   if (willComplete && yeuCau.modun === "maintenance" && maintenanceRecordId) {
     const stock = await checkMaintenanceStock(yeuCau.factory_id as string, maintenanceRecordId)
     if (!stock.ok) {
@@ -625,9 +634,10 @@ export async function signField(params: {
             hanh_dong: "dieu_chinh_duyet",
             noi_dung: `Phiếu điều chỉnh ${String(pr.so).padStart(2, "0")}/ĐNMVT (${pr.nam}) đã duyệt — áp dụng thông số mới`,
           })
-          await supabase.rpc("purchase_recompute_request", { p_request_id: pr.parent_request_id })
-          // GĐ4: áp giá điều chỉnh xuống các lần nhập / gia công + đồng bộ biên bản gắn dòng.
-          await onPurchaseAdjustmentApproved(yeuCau.factory_id as string, pr.id as string, pr.parent_request_id as string)
+          // Đổi mã (cặp phiếu điều chỉnh tồn) → áp giá → đồng bộ biên bản TRƯỚC, rồi mới tính lại phiếu gốc
+          // (tăng SL trên phiếu Đóng ⇒ mở lại mua tiếp).
+          await onPurchaseAdjustmentApproved(yeuCau.factory_id as string, pr.id as string, pr.parent_request_id as string, params.userId)
+          await supabase.rpc("purchase_recompute_request", { p_request_id: pr.parent_request_id, p_reopen_closed: true })
         }
       }
     } catch (err) {

@@ -5,7 +5,7 @@ import dynamic from "next/dynamic"
 import { createPortal } from "react-dom"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { AlertTriangle, Bell, ClipboardList, Clock, PackageCheck, PenTool, Plus, QrCode, Search, ShoppingCart, X } from "lucide-react"
+import { AlertTriangle, BarChart3, Bell, ClipboardList, Clock, PackageCheck, PenTool, Plus, QrCode, Search, ShoppingCart, X } from "lucide-react"
 import { GiaCongIcon } from "./_components/gia-cong-icon"
 import { hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { authFetch } from "@/lib/auth-fetch"
@@ -27,7 +27,7 @@ import { RowAction } from "@/app/dashboard/_components/doc-ui/row-action"
 import { IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action"
 import { ExpandableRow, ExpandHeaderCell, ExpandAllToggle } from "@/app/dashboard/_components/doc-ui/expandable-row"
 import {
-  formatMoney, formatQty, formatSoPhieuFull, isPurchaseActive, purchaseDownloadBaseName, purchaseUrgency,
+  formatMoney, formatQty, formatSoPhieuFull, isPurchaseActive, isPurchaseBackdated, purchaseDownloadBaseName, purchaseUrgency,
   PURCHASE_REQUEST_KIND_LABEL, PURCHASE_REQUEST_KINDS,
   type PurchaseRequestKind, type PurchaseRequestRow,
 } from "@/lib/purchase/types"
@@ -44,6 +44,7 @@ import { readJson } from "./_components/purchase-client"
 import { KtShortageBanner } from "@/app/dashboard/_components/kt-shortage-banner"
 import { ServiceCompletionsView } from "./_components/service-completions-view"
 import { PurchaseGuide } from "./_components/purchase-guide"
+import { PurchaseStatsView } from "./_components/purchase-stats-view"
 
 /** Dòng vật tư rút gọn do GET /api/purchase/requests trả kèm (cho dòng xổ). */
 type ListLine = {
@@ -80,7 +81,7 @@ type ListRow = PurchaseRequestRow & {
 /** Loại phiếu được phép chọn ở tab Gia công ngoài (phiếu thuần vật tư không thuộc tab này). */
 const GC_KINDS: PurchaseRequestKind[] = ["gia_cong", "hon_hop"]
 
-type Tab = "todo" | "mine" | "all" | "gia_cong" | "huong_dan"
+type Tab = "todo" | "mine" | "all" | "gia_cong" | "thong_ke" | "huong_dan"
 /** Thẻ con của tab Gia công ngoài: danh sách phiếu (mọi trạng thái) / sổ các lần xác nhận hoàn thành. */
 type GcSub = "phieu" | "so"
 
@@ -154,7 +155,7 @@ function PurchaseListInner() {
 
   const load = useCallback(async () => {
     // Hướng dẫn không cần dữ liệu; "Sổ hoàn thành" tự tải trong ServiceCompletionsView.
-    if (tab === "huong_dan" || (tab === "gia_cong" && gcSub === "so")) return
+    if (tab === "huong_dan" || tab === "thong_ke" || (tab === "gia_cong" && gcSub === "so")) return
     setLoading(true)
     setError(null)
     try {
@@ -205,6 +206,7 @@ function PurchaseListInner() {
     { key: "mine", label: "Của tôi" },
     ...(canAll ? [{ key: "all" as Tab, label: "Tất cả" }] : []),
     { key: "gia_cong" as Tab, label: "Gia công ngoài" },
+    { key: "thong_ke" as Tab, label: "Thống kê", icon: BarChart3 },
     { key: "huong_dan" as Tab, label: "Hướng dẫn" },
   ]
 
@@ -222,7 +224,8 @@ function PurchaseListInner() {
       const urg = r.ngay_can_hang && isPurchaseActive(r.trang_thai) ? purchaseUrgency(r.ngay_can_hang, today) : null
       if (urg && (urg.level === "qua_han" || urg.level === "gap")) gap++
     }
-    return { total: rows.length, dangKy, myTurn, dangMua, gap, fulfill }
+    // Số phiếu chỉ đếm phiếu gốc — phiếu điều chỉnh là bản sửa của phiếu khác.
+    return { total: rows.filter((r) => r.loai !== "dieu_chinh").length, dangKy, myTurn, dangMua, gap, fulfill }
   }, [rows, today])
 
   const expandableIds = filtered.filter((r) => (r.lines || []).length > 0).map((r) => r.id)
@@ -301,6 +304,8 @@ function PurchaseListInner() {
 
       {tab === "huong_dan" ? (
         <PurchaseGuide />
+      ) : tab === "thong_ke" ? (
+        <PurchaseStatsView userName={user?.full_name || user?.username || ""} />
       ) : tab === "gia_cong" && gcSub === "so" ? (
         <ServiceCompletionsView defaultFrom={from} defaultTo={to} />
       ) : (<>
@@ -537,7 +542,12 @@ function PurchaseListInner() {
                         )}
                         <div className="text-[11px] text-slate-500">{lines.length} vật tư</div>
                       </td>
-                      <td className="whitespace-nowrap">{fmtDate(r.ngay)}</td>
+                      <td className="whitespace-nowrap">
+                        {fmtDate(r.ngay)}
+                        {isPurchaseBackdated(r) && (
+                          <StatusBadge tone="warn" label="Lập bù" size="xs" className="ml-1.5" />
+                        )}
+                      </td>
                       <td className="whitespace-nowrap">
                         {r.ngay_can_hang ? (
                           <>

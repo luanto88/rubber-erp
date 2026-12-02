@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/app/api/account/_lib/security"
 import { resolveIsoActor, isoActorHasPermission, isoAuthErrorStatus } from "@/app/api/iso/_lib/iso-actor"
-import { getFactoryTodayISO } from "@/lib/date-utils"
+import { addDaysISO, getFactoryTodayISO } from "@/lib/date-utils"
 import { BO_PHAN_LIST, isBoPhan } from "@/lib/bo-phan"
-import { insertPurchaseLog, isMaintenanceRecordTeam, loadCurrentItemCodes, loadEffectiveLines, syncPurchaseFromSigning } from "@/lib/purchase/server"
+import { insertPurchaseLog, isMaintenanceRecordTeam, loadCurrentItemCodes, loadEffectiveLinesBulk, syncPurchaseFromSigning } from "@/lib/purchase/server"
+import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { syncMaintenanceExtPricesSafe } from "@/lib/maintenance-ext-price"
 import {
   isPriceDeviationExceeded, isPurchaseEditable, isPurchaseRequestKind, minIsoDate, normalizeIsoDate, priceDeviationPct,
@@ -14,7 +15,7 @@ import {
 export const dynamic = "force-dynamic"
 
 const REQUEST_COLS =
-  "id, factory_id, nam, so, ngay, loai, nguoi_de_nghi_id, nguoi_de_nghi_ten, giam_doc_user_id, ke_toan_user_id, trang_thai, loai_tien, tong_tien, ghi_chu, bo_phan, ngay_can_hang, yeu_cau_ky_id, ngay_duyet, ly_do_huy, huy_luc, created_at, created_by"
+  "id, factory_id, nam, so, ngay, loai, nguoi_de_nghi_id, nguoi_de_nghi_ten, giam_doc_user_id, ke_toan_user_id, trang_thai, loai_tien, tong_tien, ghi_chu, bo_phan, ngay_can_hang, yeu_cau_ky_id, ngay_duyet, ly_do_huy, huy_luc, created_at, created_by, lap_boi_id"
 
 // ── GET: danh sách ──────────────────────────────────────────
 // ?scope=mine|todo|all&from=&to=&status=
@@ -113,13 +114,19 @@ export async function GET(req: NextRequest) {
     const linesByReq = new Map<string, ListLine[]>()
     const reqIds = rows.map((r) => r.id)
     for (let i = 0; i < reqIds.length; i += 100) {
-      const { data } = await supabaseAdmin
-        .from("purchase_request_lines")
-        .select("id, request_id, sort_order, item_id, item_code, item_name, unit, so_luong, don_gia, thanh_tien, sl_da_mua, muc_dich, ngay_can_hang")
-        .in("request_id", reqIds.slice(i, i + 100))
-        .order("sort_order", { ascending: true })
-        .range(0, 9999)
-      for (const l of (data || []) as ListLine[]) {
+      // Phân trang (PostgREST cắt 1000 dòng / lần gọi dù .range lớn hơn).
+      const chunk = reqIds.slice(i, i + 100)
+      const data = await fetchAllPaginated<ListLine>((from, to) =>
+        supabaseAdmin
+          .from("purchase_request_lines")
+          .select("id, request_id, sort_order, item_id, item_code, item_name, unit, so_luong, don_gia, thanh_tien, sl_da_mua, muc_dich, ngay_can_hang")
+          .in("request_id", chunk)
+          .order("request_id", { ascending: true })
+          .order("sort_order", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to),
+      )
+      for (const l of data) {
         const arr = linesByReq.get(l.request_id) || []
         arr.push(l)
         linesByReq.set(l.request_id, arr)
@@ -136,12 +143,7 @@ export async function GET(req: NextRequest) {
     const isBuying = (r: { loai: string; trang_thai: string }) =>
       r.loai !== "dieu_chinh" && (r.trang_thai === "da_duyet" || r.trang_thai === "dang_mua")
     const buyingIds = rows.filter(isBuying).map((r) => r.id)
-    const effByReq = new Map<string, PurchaseEffectiveLine[]>()
-    for (let i = 0; i < buyingIds.length; i += 10) {
-      const chunk = buyingIds.slice(i, i + 10)
-      const res = await Promise.all(chunk.map((id) => loadEffectiveLines(id).catch(() => null)))
-      chunk.forEach((id, k) => { if (res[k]) effByReq.set(id, res[k]!) })
-    }
+    const effByReq: Map<string, PurchaseEffectiveLine[]> = await loadEffectiveLinesBulk(buyingIds).catch(() => new Map())
 
     // Dịch vụ gia công (không nhập kho) — để biết bước tiếp theo của phiếu đã duyệt.
     const serviceIds = new Set<string>()
@@ -227,8 +229,13 @@ type SaveBody = {
   keToanUserId: string | null
   ghiChu?: string | null
   boPhan?: string | null
+  /** Ngày lập phiếu (YYYY-MM-DD) — cho lập lùi ngày; trống = hôm nay (tạo mới) / giữ nguyên (sửa). */
+  ngay?: string | null
   lines: PurchaseLineInput[]
 }
+
+/** Lập phiếu lùi ngày: tối đa bao nhiêu ngày trước hôm nay (admin không giới hạn). */
+const BACKDATE_MAX_DAYS = 60
 
 export async function POST(req: NextRequest) {
   try {
@@ -282,6 +289,27 @@ export async function POST(req: NextRequest) {
     }
     const seen = new Set<string>()
     const today = getFactoryTodayISO()
+
+    // ── Ngày lập phiếu (lập lùi ngày) ──
+    let existingNgay: { ngay: string; nam: number } | null = null
+    if (body.id) {
+      const { data: ex } = await supabaseAdmin
+        .from("purchase_requests").select("ngay, nam").eq("id", body.id).eq("factory_id", factoryId).maybeSingle()
+      existingNgay = (ex as { ngay: string; nam: number } | null) || null
+    }
+    const rawNgay = body.ngay ? normalizeIsoDate(body.ngay) : null
+    if (body.ngay && !rawNgay) errors.push("Ngày lập phiếu không hợp lệ")
+    const ngayLap = rawNgay || existingNgay?.ngay || today
+    if (rawNgay && rawNgay !== existingNgay?.ngay) {
+      if (rawNgay > today) errors.push("Ngày lập phiếu không được sau hôm nay")
+      if (!actor.isAdmin && rawNgay < addDaysISO(today, -BACKDATE_MAX_DAYS)) {
+        errors.push(`Chỉ được lập phiếu lùi tối đa ${BACKDATE_MAX_DAYS} ngày trước hôm nay`)
+      }
+      if (existingNgay && Number(rawNgay.slice(0, 4)) !== Number(existingNgay.nam)) {
+        errors.push(`Phiếu đã có số năm ${existingNgay.nam} — ngày lập phải trong năm ${existingNgay.nam}`)
+      }
+    }
+
     lines.forEach((l, i) => {
       const n = i + 1
       if (!l.item_id) errors.push(`Dòng ${n}: chưa chọn vật tư trong danh mục`)
@@ -292,7 +320,7 @@ export async function POST(req: NextRequest) {
       if (!String(l.muc_dich || "").trim()) errors.push(`Dòng ${n}: chưa nhập mục đích sử dụng`)
       const canHang = normalizeIsoDate(l.ngay_can_hang)
       if (!canHang) errors.push(`Dòng ${n}: chưa chọn thời gian cần hàng`)
-      else if (canHang < today) errors.push(`Dòng ${n}: thời gian cần hàng không được trước hôm nay`)
+      else if (canHang < ngayLap) errors.push(`Dòng ${n}: thời gian cần hàng không được trước ngày lập phiếu`)
       if (l.ngay_co_hang && !normalizeIsoDate(l.ngay_co_hang)) errors.push(`Dòng ${n}: thời gian có hàng không hợp lệ`)
       if (!(Number(l.so_luong) > 0)) errors.push(`Dòng ${n}: số lượng phải > 0`)
       if (!(Number(l.don_gia) >= 0)) errors.push(`Dòng ${n}: đơn giá không hợp lệ`)
@@ -393,6 +421,16 @@ export async function POST(req: NextRequest) {
         p_lines: lineRows,
       })
       if (saveErr) return NextResponse.json({ error: saveErr.message }, { status: 400 })
+      if (rawNgay && existingNgay && rawNgay !== existingNgay.ngay) {
+        const { error: ngErr } = await supabaseAdmin
+          .from("purchase_requests").update({ ngay: rawNgay, updated_at: new Date().toISOString() })
+          .eq("id", requestId).eq("nam", existingNgay.nam).in("trang_thai", ["nhap", "tra_ve"])
+        if (ngErr) return NextResponse.json({ error: ngErr.message }, { status: 400 })
+        await insertPurchaseLog({
+          requestId, factoryId, userId: actor.userId, hanhDong: "lap_lui_ngay",
+          noiDung: `Đổi ngày lập phiếu ${existingNgay.ngay} → ${rawNgay}`,
+        })
+      }
       if (takeOver) {
         await insertPurchaseLog({ requestId, factoryId, userId: actor.userId, hanhDong: "nhan_xu_ly", noiDung: "Nhận xử lý phiếu lập từ biên bản bảo trì" })
       }
@@ -403,7 +441,7 @@ export async function POST(req: NextRequest) {
       ])
       return NextResponse.json({ id: requestId })
     } else {
-      const ngay = getFactoryTodayISO()
+      const ngay = ngayLap
       const nam = Number(ngay.slice(0, 4))
       const { data: so, error: soErr } = await supabaseAdmin.rpc("get_next_purchase_so", { p_factory_id: factoryId, p_nam: nam })
       if (soErr || !so) return NextResponse.json({ error: soErr?.message || "Không cấp được số phiếu" }, { status: 500 })
@@ -431,6 +469,9 @@ export async function POST(req: NextRequest) {
       if (insErr || !created) return NextResponse.json({ error: insErr?.message || "Không tạo được phiếu" }, { status: 400 })
       requestId = created.id as string
       await insertPurchaseLog({ requestId, factoryId, userId: actor.userId, hanhDong: "tao", noiDung: `Số ${so}/${nam}` })
+      if (ngay < today) {
+        await insertPurchaseLog({ requestId, factoryId, userId: actor.userId, hanhDong: "lap_lui_ngay", noiDung: `Lập bù — ngày lập phiếu ${ngay} (lập thực tế ${today})` })
+      }
     }
 
     const { error: lineErr } = await supabaseAdmin.rpc("purchase_save_lines", {

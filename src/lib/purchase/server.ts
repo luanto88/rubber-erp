@@ -18,6 +18,35 @@ export async function loadEffectiveLines(requestId: string): Promise<PurchaseEff
   }))
 }
 
+/**
+ * Thông số hiệu lực của NHIỀU phiếu trong 1 lần gọi (RPC purchase_effective_lines_bulk, migration 20261237).
+ * RPC chưa có (chưa chạy migration) ⇒ rơi về gọi từng phiếu. Trả Map request_id → dòng.
+ */
+export async function loadEffectiveLinesBulk(requestIds: string[]): Promise<Map<string, PurchaseEffectiveLine[]>> {
+  const out = new Map<string, PurchaseEffectiveLine[]>()
+  const ids = [...new Set(requestIds)]
+  if (!ids.length) return out
+  const sb = getSupabaseAdmin()
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200)
+    const { data, error } = await sb.rpc("purchase_effective_lines_bulk", { p_request_ids: chunk })
+    if (error) {
+      for (let k = 0; k < chunk.length; k += 10) {
+        const part = chunk.slice(k, k + 10)
+        const res = await Promise.all(part.map((id) => loadEffectiveLines(id).catch(() => null)))
+        part.forEach((id, j) => { if (res[j]) out.set(id, res[j]!) })
+      }
+      continue
+    }
+    for (const r of (data || []) as (PurchaseEffectiveLine & { request_id: string })[]) {
+      const arr = out.get(r.request_id) || []
+      arr.push({ ...r, so_luong: Number(r.so_luong), don_gia: Number(r.don_gia), received: Number(r.received) })
+      out.set(r.request_id, arr)
+    }
+  }
+  return out
+}
+
 /** Phiếu điều chỉnh đang chờ (nháp / đang ký / bị trả về) của 1 phiếu gốc. */
 export async function findPendingAdjustment(parentId: string): Promise<{ id: string; so: number; nam: number } | null> {
   const { data } = await getSupabaseAdmin()
@@ -49,8 +78,8 @@ export async function insertPurchaseLog(params: {
 }
 
 /** Người được xem 1 phiếu: người đề nghị/người tạo/GĐ/Kế toán được chọn, hoặc view_all/admin. */
-export function isPurchaseParticipant(req: Pick<PurchaseRequestRow, "nguoi_de_nghi_id" | "giam_doc_user_id" | "ke_toan_user_id"> & { created_by?: string | null }, userId: string): boolean {
-  return [req.nguoi_de_nghi_id, req.giam_doc_user_id, req.ke_toan_user_id, req.created_by].includes(userId)
+export function isPurchaseParticipant(req: Pick<PurchaseRequestRow, "nguoi_de_nghi_id" | "giam_doc_user_id" | "ke_toan_user_id"> & { created_by?: string | null; lap_boi_id?: string | null }, userId: string): boolean {
+  return [req.nguoi_de_nghi_id, req.giam_doc_user_id, req.ke_toan_user_id, req.created_by, req.lap_boi_id].includes(userId)
 }
 
 type RecordTeamFields = {
@@ -191,11 +220,14 @@ export async function syncPurchaseFromSigning(yeuCauId: string): Promise<void> {
           requestId: req.parent_request_id as string, factoryId: yc.factory_id as string, userId: null,
           hanhDong: "dieu_chinh_duyet", noiDung: `Phiếu điều chỉnh ${String(req.so).padStart(2, "0")}/ĐNMVT (${req.nam}) đã duyệt — áp dụng thông số mới`,
         })
-        // SL duyệt có thể giảm xuống bằng số đã nhập → phiếu gốc hoàn tất.
-        const { error } = await supabase.rpc("purchase_recompute_request", { p_request_id: req.parent_request_id })
+      }
+      // Đổi mã (cặp phiếu điều chỉnh tồn) → đổi giá → đồng bộ biên bản TRƯỚC, rồi mới tính lại phiếu gốc
+      // (SL duyệt giảm ⇒ hoàn tất; tăng SL trên phiếu Đóng ⇒ mở lại mua tiếp).
+      await onPurchaseAdjustmentApproved(yc.factory_id as string, req.id, (req.parent_request_id as string) || null)
+      if (req.parent_request_id) {
+        const { error } = await supabase.rpc("purchase_recompute_request", { p_request_id: req.parent_request_id, p_reopen_closed: true })
         if (error) console.warn("[purchase] Không tính lại được phiếu gốc:", error.message)
       }
-      await onPurchaseAdjustmentApproved(yc.factory_id as string, req.id, (req.parent_request_id as string) || null)
     }
   } catch (err) {
     console.error("[purchase] Lỗi đồng bộ trạng thái:", err)
@@ -207,12 +239,49 @@ export async function syncPurchaseFromSigning(yeuCauId: string): Promise<void> {
  * đồng bộ giá về biên bản gắn dòng. Gọi ở CẢ signField (requests.ts — nơi thật sự chuyển phiếu sang hoàn tất
  * khi ký bước cuối) lẫn syncPurchaseFromSigning (dự phòng). Idempotent: chạy lại không đổi gì thêm.
  */
-export async function onPurchaseAdjustmentApproved(factoryId: string, adjustmentId: string, parentId: string | null): Promise<void> {
+export async function onPurchaseAdjustmentApproved(
+  factoryId: string,
+  adjustmentId: string,
+  parentId: string | null,
+  actorUserId?: string | null,
+): Promise<void> {
   try {
+    if (parentId) await applyAdjustedItemChanges(factoryId, adjustmentId, parentId, actorUserId ?? null)
     if (parentId) await applyAdjustedPricesToActuals(factoryId, adjustmentId, parentId)
     await syncMaintenanceExtPricesForRequest(factoryId, adjustmentId)
   } catch (err) {
     console.warn("[purchase] Lỗi xử lý sau khi duyệt phiếu điều chỉnh:", err instanceof Error ? err.message : err)
+  }
+}
+
+/**
+ * Đợt 2 GĐ3: dòng điều chỉnh ĐỔI MÃ ⇒ RPC purchase_apply_item_change (cặp phiếu Xuất mã cũ + Nhập mã mới, la_dieu_chinh,
+ * idempotent theo dòng). Dòng gốc chưa nhập gì ⇒ RPC không tạo phiếu kho. Lỗi (vd thiếu tồn giữa lúc kiểm và lúc duyệt)
+ * ghi nhật ký phiếu gốc để người dùng xử lý tay — KHÔNG làm hỏng lượt ký đã thành công.
+ */
+async function applyAdjustedItemChanges(factoryId: string, adjustmentId: string, parentId: string, actorUserId: string | null): Promise<void> {
+  const supabase = getSupabaseAdmin()
+  const { data } = await supabase
+    .from("purchase_request_lines")
+    .select("id, item_id, truoc_item_id, item_name")
+    .eq("request_id", adjustmentId)
+  let actor = actorUserId
+  if (!actor) {
+    const { data: adj } = await supabase.from("purchase_requests").select("nguoi_de_nghi_id").eq("id", adjustmentId).maybeSingle()
+    actor = (adj as { nguoi_de_nghi_id: string } | null)?.nguoi_de_nghi_id || null
+  }
+  for (const l of (data || []) as { id: string; item_id: string | null; truoc_item_id: string | null; item_name: string }[]) {
+    if (!l.item_id || !l.truoc_item_id || l.item_id === l.truoc_item_id) continue
+    const { error } = await supabase.rpc("purchase_apply_item_change", {
+      p_factory_id: factoryId, p_adjust_line_id: l.id, p_actor_id: actor,
+    })
+    if (error) {
+      console.warn("[purchase] Không đổi mã sau nhập kho được:", error.message)
+      await insertPurchaseLog({
+        requestId: parentId, factoryId, userId: null, hanhDong: "doi_ma_loi",
+        noiDung: `${l.item_name}: chưa tạo được cặp phiếu điều chỉnh tồn — ${error.message}`,
+      })
+    }
   }
 }
 

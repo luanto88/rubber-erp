@@ -283,6 +283,24 @@ function drawPositions(p: Painter, labelTruong: string, truong: string, labelPho
   p.y += 24
 }
 
+/** Ca/Tổ đã báo nghỉ (20261235): khung nền nhạt "NGHỈ (Không làm việc) — Lý do …", song ngữ; chưa duyệt ⇒ "(Chờ duyệt)". */
+function drawOffBlock(p: Painter, reason: string, byName: string, approved: boolean) {
+  const status = approved ? "" : ` (${km("pChoDuyet")}/${vi("pChoDuyet")})`
+  const l1 = `${km("pNghi")}/${vi("pNghi")}${status}`
+  const l2 = `${km("pLyDo")}/${vi("pLyDo")}: ${reason || "—"}${byName ? ` — ${byName}` : ""}`
+  const lines2 = p.wrap(l2, CONTENT_W - 16, 12)
+  const h = 14 + 20 + lines2.length * 18 + 6
+  p.need(h)
+  p.ctx.fillStyle = "#f1f5f9"
+  p.ctx.fillRect(MX, p.y, CONTENT_W, h)
+  p.ctx.strokeStyle = LINE
+  p.ctx.lineWidth = 0.8
+  p.ctx.strokeRect(MX, p.y, CONTENT_W, h)
+  p.text(l1, MX + 8, p.y + 16, p.fitSize(l1, CONTENT_W - 16, 13, 8, true), true)
+  lines2.forEach((l, i) => p.text(l, MX + 8, p.y + 36 + i * 18, 12))
+  p.y += h + 4
+}
+
 function drawHeading(p: Painter, text: string) {
   p.need(90)
   p.y += 8
@@ -313,8 +331,21 @@ export async function buildF01PdfBytes(model: F01Model): Promise<Uint8Array> {
   p.text(`${vi("pTitle")} ${products}`, PAGE_W / 2, p.y + 8, 15, true, "#000", "center")
   p.y += 22
   if (!model.approved) {
-    p.text("BẢN XEM TRƯỚC — chưa duyệt đủ các ca", PAGE_W / 2, p.y + 8, 12, true, "#dc2626", "center")
-    p.y += 20
+    // Câu cảnh báo theo đúng lý do (20261235); song ngữ, phần "pending" kèm danh sách Ca/Tổ chưa duyệt.
+    const key =
+      model.reasonCode === "scan_after_approve"
+        ? "pXemTruocQuetSau"
+        : model.reasonCode === "no_sections"
+          ? "pXemTruocChuaCo"
+          : "pXemTruocChuaDuyet"
+    const details = model.reasonCode === "pending_sections" && model.unapprovedDetails?.length ? ` (${model.unapprovedDetails.join(", ")})` : ""
+    for (const line of [km(key), `${vi(key)}${details}`]) {
+      for (const l of p.wrap(line, CONTENT_W, 12, true)) {
+        p.text(l, PAGE_W / 2, p.y + 8, 12, true, "#dc2626", "center")
+        p.y += 18
+      }
+    }
+    p.y += 2
   }
   p.y += 6
   p.labelValue(bi("pNgaySx"), fmtDate(model.ngay), MX, p.y + 9, CONTENT_W * 0.36)
@@ -327,6 +358,10 @@ export async function buildF01PdfBytes(model: F01Model): Promise<Uint8Array> {
   model.blocks.forEach((b, idx) => {
     const tenVi = b.ten.toUpperCase()
     drawHeading(p, b.tenKm ? `${idx + 1}. ${b.tenKm} /${tenVi}` : `${idx + 1}. ${tenVi}`)
+    if (b.isOff) {
+      drawOffBlock(p, b.offReason || "", b.offByName || "", !!b.offApproved)
+      return
+    }
     if (b.loai === "ca") {
       const gio = `${km("pGio")}${vi("pGio")} ${b.gioBatDau || "……"} - ${km("pGio")} ${vi("pGio")} ${b.gioKetThuc || "……"}`
       p.need(46)

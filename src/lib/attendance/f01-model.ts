@@ -37,7 +37,16 @@ export type F01Block = {
   rows: F01JobRow[]
   /** A2 — có thì in theo nhóm (thay cho `rows`). */
   groups?: F01JobGroup[]
+  /** 20261235 — Ca/Tổ đã "Báo nghỉ": in khối "NGHỈ — Lý do …" thay cho danh sách việc. */
+  isOff?: boolean
+  offReason?: string
+  offByName?: string
+  /** Văn phòng đã duyệt xác nhận nghỉ. */
+  offApproved?: boolean
 }
+
+/** Lý do phiếu chưa đủ duyệt (in đúng câu cảnh báo đầu phiếu). */
+export type F01ReasonCode = "no_sections" | "pending_sections" | "scan_after_approve"
 
 export type F01Approval = { ten: string; luc: string }
 
@@ -59,6 +68,9 @@ export type F01Model = {
   approvalKey: string
   /** Lý do chưa in dấu duyệt dù mọi phiếu ca đã duyệt (vd có kiện quét sau giờ duyệt). */
   approvalWarning?: string | null
+  /** Chưa đủ duyệt ⇒ vì sao + các phần chưa duyệt ("Tổ cơ điện (Đang chấm)"). */
+  reasonCode?: F01ReasonCode | null
+  unapprovedDetails?: string[]
 }
 
 export const F01_DOC_CODE: Record<F01Form, string> = {

@@ -7,7 +7,7 @@
 
 import { useMemo, useState } from "react"
 import { createPortal } from "react-dom"
-import { ArrowLeft, CheckCircle2, Loader2, Plus, Send } from "lucide-react"
+import { AlertTriangle, ArrowLeft, CheckCircle2, Loader2, Plus, Send } from "lucide-react"
 import { GenderIcon } from "./gender-icon"
 import { bilingual, type AttLang } from "@/lib/attendance/i18n"
 import type { AttendanceAbsenceReason, AttendanceJobType } from "@/lib/attendance/types"
@@ -34,6 +34,9 @@ export function SubmitReview({
   missingKhungNames = [],
   blockText,
   khungLabelOf,
+  missingQrUnits = [],
+  offQrUnits = [],
+  onGoUnit,
   staffById,
   reasons,
   busy,
@@ -57,6 +60,12 @@ export function SubmitReview({
   blockText?: string
   /** A2 — nhãn khung giờ của dòng (chỉ tổ theo khung). */
   khungLabelOf?: (l: SheetLineDraft) => string
+  /** 20261235 — Ca/Tổ của điểm QR chưa điểm danh, chưa báo nghỉ ⇒ cảnh báo + bắt tick xác nhận. */
+  missingQrUnits?: { code: string; label: string }[]
+  /** Ca/Tổ của điểm QR đã báo nghỉ (chỉ thông tin). */
+  offQrUnits?: string[]
+  /** Bấm 1 Ca/Tổ còn thiếu ⇒ chuyển sang điểm danh Ca/Tổ đó. */
+  onGoUnit?: (code: string) => void
   staffById: Map<string, ShiftStaff>
   reasons: AttendanceAbsenceReason[]
   busy: boolean
@@ -73,6 +82,7 @@ export function SubmitReview({
   const [skip, setSkip] = useState<Set<string>>(() => (skipUnassignedDefault ? new Set(unassigned.map((s) => s.id)) : new Set()))
   const [newReason, setNewReason] = useState<{ staffId: string; value: string } | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [ackMissing, setAckMissing] = useState(false)
 
   const people = useMemo(
     () => [
@@ -109,6 +119,7 @@ export function SubmitReview({
     return { coCount: present.length, vangCount, thayCount: replaced.length, rows }
   }, [allLines, absentLines, unassigned, skip, staffById, jobById, T, khungLabelOf])
   const blockedByCa = missingKhungNames.length > 0 || !!blockText
+  const needAck = missingQrUnits.length > 0 && !ackMissing
 
   const patch = (id: string, p: Partial<Choice>) => setChoices((c) => ({ ...c, [id]: { ...c[id], ...p } }))
 
@@ -300,6 +311,39 @@ export function SubmitReview({
             {unassigned.map((s) => row(s.id, null))}
           </section>
         ) : null}
+        {missingQrUnits.length > 0 || offQrUnits.length > 0 ? (
+          <section className="space-y-2 rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm">
+            {missingQrUnits.length > 0 ? (
+              <>
+                <div className="flex items-start gap-1.5 font-bold text-orange-800">
+                  <AlertTriangle size={15} className="mt-0.5 shrink-0" /> {T("thieuCaQr", { n: missingQrUnits.length })}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {missingQrUnits.map((u) => (
+                    <button
+                      key={u.code}
+                      type="button"
+                      onClick={() => onGoUnit?.(u.code)}
+                      disabled={!onGoUnit}
+                      className="rounded-full border border-orange-300 bg-white px-2.5 py-1 text-xs font-bold text-orange-700 disabled:cursor-default"
+                    >
+                      {u.label}
+                    </button>
+                  ))}
+                </div>
+                <label className="flex items-start gap-2 text-xs font-semibold text-orange-900">
+                  <input type="checkbox" checked={ackMissing} onChange={(e) => setAckMissing(e.target.checked)} className="mt-0.5 h-4 w-4" />
+                  {T("xacNhanThieuCa")}
+                </label>
+              </>
+            ) : null}
+            {offQrUnits.length > 0 ? (
+              <div className="text-xs font-semibold text-slate-600">
+                {T("daBaoNghiQr")} {offQrUnits.join(", ")}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
         {err ? <div className="rounded-xl bg-rose-50 p-3 text-sm font-semibold text-rose-700">{err}</div> : null}
       </div>
       {blockedByCa ? (
@@ -311,7 +355,7 @@ export function SubmitReview({
         <button
           type="button"
           onClick={confirm}
-          disabled={busy || blockedByCa}
+          disabled={busy || blockedByCa || needAck}
           className="mx-auto flex w-full max-w-2xl items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-base font-bold text-white disabled:opacity-60"
         >
           {busy ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />} {T("xacNhanGuiBtn")}

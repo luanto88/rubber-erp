@@ -1,5 +1,6 @@
 "use client"
 
+import { PurchaseImportUsageNote } from "./purchase-import-usage-note"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import dynamic from "next/dynamic"
@@ -1155,6 +1156,7 @@ export function InventoryDocumentList({ kind }: { kind: InventoryDocumentKind })
           <p className="mb-3 text-sm text-slate-600">
             Hủy phiếu <strong>{cancelTarget.document_code}</strong> sẽ hoàn nguyên tồn kho. Bắt buộc nhập lý do.
           </p>
+          <div className="mb-3"><PurchaseImportUsageNote documentId={cancelTarget.id} documentType={kind} /></div>
           <textarea
             value={cancelReason}
             onChange={(e) => setCancelReason(e.target.value)}

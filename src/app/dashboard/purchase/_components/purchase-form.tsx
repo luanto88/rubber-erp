@@ -15,7 +15,8 @@ import {
   type PurchaseItemInsight, type PurchaseLineInput, type PurchaseLineRow, type PurchaseRequestRow,
 } from "@/lib/purchase/types"
 import { BO_PHAN_LIST } from "@/lib/bo-phan"
-import { getFactoryTodayISO } from "@/lib/date-utils"
+import { addDaysISO, getFactoryTodayISO } from "@/lib/date-utils"
+import { readCachedSessionUser } from "@/lib/auth"
 import { fetchApprovers, readJson, type ApproversResponse } from "./purchase-client"
 import { ImageLightbox, PurchaseImagePicker } from "./purchase-image-picker"
 import { PurchaseInsightPanel } from "./purchase-insight-panel"
@@ -315,6 +316,10 @@ export function PurchaseForm({
   const [keToanId, setKeToanId] = useState<string>(existing?.request.ke_toan_user_id || "")
   const [ghiChu, setGhiChu] = useState(existing?.request.ghi_chu || "")
   const [boPhan, setBoPhan] = useState<string>(existing?.request.bo_phan || "")
+  // Ngày lập phiếu — lập bù / lùi ngày (tối đa 60 ngày, admin không giới hạn; phiếu đã có số khoá năm).
+  const [ngayLap, setNgayLap] = useState<string>(existing?.request.ngay || getFactoryTodayISO())
+  const [isAdmin, setIsAdmin] = useState(false)
+  useEffect(() => { setIsAdmin(readCachedSessionUser()?.role === "admin") }, [])
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [lines, setLines] = useState<DraftLine[]>(() =>
     existing?.lines.length
@@ -523,6 +528,12 @@ export function PurchaseForm({
   // ── Lưu ──
   const total = lines.reduce((s, l) => s + (Number(l.so_luong) || 0) * (Number(l.don_gia) || 0), 0)
   const today = getFactoryTodayISO()
+  const backdateMin = isAdmin ? undefined : addDaysISO(today, -60)
+  const lockedYear = existing?.request.nam ?? null
+  const ngayMin = lockedYear ? [`${lockedYear}-01-01`, backdateMin].filter(Boolean).sort().pop() : backdateMin
+  const ngayMax = lockedYear && `${lockedYear}-12-31` < today ? `${lockedYear}-12-31` : today
+  const isBackdated = !!ngayLap && ngayLap < today
+  const canHangMin = ngayLap || today
   const muaTaiOptions = [...new Set(lines.map((l) => l.mua_tai.trim()).filter(Boolean))]
   const applySupplyToAll = (src: DraftLine) =>
     setLines((prev) => prev.map((l) => ({ ...l, mua_tai: src.mua_tai, ngay_co_hang: src.ngay_co_hang, ngay_can_hang: src.ngay_can_hang })))
@@ -535,6 +546,12 @@ export function PurchaseForm({
     if (!keToanId) errs.push("Chưa chọn Kế toán")
     if (giamDocId && giamDocId === keToanId) errs.push("Giám đốc và Kế toán phải là 2 người khác nhau")
     if ([giamDocId, keToanId].includes(userId)) errs.push("Người đề nghị không được đồng thời là người ký duyệt")
+    if (!ngayLap) errs.push("Chưa chọn ngày lập phiếu")
+    else {
+      if (ngayLap > today) errs.push("Ngày lập phiếu không được sau hôm nay")
+      if (backdateMin && ngayLap < backdateMin && ngayLap !== existing?.request.ngay) errs.push("Chỉ được lập phiếu lùi tối đa 60 ngày trước hôm nay")
+      if (lockedYear && Number(ngayLap.slice(0, 4)) !== lockedYear) errs.push(`Phiếu đã có số năm ${lockedYear} — ngày lập phải trong năm ${lockedYear}`)
+    }
     const payloadLines: PurchaseLineInput[] = []
     const seenKeys = new Set<string>()
     lines.forEach((l, i) => {
@@ -547,7 +564,7 @@ export function PurchaseForm({
       if (!(sl > 0)) errs.push(`Dòng ${i + 1}: số lượng phải > 0`)
       if (!l.muc_dich.trim()) errs.push(`Dòng ${i + 1}: chưa nhập mục đích sử dụng`)
       if (!l.ngay_can_hang) errs.push(`Dòng ${i + 1}: chưa chọn thời gian cần hàng`)
-      else if (l.ngay_can_hang < today) errs.push(`Dòng ${i + 1}: thời gian cần hàng không được trước hôm nay`)
+      else if (l.ngay_can_hang < canHangMin) errs.push(`Dòng ${i + 1}: thời gian cần hàng không được trước ngày lập phiếu`)
       if (!(gia >= 0) || l.don_gia === "") errs.push(`Dòng ${i + 1}: chưa nhập đơn giá`)
       const sAll = computeSuggestion(l, itemById.get(l.item_id), loaiTien)
       const s = sAll?.binding ? sAll : null
@@ -577,7 +594,7 @@ export function PurchaseForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: existing?.request.id || null,
-          loaiTien, giamDocUserId: giamDocId, keToanUserId: keToanId, ghiChu, boPhan, lines: payloadLines,
+          loaiTien, giamDocUserId: giamDocId, keToanUserId: keToanId, ghiChu, boPhan, ngay: ngayLap, lines: payloadLines,
         }),
       })
       const json = await readJson<{ id: string }>(res)
@@ -604,7 +621,14 @@ export function PurchaseForm({
       {/* Người ký */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
         <h3 className="text-sm font-extrabold text-slate-700 mb-3">Người ký duyệt (thứ tự: Người đề nghị → Giám đốc → Kế toán)</h3>
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-3">
+          <div>
+            <label className={labelCls}>Ngày lập phiếu *</label>
+            <input
+              type="date" className={inputCls} value={ngayLap} min={ngayMin} max={ngayMax}
+              onChange={(e) => setNgayLap(e.target.value)}
+            />
+          </div>
           <div>
             <label className={labelCls}>Người đề nghị</label>
             <div className="px-3 py-2 rounded-xl bg-slate-100 text-sm text-slate-700">
@@ -646,6 +670,12 @@ export function PurchaseForm({
           </div>
         </div>
       </div>
+
+      {isBackdated && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+          Đang lập phiếu lùi ngày ({ngayLap.split("-").reverse().join("/")}) — phiếu được đánh dấu &quot;Lập bù&quot;; thời gian ký số vẫn ghi nhận theo giờ ký thực tế.
+        </div>
+      )}
 
       {/* Dòng vật tư */}
       <div className="space-y-3">
@@ -803,7 +833,7 @@ export function PurchaseForm({
                         <label className={labelCls}>{svc ? "Ngày cần hoàn thành *" : "Thời gian cần hàng *"}</label>
                         <div className="relative" title={urgTitle}>
                           <input
-                            type="date" min={today}
+                            type="date" min={canHangMin}
                             className={`${inputCls} ${urg?.shortLabel ? "pr-24" : ""} ${urg && (urg.level === "gap" || urg.level === "qua_han") ? "border-red-400 bg-red-50" : ""}`}
                             value={l.ngay_can_hang}
                             onChange={(e) => patchLine(l.key, { ngay_can_hang: e.target.value })}

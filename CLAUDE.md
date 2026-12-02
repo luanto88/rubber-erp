@@ -517,6 +517,16 @@ Vi du:
   tay (bàn giao "Cập nhật phiên 9"). Kế tiếp: GĐ10.
   2026-11-30 (phiên 10): GĐ10 Kho nguyên liệu (báo cáo kỳ = đúng danh sách tab đang xem + mọi bộ lọc, Loại NL chọn nhiều, FilterBar 1
   hàng, prop `gridCols`) ĐÃ CODE, CHƯA commit, không migration — test tay (bàn giao "Cập nhật phiên 10", rule storage.md mục 19).
+- Đợt 2 (`cung_cap_dl/sua_bug_2.md`, kế hoạch `C:\Users\Software\.claude\plans\c-cung-cap-dl-sua-bug-2-md-l-lively-squid-of-0be0f11b-67a9-44e0-93c5-e84f592ee38d.md`):
+  2026-12-02 GĐ1 Chấm công ("Để sau" / "Báo nghỉ", điểm QR điểm danh + cảnh báo thiếu Ca/Tổ, làm rõ "chưa duyệt đủ", chặn quét TP khi
+  Ca báo nghỉ) ĐÃ CODE, CHƯA commit — chạy `20261235_attendance_section_off_status.sql` TRƯỚC deploy rồi test tay (rule 31 mục "Đợt 2
+  GĐ1"). Kế tiếp: GĐ2 Dự đoán thành phẩm → GĐ3 Đề nghị mua + Biên bản bảo trì.
+  2026-12-02: GĐ1 test PASS 1–10. GĐ2 (chuyển ngăn dự kiến, vá quyền màn Dự đoán / quét QR, UI màn Dự đoán) ĐÃ CODE, CHƯA commit —
+  chạy `20261236_lot_prediction_bulk_transfer.sql` TRƯỚC deploy, rồi `scripts/check-prediction-capacity.mjs`, test tay (rule 06 mục 4.30).
+  2026-12-02: GĐ2 đã chạy migration 20261236, test PASS phần UI (bước 4/5/7/8 người dùng test sau); sửa thêm 4 file predict (phiên hết
+  hạn tự làm mới token, tràn ngang 360px, lọc Ngăn đã đóng) — CHƯA commit. GĐ3 (Thống kê ĐNMVT + PDF/Excel, tìm biên bản bảo trì,
+  điều chỉnh phiếu đã ký: admin / phiếu Đóng / tăng SL / đổi mã sau nhập kho bằng cặp phiếu điều chỉnh tồn, lập phiếu lùi ngày) ĐÃ CODE,
+  CHƯA commit — chạy `20261237_purchase_stats_and_adjust_item.sql` TRƯỚC deploy rồi test tay (rule 28 + 14 mục "Đợt 2 GĐ3").
 
 ## Nhật ký các phiên cũ
 

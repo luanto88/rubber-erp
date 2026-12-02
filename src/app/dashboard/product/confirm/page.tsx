@@ -615,8 +615,9 @@ export default function ConfirmKienProductionPage() {
     setHistoryLoading(true);
     setHistoryError(null);
     try {
+      const token = (await getFreshAuthSession())?.access_token ?? null;
       const [rows, lockStatus] = await Promise.all([
-        loadShiftHistory(factoryId, historyNgay, historyCa, isAdmin),
+        loadShiftHistory(token, factoryId, historyNgay, historyCa),
         loadShiftLockStatus(factoryId, historyNgay, historyCa),
       ]);
       setHistory(rows);
@@ -626,7 +627,7 @@ export default function ConfirmKienProductionPage() {
     } finally {
       setHistoryLoading(false);
     }
-  }, [factoryId, historyNgay, historyCa, isAdmin, isOnline, tt]);
+  }, [factoryId, historyNgay, historyCa, isOnline, tt]);
 
   useEffect(() => {
     if (view !== "hub" || !factoryId) return;
@@ -642,7 +643,7 @@ export default function ConfirmKienProductionPage() {
     setPendingDraftsLoading(true);
     setPendingDraftsError(null);
     try {
-      const rows = await loadDrafts(factoryId, currentUser.id);
+      const rows = await loadDrafts((await getFreshAuthSession())?.access_token ?? null, factoryId);
       setPendingDrafts(rows);
     } catch (err) {
       setPendingDraftsError(err instanceof Error ? err.message : "Lỗi không xác định");
@@ -1012,8 +1013,10 @@ export default function ConfirmKienProductionPage() {
     if (!currentUser || draftIds.length === 0) return;
     setDeletingDraftId(draftIds[0]);
     try {
+      const token = (await getFreshAuthSession())?.access_token ?? null;
       for (const draftId of draftIds) {
-        const result = await deleteDraft(draftId, currentUser.id);
+        if (!factoryId) return;
+        const result = await deleteDraft(token, factoryId, draftId);
         if (!result.success) {
           setPendingDraftsError(result.error);
           return;
@@ -1085,15 +1088,21 @@ export default function ConfirmKienProductionPage() {
     setSubmitBatchError(null);
     try {
       const result = await submitConfirmDraftBatch(
+        (await getFreshAuthSession())?.access_token ?? null,
         factoryId,
-        currentUser.id,
         pendingDrafts.map((d) => d.id),
       );
       if (!result.success) {
         setSubmitBatchError(result.error);
         return;
       }
-      setToast({ message: tt("submitAllSuccess", { count: result.count }), variant: "success" });
+      const moved = result.nganChanges.map((c) => `${c.maLo} ${c.kien}${c.fromMa ? ` (từ ${c.fromMa})` : ""}`);
+      setToast({
+        message: moved.length > 0
+          ? `${tt("submitAllSuccess", { count: result.count })} · Đã ghi theo ngăn kế hoạch mới: ${moved.join(", ")}`
+          : tt("submitAllSuccess", { count: result.count }),
+        variant: "success",
+      });
       if (result.touchedLots.length > 0) {
         const first = result.touchedLots[0];
         const extra = result.touchedLots.length > 1 ? ` (+${result.touchedLots.length - 1} lô khác)` : "";
@@ -1340,8 +1349,8 @@ export default function ConfirmKienProductionPage() {
     setEndShiftError(null);
     try {
       const result = await submitConfirmDraftBatch(
+        (await getFreshAuthSession())?.access_token ?? null,
         factoryId,
-        currentUser.id,
         pendingDrafts.map((d) => d.id),
       );
       if (!result.success) {
@@ -1559,12 +1568,19 @@ export default function ConfirmKienProductionPage() {
                 shiftLock={shiftLock}
                 attendanceMissing={
                   attendanceMissingNow
-                    ? tt("chuaDiemDanhCa", { ca: caLabel(historyCa), ngay: historyNgay.split("-").reverse().join("/") })
+                    ? tt((attStatus?.offDayChuyens || []).length > 0 ? "caDaBaoNghi" : "chuaDiemDanhCa", {
+                        ca: caLabel(historyCa),
+                        ngay: historyNgay.split("-").reverse().join("/"),
+                      })
                     : null
                 }
-                attendanceHref={`/dashboard/attendance/shift?ngay=${historyNgay}&ca=${encodeURIComponent(
-                  historyCa,
-                )}&from=product`}
+                attendanceHref={`/dashboard/attendance/shift?ngay=${historyNgay}&ca=${encodeURIComponent(historyCa)}${
+                  (attStatus?.offDayChuyens || []).length === 1
+                    ? `&dc=${encodeURIComponent((attStatus?.offDayChuyens || [])[0])}`
+                    : (attStatus?.dayChuyens || []).length === 1
+                      ? `&dc=${encodeURIComponent((attStatus?.dayChuyens || [])[0])}`
+                      : ""
+                }&from=product`}
                 deleteConfirmId={deleteConfirmId}
                 deletingId={deletingId}
                 onAskDelete={setDeleteConfirmId}
@@ -1599,6 +1615,22 @@ export default function ConfirmKienProductionPage() {
                 onKpiPromptDone={() => setKpiPrompt(null)}
                 sendBlockedReason={sendBlockedReason}
                 queueSlot={
+                  <>
+                  {offline.nganNotices.length > 0 && (
+                    <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
+                      <div className="mb-1 flex items-center justify-between gap-2 font-bold">
+                        <span>Kiện quét lúc mất mạng đã được ghi theo ngăn kế hoạch mới</span>
+                        <button type="button" onClick={offline.clearNganNotices} className="text-amber-700 underline">
+                          Đã hiểu
+                        </button>
+                      </div>
+                      <ul className="list-disc space-y-0.5 pl-4">
+                        {offline.nganNotices.map((m, i) => (
+                          <li key={i}>{m}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   <OfflineQueueCard
                     tt={tt}
                     caLabel={caLabel}
@@ -1611,6 +1643,7 @@ export default function ConfirmKienProductionPage() {
                       if (window.confirm(tt("queueDeleteConfirm"))) void offline.removeItem(item.id);
                     }}
                   />
+                  </>
                 }
               />
             ) : lookupLoading ? (
@@ -1916,6 +1949,11 @@ export default function ConfirmKienProductionPage() {
                         {lookup.nganMa || "—"} {lookup.nganTen ? `— ${lookup.nganTen}` : ""}
                       </span>
                     </div>
+                    {lookup.transferredFromNganMa && (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800">
+                        Đã chuyển ngăn {lookup.transferredFromNganMa} → {lookup.nganMa || "?"} — tem giấy có thể còn ghi ngăn cũ.
+                      </div>
+                    )}
                     {/* Đổi ngăn chỉ làm ở màn tra cứu nhãn (dòng "Xem chi tiết ngăn nguồn gốc") — 1 lối vào duy nhất. */}
                     {factoryId && (lookup.status === "predicted" || lookup.status === "partial") && (
                       <a

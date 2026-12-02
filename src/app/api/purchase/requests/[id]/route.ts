@@ -170,7 +170,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const buying = !isAdjustment && isPurchaseBuying(status)
     const hasRemaining = effectiveLines.some((e) => !e.la_dich_vu && remainingQty(e) > 0 && !e.pending_adjust)
     const hasServiceRemaining = effectiveLines.some((e) => e.la_dich_vu && remainingQty(e) > 0 && !e.pending_adjust)
-    const hasAdjustable = effectiveLines.some((e) => remainingQty(e) > 0)
 
     let maintenanceSource: PurchaseMaintenanceSource | null = null
     if (linkedRecordId) {
@@ -243,8 +242,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         canReceive: buying && hasRemaining && (isOwner || actor.isAdmin),
         // "Xác nhận hoàn thành" dịch vụ gia công: cùng quy tắc với Ghi nhận mua.
         canCompleteService: buying && hasServiceRemaining && (isOwner || actor.isAdmin),
-        // GĐ4 A5: phiếu Hoàn tất vẫn lập được điều chỉnh CHỈ ĐỔI GIÁ (dòng đã nhập đủ).
-        canAdjust: ((buying && hasAdjustable) || (!isAdjustment && status === "hoan_tat" && effectiveLines.length > 0)) && isOwner && !pendingAdjustmentId,
+        // Đợt 2 GĐ3: điều chỉnh mã / SL / giá cho phiếu Đã duyệt / Đang mua / Hoàn tất / Đóng — người đề nghị hoặc admin.
+        canAdjust: !isAdjustment && ["da_duyet", "dang_mua", "hoan_tat", "dong"].includes(status) && effectiveLines.length > 0 && (isOwner || actor.isAdmin) && !pendingAdjustmentId,
         // Sửa giá thực tế (≤ 10%) từng lần nhập / gia công, huỷ xác nhận gia công: người đề nghị + admin.
         canEditActualPrice: !isAdjustment && status !== "huy" && (isOwner || actor.isAdmin),
         canClose: !isAdjustment && status === "dang_mua" && (isOwner || actor.isAdmin) && !pendingAdjustmentId,

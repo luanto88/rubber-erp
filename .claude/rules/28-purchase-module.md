@@ -440,3 +440,37 @@ Người dùng chốt: gắn từ cả 2 phía, cả gia công lẫn vật tư, 
 ## GĐ9 — danh sách mặc định "Của tôi" (2026-11-30, chờ chạy migration 20261233 + test tay)
 Tab "Của tôi" (`api/purchase/requests` scope mine) = người đề nghị | Giám đốc | Kế toán | `created_by` | `lap_boi_id` (thêm người lập
 nháp hộ từ biên bản). "Tất cả" vẫn theo `purchase.view_all`. Không có quyền mới.
+
+## Đợt 2 GĐ3 — Thống kê, điều chỉnh phiếu đã ký, lập lùi ngày (2026-12-02, chờ chạy migration 20261237 + test tay)
+Migration `20261237_purchase_stats_and_adjust_item.sql` (**chạy tay TRƯỚC deploy**): `purchase_effective_lines_bulk(uuid[])`;
+`purchase_recompute_request(p_request_id, p_reopen_closed DEFAULT false)` — DROP bản 1 tham số (tránh overload), mọi
+`CREATE OR REPLACE` về sau chép từ 20261237; `purchase_can_view` thêm `lap_boi_id`; `inventory_documents.purchase_adjust_line_id`
++ RPC `purchase_apply_item_change`. Chưa chạy ⇒ danh sách / thống kê rơi về gọi từng phiếu (vẫn chạy), đổi mã sau nhập kho lỗi.
+- **Tab Thống kê** (`?tab=thong_ke`, `_components/purchase-stats-view.tsx`, API `GET /api/purchase/stats`, server
+  `src/lib/purchase/stats-server.ts`, thuần `stats.ts`): chỉ phiếu GỐC + dòng hiệu lực; trạng thái mặc định Đã duyệt / Đang mua /
+  Hoàn tất / Đóng; Đã mua = received; thực chi theo giá thực tế từng lần nhập / gia công; biên bản gộp 3 nguồn (dòng → phân bổ →
+  phiếu); Ngày duyệt = lượt ký cuối (`nguoi_ky.ky_luc`). KPI + biểu đồ quy USD (`buildUsdRates`, tỷ giá nhà máy); KHÔNG biểu
+  đồ 2 trục (chi phí và số phiếu là 2 biểu đồ). Bảng 14 cột + Tổng theo loại tiền + Tổng quy USD. PDF `report-pdf.ts` (A4 ngang,
+  bám mẫu `cung_cap_dl/Tổng hợp báo cáo đề nghị mua vật tư.pdf`, không QR), Excel `report-excel.ts` (thêm cột "Loại tiền" để
+  SUMIF). Phạm vi: view_all / admin toàn nhà máy, còn lại phiếu liên quan (gồm `lap_boi_id`). Kiểm số:
+  `node --env-file=.env.local scripts/check-purchase-stats.mjs --month=2026-11` (chỉ đọc; T10 + T11 KHỚP 2026-12-02).
+- Sửa kèm: danh sách lấy dòng bằng `fetchAllPaginated` (U1), hiệu lực qua `loadEffectiveLinesBulk` (U2), thẻ "Số phiếu" chỉ
+  đếm phiếu gốc (U3), Sổ gia công lấy biên bản theo dòng + phân bổ (U4), `isPurchaseParticipant` + `lap_boi_id` (U5).
+- **Lập lùi ngày**: form có "Ngày lập phiếu" (≤ hôm nay; ≥ hôm nay − 60 ngày, admin không giới hạn; phiếu đã có số khoá năm);
+  ngày cần hàng ≥ ngày lập (không còn ≥ hôm nay). POST nhận `ngay`, tạo mới `nam` theo ngày lập; sửa nháp đổi ngày (cùng năm)
+  bằng UPDATE riêng sau `purchase_save_lines` (RPC không đổi). Log `lap_lui_ngay`. Nhãn "Lập bù" (`isPurchaseBackdated`:
+  `ngay` < ngày `created_at` giờ nhà máy) ở danh sách, thống kê, PDF/Excel.
+- **Điều chỉnh phiếu đã ký**: người đề nghị HOẶC admin (admin đứng tên phiếu điều chỉnh, tên theo profile); phiếu Đã duyệt /
+  Đang mua / Hoàn tất / Đóng. Cho tăng / giảm SL (≥ đã nhập, ≥ phân bổ). Duyệt xong: `onPurchaseAdjustmentApproved` (đổi mã →
+  đổi giá → đồng bộ biên bản) TRƯỚC, rồi `purchase_recompute_request(parent, true)` — ở CẢ `signField` (requests.ts) lẫn
+  `syncPurchaseFromSigning`. Tăng SL phiếu Đóng ⇒ mở lại Đang mua (log `mo_lai_sau_dieu_chinh`).
+- **Đổi mã dòng ĐÃ nhập kho** = cặp phiếu điều chỉnh tồn (Xuất mã cũ + Nhập mã mới, `la_dieu_chinh`, idempotent theo dòng
+  điều chỉnh): gỡ liên kết dòng nhập cũ TRƯỚC khi ghi sổ phiếu mới, `purchase_receipts` cho phiếu nhập mới, tính lại tổng
+  phiếu nhập cũ chỉ dòng còn liên kết. Kiểm (`src/lib/purchase/item-usage.ts` `checkPurchaseItemChange`): vật tư ↔ dịch vụ,
+  dầu bồn, quản lý lô ⇒ chặn; tồn mã cũ mỗi kho ≥ SL đã nhập — chặn lúc LẬP (route adjust + AdjustModal qua
+  `GET …/adjust/check`) và lúc KÝ bước cuối (`checkAdjustmentItemChanges` trong signField, trước khi đóng dấu). Thiếu tồn ⇒
+  liệt kê phiếu xuất / chuyển + biên bản có link (`loadOldItemUsage`). Không bao giờ tự sửa / huỷ biên bản đã ký hay phiếu xuất
+  đã ghi sổ. RPC lỗi lúc duyệt ⇒ log `doi_ma_loi` trên phiếu gốc (không làm hỏng lượt ký).
+- Modal "Sửa giá" lệch > 10% ⇒ nút "Lập phiếu điều chỉnh với giá …" mở AdjustModal điền sẵn dòng + giá.
+- Kho vật tư: hộp "Hủy phiếu" (danh sách + trang chi tiết phiếu) với phiếu NHẬP gắn đề nghị ⇒ khối vàng liệt kê vật tư thiếu tồn
+  để huỷ + chứng từ đã dùng (`PurchaseImportUsageNote`, API `GET /api/purchase/import-usage`). DB vẫn tự chặn âm tồn.

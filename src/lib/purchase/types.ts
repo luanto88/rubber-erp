@@ -448,3 +448,12 @@ export function insightWarnings(insight: PurchaseItemInsight): string[] {
 
 /** Bản chụp còn hợp lệ để gửi ký (chụp trong vòng ngần này phút). */
 export const PURCHASE_SNAPSHOT_MAX_AGE_MIN = 30
+
+/** "Lập bù": ngày lập phiếu (`ngay`) trước ngày tạo thật (`created_at`, giờ nhà máy). */
+export function isPurchaseBackdated(r: { ngay: string | null | undefined; created_at: string | null | undefined }): boolean {
+  if (!r.ngay || !r.created_at) return false
+  const created = new Date(r.created_at)
+  if (Number.isNaN(created.getTime())) return false
+  const createdDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(created)
+  return String(r.ngay).slice(0, 10) < createdDay
+}

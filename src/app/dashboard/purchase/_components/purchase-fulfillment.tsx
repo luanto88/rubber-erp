@@ -9,6 +9,8 @@ import Link from "next/link"
 import { CheckCircle2, ExternalLink, Loader2, Lock, PackageCheck, Pencil, XCircle } from "lucide-react"
 import { GiaCongIcon } from "./gia-cong-icon"
 import { supabase } from "@/lib/supabase"
+import { authFetch } from "@/lib/auth-fetch"
+import type { ItemChangeCheck } from "@/lib/purchase/item-usage"
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
@@ -39,9 +41,17 @@ const labelCls = "text-xs font-bold text-slate-600 block mb-1.5"
 
 // ── Bảng tình hình mua + lịch sử ────────────────────────────────────────────
 
-type PriceTarget = { kind: "receipt" | "service"; targetId: string; itemName: string; label: string; oldPrice: number; approvedPrice: number | null }
+type PriceTarget = { kind: "receipt" | "service"; targetId: string; itemName: string; label: string; oldPrice: number; approvedPrice: number | null; lineId: string | null }
 
-export function PurchaseFulfillmentPanel({ detail, onChanged }: { detail: PurchaseDetail; onChanged?: () => void }) {
+/** Điền sẵn cho "Lập phiếu điều chỉnh" mở từ modal Sửa giá (lệch > 10%). */
+export type AdjustPrefill = { lineId: string; donGia: number }
+
+export function PurchaseFulfillmentPanel({ detail, onChanged, onRequestAdjust }: {
+  detail: PurchaseDetail
+  onChanged?: () => void
+  /** Mở "Lập phiếu điều chỉnh" điền sẵn dòng + giá (khi sửa giá lệch > 10%). */
+  onRequestAdjust?: (prefill: AdjustPrefill) => void
+}) {
   const req = detail.request
   const [lightbox, setLightbox] = useState<string | null>(null)
   const [priceTarget, setPriceTarget] = useState<PriceTarget | null>(null)
@@ -140,7 +150,7 @@ export function PurchaseFulfillmentPanel({ detail, onChanged }: { detail: Purcha
                             type="button"
                             onClick={() => setPriceTarget({
                               kind: "receipt", targetId: l.id as string, itemName: l.item_name, label: `phiếu nhập ${r.document_code || ""}`,
-                              oldPrice: Number(l.don_gia) || 0, approvedPrice: approvedOf(l.line_id),
+                              oldPrice: Number(l.don_gia) || 0, approvedPrice: approvedOf(l.line_id), lineId: l.line_id || null,
                             })}
                             className="inline-flex items-center gap-0.5 font-bold text-sky-700 hover:text-sky-800"
                           >
@@ -190,7 +200,7 @@ export function PurchaseFulfillmentPanel({ detail, onChanged }: { detail: Purcha
                       type="button"
                       onClick={() => setPriceTarget({
                         kind: "service", targetId: c.id, itemName: c.item_name || "", label: `xác nhận gia công ngày ${fmtDate(c.ngay)}`,
-                        oldPrice: Number(c.don_gia) || 0, approvedPrice: approvedOf(c.line_id),
+                        oldPrice: Number(c.don_gia) || 0, approvedPrice: approvedOf(c.line_id), lineId: c.line_id || null,
                       })}
                       className="inline-flex items-center gap-0.5 font-bold text-sky-700 hover:text-sky-800"
                     >
@@ -245,6 +255,9 @@ export function PurchaseFulfillmentPanel({ detail, onChanged }: { detail: Purcha
           target={priceTarget}
           onClose={() => setPriceTarget(null)}
           onDone={() => { setPriceTarget(null); onChanged?.() }}
+          onRequestAdjust={detail.perms.canAdjust && onRequestAdjust && priceTarget.lineId
+            ? (price) => { const lineId = priceTarget.lineId as string; setPriceTarget(null); onRequestAdjust({ lineId, donGia: price }) }
+            : undefined}
         />
       )}
       {cancelTarget && (
@@ -262,8 +275,8 @@ export function PurchaseFulfillmentPanel({ detail, onChanged }: { detail: Purcha
 // ── GĐ4 A5: sửa giá thực tế / huỷ xác nhận gia công ────────────────────────────
 
 function ActualPriceModal({
-  requestId, loaiTien, target, onClose, onDone,
-}: { requestId: string; loaiTien: string; target: PriceTarget; onClose: () => void; onDone: () => void }) {
+  requestId, loaiTien, target, onClose, onDone, onRequestAdjust,
+}: { requestId: string; loaiTien: string; target: PriceTarget; onClose: () => void; onDone: () => void; onRequestAdjust?: (price: number) => void }) {
   const [donGia, setDonGia] = useState(String(target.oldPrice || ""))
   const [lyDo, setLyDo] = useState("")
   const [saving, setSaving] = useState(false)
@@ -326,6 +339,11 @@ function ActualPriceModal({
               Lệch {pct.toFixed(1)}% so với giá duyệt
               {over ? ` — vượt ${RECEIVE_PRICE_TOLERANCE_PCT}%: dùng "Lập phiếu điều chỉnh" để đổi giá duyệt (duyệt xong giá tự áp cho mọi lần nhập).` : ""}
             </p>
+          )}
+          {over && onRequestAdjust && (
+            <button type="button" onClick={() => onRequestAdjust(price)} className="mt-2 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700">
+              Lập phiếu điều chỉnh với giá {formatMoney(price, loaiTien)} {loaiTien}
+            </button>
           )}
         </div>
         <div>
@@ -732,19 +750,23 @@ export function CompleteServiceModal({
 type AdjustDraftLine = { on: boolean; item: ItemOpt | null; soLuong: string; donGia: string; ghiChu: string }
 
 export function AdjustModal({
-  detail, factoryId, onClose, onCreated,
-}: { detail: PurchaseDetail; factoryId: string; onClose: () => void; onCreated: (adjId: string) => Promise<void> }) {
+  detail, factoryId, onClose, onCreated, prefill,
+}: { detail: PurchaseDetail; factoryId: string; onClose: () => void; onCreated: (adjId: string) => Promise<void>; prefill?: AdjustPrefill | null }) {
   const req = detail.request
-  // GĐ4 A5: mọi dòng đều điều chỉnh được; dòng đã nhập đủ (hoặc phiếu Hoàn tất) chỉ được đổi GIÁ.
+  // Đợt 2 GĐ3: mọi dòng đổi được mã / SL (tăng hoặc giảm) / giá. Đổi mã dòng đã nhập kho ⇒ duyệt xong tạo cặp phiếu
+  // điều chỉnh tồn — kiểm trước bằng route …/adjust/check.
   const lines = detail.effectiveLines
-  const priceOnly = (e: PurchaseEffectiveLine) => req.trang_thai === "hoan_tat" || remainingQty(e) <= 0
+  const reopenOnIncrease = req.trang_thai === "dong" || req.trang_thai === "hoan_tat"
   const [items, setItems] = useState<ItemOpt[]>([])
   const [lyDo, setLyDo] = useState("")
   const [draft, setDraft] = useState<Record<string, AdjustDraftLine>>(() =>
     Object.fromEntries(lines.map((e) => [e.root_line_id, {
-      on: false, item: null, soLuong: String(e.so_luong), donGia: String(e.don_gia), ghiChu: "",
+      on: prefill?.lineId === e.root_line_id, item: null, soLuong: String(e.so_luong),
+      donGia: String(prefill?.lineId === e.root_line_id ? prefill.donGia : e.don_gia), ghiChu: "",
     }])),
   )
+  // Kết quả kiểm đổi mã theo dòng (khoá = lineId:itemId mới).
+  const [checks, setChecks] = useState<Record<string, { loading: boolean; result: ItemChangeCheck | null; error: string | null }>>({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -768,6 +790,26 @@ export function AdjustModal({
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items])
   const patch = (id: string, p: Partial<AdjustDraftLine>) => setDraft((d) => ({ ...d, [id]: { ...d[id], ...p } }))
 
+  // Đổi mã ⇒ kiểm ở server (vật tư ↔ dịch vụ, dầu bồn / quản lý lô, đủ tồn mã cũ + chứng từ đã dùng mã cũ).
+  const pendingChecks = lines
+    .filter((e) => draft[e.root_line_id]?.on && draft[e.root_line_id]?.item && draft[e.root_line_id]!.item!.id !== e.item_id)
+    .map((e) => `${e.root_line_id}:${draft[e.root_line_id]!.item!.id}`)
+  const pendingKey = pendingChecks.join("|")
+  useEffect(() => {
+    for (const key of pendingKey ? pendingKey.split("|") : []) {
+      if (checks[key]) continue
+      const [lineId, itemId] = key.split(":")
+      setChecks((c) => ({ ...c, [key]: { loading: true, result: null, error: null } }))
+      void authFetch(`/api/purchase/requests/${req.id}/adjust/check?lineId=${lineId}&itemId=${itemId}`)
+        .then(async (res) => {
+          const json = await res.json()
+          if (!res.ok) throw new Error(json.error || "Không kiểm được")
+          setChecks((c) => ({ ...c, [key]: { loading: false, result: json as ItemChangeCheck, error: null } }))
+        })
+        .catch((err) => setChecks((c) => ({ ...c, [key]: { loading: false, result: null, error: err instanceof Error ? err.message : "Không kiểm được" } })))
+    }
+  }, [pendingKey, checks, req.id])
+
   const rows = lines.map((e) => {
     const d = draft[e.root_line_id]
     const item = d.item || (e.item_id ? itemById.get(e.item_id) || null : null)
@@ -778,16 +820,18 @@ export function AdjustModal({
       if (!item) errs.push("Chọn vật tư")
       if (!(qty > 0)) errs.push("Số lượng phải > 0")
       else if (qty < e.received) errs.push(`Không nhỏ hơn số đã nhập (${formatQty(e.received)})`)
-      else if (qty > e.so_luong) errs.push("Không tăng số lượng — mua thêm phải lập đề nghị mới")
       if (!(price >= 0) || d.donGia.trim() === "") errs.push("Đơn giá không hợp lệ")
-      if (item && item.id !== e.item_id && e.received > 0) errs.push("Đã nhập theo mã cũ — không đổi mã được")
       if (item && item.id === e.item_id && qty === e.so_luong && price === e.don_gia) errs.push("Chưa thay đổi gì")
-      if (priceOnly(e) && ((item && item.id !== e.item_id) || qty !== e.so_luong)) errs.push("Đã nhập đủ — chỉ đổi được đơn giá")
     }
-    return { e, d, item, qty, price, errs }
+    const check = d.on && item && item.id !== e.item_id ? checks[`${e.root_line_id}:${item.id}`] : undefined
+    if (check?.loading) errs.push("Đang kiểm đổi mã…")
+    if (check?.error) errs.push(check.error)
+    if (check?.result && !check.result.ok) errs.push(...check.result.problems)
+    return { e, d, item, qty, price, errs, check }
   })
   const selected = rows.filter((r) => r.d.on)
   const blocking = !lyDo.trim() || !selected.length || selected.some((r) => r.errs.length > 0)
+  const reopens = reopenOnIncrease && selected.some((r) => r.qty > r.e.so_luong)
 
   const handleSubmit = async () => {
     setError(null)
@@ -825,10 +869,18 @@ export function AdjustModal({
       <div className="space-y-4">
         {error && <div className="whitespace-pre-line rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-sm font-semibold text-red-700">{error}</div>}
         <p className="text-sm text-slate-600">
-          Phiếu gốc giữ nguyên. Phiếu điều chỉnh có số mới, ghi rõ <b>Trước / Sau</b>, ký lại đủ 3 bước (Người đề nghị → Giám đốc → Kế toán). Duyệt xong mới nhập kho theo thông số mới. Không tăng được số lượng — mua thêm phải lập phiếu đề nghị mới.
+          Phiếu gốc giữ nguyên. Phiếu điều chỉnh có số mới, ghi rõ <b>Trước / Sau</b>, ký lại đủ 3 bước (Người đề nghị → Giám đốc → Kế toán). Duyệt xong mới áp dụng: đổi giá áp cho mọi lần nhập; đổi mã dòng đã nhập kho tự tạo <b>cặp phiếu điều chỉnh tồn</b> (Xuất mã cũ + Nhập mã mới). Biên bản bảo trì đã ký và phiếu xuất đã ghi sổ không bị sửa.
         </p>
+        {detail.perms.isAdmin && req.nguoi_de_nghi_id && (
+          <p className="text-xs text-slate-500">Admin lập hộ ⇒ bạn đứng tên người đề nghị trên phiếu điều chỉnh.</p>
+        )}
+        {reopens && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+            Phiếu đang {req.trang_thai === "dong" ? "Đóng" : "Hoàn tất"} — tăng số lượng ⇒ duyệt xong phiếu gốc mở lại &quot;Đang mua&quot; để nhập tiếp phần tăng.
+          </div>
+        )}
         <div className="space-y-2">
-          {rows.map(({ e, d, item, errs }) => (
+          {rows.map(({ e, d, item, errs, check }) => (
             <div key={e.root_line_id} className={`rounded-xl border p-3 ${d.on ? (errs.length ? "border-red-300 bg-red-50/30" : "border-sky-200") : "border-slate-200"}`}>
               <label className="flex items-start gap-2 cursor-pointer">
                 <input type="checkbox" checked={d.on} onChange={(ev) => patch(e.root_line_id, { on: ev.target.checked })} className="mt-1" />
@@ -837,7 +889,7 @@ export function AdjustModal({
                   <span className="ml-1.5 text-xs font-mono text-slate-500">{e.item_code}</span>
                   <span className="block text-xs text-slate-500">
                     Đang duyệt {formatQty(e.so_luong)} {e.unit} × {formatMoney(e.don_gia, req.loai_tien)} · đã nhập {formatQty(e.received)}
-                    {priceOnly(e) && <b className="ml-1 text-sky-700">· Đã nhập đủ — chỉ đổi giá, duyệt xong áp cho mọi lần nhập</b>}
+                    {remainingQty(e) <= 0 && <b className="ml-1 text-sky-700">· Đã nhập đủ</b>}
                   </span>
                 </span>
               </label>
@@ -845,20 +897,16 @@ export function AdjustModal({
                 <div className="mt-2 grid grid-cols-1 md:grid-cols-4 gap-2">
                   <div className="md:col-span-2">
                     <label className="text-[11px] font-bold text-slate-500">Vật tư sau điều chỉnh</label>
-                    {priceOnly(e) ? (
-                      <p className={`${inputCls} bg-slate-50 text-slate-600`}>{e.item_code} — {e.item_name}</p>
-                    ) : (
-                      <ItemPicker
-                        items={items}
-                        value={item}
-                        onSelect={(it) => patch(e.root_line_id, { item: it })}
-                        disabledIds={new Set()}
-                      />
-                    )}
+                    <ItemPicker
+                      items={items}
+                      value={item}
+                      onSelect={(it) => patch(e.root_line_id, { item: it })}
+                      disabledIds={new Set()}
+                    />
                   </div>
                   <div>
                     <label className="text-[11px] font-bold text-slate-500">Tổng SL duyệt mới</label>
-                    <input type="number" inputMode="decimal" min={e.received} max={e.so_luong} value={d.soLuong} readOnly={priceOnly(e)} onChange={(ev) => patch(e.root_line_id, { soLuong: ev.target.value })} className={`${inputCls} ${priceOnly(e) ? "bg-slate-50 text-slate-600" : ""}`} />
+                    <input type="number" inputMode="decimal" min={e.received} value={d.soLuong} onChange={(ev) => patch(e.root_line_id, { soLuong: ev.target.value })} className={inputCls} />
                   </div>
                   <div>
                     <label className="text-[11px] font-bold text-slate-500">Đơn giá mới ({req.loai_tien})</label>
@@ -869,7 +917,8 @@ export function AdjustModal({
                   </div>
                 </div>
               )}
-              {d.on && errs.length > 0 && <p className="mt-1.5 text-xs font-semibold text-red-600">{errs.join(" · ")}</p>}
+              {d.on && errs.length > 0 && <p className="mt-1.5 whitespace-pre-line text-xs font-semibold text-red-600">{errs.join(" · ")}</p>}
+              {d.on && check?.result && <ItemChangeInfo result={check.result} />}
             </div>
           ))}
         </div>
@@ -933,5 +982,49 @@ export function ClosePurchaseModal({
         <textarea value={lyDo} onChange={(e) => setLyDo(e.target.value)} rows={3} placeholder="VD: Nhà cung cấp hết hàng, không mua tiếp" className={inputCls} />
       </div>
     </ModalShell>
+  )
+}
+
+// ── Kết quả kiểm đổi mã (AdjustModal) ────────────────────────────────────────
+
+function ItemChangeInfo({ result }: { result: ItemChangeCheck }) {
+  const { warehouses, warnings, usage } = result
+  if (!warehouses.length && !warnings.length && !usage.docs.length && !usage.records.length) return null
+  return (
+    <div className="mt-2 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+      {warehouses.length > 0 && (
+        <p>
+          <b>Cặp phiếu điều chỉnh tồn khi duyệt:</b>{" "}
+          {warehouses.map((w) => `kho ${w.code}: xuất ${formatQty(w.received)} mã cũ (tồn ${formatQty(w.onHand)}) → nhập ${formatQty(w.received)} mã mới`).join("; ")}
+        </p>
+      )}
+      {warnings.map((w, i) => <p key={i} className="font-semibold text-amber-700">{w}</p>)}
+      {usage.docs.length > 0 && (
+        <div>
+          <b>Phiếu xuất / chuyển đã dùng mã cũ:</b>
+          <ul className="ml-4 list-disc">
+            {usage.docs.slice(0, 15).map((d) => (
+              <li key={d.id}>
+                <Link href={d.href} target="_blank" className="font-mono text-sky-700 hover:underline">{d.code}</Link>
+                {" "}({fmtDate(d.date)}, kho {d.warehouseCode}, {formatQty(d.quantity)}) — huỷ nếu xuất sai mã
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {usage.records.length > 0 && (
+        <div>
+          <b>Biên bản bảo trì có vật tư mã cũ:</b>
+          <ul className="ml-4 list-disc">
+            {usage.records.slice(0, 15).map((r) => (
+              <li key={r.id}>
+                <Link href={r.href} target="_blank" className="font-mono text-sky-700 hover:underline">{r.maBb}</Link>
+                {" "}({r.ngay ? fmtDate(r.ngay) : "—"}, SL {formatQty(r.soLuong)}, {r.trangThai === "da_duyet" ? "đã ký — dùng \"Hủy sau khi hoàn tất\" → sửa vật tư → ký lại" : "chưa duyệt — sửa vật tư trên biên bản"})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   )
 }
