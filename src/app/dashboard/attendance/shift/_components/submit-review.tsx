@@ -42,6 +42,7 @@ export function SubmitReview({
   staffById,
   reasons,
   busy,
+  submitError,
   onAddReason,
   onBack,
   onConfirm,
@@ -75,6 +76,7 @@ export function SubmitReview({
   staffById: Map<string, ShiftStaff>
   reasons: AttendanceAbsenceReason[]
   busy: boolean
+  submitError?: string | null
   onAddReason: (ten: string) => Promise<AttendanceAbsenceReason | null>
   onBack: () => void
   onConfirm: (lines: SheetLineDraft[]) => void
@@ -358,7 +360,6 @@ export function SubmitReview({
             ) : null}
           </section>
         ) : null}
-        {err ? <div className="rounded-xl bg-rose-50 p-3 text-sm font-semibold text-rose-700">{err}</div> : null}
       </div>
       {blockedByCa ? (
         <div className="border-t border-orange-200 bg-orange-50 px-3 py-2 text-sm font-semibold text-orange-800">
@@ -366,6 +367,12 @@ export function SubmitReview({
         </div>
       ) : null}
       <div className="border-t border-slate-200 bg-white px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        {err || submitError ? (
+          <div className="mx-auto mb-2 flex w-full max-w-2xl items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+            <span className="min-w-0 flex-1 break-words">{err || submitError}</span>
+          </div>
+        ) : null}
         <button
           type="button"
           onClick={confirm}

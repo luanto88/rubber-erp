@@ -29,6 +29,7 @@ export function SendAllDialog({
   items,
   meta,
   busy,
+  error,
   missingUnits = [],
   offUnits = [],
   onCancel,
@@ -38,6 +39,7 @@ export function SendAllDialog({
   items: SendAllItem[]
   meta: string
   busy: boolean
+  error?: string | null
   /** Ca/Tổ của điểm QR chưa điểm danh, chưa báo nghỉ — 20261235: phải tick xác nhận mới gửi. */
   missingUnits?: string[]
   /** Ca/Tổ của điểm QR đã báo nghỉ (nhãn kèm lý do). */
@@ -103,6 +105,12 @@ export function SendAllDialog({
           ))}
         </div>
         <div className="border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          {error ? (
+            <div className="mb-2 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+              <span className="min-w-0 flex-1 break-words">{error}</span>
+            </div>
+          ) : null}
           <button
             type="button"
             onClick={onConfirm}

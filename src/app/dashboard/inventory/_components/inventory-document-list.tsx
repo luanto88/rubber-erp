@@ -169,7 +169,7 @@ export function inventoryDocumentDetailHref(kind: InventoryDocumentKind, id: str
 const PAGE_SIZE = 1000
 const CHUNK_SIZE = 200
 const INPUT_CLASS =
-  "w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none transition-colors focus:border-emerald-500"
+  "h-10 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none transition-colors focus:border-emerald-500"
 
 function formatDate(value: string | null) {
   if (!value) return "—"
@@ -720,111 +720,127 @@ export function InventoryDocumentList({ kind }: { kind: InventoryDocumentKind })
 
       <div className="relative z-20 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
         <FilterBar activeCount={activeFilterCount} className="!m-0 !border-0 !p-0 !shadow-none">
-          <div className="mb-3 flex h-10 w-full items-center gap-2 rounded-xl border border-slate-300 bg-white pl-3 pr-1 focus-within:border-mod-600 sm:w-80">
-            <Search size={15} className="shrink-0 text-slate-400" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm mã phiếu..."
-              className="min-w-0 flex-1 bg-transparent text-sm outline-none"
-            />
-            {search ? (
-              <button
-                type="button"
-                aria-label="Xoá tìm kiếm"
-                onClick={() => setSearch("")}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-              >
-                <X size={13} />
-              </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => {
-                setScanError(null)
-                setScanning(true)
-              }}
-              title="Quét QR phiếu đã in"
-              aria-label="Quét QR phiếu đã in"
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-mod-50 px-2.5 text-xs font-bold text-mod-800 transition-colors hover:bg-mod-200"
-            >
-              <QrCode size={15} />
-              <span className="hidden sm:inline">Quét QR</span>
-            </button>
-          </div>
-          <div className={`grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 ${kind === "transfer" ? "xl:grid-cols-7" : "xl:grid-cols-8"}`}>
-            <div>
-              <label className="mb-1.5 block text-xs font-bold text-slate-600">Từ ngày</label>
-              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className={INPUT_CLASS} />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-bold text-slate-600">Đến ngày</label>
-              <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className={INPUT_CLASS} />
-            </div>
-            <MultiSelectField
-              label={kind === "transfer" ? "Kho (đi hoặc đến)" : "Kho"}
-              options={warehouses.map((w) => ({ value: w.id, label: w.code, meta: w.name }))}
-              selectedValues={warehouseIds}
-              onChange={setWarehouseIds}
-              placeholder="Tất cả kho"
-            />
-            <MultiSelectField
-              label="Phân loại vật tư"
-              options={categories.map((c) => ({ value: c.id, label: c.name }))}
-              selectedValues={categoryIds}
-              onChange={(values) => {
-                setCategoryIds(values)
-                // Bỏ các mã vật tư không còn thuộc phân loại vừa chọn.
-                if (values.length > 0) {
-                  setItemIds((current) => current.filter((id) => values.includes(itemById.get(id)?.category_id || "")))
-                }
-              }}
-              placeholder="Tất cả phân loại"
-            />
-            <MultiSelectField
-              label="Mã vật tư"
-              options={itemOptions}
-              selectedValues={itemIds}
-              onChange={setItemIds}
-              placeholder="Tất cả mã vật tư"
-            />
-            <MultiSelectField
-              label="Trạng thái"
-              options={STATUS_OPTIONS}
-              selectedValues={statuses}
-              onChange={setStatuses}
-              placeholder="Tất cả trạng thái"
-            />
-            {config.supportsApproval ? (
-              <MultiSelectField
-                label="Phê duyệt"
-                options={APPROVAL_OPTIONS}
-                selectedValues={approvalStates}
-                onChange={setApprovalStates}
-                placeholder="Tất cả"
-              />
-            ) : null}
-            {kind !== "transfer" ? (
-              <MultiSelectField
-                label="Loại phiếu"
-                options={docKindOptions(kind)}
-                selectedValues={docKinds}
-                onChange={setDocKinds}
-                placeholder="Tất cả"
-              />
-            ) : null}
-            {config.supportsApproval ? null : (
-              <div className="flex items-end">
-                <HeaderButton icon={<RotateCcw size={15} />} label="Xóa lọc" onClick={resetFilters} />
+          <div className="w-full space-y-3">
+            {/* Dòng 1: Tìm mã phiếu + Quét QR | Từ ngày | Đến ngày | Kho | Xóa lọc */}
+            <div className="grid w-full grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[minmax(0,3.2fr)_minmax(0,1.8fr)_minmax(0,1.8fr)_minmax(0,2.6fr)_auto]">
+              <div className="sm:col-span-2 lg:col-span-2 xl:col-span-1">
+                <label className="mb-1.5 block text-xs font-bold text-slate-600">Tìm mã phiếu</label>
+                <div className="flex h-10 w-full items-center gap-2 rounded-xl border border-slate-300 bg-white pl-3 pr-1 transition-colors focus-within:border-mod-600">
+                  <Search size={15} className="shrink-0 text-slate-400" />
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Tìm mã phiếu..."
+                    className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+                  />
+                  {search ? (
+                    <button
+                      type="button"
+                      aria-label="Xoá tìm kiếm"
+                      onClick={() => setSearch("")}
+                      className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                    >
+                      <X size={13} />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScanError(null)
+                      setScanning(true)
+                    }}
+                    title="Quét QR phiếu đã in"
+                    aria-label="Quét QR phiếu đã in"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-mod-50 px-2.5 text-xs font-bold text-mod-800 transition-colors hover:bg-mod-200"
+                  >
+                    <QrCode size={15} />
+                    <span className="hidden sm:inline">Quét QR</span>
+                  </button>
+                </div>
               </div>
-            )}
+
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-600">Từ ngày</label>
+                <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className={INPUT_CLASS} />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-600">Đến ngày</label>
+                <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className={INPUT_CLASS} />
+              </div>
+
+              <div className="lg:col-span-3 xl:col-span-1">
+                <MultiSelectField
+                  label={kind === "transfer" ? "Kho (đi hoặc đến)" : "Kho"}
+                  options={warehouses.map((w) => ({ value: w.id, label: w.code, meta: w.name }))}
+                  selectedValues={warehouseIds}
+                  onChange={setWarehouseIds}
+                  placeholder="Tất cả kho"
+                />
+              </div>
+
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-[13px] font-semibold text-slate-700 transition-colors hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800 xl:w-auto"
+                >
+                  <RotateCcw size={15} className="shrink-0" />
+                  <span>Xóa lọc</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Dòng 2: Các bộ lọc phân loại / vật tư / trạng thái / phê duyệt / loại phiếu */}
+            <div className={`grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 ${kind === "transfer" ? "xl:grid-cols-3" : "xl:grid-cols-5"}`}>
+              <MultiSelectField
+                label="Phân loại vật tư"
+                options={categories.map((c) => ({ value: c.id, label: c.name }))}
+                selectedValues={categoryIds}
+                onChange={(values) => {
+                  setCategoryIds(values)
+                  // Bỏ các mã vật tư không còn thuộc phân loại vừa chọn.
+                  if (values.length > 0) {
+                    setItemIds((current) => current.filter((id) => values.includes(itemById.get(id)?.category_id || "")))
+                  }
+                }}
+                placeholder="Tất cả phân loại"
+              />
+              <MultiSelectField
+                label="Mã vật tư"
+                options={itemOptions}
+                selectedValues={itemIds}
+                onChange={setItemIds}
+                placeholder="Tất cả mã vật tư"
+              />
+              <MultiSelectField
+                label="Trạng thái"
+                options={STATUS_OPTIONS}
+                selectedValues={statuses}
+                onChange={setStatuses}
+                placeholder="Tất cả trạng thái"
+              />
+              {config.supportsApproval ? (
+                <MultiSelectField
+                  label="Phê duyệt"
+                  options={APPROVAL_OPTIONS}
+                  selectedValues={approvalStates}
+                  onChange={setApprovalStates}
+                  placeholder="Tất cả"
+                />
+              ) : null}
+              {kind !== "transfer" ? (
+                <MultiSelectField
+                  label="Loại phiếu"
+                  options={docKindOptions(kind)}
+                  selectedValues={docKinds}
+                  onChange={setDocKinds}
+                  placeholder="Tất cả"
+                />
+              ) : null}
+            </div>
           </div>
         </FilterBar>
-        {config.supportsApproval ? (
-          <div className="mt-3 flex justify-end">
-            <HeaderButton icon={<RotateCcw size={15} />} label="Xóa lọc" onClick={resetFilters} />
-          </div>
-        ) : null}
       </div>
 
       <ListScopeBar

@@ -33,7 +33,7 @@ import { supabase } from "@/lib/supabase"
 import { getErrorMessage } from "@/lib/error-message"
 
 const INPUT_CLASS =
-  "w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none transition-colors focus:border-mod-600"
+  "h-10 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none transition-colors focus:border-mod-600"
 
 type MovementDocumentType = "import" | "export" | "transfer"
 
@@ -488,6 +488,7 @@ export default function InventoryLookupPage() {
 
       <FilterBar
         layout="grid"
+        gridCols="lg:grid-cols-4 xl:grid-cols-12"
         className="relative z-40"
         activeCount={
           [
@@ -499,7 +500,7 @@ export default function InventoryLookupPage() {
           ].filter(Boolean).length
         }
       >
-        <div className="w-full">
+        <div className="w-full xl:col-span-4">
           <MultiSelectField
             label="Kho"
             options={warehouses.map((warehouse) => ({
@@ -517,7 +518,7 @@ export default function InventoryLookupPage() {
           />
         </div>
 
-        <div className="w-full">
+        <div className="w-full xl:col-span-4">
           <MultiSelectField
             label="Phân loại"
             options={availableCategories.map((category) => ({
@@ -533,7 +534,7 @@ export default function InventoryLookupPage() {
           />
         </div>
 
-        <div className="w-full">
+        <div className="w-full sm:col-span-2 lg:col-span-2 xl:col-span-4">
           <MultiSelectField
             label="Mã vật tư"
             options={availableItems.map((item) => ({
@@ -547,7 +548,7 @@ export default function InventoryLookupPage() {
           />
         </div>
 
-        <div className="w-full">
+        <div className="w-full xl:col-span-3">
           <MultiSelectField
             label="Loại phiếu"
             options={[
@@ -561,7 +562,7 @@ export default function InventoryLookupPage() {
           />
         </div>
 
-        <div className="w-full">
+        <div className="w-full xl:col-span-3">
           <MultiSelectField
             label="Trạng thái"
             options={[
@@ -574,12 +575,12 @@ export default function InventoryLookupPage() {
           />
         </div>
 
-        <div className="w-full">
+        <div className="w-full xl:col-span-3">
           <label className="mb-1.5 block text-xs font-bold text-slate-600">Từ ngày</label>
           <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className={INPUT_CLASS} />
         </div>
 
-        <div className="w-full">
+        <div className="w-full xl:col-span-3">
           <label className="mb-1.5 block text-xs font-bold text-slate-600">Đến ngày</label>
           <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} className={INPUT_CLASS} />
         </div>

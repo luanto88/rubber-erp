@@ -925,7 +925,7 @@ export default function AttendanceShiftPage() {
       markChanged()
       const ok = await doSave()
       if (!ok) {
-        setError(T("loiMang"))
+        setError((prev) => prev || T("loiMang"))
         return
       }
       const { data: subRes, error: rpcErr } = await supabase.rpc("attendance_submit_section", { p_section_id: section.id })
@@ -2573,9 +2573,13 @@ export default function AttendanceShiftPage() {
           items={sendAllItems}
           meta={`${dcLabel(dayChuyen)} · ${fmtDdMm(ngay)}${maPhieu ? ` · ${maPhieu}` : ""}`}
           busy={sendAllBusy}
+          error={error}
           missingUnits={sendAllMissing}
           offUnits={qrOffLabels}
-          onCancel={() => setSendAllItems(null)}
+          onCancel={() => {
+            setError(null)
+            setSendAllItems(null)
+          }}
           onConfirm={() => void confirmSendAll()}
         />
       ) : null}
@@ -2715,9 +2719,11 @@ export default function AttendanceShiftPage() {
           staffById={staffById}
           reasons={reasons}
           busy={submitting}
+          submitError={error}
           onAddReason={quickAddReason}
           onBack={() => {
             returnAfterSubmitRef.current = false
+            setError(null)
             setReviewOpen(false)
           }}
           onConfirm={(u) => void confirmSubmit(u)}

@@ -31,7 +31,18 @@ type CompactItemSelectorCardProps = {
 }
 
 const INPUT_CLASS =
-  "w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none transition-colors focus:border-emerald-500"
+  "h-10 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none transition-colors focus:border-emerald-500"
+
+function shouldAlignPopoverRight(el: HTMLElement | null) {
+  if (!el || typeof window === "undefined") return false
+  const rect = el.getBoundingClientRect()
+  const minWidth = window.innerWidth >= 640 ? 300 : 280
+  const popoverWidth = Math.min(Math.max(rect.width, minWidth), window.innerWidth - 32)
+  const overflowsRight = rect.left + popoverWidth > window.innerWidth - 16
+  if (!overflowsRight) return false
+  const fitsRightAligned = rect.right - popoverWidth >= 16
+  return fitsRightAligned || rect.right > window.innerWidth - rect.left
+}
 
 function getSummaryText(options: MultiSelectOption[], selectedValues: string[], placeholder: string) {
   if (selectedValues.length === 0) return placeholder
@@ -57,6 +68,7 @@ export function MultiSelectField({
 }: MultiSelectFieldProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [open, setOpen] = useState(false)
+  const [alignRight, setAlignRight] = useState(false)
   const [searchTerm, setSearchTerm] = useState("")
 
   useEffect(() => {
@@ -69,8 +81,16 @@ export function MultiSelectField({
       }
     }
 
+    const handleResize = () => {
+      setAlignRight(shouldAlignPopoverRight(rootRef.current))
+    }
+
     document.addEventListener("pointerdown", handlePointerDown)
-    return () => document.removeEventListener("pointerdown", handlePointerDown)
+    window.addEventListener("resize", handleResize)
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown)
+      window.removeEventListener("resize", handleResize)
+    }
   }, [open])
 
   const toggleValue = (value: string) => {
@@ -108,31 +128,38 @@ export function MultiSelectField({
             if (disabled) return
             if (open) {
               setSearchTerm("")
+              setOpen(false)
+              return
             }
-            setOpen((currentOpen) => !currentOpen)
+            setAlignRight(shouldAlignPopoverRight(rootRef.current))
+            setOpen(true)
           }}
-          className={`${INPUT_CLASS} flex cursor-pointer items-center justify-between gap-3 ${
+          className={`${INPUT_CLASS} flex cursor-pointer items-center justify-between gap-2 ${
             disabled ? "pointer-events-none bg-slate-100 text-slate-400" : "bg-white text-slate-700"
           }`}
         >
-          <span className="truncate">{summaryText}</span>
+          <span className="min-w-0 truncate">{summaryText}</span>
           <ChevronDown size={16} className={`shrink-0 text-slate-400 transition ${open ? "rotate-180" : ""}`} />
         </button>
 
         {open ? (
-          <div className="absolute z-[120] mt-2 w-full rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">
+          <div
+            className={`absolute top-full z-[120] mt-2 w-full min-w-[280px] sm:min-w-[300px] max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 bg-white p-3 shadow-xl ${
+              alignRight ? "right-0" : "left-0"
+            }`}
+          >
             <div className="mb-2 flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => onChange(options.map((option) => option.value))}
-                className="rounded-lg px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
+                className="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
               >
                 Chọn tất cả
               </button>
               <button
                 type="button"
                 onClick={() => onChange([])}
-                className="rounded-lg px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100"
+                className="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100"
               >
                 Bỏ chọn
               </button>
@@ -148,7 +175,7 @@ export function MultiSelectField({
               />
             </div>
 
-            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+            <div className="max-h-64 space-y-2 overflow-y-auto overflow-x-hidden pr-1">
               {options.length === 0 ? (
                 <div className="rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-500">Chưa có dữ liệu để chọn.</div>
               ) : filteredOptions.length === 0 ? (
@@ -159,7 +186,7 @@ export function MultiSelectField({
                   return (
                     <label
                       key={option.value}
-                      className={`flex cursor-pointer items-start gap-3 rounded-xl border px-3 py-2 transition ${
+                      className={`flex min-w-0 cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 transition ${
                         checked ? "border-emerald-200 bg-emerald-50" : "border-slate-200 hover:border-slate-300"
                       }`}
                     >
@@ -167,11 +194,11 @@ export function MultiSelectField({
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleValue(option.value)}
-                        className="mt-1 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                        className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
                       />
-                      <span className="min-w-0">
-                        <span className="block text-sm font-semibold text-slate-700">{option.label}</span>
-                        {option.meta ? <span className="block text-xs text-slate-500">{option.meta}</span> : null}
+                      <span className="min-w-0 flex-1">
+                        <span className="block break-words text-sm font-semibold text-slate-700">{option.label}</span>
+                        {option.meta ? <span className="block break-words text-xs text-slate-500">{option.meta}</span> : null}
                       </span>
                     </label>
                   )
