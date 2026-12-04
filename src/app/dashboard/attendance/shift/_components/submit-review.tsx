@@ -37,6 +37,8 @@ export function SubmitReview({
   missingQrUnits = [],
   offQrUnits = [],
   onGoUnit,
+  holderIds,
+  priorSubmittedCount = 0,
   staffById,
   reasons,
   busy,
@@ -66,6 +68,10 @@ export function SubmitReview({
   offQrUnits?: string[]
   /** Bấm 1 Ca/Tổ còn thiếu ⇒ chuyển sang điểm danh Ca/Tổ đó. */
   onGoUnit?: (code: string) => void
+  /** Người giữ vị trí phụ trách (Tổ trưởng / Ca trưởng) chưa gửi ⇒ tính Có mặt dù không giao việc. */
+  holderIds?: Set<string>
+  /** Phiếu Tổ: số dòng đã gửi ở lượt trước (để báo rõ đang gửi thêm). */
+  priorSubmittedCount?: number
   staffById: Map<string, ShiftStaff>
   reasons: AttendanceAbsenceReason[]
   busy: boolean
@@ -93,7 +99,9 @@ export function SubmitReview({
   )
 
   const summary = useMemo(() => {
-    const present = allLines.filter((l) => l.diem_danh === "co" && l.cong_viec_ids.length > 0)
+    const present = allLines.filter((l) => l.diem_danh === "co" && (l.cong_viec_ids.length > 0 || !!holderIds?.has(l.staff_id)))
+    const presentStaff = new Set(allLines.map((l) => l.staff_id))
+    const holderOnlyCount = holderIds ? Array.from(holderIds).filter((id) => !presentStaff.has(id)).length : 0
     const replaced = absentLines.filter((l) => l.thay_the_staff_id || l.thay_the_ten)
     const vangCount = absentLines.length + unassigned.filter((s) => !skip.has(s.id)).length
     const byJob = new Map<string, { name: string; b: boolean; note: string; ca: string }[]>()
@@ -116,9 +124,10 @@ export function SubmitReview({
     const rows = Array.from(byJob.entries())
       .map(([jobId, people]) => ({ job: jobById.get(jobId), jobId, people }))
       .sort((a, b) => (a.job?.sort_order ?? 9999) - (b.job?.sort_order ?? 9999) || (a.job?.ten || "").localeCompare(b.job?.ten || "", "vi"))
-    return { coCount: present.length, vangCount, thayCount: replaced.length, rows }
-  }, [allLines, absentLines, unassigned, skip, staffById, jobById, T, khungLabelOf])
+    return { coCount: present.length + holderOnlyCount, vangCount, thayCount: replaced.length, rows }
+  }, [allLines, absentLines, unassigned, skip, staffById, jobById, T, khungLabelOf, holderIds])
   const blockedByCa = missingKhungNames.length > 0 || !!blockText
+  const nothingToSend = summary.coCount + summary.vangCount === 0
   const needAck = missingQrUnits.length > 0 && !ackMissing
 
   const patch = (id: string, p: Partial<Choice>) => setChoices((c) => ({ ...c, [id]: { ...c[id], ...p } }))
@@ -291,6 +300,11 @@ export function SubmitReview({
               </table>
             </div>
           ) : null}
+          {priorSubmittedCount > 0 ? (
+            <div className="rounded-lg bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800">
+              {T("dangGuiThem", { n: summary.coCount + summary.vangCount, sent: priorSubmittedCount })}
+            </div>
+          ) : null}
           {absentLines.length === 0 && unassigned.length === 0 ? (
             <div className="flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-2 text-xs font-bold text-emerald-700">
               <CheckCircle2 size={14} /> {T("khongVangChuaGiao")}
@@ -355,7 +369,7 @@ export function SubmitReview({
         <button
           type="button"
           onClick={confirm}
-          disabled={busy || blockedByCa || needAck}
+          disabled={busy || blockedByCa || needAck || nothingToSend}
           className="mx-auto flex w-full max-w-2xl items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-base font-bold text-white disabled:opacity-60"
         >
           {busy ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />} {T("xacNhanGuiBtn")}

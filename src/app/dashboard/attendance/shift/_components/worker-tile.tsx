@@ -54,10 +54,10 @@ export function WorkerTile({
 }) {
   const border =
     state === "co_mat"
-      ? "border-2 border-emerald-500 bg-emerald-50/60"
+      ? "border-2 border-emerald-500 bg-emerald-50/60 enabled:hover:border-emerald-600 enabled:hover:bg-emerald-50/90"
       : state === "chua_giao"
-        ? "border-2 border-dashed border-slate-300 bg-white"
-        : "border-2 border-rose-300 bg-rose-50/60"
+        ? "border-2 border-dashed border-slate-300 bg-white enabled:hover:border-emerald-400 enabled:hover:bg-emerald-50/25"
+        : "border-2 border-rose-300 bg-rose-50/60 enabled:hover:border-rose-400 enabled:hover:bg-rose-50/90"
   const absent = state === "vang" || state === "vang_co_thay"
   return (
     <button
@@ -66,21 +66,21 @@ export function WorkerTile({
       disabled={disabled}
       draggable={!!onDragStart && !disabled}
       onDragStart={onDragStart}
-      className={`relative flex min-h-[104px] flex-col items-center gap-1 rounded-xl px-1.5 pb-1.5 pt-2 text-center transition active:scale-[0.97] disabled:cursor-default ${border}`}
+      className={`group relative flex min-h-[104px] flex-col items-center gap-1 rounded-xl px-1.5 pb-1.5 pt-2 text-center shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 ease-out enabled:hover:-translate-y-0.5 enabled:hover:shadow-[0_6px_14px_-4px_rgba(15,23,42,0.16)] active:translate-y-0 active:scale-[0.97] disabled:cursor-default ${border}`}
     >
       {state === "co_mat" && xepB ? (
         <span className="absolute right-1 top-1 rounded bg-amber-500 px-1 text-[10px] font-black leading-4 text-white">B</span>
       ) : null}
-      <span className="relative">
+      <span className="relative transition-transform duration-150 ease-out group-enabled:group-hover:-translate-y-0.5 group-enabled:group-hover:scale-105 group-enabled:group-hover:drop-shadow-[0_4px_6px_rgba(15,23,42,0.18)]">
         <GenderIcon gioiTinh={gioiTinh} muted={absent} />
         {state === "co_mat" && jobLabel ? (
           // Huy hiệu việc: icon ô sơ đồ của việc đầu tiên (A3); việc không có ô ⇒ dấu "đã giao việc".
           stationKey ? (
-            <span className="absolute -bottom-1 -right-3 flex h-[22px] min-w-[22px] items-center justify-center rounded-full border-2 border-white bg-amber-50 px-0.5 shadow-sm">
+            <span className="absolute -bottom-1 -right-3 flex h-[22px] min-w-[22px] items-center justify-center rounded-full border-2 border-white bg-amber-50 px-0.5 shadow-sm transition-transform duration-150 group-enabled:group-hover:scale-105">
               <StationIcon station={stationKey} height={16} />
             </span>
           ) : (
-            <span className="absolute -bottom-0.5 -right-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 border-white bg-amber-500 text-white shadow-sm">
+            <span className="absolute -bottom-0.5 -right-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 border-white bg-amber-500 text-white shadow-sm transition-transform duration-150 group-enabled:group-hover:scale-105">
               <Briefcase size={10} strokeWidth={2.5} />
             </span>
           )

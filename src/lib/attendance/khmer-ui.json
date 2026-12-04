@@ -280,6 +280,10 @@
     { "key": "pXemTruocQuetSau", "nhom": "Phiếu F01/F02", "vi": "BẢN XEM TRƯỚC — có kiện thành phẩm quét sau giờ duyệt (cần duyệt lại)", "km": "ច្បាប់មើលជាមុន — មានកញ្ចប់ផលិតផលស្កេនក្រោយម៉ោងអនុម័ត (ត្រូវអនុម័តឡើងវិញ)", "nguon": "may_dich" },
     { "key": "pNghi", "nhom": "Phiếu F01/F02", "vi": "NGHỈ (Không làm việc)", "km": "ឈប់ (មិនធ្វើការ)", "nguon": "may_dich" },
     { "key": "pLyDo", "nhom": "Phiếu F01/F02", "vi": "Lý do", "km": "មូលហេតុ", "nguon": "may_dich" },
-    { "key": "pChoDuyet", "nhom": "Phiếu F01/F02", "vi": "Chờ duyệt", "km": "រង់ចាំអនុម័ត", "nguon": "may_dich" }
+    { "key": "pChoDuyet", "nhom": "Phiếu F01/F02", "vi": "Chờ duyệt", "km": "រង់ចាំអនុម័ត", "nguon": "may_dich" },
+    { "key": "daGuiPhanCuaBan", "nhom": "Giữ chỗ (A4b)", "vi": "Đã gửi phần của bạn", "km": "បានផ្ញើផ្នែករបស់អ្នកហើយ", "nguon": "may_dich" },
+    { "key": "daGuiChoNguoiKhac", "nhom": "Giữ chỗ (A4b)", "vi": "Đã gửi phần của bạn · chờ {ten} gửi ({n})", "km": "បានផ្ញើផ្នែករបស់អ្នកហើយ · រង់ចាំ {ten} ផ្ញើ ({n})", "nguon": "may_dich" },
+    { "key": "dangGuiThem", "nhom": "Giữ chỗ (A4b)", "vi": "Đang gửi thêm {n} người · đã gửi trước đó {sent} người.", "km": "កំពុងផ្ញើបន្ថែម {n} នាក់ · បានផ្ញើមុននេះ {sent} នាក់។", "nguon": "may_dich" },
+    { "key": "khongConDongChuaGui", "nhom": "Giữ chỗ (A4b)", "vi": "Phần của bạn đã gửi — giao thêm việc mới để gửi tiếp.", "km": "ផ្នែករបស់អ្នកបានផ្ញើហើយ — ចាត់ការងារថ្មីដើម្បីផ្ញើបន្ត។", "nguon": "may_dich" }
   ]
 }

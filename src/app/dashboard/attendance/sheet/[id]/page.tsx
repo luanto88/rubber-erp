@@ -127,13 +127,14 @@ export default function AttendanceSheetDetailPage() {
         .then(({ data, error: lockErr }) => {
           if (!lockErr) setTpLockedCas(new Set(((data || []) as { ca: string }[]).map((r) => r.ca)))
         })
-      const [secRes, lnRes, staffRes, jobRes, vehRes, unitRes] = await Promise.all([
+      const [secRes, lnRes, staffRes, jobRes, vehRes, unitRes, profRes] = await Promise.all([
         supabase.from("attendance_sheet_sections").select(SECTION_SELECT).eq("sheet_id", sheetId),
         supabase.from("attendance_sheet_lines").select(LINE_SELECT).eq("sheet_id", sheetId).order("stt"),
         supabase.from("maintenance_staff").select("id, ten, profile_id").eq("factory_id", factoryId),
         supabase.from("attendance_job_types").select("id, ten").eq("factory_id", factoryId),
         supabase.from("dispatch_vehicles").select("id, code, name").eq("factory_id", factoryId),
         supabase.from("attendance_units").select(UNIT_SELECT).eq("factory_id", factoryId),
+        supabase.from("profiles").select("id, full_name, username").eq("factory_id", factoryId),
       ])
       for (const r of [secRes, lnRes, staffRes, jobRes, vehRes, unitRes]) if (r.error) throw r.error
       setSheet(sh as Sheet)
@@ -146,13 +147,17 @@ export default function AttendanceSheetDetailPage() {
       setSections(((secRes.data || []) as AttendanceSection[]).filter((s) => !isEmptyOpenSection(s, withLines)).sort((a, b) => order(a) - order(b) || (a.ca || "").localeCompare(b.ca || "")))
       setLines((lnRes.data || []) as DbLine[])
       setStaffNames(new Map(((staffRes.data || []) as Named[]).map((r) => [r.id, r.ten])))
-      setProfileNames(
-        new Map(
-          ((staffRes.data || []) as (Named & { profile_id: string | null })[])
-            .filter((r) => !!r.profile_id)
-            .map((r) => [r.profile_id as string, r.ten]),
-        ),
-      )
+      const pMap = new Map<string, string>()
+      if (!profRes.error && profRes.data) {
+        for (const p of profRes.data as { id: string; full_name: string | null; username: string | null }[]) {
+          const t = (p.full_name || p.username || "").trim()
+          if (t) pMap.set(p.id, t)
+        }
+      }
+      for (const r of (staffRes.data || []) as (Named & { profile_id: string | null })[]) {
+        if (r.profile_id) pMap.set(r.profile_id, r.ten)
+      }
+      setProfileNames(pMap)
       setJobNames(new Map(((jobRes.data || []) as Named[]).map((r) => [r.id, r.ten])))
       setVehicles(new Map(((vehRes.data || []) as Vehicle[]).map((v) => [v.id, `${v.code || ""}${v.name ? ` · ${v.name}` : ""}`])))
     } catch (err) {
@@ -401,17 +406,45 @@ export default function AttendanceSheetDetailPage() {
             </section>
           )
         }
+        // Phiếu Tổ: hiện danh sách người thực chấm từ lap_boi thay vì người chỉ bấm mở trang trước đó.
+        const authorNames = Array.from(
+          new Set(ls.map((l) => (l.lap_boi ? profileNames.get(l.lap_boi) || "" : "")).filter(Boolean)),
+        )
+        const secOwnerName =
+          secIsTo && authorNames.length > 0
+            ? authorNames.join(", ")
+            : sec.truc_ca_staff_id
+              ? name(sec.truc_ca_staff_id)
+              : profileNames.get(sec.truc_ca_user_id) || "—"
+        // Phiếu Tổ đang dở (dang_lam / tra_ve): gom các người còn dòng chưa gửi để báo rõ kẹt ở ai.
+        const pendingByOwner = new Map<string, number>()
+        if (secIsTo && (sec.trang_thai === "dang_lam" || sec.trang_thai === "tra_ve")) {
+          for (const l of ls) {
+            const active = l.diem_danh === "vang" || jobIdsOf(l).length > 0
+            if (!active || l.gui_luc || !l.lap_boi) continue
+            pendingByOwner.set(l.lap_boi, (pendingByOwner.get(l.lap_boi) || 0) + 1)
+          }
+        }
+        const pendingText = Array.from(pendingByOwner.entries())
+          .map(([uid, cnt]) => `${profileNames.get(uid) || "Người khác"} (${cnt})`)
+          .join(", ")
+        const showGuiLuc = !!sec.gui_luc && (sec.trang_thai === "da_gui" || sec.trang_thai === "da_duyet")
         return (
           <section key={sec.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <h2 className="flex items-center gap-2 text-base font-bold text-slate-800">
+                <h2 className="flex flex-wrap items-center gap-2 text-base font-bold text-slate-800">
                   <ClipboardCheck size={17} className="text-mod-600" />
                   {sectionLabel(sec.loai, sec.ca, sheet.day_chuyen, units)}
                   <StatusBadge domain="attendance_sheet" status={sec.trang_thai} size="xs" />
+                  {pendingText ? (
+                    <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                      Chờ {pendingText} gửi
+                    </span>
+                  ) : null}
                 </h2>
                 <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
-                  <span>Trực ca: <b className="text-slate-700">{name(sec.truc_ca_staff_id)}</b></span>
+                  <span>{secIsTo ? "Người chấm" : "Trực ca"}: <b className="text-slate-700">{secOwnerName}</b></span>
                   {hasStoredPositions(sec.vi_tri) ? (
                     POSITION_KEYS.filter((k) => sec.vi_tri?.[k]?.staff_id).map((k) => {
                       const slot = sec.vi_tri?.[k]
@@ -423,11 +456,11 @@ export default function AttendanceSheetDetailPage() {
                         </span>
                       )
                     })
-                  ) : sec.loai === "ca_san_xuat" ? (
+                  ) : sec.loai === "ca_san_xuat" && !secIsTo ? (
                     <span>Ca trưởng: <b className="text-slate-700">{sec.ca_truong_ten || "—"}</b></span>
                   ) : null}
                   <span>Bắt đầu: {fmtTime(sec.bat_dau_luc)}</span>
-                  {sec.gui_luc ? <span>Gửi: {fmtTime(sec.gui_luc)}</span> : null}
+                  {showGuiLuc ? <span>Gửi: {fmtTime(sec.gui_luc)}</span> : null}
                   {sec.duyet_luc ? <span>Duyệt: {fmtTime(sec.duyet_luc)}</span> : null}
                   {sec.ngoai_phan_cong ? <span className="font-semibold text-amber-700">Trực ngoài ca được phân công</span> : null}
                   {tpLockedCas && sec.loai === "ca_san_xuat" && (units.get(sec.ca || "")?.loai || "ca") === "ca" ? (

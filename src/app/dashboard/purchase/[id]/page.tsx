@@ -95,6 +95,8 @@ function PurchaseDetailInner() {
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
+  /** Màn hình chờ khóa toàn màn trong lúc tạo hồ sơ ký & chuyển trang (tránh thao tác nhầm trên phiếu cũ). */
+  const [redirectNotice, setRedirectNotice] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(searchParams.get("submitError"))
   const [cancelOpen, setCancelOpen] = useState(false)
   // Panel chọn Giám đốc / Kế toán khi gửi ký (phiếu thiếu người ký hoặc đang nhận xử lý).
@@ -238,13 +240,15 @@ function PurchaseDetailInner() {
     }
     setBusy(true)
     setActionError(null)
+    setRedirectNotice("Đang tạo hồ sơ ký số...")
     try {
       const yeuCauId = await submitPurchaseForSigning(id, factoryId)
+      setRedirectNotice("Đang chuyển sang màn hình ký số...")
       router.push(`/dashboard/ky/${yeuCauId}`)
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Không gửi ký được")
-    } finally {
+      setRedirectNotice(null)
       setBusy(false)
+      setActionError(err instanceof Error ? err.message : "Không gửi ký được")
     }
   }
 
@@ -259,27 +263,37 @@ function PurchaseDetailInner() {
       setBusy(false)
       return
     }
+    setRedirectNotice("Đang tạo hồ sơ ký số...")
     try {
       const yeuCauId = await submitPurchaseForSigning(id, factoryId)
+      setRedirectNotice("Đang chuyển sang màn hình ký số...")
       router.push(`/dashboard/ky/${yeuCauId}`)
     } catch (err) {
       // Người ký đã lưu — đóng panel, tải lại phiếu, báo lỗi gửi ký ở trang chi tiết.
+      setRedirectNotice(null)
       setApproverOpen(false)
+      setBusy(false)
       setActionError(err instanceof Error ? err.message : "Không gửi ký được")
       void load()
-    } finally {
-      setBusy(false)
     }
   }
 
   const handleAdjustmentCreated = async (adjId: string) => {
+    // Khóa toàn màn hình TRƯỚC khi đóng modal — giữ màn chờ cho tới khi trang mới tải xong (không lóe về phiếu gốc).
+    setRedirectNotice("Đã tạo phiếu điều chỉnh — đang khởi tạo hồ sơ ký số...")
     setAdjustOpen(false)
-    if (!factoryId) { router.push(`/dashboard/purchase/${adjId}`); return }
+    if (!factoryId) {
+      setRedirectNotice("Đang chuyển sang phiếu điều chỉnh...")
+      router.push(`/dashboard/purchase/${adjId}`)
+      return
+    }
     try {
       const yeuCauId = await submitPurchaseForSigning(adjId, factoryId)
+      setRedirectNotice("Đang chuyển sang màn hình ký số...")
       router.push(`/dashboard/ky/${yeuCauId}`)
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Không gửi ký được"
+      setRedirectNotice("Đang chuyển sang phiếu điều chỉnh...")
       router.push(`/dashboard/purchase/${adjId}?submitError=${encodeURIComponent(msg)}`)
     }
   }
@@ -449,7 +463,10 @@ function PurchaseDetailInner() {
       )}
       {req.trang_thai === "tra_ve" && detail.traVeLyDo && (
         <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-800">
-          <b>Phiếu bị trả về:</b> {detail.traVeLyDo}. Người đề nghị sửa lại rồi gửi ký lại.
+          <b>Phiếu bị trả về:</b> {detail.traVeLyDo}.{" "}
+          {isAdjustment
+            ? "Phiếu điều chỉnh không sửa trực tiếp được — bấm Huỷ phiếu rồi quay lại phiếu gốc lập phiếu điều chỉnh mới."
+            : "Người đề nghị sửa lại rồi gửi ký lại."}
         </div>
       )}
       {req.trang_thai === "huy" && (
@@ -951,6 +968,15 @@ function PurchaseDetailInner() {
             <textarea value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} rows={3} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-red-500" />
           </div>
         </ModalShell>
+      )}
+      {redirectNotice && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-900/55 backdrop-blur-[2px] px-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-2xl border border-slate-200 space-y-3">
+            <Loader2 size={32} className="mx-auto animate-spin text-teal-600" />
+            <p className="text-sm font-extrabold text-slate-800">{redirectNotice}</p>
+            <p className="text-xs text-slate-500">Vui lòng chờ giây lát, không thao tác trên trang này…</p>
+          </div>
+        </div>
       )}
     </div>
   )

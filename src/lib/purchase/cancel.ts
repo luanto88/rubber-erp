@@ -38,11 +38,12 @@ export type PurchaseCancelTarget = {
   trang_thai: PurchaseStatus
   yeu_cau_ky_id: string | null
   loai: string | null
+  parent_request_id: string | null
   maintenance_record_id: string | null
 }
 
 export const PURCHASE_CANCEL_SELECT =
-  "id, factory_id, nam, so, nguoi_de_nghi_id, giam_doc_user_id, ke_toan_user_id, trang_thai, yeu_cau_ky_id, loai, maintenance_record_id"
+  "id, factory_id, nam, so, nguoi_de_nghi_id, giam_doc_user_id, ke_toan_user_id, trang_thai, yeu_cau_ky_id, loai, parent_request_id, maintenance_record_id"
 
 /** Kiểm quyền + trạng thái. Trả `null` = được huỷ; ngược lại là lỗi (thông báo + mã HTTP). */
 export async function checkPurchaseCancel(
@@ -65,9 +66,10 @@ export async function checkPurchaseCancel(
     !isOwner && editable && request.loai !== "dieu_chinh" &&
     (await isMaintenanceRecordTeam(request.maintenance_record_id, actor.userId)) &&
     (await isoActorHasPermission(actor, ["purchase.create"]))
-  let ownerAllowed = (isOwner || isTeam) && editable
-  // Bị trả về nhưng đã có người ký trước đó → chỉ admin huỷ (cùng quy tắc với nút trên giao diện).
-  if (ownerAllowed && status === "tra_ve" && request.yeu_cau_ky_id) {
+  // Người đề nghị được tự huỷ khi còn Nháp / Bị trả về / Chờ ký nhưng CHƯA AI KÝ bước 1 (0 chữ ký).
+  let ownerAllowed = (isOwner && (editable || status === "cho_ky")) || isTeam
+  // Chờ ký / Bị trả về nhưng đã có người ký trước đó → chỉ admin huỷ (cùng quy tắc với nút trên giao diện).
+  if (ownerAllowed && (status === "tra_ve" || status === "cho_ky") && request.yeu_cau_ky_id) {
     const { count } = await supabaseAdmin
       .from("nguoi_ky")
       .select("id", { count: "exact", head: true })
@@ -75,7 +77,7 @@ export async function checkPurchaseCancel(
       .eq("trang_thai", "da_ky")
     if ((count || 0) > 0) ownerAllowed = false
   }
-  if (!ownerAllowed) return { message: "Chỉ admin được huỷ phiếu đã gửi ký / đã duyệt", status: 403 }
+  if (!ownerAllowed) return { message: "Chỉ admin được huỷ phiếu đã có người ký / đã duyệt", status: 403 }
   return null
 }
 
@@ -214,6 +216,16 @@ export async function cancelPurchaseRequest(params: {
   if (upErr) throw new PurchaseCancelError(upErr.message)
 
   await insertPurchaseLog({ requestId: request.id, factoryId: actor.factoryId, userId: actor.userId, hanhDong: "huy", noiDung: reason })
+  // Phiếu điều chỉnh bị huỷ ⇒ ghi nhận vào nhật ký phiếu gốc để tiện đối chiếu lịch sử.
+  if (request.loai === "dieu_chinh" && request.parent_request_id) {
+    await insertPurchaseLog({
+      requestId: request.parent_request_id,
+      factoryId: actor.factoryId,
+      userId: actor.userId,
+      hanhDong: "dieu_chinh_huy",
+      noiDung: `Phiếu điều chỉnh ${formatSoPhieuFull(request.so, request.nam)} đã bị huỷ: ${reason}`,
+    })
+  }
   // GĐ4: phiếu huỷ không còn là nguồn giá ⇒ biên bản gắn dòng quay về phiếu khác / giá tham chiếu.
   await syncMaintenanceExtPricesForRequest(actor.factoryId, request.id)
 

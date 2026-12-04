@@ -231,8 +231,8 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
                   <XAxis type="number" tick={AXIS} tickFormatter={(v: number) => usd(v)} />
                   <YAxis type="category" dataKey="boPhan" tick={AXIS} width={88} />
                   <Tooltip content={<ChartTooltip />} formatter={(v) => usd(Number(v))} />
-                  <Bar dataKey="vatTuUsd" name="Mua vật tư" stackId="a" fill={SERIES.vatTu} stroke="#fff" strokeWidth={1} onClick={(d) => toggleBoPhan(String((d as { boPhan?: string }).boPhan || ""))} cursor="pointer" />
-                  <Bar dataKey="giaCongUsd" name="Gia công ngoài" stackId="a" fill={SERIES.giaCong} stroke="#fff" strokeWidth={1} radius={[0, 4, 4, 0]} onClick={(d) => toggleBoPhan(String((d as { boPhan?: string }).boPhan || ""))} cursor="pointer" />
+                  <Bar dataKey="vatTuUsd" name="Mua vật tư" stackId="a" fill={SERIES.vatTu} stroke="#fff" strokeWidth={1} onClick={(d) => { const bp = (d as { boPhan?: string; payload?: { boPhan?: string } })?.payload?.boPhan || (d as { boPhan?: string })?.boPhan || ""; if (bp) toggleBoPhan(bp) }} cursor="pointer" />
+                  <Bar dataKey="giaCongUsd" name="Gia công ngoài" stackId="a" fill={SERIES.giaCong} stroke="#fff" strokeWidth={1} radius={[0, 4, 4, 0]} onClick={(d) => { const bp = (d as { boPhan?: string; payload?: { boPhan?: string } })?.payload?.boPhan || (d as { boPhan?: string })?.boPhan || ""; if (bp) toggleBoPhan(bp) }} cursor="pointer" />
                 </BarChart>
               </ResponsiveContainer>
               <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-slate-500">

@@ -166,6 +166,7 @@ export default function AttendanceShiftPage() {
   const [vehicleByStaff, setVehicleByStaff] = useState<Map<string, string[]>>(new Map())
   const [assignedCas, setAssignedCas] = useState<string[]>([])
   const [units, setUnits] = useState<AttendanceUnit[]>([])
+  const [profileNames, setProfileNames] = useState<Map<string, string>>(new Map())
   const [qrName, setQrName] = useState<string | null>(null)
   const qrDayChuyenRef = useRef<string | null>(null)
   const qrUnitRef = useRef<string | null>(null)
@@ -256,6 +257,8 @@ export default function AttendanceShiftPage() {
   const lineByStaff = useMemo(() => new Map(lines.map((l) => [l.staff_id, l])), [lines])
   /** A4 — tổ phân ca: 1 người có thể có nhiều dòng (mỗi ca 1 dòng). */
   const linesByStaff = useMemo(() => groupLinesByStaff(lines), [lines])
+  /** Toàn bộ dòng đã biết (gồm cả phần người khác chấm trên phiếu Tổ) — để không báo nhầm "Chưa giao việc". */
+  const allLinesByStaff = useMemo(() => groupLinesByStaff([...lines, ...hiddenLines]), [lines, hiddenLines])
   const isAdminUser = user?.role === "admin"
   const holderIds = useMemo(() => positionHolderIds(positions), [positions])
   /** Tên người LÀM thật của dòng: người thay nếu có, ngược lại chính người đó. */
@@ -329,7 +332,7 @@ export default function AttendanceShiftPage() {
 
   // ── Danh mục ──
   const loadCatalog = useCallback(async (fid: string, uid: string | null, u0: SessionUser | null) => {
-    const [staffRows, jobRes, reasonRes, vehRes, mainRes, subRes, drvRes, asgRes, unitRes] = await Promise.all([
+    const [staffRows, jobRes, reasonRes, vehRes, mainRes, subRes, drvRes, asgRes, unitRes, profRes] = await Promise.all([
       fetchAllPaginated<ShiftStaff>((from, to) =>
         supabase
           .from("maintenance_staff")
@@ -349,11 +352,22 @@ export default function AttendanceShiftPage() {
         ? supabase.from("production_shift_assignments").select("ca").eq("factory_id", fid).eq("assigned_user_id", uid).eq("is_active", true)
         : Promise.resolve({ data: [] as { ca: string }[], error: null }),
       supabase.from("attendance_units").select(UNIT_SELECT).eq("factory_id", fid).order("sort_order"),
+      supabase.from("profiles").select("id, full_name, username").eq("factory_id", fid),
     ])
     for (const r of [jobRes, reasonRes, vehRes, unitRes]) if (r.error) throw r.error
     const unitRows = (unitRes.data || []) as AttendanceUnit[]
     setUnits(unitRows)
     setStaff(staffRows)
+    if (!profRes.error && profRes.data) {
+      setProfileNames(
+        new Map(
+          (profRes.data as { id: string; full_name: string | null; username: string | null }[]).map((p) => [
+            p.id,
+            (p.full_name || p.username || "").trim(),
+          ]),
+        ),
+      )
+    }
     setJobs((jobRes.data || []) as AttendanceJobType[])
     setReasons((reasonRes.data || []) as AttendanceAbsenceReason[])
     setVehicles((vehRes.data || []) as SheetVehicle[])
@@ -663,7 +677,46 @@ export default function AttendanceShiftPage() {
   const canEditHere = (l: SheetLineDraft) => canEditLine(l, ctxFor(ca, section?.trang_thai || ""))
   /** Dòng người đăng nhập sửa / gửi được trên phiếu đang mở (phiếu Ca: mọi dòng). */
   const myLines = isToSection ? lines.filter(canEditHere) : lines
-  const ownerName = (uid: string) => staff.find((x) => x.profile_id === uid)?.ten || T("nguoiKhac")
+  /** Phiếu Tổ: các dòng đã gửi (khoá) hiện trên màn của người đăng nhập. */
+  const mySubmittedLines = useMemo(
+    () => (isToSection ? lines.filter((l) => !!l.gui_luc && section?.trang_thai !== "tra_ve") : []),
+    [isToSection, lines, section?.trang_thai],
+  )
+  /** Dòng có nội dung thực sự (có việc / vắng) đang chờ người đăng nhập gửi. */
+  const myPendingLines = myLines.filter((l) => l.diem_danh === "vang" || l.cong_viec_ids.length > 0)
+  /** Người giữ vị trí phụ trách chưa có dòng gửi trước đó / chưa do người khác chấm. */
+  const pendingHolderIds = useMemo(
+    () =>
+      new Set(
+        Array.from(holderIds).filter(
+          (id) => !mySubmittedLines.some((l) => l.staff_id === id) && !hiddenLines.some((l) => l.staff_id === id),
+        ),
+      ),
+    [holderIds, mySubmittedLines, hiddenLines],
+  )
+  const ownerName = useCallback(
+    (uid: string) => staff.find((x) => x.profile_id === uid)?.ten || profileNames.get(uid) || T("nguoiKhac"),
+    [staff, profileNames, T],
+  )
+  /** Những người KHÁC người đăng nhập đang làm kẹt phiếu (còn dòng chưa gửi ở phiếu Tổ, hoặc chủ phiếu Ca đang lập). */
+  const stuckOthers = useMemo(() => {
+    if (!section || (section.trang_thai !== "dang_lam" && section.trang_thai !== "tra_ve")) return [] as { uid: string; name: string; count: number }[]
+    const map = new Map<string, number>()
+    if (isToSection) {
+      for (const l of [...lines, ...hiddenLines]) {
+        const active = l.diem_danh === "vang" || l.cong_viec_ids.length > 0
+        if (!active || l.gui_luc || !l.lap_boi || l.lap_boi === user?.id) continue
+        map.set(l.lap_boi, (map.get(l.lap_boi) || 0) + 1)
+      }
+    } else if (lines.length > 0 && section.truc_ca_user_id && section.truc_ca_user_id !== user?.id) {
+      map.set(section.truc_ca_user_id, lines.length)
+    }
+    return Array.from(map.entries()).map(([uid, count]) => ({ uid, name: ownerName(uid), count }))
+  }, [section, isToSection, lines, hiddenLines, user?.id, ownerName])
+  const stuckShortLabel =
+    stuckOthers.length === 0 ? "" : stuckOthers.length === 1 ? stuckOthers[0].name : `${stuckOthers[0].name}, +${stuckOthers.length - 1}`
+  const stuckFullLabel = stuckOthers.map((x) => `${x.name} (${x.count})`).join(", ")
+  const stuckTotalCount = stuckOthers.reduce((s, x) => s + x.count, 0)
   /** L3 — câu báo trùng của dòng `l` với dòng `o` (người khác đã chấm). */
   const conflictText = (o: SheetLineDraft) =>
     phanCa
@@ -827,18 +880,30 @@ export default function AttendanceShiftPage() {
   }
 
   // ── Gửi ──
-  // Người chưa giao lúc gửi: thành viên của ca/tổ đang điểm danh (thẻ chính).
+  // Người chưa giao lúc gửi: thành viên của ca/tổ đang điểm danh (thẻ chính) chưa có dòng nào (tính CẢ dòng người khác giao ở phiếu Tổ).
   const unassignedCa = useMemo(() => {
     const ids = new Set<string>(tabs.find((t) => t.key === "ca")?.staffIds || [])
     return Array.from(ids)
-      .filter((id) => classifyTiles(linesByStaff.get(id) || [], holderIds.has(id)) === "chua_giao")
+      .filter((id) => classifyTiles(allLinesByStaff.get(id) || [], holderIds.has(id)) === "chua_giao")
       .map((id) => staffById.get(id))
       .filter((s): s is ShiftStaff => !!s)
-  }, [tabs, linesByStaff, staffById, holderIds])
+  }, [tabs, allLinesByStaff, staffById, holderIds])
   const absentLines = myLines.filter((l) => l.diem_danh === "vang")
+  /** Người đăng nhập thực sự có phân công chưa gửi để bấm Gửi (tránh mở màn 0 / 0 / 0 sau khi đã gửi hết phần mình). */
+  const hasOwnPendingToSend = isToSection
+    ? myPendingLines.length > 0 || (mySubmittedLines.length === 0 && hiddenLines.length === 0 && pendingHolderIds.size > 0)
+    : holderIds.size > 0 || myPendingLines.length > 0 || unassignedCa.length > 0
 
   const openReview = () => {
     setError(null)
+    if (isToSection && !hasOwnPendingToSend) {
+      if (mySubmittedLines.length > 0) {
+        setNotice(stuckOthers.length > 0 ? T("daGuiChoNguoiKhac", { ten: stuckShortLabel, n: stuckTotalCount }) : T("khongConDongChuaGui"))
+      } else {
+        setError(T("chuaCoAi"))
+      }
+      return
+    }
     const hasAny = holderIds.size > 0 || myLines.some((l) => l.diem_danh === "vang" || l.cong_viec_ids.length > 0)
     if (!hasAny && unassignedCa.length === 0) {
       setError(T("chuaCoAi"))
@@ -1209,11 +1274,30 @@ export default function AttendanceShiftPage() {
     }
     const [{ data: secs, error: secErr }, { data: ln, error: lnErr }] = await Promise.all([
       supabase.from("attendance_sheet_sections").select("*").eq("sheet_id", sh.id).eq("loai", "ca_san_xuat"),
-      supabase.from("attendance_sheet_lines").select("section_id").eq("sheet_id", sh.id).range(0, 9999),
+      supabase
+        .from("attendance_sheet_lines")
+        .select("section_id, lap_boi, gui_luc, diem_danh, cong_viec_ids")
+        .eq("sheet_id", sh.id)
+        .range(0, 9999),
     ])
     if (secErr) throw secErr
     if (lnErr) throw lnErr
-    const withLines = new Set(((ln || []) as { section_id: string }[]).map((l) => l.section_id))
+    const lineRows = (ln || []) as {
+      section_id: string
+      lap_boi: string | null
+      gui_luc: string | null
+      diem_danh: string | null
+      cong_viec_ids: string[] | null
+    }[]
+    const withLines = new Set(lineRows.map((l) => l.section_id))
+    const pendingBySec = new Map<string, Map<string, number>>()
+    for (const l of lineRows) {
+      const active = l.diem_danh === "vang" || (Array.isArray(l.cong_viec_ids) && l.cong_viec_ids.length > 0)
+      if (!active || l.gui_luc || !l.lap_boi) continue
+      const m = pendingBySec.get(l.section_id) || new Map<string, number>()
+      m.set(l.lap_boi, (m.get(l.lap_boi) || 0) + 1)
+      pendingBySec.set(l.section_id, m)
+    }
     setDaySections(
       ((secs || []) as AttendanceSection[]).map((x) => ({
         id: x.id,
@@ -1222,6 +1306,8 @@ export default function AttendanceShiftPage() {
         duyet_luc: x.duyet_luc,
         nghi_ly_do: x.nghi_ly_do ?? null,
         hasLines: withLines.has(x.id),
+        trucCaUserId: x.truc_ca_user_id,
+        pendingOwners: Array.from((pendingBySec.get(x.id) || new Map<string, number>()).entries()).map(([uid, count]) => ({ uid, count })),
       })),
     )
   }, [factoryId, ngay, dayChuyen])
@@ -1239,6 +1325,13 @@ export default function AttendanceShiftPage() {
     // Phiếu đang mở dùng trạng thái sống (dòng chưa kịp lưu vẫn tính là "đang chấm").
     const merged = daySections.filter((x) => !section || x.id !== section.id)
     if (section) {
+      const livePending = new Map<string, number>()
+      for (const l of [...lines, ...hiddenLines]) {
+        const active = l.diem_danh === "vang" || l.cong_viec_ids.length > 0
+        if (!active || l.gui_luc) continue
+        const uid = l.lap_boi || user?.id || ""
+        if (uid) livePending.set(uid, (livePending.get(uid) || 0) + 1)
+      }
       merged.push({
         id: section.id,
         ca: section.ca,
@@ -1246,10 +1339,12 @@ export default function AttendanceShiftPage() {
         duyet_luc: section.duyet_luc,
         nghi_ly_do: section.nghi_ly_do ?? null,
         hasLines: lines.length > 0 || hiddenLines.length > 0,
+        trucCaUserId: section.truc_ca_user_id,
+        pendingOwners: Array.from(livePending.entries()).map(([uid, count]) => ({ uid, count })),
       })
     }
     return qrUnitProgress(qrProgressCodes, units, merged)
-  }, [qrProgressCodes, units, daySections, section, lines, hiddenLines])
+  }, [qrProgressCodes, units, daySections, section, lines, hiddenLines, user?.id])
   const unitText = (code: string) => {
     const u = unitByCode.get(code)
     return u ? bilingual(lang, u.ten, u.ten_khmer) : code
@@ -1993,8 +2088,21 @@ export default function AttendanceShiftPage() {
                   {qrProgress.map((pr) => {
                     const active = pr.code === ca
                     const mine = assignedCas.includes(pr.code)
+                    const prUnit = unitByCode.get(pr.code)
+                    const prOtherHolders =
+                      pr.state === "dang_cham"
+                        ? prUnit?.loai === "to"
+                          ? (pr.pendingOwners || []).filter((o) => o.uid !== user?.id)
+                          : pr.trucCaUserId && pr.trucCaUserId !== user?.id
+                            ? [{ uid: pr.trucCaUserId, count: 0 }]
+                            : []
+                        : []
+                    const prStuckText =
+                      prOtherHolders.length > 0
+                        ? `${prOtherHolders.map((o) => (o.count > 0 ? `${ownerName(o.uid)} (${o.count})` : ownerName(o.uid))).join(", ")} - ${T(QR_STATE_KEY[pr.state])}`
+                        : T(QR_STATE_KEY[pr.state])
                     const tooltip =
-                      `${unitText(pr.code)} · ${T(QR_STATE_KEY[pr.state])}` +
+                      `${unitText(pr.code)} · ${prStuckText}` +
                       (pr.state === "nghi" ? ` (${T(pr.nghiApproved ? "ttDaDuyet" : "nghiChoDuyet")})` : "") +
                       (pr.nghiLyDo ? ` — ${pr.nghiLyDo}` : "")
                     const inactiveCls =
@@ -2002,6 +2110,8 @@ export default function AttendanceShiftPage() {
                         ? "border-emerald-200 bg-emerald-50/80 text-emerald-800 hover:bg-emerald-100/80"
                         : pr.state === "da_gui"
                           ? "border-sky-200 bg-sky-50/80 text-sky-800 hover:bg-sky-100/80"
+                          : pr.state === "dang_cham" && prOtherHolders.length > 0
+                            ? "border-amber-300 bg-amber-50/80 text-amber-900 hover:bg-amber-100/80"
                           : pr.state === "dang_cham"
                             ? "border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70"
                             : pr.state === "nghi"
@@ -2024,7 +2134,13 @@ export default function AttendanceShiftPage() {
                         ) : pr.state === "da_gui" ? (
                           <Send size={12} className={active ? "text-sky-300" : "text-sky-600"} />
                         ) : pr.state === "dang_cham" ? (
-                          <span className={`h-2 w-2 rounded-full ${active ? "bg-teal-300" : "bg-teal-500"}`} />
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              prOtherHolders.length > 0
+                                ? active ? "bg-amber-300" : "bg-amber-500"
+                                : active ? "bg-teal-300" : "bg-teal-500"
+                            }`}
+                          />
                         ) : pr.state === "nghi" ? (
                           <span className="relative inline-flex items-center">
                             <CalendarOff size={12} className={active ? "text-amber-300" : "text-slate-400"} />
@@ -2049,8 +2165,13 @@ export default function AttendanceShiftPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
               <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                 {section ? (
-                  <span className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 font-bold ${STATUS_CLS[section.trang_thai]}`}>
-                    {T(STATUS_KEY[section.trang_thai])}
+                  <span
+                    title={stuckOthers.length > 0 ? `${stuckFullLabel} — ${T(STATUS_KEY[section.trang_thai])}` : undefined}
+                    className={`max-w-[260px] shrink-0 truncate whitespace-nowrap rounded-full px-2.5 py-0.5 font-bold sm:max-w-none ${
+                      stuckOthers.length > 0 ? "bg-amber-100 text-amber-900" : STATUS_CLS[section.trang_thai]
+                    }`}
+                  >
+                    {stuckOthers.length > 0 ? `${stuckShortLabel} - ${T(STATUS_KEY[section.trang_thai])}` : T(STATUS_KEY[section.trang_thai])}
                   </span>
                 ) : null}
                 {maPhieu ? (
@@ -2366,17 +2487,32 @@ export default function AttendanceShiftPage() {
               </button>
             ) : null}
             {editable ? (
-              <button
-                type="button"
-                onClick={openReview}
-                disabled={submitting}
-                className="flex min-w-0 flex-1 basis-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-2 py-3 text-sm font-bold text-white disabled:opacity-60"
-              >
-                <Send size={16} className="shrink-0" />
-                <span className="line-clamp-2 text-center leading-tight">
-                  {T("guiChamCong")} · {sendLabel}
-                </span>
-              </button>
+              isToSection && !hasOwnPendingToSend && mySubmittedLines.length > 0 ? (
+                <button
+                  type="button"
+                  disabled
+                  className="flex min-w-0 flex-1 basis-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-2 py-3 text-xs font-bold text-slate-600 sm:text-sm"
+                >
+                  <CheckCircle2 size={16} className="shrink-0 text-emerald-600" />
+                  <span className="line-clamp-2 text-center leading-tight">
+                    {stuckOthers.length > 0
+                      ? T("daGuiChoNguoiKhac", { ten: stuckShortLabel, n: stuckTotalCount })
+                      : T("daGuiPhanCuaBan")}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openReview}
+                  disabled={submitting}
+                  className="flex min-w-0 flex-1 basis-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-2 py-3 text-sm font-bold text-white disabled:opacity-60"
+                >
+                  <Send size={16} className="shrink-0" />
+                  <span className="line-clamp-2 text-center leading-tight">
+                    {T("guiChamCong")} · {sendLabel}
+                  </span>
+                </button>
+              )
             ) : null}
           </div>
         </div>
@@ -2574,6 +2710,8 @@ export default function AttendanceShiftPage() {
           missingQrUnits={qrMissingExceptCurrent}
           offQrUnits={qrOffLabels}
           onGoUnit={goUnit}
+          holderIds={isToSection ? pendingHolderIds : holderIds}
+          priorSubmittedCount={isToSection ? mySubmittedLines.length : 0}
           staffById={staffById}
           reasons={reasons}
           busy={submitting}

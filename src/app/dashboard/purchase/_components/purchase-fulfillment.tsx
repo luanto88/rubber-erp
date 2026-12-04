@@ -854,14 +854,14 @@ export function AdjustModal({
   return (
     <ModalShell
       title={`Lập phiếu điều chỉnh — ${formatSoPhieuFull(req.so, req.nam)}`}
-      onClose={onClose}
+      onClose={saving ? () => undefined : onClose}
       maxWidth="4xl"
       closeOnBackdrop={false}
       footer={
         <>
-          <button onClick={onClose} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">Đóng</button>
+          <button onClick={onClose} disabled={saving} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl disabled:opacity-50">Đóng</button>
           <button onClick={handleSubmit} disabled={saving || blocking} className="flex items-center gap-1.5 px-5 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl disabled:opacity-60">
-            {saving && <Loader2 size={14} className="animate-spin" />} Lập phiếu & gửi ký
+            {saving && <Loader2 size={14} className="animate-spin" />} {saving ? "Đang tạo & gửi ký..." : "Lập phiếu & gửi ký"}
           </button>
         </>
       }

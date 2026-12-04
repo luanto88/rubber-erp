@@ -277,8 +277,9 @@ export function emptyLine(patch: Partial<SheetLineDraft> = {}): SheetLineDraft {
 }
 
 // ── A2: tổ chấm theo GIỜ LÀM của từng người (20261220) ──
-// auto (Tổ tiếp nhận mủ tạp) ⇒ theo giờ điểm danh; 24h (Tổ XLNT) ⇒ 05:00–05:00; ngay (Đội xe cơ khí) ⇒ 05:00–17:00.
-export type KhungMode = "auto" | "24h" | "ngay"
+// auto (Tổ tiếp nhận mủ tạp) ⇒ theo giờ điểm danh; 24h (Tổ XLNT) ⇒ 05:00–05:00;
+// ngay (Đội xe cơ khí) ⇒ 05:00–17:00; hanh_chinh (Tổ vệ sinh-tạp vụ) ⇒ 07:30–17:00.
+export type KhungMode = "auto" | "24h" | "ngay" | "hanh_chinh"
 
 /** Giờ ở múi giờ nhà máy (0–23) của 1 thời điểm. */
 export function factoryHour(d: Date = new Date()): number {
@@ -290,6 +291,7 @@ export function factoryHour(d: Date = new Date()): number {
 export function defaultWorkHours(mode: KhungMode | null | undefined, now: Date = new Date()): { bd: string; kt: string } | null {
   if (mode === "24h") return { bd: "05:00", kt: "05:00" }
   if (mode === "ngay") return { bd: "05:00", kt: "17:00" }
+  if (mode === "hanh_chinh") return { bd: "07:30", kt: "17:00" }
   if (mode !== "auto") return null
   const h = factoryHour(now)
   return h >= 5 && h < 17 ? { bd: "05:00", kt: "17:00" } : { bd: "17:00", kt: "05:00" }
@@ -851,6 +853,8 @@ export const QR_POINT_SELECT = "id, ten_diem, day_chuyen_mac_dinh, unit_code, un
 /** Mã đặc biệt "Tất cả Ca/Tổ" (chỉ admin / người chấm công tất cả). */
 export const QR_ALL_UNITS = "__ALL__"
 
+export type PendingOwner = { uid: string; count: number }
+
 export type DaySectionLite = {
   id: string
   ca: string | null
@@ -858,9 +862,20 @@ export type DaySectionLite = {
   duyet_luc: string | null
   nghi_ly_do?: string | null
   hasLines: boolean
+  trucCaUserId?: string | null
+  pendingOwners?: PendingOwner[]
 }
 export type QrUnitState = "da_duyet" | "da_gui" | "dang_cham" | "nghi" | "chua"
-export type QrUnitProgress = { code: string; ten: string; tenKm: string | null; state: QrUnitState; nghiApproved: boolean; nghiLyDo: string | null }
+export type QrUnitProgress = {
+  code: string
+  ten: string
+  tenKm: string | null
+  state: QrUnitState
+  nghiApproved: boolean
+  nghiLyDo: string | null
+  trucCaUserId?: string | null
+  pendingOwners?: PendingOwner[]
+}
 
 /** Ca/Tổ áp cho 1 điểm QR + dây chuyền: unit_codes của điểm (rỗng ⇒ mọi Ca/Tổ đang dùng), lọc đúng dây chuyền. */
 export function qrPointUnitCodes(point: Pick<QrPoint, "unit_codes"> | null, units: AttendanceUnit[], dayChuyen: string): string[] {
@@ -891,6 +906,8 @@ export function qrUnitProgress(unitCodes: string[], units: AttendanceUnit[], day
       state,
       nghiApproved: state === "nghi" && !!s?.duyet_luc,
       nghiLyDo: state === "nghi" ? s?.nghi_ly_do || null : null,
+      trucCaUserId: s?.trucCaUserId ?? null,
+      pendingOwners: s?.pendingOwners ?? [],
     }
   })
 }

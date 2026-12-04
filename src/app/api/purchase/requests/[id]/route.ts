@@ -233,10 +233,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         // Người đề nghị hiện tại không có quyền mua hàng → chờ người có quyền "Nhận xử lý".
         needsBuyer: isOwner && !hasCreatePerm && isPurchaseEditable(status) && !isAdjustment,
         isRecordTeam,
-        // Huỷ: người đề nghị / nhóm phụ trách biên bản khi Nháp/Bị trả về (chưa ai ký); ADMIN mọi trạng thái
-        // chưa huỷ/hoàn tất, kể cả Đã duyệt mà chưa nhập kho lần nào; trừ phiếu đã nhập kho một phần.
+        // Huỷ: người đề nghị khi Nháp / Bị trả về / Chờ ký nhưng CHƯA ai ký bước 1; nhóm phụ trách biên bản
+        // khi Nháp/Bị trả về (chưa ai ký); ADMIN mọi trạng thái chưa huỷ/hoàn tất/đang mua/đóng.
         canCancel:
           ((isOwner || teamActsAsOwner) && (status === "nhap" || (status === "tra_ve" && !anySigned))) ||
+          (isOwner && status === "cho_ky" && !anySigned) ||
           (actor.isAdmin && status !== "huy" && status !== "hoan_tat" && status !== "dang_mua" && status !== "dong"),
         // Ghi nhận mua / nhập kho: CHỈ người đề nghị + admin (GĐ2f — bỏ quyền inventory.create).
         canReceive: buying && hasRemaining && (isOwner || actor.isAdmin),

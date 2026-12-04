@@ -25,7 +25,14 @@ import { downloadF01, resolveF01Pdf } from "@/lib/attendance/f01-client"
 import { StatCard, StatGrid } from "@/app/dashboard/_components/doc-ui/stat-card"
 
 type SheetRow = { id: string; ngay: string; day_chuyen: string; ma_phieu: string; trang_thai: string }
-type LineCount = { section_id: string; diem_danh: string; thay_the_staff_id: string | null; thay_the_ten: string | null }
+type LineCount = {
+  section_id: string
+  diem_danh: string
+  thay_the_staff_id: string | null
+  thay_the_ten: string | null
+  lap_boi?: string | null
+  gui_luc?: string | null
+}
 
 function addDays(iso: string, n: number) {
   const d = new Date(`${iso}T00:00:00Z`)
@@ -46,6 +53,7 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
   const [sections, setSections] = useState<AttendanceSection[]>([])
   const [counts, setCounts] = useState<LineCount[]>([])
   const [names, setNames] = useState<Map<string, string>>(new Map())
+  const [profileNames, setProfileNames] = useState<Map<string, string>>(new Map())
   const [units, setUnits] = useState<Map<string, AttendanceUnit>>(new Map())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -94,20 +102,30 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
         if (e) throw e
         secs.push(...((data || []) as AttendanceSection[]))
         const rows = await fetchAllPaginated<LineCount>((a, b) =>
-          supabase.from("attendance_sheet_lines").select("section_id, diem_danh, thay_the_staff_id, thay_the_ten").in("sheet_id", chunk).order("id").range(a, b),
+          supabase.from("attendance_sheet_lines").select("section_id, diem_danh, thay_the_staff_id, thay_the_ten, lap_boi, gui_luc").in("sheet_id", chunk).order("id").range(a, b),
         )
         lc.push(...rows)
       }
-      const staffIds = Array.from(new Set(secs.map((s) => s.truc_ca_staff_id).filter(Boolean))) as string[]
+      const [staffRes, profRes, unitRes] = await Promise.all([
+        supabase.from("maintenance_staff").select("id, ten, profile_id").eq("factory_id", factoryId),
+        supabase.from("profiles").select("id, full_name, username").eq("factory_id", factoryId),
+        supabase.from("attendance_units").select(UNIT_SELECT).eq("factory_id", factoryId),
+      ])
+      if (staffRes.error) throw staffRes.error
+      if (unitRes.error) throw unitRes.error
       const nm = new Map<string, string>()
-      if (staffIds.length > 0) {
-        const { data, error: e } = await supabase.from("maintenance_staff").select("id, ten").in("id", staffIds)
-        if (e) throw e
-        for (const r of data || []) nm.set(r.id as string, r.ten as string)
+      const pm = new Map<string, string>()
+      if (!profRes.error && profRes.data) {
+        for (const p of profRes.data as { id: string; full_name: string | null; username: string | null }[]) {
+          const t = (p.full_name || p.username || "").trim()
+          if (t) pm.set(p.id, t)
+        }
       }
-      const { data: unitRows, error: ue } = await supabase.from("attendance_units").select(UNIT_SELECT).eq("factory_id", factoryId)
-      if (ue) throw ue
-      const unitMap = new Map(((unitRows || []) as AttendanceUnit[]).map((u) => [u.code, u]))
+      for (const r of (staffRes.data || []) as { id: string; ten: string; profile_id: string | null }[]) {
+        nm.set(r.id, r.ten)
+        if (r.profile_id) pm.set(r.profile_id, r.ten)
+      }
+      const unitMap = new Map(((unitRes.data || []) as AttendanceUnit[]).map((u) => [u.code, u]))
       setUnits(unitMap)
       secs.sort((a, b) => (unitMap.get(a.ca || "")?.sort_order ?? 9999) - (unitMap.get(b.ca || "")?.sort_order ?? 9999))
       // Phiếu ca trống (đang lập / trả về, chưa có dòng — chỉ mở xem) không hiện, không tính (migration 20261235).
@@ -116,6 +134,7 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
       setSections(secs.filter((s) => !isEmptyOpenSection(s, withLines)))
       setCounts(lc)
       setNames(nm)
+      setProfileNames(pm)
     } catch (err) {
       const m = getErrorMessage(err, "Không tải được phiếu điểm danh.")
       setError(/attendance_daily_sheets|attendance_sheet/.test(m) ? "Chưa có bảng phiếu điểm danh — chạy migration 20261205_attendance_c2_shift_sheets.sql." : m)
@@ -136,12 +155,16 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
     return m
   }, [sections])
   const countBySection = useMemo(() => {
-    const m = new Map<string, { co: number; vang: number; thay: number }>()
+    const m = new Map<string, { co: number; vang: number; thay: number; authors: Set<string>; pending: Map<string, number> }>()
     for (const l of counts) {
-      const c = m.get(l.section_id) || { co: 0, vang: 0, thay: 0 }
+      const c = m.get(l.section_id) || { co: 0, vang: 0, thay: 0, authors: new Set<string>(), pending: new Map<string, number>() }
       if (l.diem_danh === "co") c.co += 1
       else c.vang += 1
       if (l.thay_the_staff_id || l.thay_the_ten) c.thay += 1
+      if (l.lap_boi) {
+        c.authors.add(l.lap_boi)
+        if (!l.gui_luc) c.pending.set(l.lap_boi, (c.pending.get(l.lap_boi) || 0) + 1)
+      }
       m.set(l.section_id, c)
     }
     return m
@@ -334,18 +357,38 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
                         </thead>
                         <tbody>
                           {secs.map((x) => {
-                            const c = countBySection.get(x.id) || { co: 0, vang: 0, thay: 0 }
+                            const c = countBySection.get(x.id) || { co: 0, vang: 0, thay: 0, authors: new Set<string>(), pending: new Map<string, number>() }
+                            const isTo = units.get(x.ca || "")?.loai === "to"
+                            const authorList = Array.from(c.authors).map((uid) => profileNames.get(uid) || "").filter(Boolean)
+                            const ownerLabel =
+                              isTo && authorList.length > 0
+                                ? authorList.join(", ")
+                                : x.truc_ca_staff_id
+                                  ? names.get(x.truc_ca_staff_id) || profileNames.get(x.truc_ca_user_id) || "—"
+                                  : profileNames.get(x.truc_ca_user_id) || "—"
+                            const pendingOwners =
+                              isTo && (x.trang_thai === "dang_lam" || x.trang_thai === "tra_ve")
+                                ? Array.from(c.pending.entries()).map(([uid, n]) => `${profileNames.get(uid) || "Người khác"} (${n})`)
+                                : []
+                            const showGui = x.trang_thai === "da_gui" || x.trang_thai === "da_duyet"
                             return (
                               <tr key={x.id}>
                                 <td className="font-semibold">{sectionLabel(x.loai, x.ca, s.day_chuyen, units)}</td>
-                                <td>{x.truc_ca_staff_id ? names.get(x.truc_ca_staff_id) || "—" : "—"}</td>
+                                <td>{ownerLabel}</td>
                                 <td>
-                                  <StatusBadge domain="attendance_sheet" status={x.trang_thai} size="xs" />
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <StatusBadge domain="attendance_sheet" status={x.trang_thai} size="xs" />
+                                    {pendingOwners.length > 0 ? (
+                                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                        Chờ {pendingOwners.join(", ")} gửi
+                                      </span>
+                                    ) : null}
+                                  </div>
                                 </td>
                                 <td className="text-right">{c.co}</td>
                                 <td className="text-right">{c.vang}</td>
                                 <td className="text-right">{c.thay}</td>
-                                <td>{fmtTime(x.gui_luc)}</td>
+                                <td>{showGui ? fmtTime(x.gui_luc) : "—"}</td>
                                 <td>
                                   <IconActionGroup>
                                     {canEditSection(x) ? <RowAction kind="edit" label="Sửa phiếu ca" href={`/dashboard/attendance/shift?section=${x.id}`} /> : null}
