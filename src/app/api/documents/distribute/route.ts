@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { requireAuthUser, supabaseAdmin } from "@/app/api/account/_lib/security"
 import nodemailer from "nodemailer"
+import { getAllowedChannels } from "@/lib/notification-settings-server"
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://qlsxkpt.vercel.app"
 const TG_TOKEN = process.env.ISO_TELEGRAM_BOT_TOKEN || ""
@@ -227,31 +228,34 @@ export async function POST(req: NextRequest) {
       (actorProfile?.full_name as string) || (actorProfile?.username as string) || "Người dùng"
     const docList = docs || []
 
+    const allowed = await getAllowedChannels(factoryId, "documents")
     const errors: string[] = []
 
     // In-app notifications
-    for (const doc of docList) {
-      const title = `Văn bản được phân phối: ${(doc.ten_van_ban as string) || ""}`
-      const body = `${actorName} — ${factoryName}`
-      const notifRows = recipientUserIds.map((uid) => ({
-        factory_id: factoryId,
-        user_id: uid,
-        type: "van_ban_phan_phoi",
-        doc_id: doc.id as string,
-        doc_type: "van_ban",
-        title,
-        body,
-        is_read: false,
-        link: `/dashboard/documents/${doc.id as string}`,
-      }))
-      const { error: notifErr } = await supabaseAdmin
-        .from("notifications")
-        .insert(notifRows)
-      if (notifErr) errors.push(`in-app: ${notifErr.message}`)
+    if (allowed.bell) {
+      for (const doc of docList) {
+        const title = `Văn bản được phân phối: ${(doc.ten_van_ban as string) || ""}`
+        const body = `${actorName} — ${factoryName}`
+        const notifRows = recipientUserIds.map((uid) => ({
+          factory_id: factoryId,
+          user_id: uid,
+          type: "van_ban_phan_phoi",
+          doc_id: doc.id as string,
+          doc_type: "van_ban",
+          title,
+          body,
+          is_read: false,
+          link: `/dashboard/documents/${doc.id as string}`,
+        }))
+        const { error: notifErr } = await supabaseAdmin
+          .from("notifications")
+          .insert(notifRows)
+        if (notifErr) errors.push(`in-app: ${notifErr.message}`)
+      }
     }
 
     // Telegram
-    if (TG_TOKEN && TG_CHAT) {
+    if (allowed.telegram && TG_TOKEN && TG_CHAT) {
       const docNames = docList.map((d) => (d.ma_van_ban || d.id) as string).join(", ")
       const text =
         `🏭 <b>${factoryName}</b>\n` +
@@ -270,7 +274,7 @@ export async function POST(req: NextRequest) {
     // Email
     const gmailUser = process.env.GMAIL_USER
     const gmailPass = process.env.GMAIL_APP_PASSWORD
-    if (gmailUser && gmailPass && recipientUserIds.length) {
+    if (allowed.email && gmailUser && gmailPass && recipientUserIds.length) {
       const { data: staffRows } = await supabaseAdmin
         .from("maintenance_staff")
         .select("email, profile_id")

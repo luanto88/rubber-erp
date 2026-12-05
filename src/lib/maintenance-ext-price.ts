@@ -4,7 +4,7 @@
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { buildUsdRates, convertWithRates } from "@/lib/currency"
-import { pickReferencePrice } from "@/lib/purchase/types"
+import { pickReferencePrice, type ReferencePrice } from "@/lib/purchase/types"
 import { classifyRepairByUsd, normalizeRepairThreshold } from "@/lib/maintenance-threshold"
 import type { ResolvedExtPrice } from "@/lib/maintenance-ext-price-shared"
 
@@ -94,9 +94,10 @@ export async function resolveExtPrices(
       const [rc, sc] = await Promise.all([
         supabase
           .from("inventory_document_lines")
-          .select("item_id, quantity, don_gia, loai_tien, purchase_request_line_id, created_at, inventory_documents!inner(status)")
+          .select("item_id, quantity, don_gia, loai_tien, purchase_request_line_id, created_at, inventory_documents!inner(status, document_type)")
           .in("purchase_request_line_id", lineIds)
-          .eq("inventory_documents.status", "posted"),
+          .eq("inventory_documents.status", "posted")
+          .eq("inventory_documents.document_type", "import"),
         supabase
           .from("purchase_service_completions")
           .select("item_id, so_luong, don_gia, loai_tien, line_id, created_at")
@@ -152,20 +153,42 @@ export async function resolveExtPrices(
   if (!rest.length) return result
 
   // 2) + 3) Giá tham chiếu: lần mua đã duyệt gần nhất → giá danh mục (cùng quy tắc form đề nghị).
+  const refs = await loadItemReferencePrices(factoryId, rest)
+  for (const [itemId, ref] of refs) {
+    result.set(itemId, { value: ref.value, loaiTien: ref.loaiTien, source: ref.source, so: ref.so, nam: ref.nam, ngay: ref.ngay })
+  }
+  return result
+}
+
+/**
+ * Giá tham chiếu của từng vật tư (cùng quy tắc form đề nghị / biên bản): lần mua đã duyệt gần nhất →
+ * giá danh mục (`pickReferencePrice`). Giá giữ loại tiền gốc. Vật tư không có giá ⇒ không có trong Map.
+ * `excludeRequestId` bỏ qua dòng của chính phiếu đó (vd phiếu gốc đang điều chỉnh).
+ */
+export async function loadItemReferencePrices(
+  factoryId: string,
+  itemIds: string[],
+  opts: { excludeRequestId?: string | null } = {},
+): Promise<Map<string, ReferencePrice>> {
+  const supabase = getSupabaseAdmin()
+  const ids = Array.from(new Set(itemIds.filter(Boolean)))
+  const out = new Map<string, ReferencePrice>()
+  if (!ids.length) return out
   const recentByItem = new Map<string, { ngay: string; so: number; nam: number; donGia: number; loaiTien: string }[]>()
   const catalog = new Map<string, { don_gia: number | null; loai_tien: string | null }>()
-  for (const part of chunk(rest)) {
-    const lines = await fetchAllPaginated<LineJoin>((from, to) =>
+  for (const part of chunk(ids)) {
+    const lines = await fetchAllPaginated<LineJoin & { request_id: string }>((from, to) =>
       supabase
         .from("purchase_request_lines")
-        .select("item_id, don_gia, created_at, purchase_requests!inner(so, nam, ngay, loai, trang_thai, loai_tien, created_at)")
+        .select("item_id, request_id, don_gia, created_at, purchase_requests!inner(so, nam, ngay, loai, trang_thai, loai_tien, created_at)")
         .eq("factory_id", factoryId)
         .in("item_id", part)
         .in("purchase_requests.trang_thai", APPROVED)
         .order("id")
-        .range(from, to) as unknown as PromiseLike<{ data: LineJoin[] | null; error: unknown }>,
+        .range(from, to) as unknown as PromiseLike<{ data: (LineJoin & { request_id: string })[] | null; error: unknown }>,
     )
     for (const l of lines) {
+      if (opts.excludeRequestId && l.request_id === opts.excludeRequestId) continue
       const r = one(l.purchase_requests)
       if (!r) continue
       const arr = recentByItem.get(l.item_id) || []
@@ -180,12 +203,17 @@ export async function resolveExtPrices(
     if (error) throw new Error(error.message)
     for (const it of (items || []) as { id: string; don_gia: number | null; loai_tien: string | null }[]) catalog.set(it.id, it)
   }
-  for (const itemId of rest) {
+  for (const itemId of ids) {
     const recent = (recentByItem.get(itemId) || []).sort((a, b) => b.ngay.localeCompare(a.ngay))
     const ref = pickReferencePrice(recent, catalog.get(itemId))
-    if (ref) result.set(itemId, { value: ref.value, loaiTien: ref.loaiTien, source: ref.source, so: ref.so, nam: ref.nam, ngay: ref.ngay })
+    if (ref) out.set(itemId, ref)
   }
-  return result
+  return out
+}
+
+/** Tỷ giá nhà máy (bảng quy đổi cho `convertWithRates`). */
+export async function loadFactoryUsdRates(factoryId: string): Promise<Record<string, number>> {
+  return loadFactoryRates(factoryId)
 }
 
 export type ExtPriceChange = { recordId: string; itemId: string; tenVatTu: string; from: number; fromTien: string; to: number; toTien: string }

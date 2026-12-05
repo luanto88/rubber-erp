@@ -13,7 +13,7 @@ import { NoteFormFields, type NoteFormValue } from "./note-form-fields"
 const WIDGET_LIMIT = 5
 
 function emptyForm(): NoteFormValue {
-  return { noiDung: "", ngayXayRa: getTodayISODate(), images: [] }
+  return { noiDung: "", ngayXayRa: getTodayISODate(), images: [], attachments: [] }
 }
 
 type QuickNotesWidgetProps = {
@@ -30,6 +30,7 @@ export function QuickNotesWidget({ factoryId, user }: QuickNotesWidgetProps) {
   const [notes, setNotes] = useState<OperationNote[]>([])
   const [loading, setLoading] = useState(true)
   const [form, setForm] = useState<NoteFormValue>(emptyForm())
+  const [uploadingMedia, setUploadingMedia] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [zoomUrl, setZoomUrl] = useState<string | null>(null)
@@ -64,6 +65,7 @@ export function QuickNotesWidget({ factoryId, user }: QuickNotesWidgetProps) {
         noiDung: form.noiDung,
         ngayXayRa: form.ngayXayRa,
         imageUrls: form.images,
+        attachments: form.attachments,
         createdBy: user?.id ?? null,
         nguoiTao: user?.full_name || user?.username || null,
       })
@@ -107,16 +109,17 @@ export function QuickNotesWidget({ factoryId, user }: QuickNotesWidgetProps) {
             onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
             factoryId={factoryId}
             compact
+            onUploadingChange={setUploadingMedia}
           />
           {error && <div className="mt-2 text-xs font-semibold text-red-600">{error}</div>}
           <div className="mt-2 flex justify-end">
             <button
               onClick={handleSubmit}
-              disabled={saving || !form.noiDung.trim()}
+              disabled={saving || uploadingMedia || !form.noiDung.trim()}
               className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-md transition-all hover:bg-emerald-700 disabled:opacity-50"
             >
-              {saving && <Loader2 size={12} className="animate-spin" />}
-              {saving ? "Đang lưu..." : "Ghi lại"}
+              {(saving || uploadingMedia) && <Loader2 size={12} className="animate-spin" />}
+              {uploadingMedia ? "Đang tải tệp..." : saving ? "Đang lưu..." : "Ghi lại"}
             </button>
           </div>
         </div>

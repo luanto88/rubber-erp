@@ -122,29 +122,37 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       const docIds = recRows.map((r) => r.inventory_document_id).filter(Boolean) as string[]
       const whIds = [...new Set(recRows.map((r) => r.warehouse_id).filter(Boolean) as string[])]
       const [docRes, lineRes, whRes] = await Promise.all([
-        docIds.length ? supabaseAdmin.from("inventory_documents").select("id, status").in("id", docIds) : Promise.resolve({ data: [] }),
+        docIds.length ? supabaseAdmin.from("inventory_documents").select("id, status, document_type, la_dieu_chinh").in("id", docIds) : Promise.resolve({ data: [] }),
         docIds.length
-          ? supabaseAdmin.from("inventory_document_lines").select("id, purchase_request_line_id, document_id, item_name, unit, quantity, don_gia, lot_no").in("document_id", docIds)
+          ? supabaseAdmin.from("inventory_document_lines").select("id, purchase_request_line_id, document_id, item_id, item_name, unit, quantity, don_gia, lot_no").in("document_id", docIds)
           : Promise.resolve({ data: [] }),
         whIds.length ? supabaseAdmin.from("inventory_warehouses").select("id, code, name").in("id", whIds) : Promise.resolve({ data: [] }),
       ])
-      const docStatus = new Map(((docRes.data || []) as { id: string; status: string }[]).map((d) => [d.id, d.status]))
+      const docMeta = new Map(
+        ((docRes.data || []) as { id: string; status: string; document_type: string | null; la_dieu_chinh: boolean | null }[])
+          .map((d) => [d.id, d]),
+      )
       const whLabel = new Map(((whRes.data || []) as { id: string; code: string; name: string }[]).map((w) => [w.id, `${w.code} — ${w.name}`]))
       const linesByDoc = new Map<string, PurchaseReceiptRow["lines"]>()
-      for (const l of (lineRes.data || []) as (PurchaseReceiptRow["lines"][number] & { document_id: string; purchase_request_line_id: string | null })[]) {
+      for (const l of (lineRes.data || []) as (PurchaseReceiptRow["lines"][number] & { document_id: string; purchase_request_line_id: string | null; item_id: string | null })[]) {
         const arr = linesByDoc.get(l.document_id) || []
         arr.push({
-          id: l.id, line_id: l.purchase_request_line_id,
+          id: l.id, line_id: l.purchase_request_line_id, item_id: l.item_id,
           item_name: l.item_name, unit: l.unit, quantity: Number(l.quantity), don_gia: l.don_gia === null ? null : Number(l.don_gia), lot_no: l.lot_no,
         })
         linesByDoc.set(l.document_id, arr)
       }
-      receipts = recRows.map((r) => ({
-        ...r,
-        warehouse_label: (r.warehouse_id && whLabel.get(r.warehouse_id)) || "",
-        lines: (r.inventory_document_id && linesByDoc.get(r.inventory_document_id)) || [],
-        cancelled: !!r.inventory_document_id && docStatus.get(r.inventory_document_id) === "cancelled",
-      }))
+      receipts = recRows.map((r) => {
+        const dm = r.inventory_document_id ? docMeta.get(r.inventory_document_id) : undefined
+        return {
+          ...r,
+          warehouse_label: (r.warehouse_id && whLabel.get(r.warehouse_id)) || "",
+          lines: (r.inventory_document_id && linesByDoc.get(r.inventory_document_id)) || [],
+          cancelled: !!dm && dm.status === "cancelled",
+          document_type: dm?.document_type === "export" ? "export" : "import",
+          is_adjustment: !!dm?.la_dieu_chinh,
+        }
+      })
       for (const r of receipts) if (r.created_by) ids.add(r.created_by)
     }
     if (isAdjustment && request.parent_request_id) {

@@ -4,25 +4,23 @@ import { resolveIsoActor, isoActorHasPermission, isoAuthErrorStatus } from "@/ap
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { findPendingAdjustment, insertPurchaseLog, loadEffectiveLines } from "@/lib/purchase/server"
 import { checkPurchaseItemChange } from "@/lib/purchase/item-usage"
+import { loadFactoryUsdRates, loadItemReferencePrices } from "@/lib/maintenance-ext-price"
+import { convertWithRates } from "@/lib/currency"
 import {
-  formatSoPhieuFull, isPriceDeviationExceeded, isPurchaseBuying, minIsoDate, priceDeviationPct, type PurchaseStatus,
+  formatSoPhieuFull, isPriceDeviationExceeded, isPurchaseBuying, minIsoDate, priceDeviationPct,
+  type PurchaseEffectiveLine, type PurchaseStatus,
 } from "@/lib/purchase/types"
 
 export const dynamic = "force-dynamic"
 
-// POST — Lập PHIẾU ĐIỀU CHỈNH cho phiếu gốc đã duyệt (đổi mã vật tư / đơn giá lệch > 10% / giảm SL).
+// POST — Lập PHIẾU ĐIỀU CHỈNH cho phiếu gốc đã duyệt (đổi mã vật tư / tách dòng / đơn giá lệch > 10% / tăng-giảm SL).
 // Phiếu gốc KHÔNG bao giờ bị sửa: phiếu điều chỉnh là 1 phiếu mới (số mới, loai = 'dieu_chinh'),
-// mỗi dòng trỏ dòng gốc qua parent_line_id và chụp lại thông số "trước điều chỉnh". Ký lại đủ 3 bước
-// (gửi ký bằng route submit chung); duyệt xong mới được nhập kho theo thông số mới.
-// Đợt 2 GĐ3: người đề nghị HOẶC admin; phiếu Đã duyệt / Đang mua / Hoàn tất / Đóng. Cho TĂNG / giảm SL
-// (≥ đã nhập, ≥ phân bổ biên bản); tăng SL phiếu Đóng / Hoàn tất ⇒ duyệt xong mở lại mua tiếp. Đổi mã dòng ĐÃ nhập
-// kho ⇒ duyệt xong tạo cặp phiếu điều chỉnh tồn (RPC purchase_apply_item_change) — cần đủ tồn mã cũ, kiểm ở đây
-// và lúc ký bước cuối. Đổi giá ⇒ áp cho mọi lần nhập / gia công của dòng (purchase_apply_line_price).
+// mỗi dòng trỏ dòng gốc qua parent_line_id và chụp lại thông số "trước điều chỉnh".
+// Phần 2 (2026-12-04): cho phép NHIỀU dòng trong body.lines trỏ cùng parentLineId (tách dòng / đổi mã một phần,
+// vd 30 Đá cắt → 10 Đá cắt + 20 Đá mài). Kiểm tồn mã cũ theo đúng phần chuyển sang mã mới (received - keepQty).
 
-type Body = {
-  lyDo: string
-  lines: { parentLineId: string; itemId: string; soLuong: number; donGia: number; ghiChu?: string | null }[]
-}
+type InputLine = { parentLineId: string; itemId: string; soLuong: number; donGia: number; ghiChu?: string | null; lyDoLechGia?: string | null }
+type Body = { lyDo: string; lines: InputLine[] }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -59,7 +57,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!input.length) return NextResponse.json({ error: "Chọn ít nhất 1 dòng cần điều chỉnh" }, { status: 400 })
 
     const effective = await loadEffectiveLines(id)
-    const effById = new Map(effective.map((e) => [e.root_line_id, e]))
+    const effGroupByRoot = new Map<string, PurchaseEffectiveLine[]>()
+    for (const e of effective) {
+      const arr = effGroupByRoot.get(e.root_line_id) || []
+      arr.push(e)
+      effGroupByRoot.set(e.root_line_id, arr)
+    }
+
     // Mục đích + ảnh lấy từ dòng GỐC (parent_line_id = root_line_id) — điều chỉnh không có mục đích riêng.
     const { data: rootLines } = await supabaseAdmin
       .from("purchase_request_lines")
@@ -71,6 +75,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       maintenance_record_id: string | null
     }
     const rootById = new Map(((rootLines || []) as RootLine[]).map((r) => [r.id, r]))
+
     // SL đã phân bổ cho biên bản bảo trì theo dòng gốc (bảng chưa có ⇒ rỗng).
     const { data: allocRows } = await supabaseAdmin
       .from("purchase_line_record_allocations").select("line_id, so_luong").eq("request_id", id)
@@ -78,76 +83,186 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     for (const a of (allocRows || []) as { line_id: string; so_luong: number }[]) {
       allocatedByLine.set(a.line_id, (allocatedByLine.get(a.line_id) || 0) + (Number(a.so_luong) || 0))
     }
+
     const itemIds = [...new Set(input.map((l) => l.itemId).filter(Boolean))]
     const { data: itemRows } = await supabaseAdmin
-      .from("inventory_items").select("id, code, name, unit, la_dich_vu").eq("factory_id", actor.factoryId).in("id", itemIds.length ? itemIds : ["00000000-0000-0000-0000-000000000000"])
+      .from("inventory_items").select("id, code, name, unit, la_dich_vu").eq("factory_id", actor.factoryId)
+      .in("id", itemIds.length ? itemIds : ["00000000-0000-0000-0000-000000000000"])
     const itemById = new Map(((itemRows || []) as { id: string; code: string; name: string; unit: string | null; la_dich_vu: boolean | null }[]).map((i) => [i.id, i]))
-    const warnings: string[] = []
+
+    // Giá tham chiếu của MÃ MỚI (đổi mã / tách sang mã khác): lần mua đã duyệt gần nhất → giá danh mục,
+    // quy về loại tiền phiếu gốc. Dòng giữ mã cũ vẫn so với giá duyệt trước.
+    const rootItemIds = new Set(effective.map((e) => e.item_id).filter(Boolean) as string[])
+    const newItemIds = itemIds.filter((iid) => !rootItemIds.has(iid))
+    const refByItem = new Map<string, { value: number; source: "lan_mua_truoc" | "danh_muc" }>()
+    if (newItemIds.length) {
+      const [refs, rates] = await Promise.all([
+        loadItemReferencePrices(actor.factoryId, newItemIds, { excludeRequestId: id }),
+        loadFactoryUsdRates(actor.factoryId),
+      ])
+      const cur = parent.loai_tien || "USD"
+      for (const [iid, r] of refs) {
+        const v = convertWithRates(r.value, r.loaiTien, cur, rates)
+        refByItem.set(iid, { value: cur === "USD" ? Math.round(v * 100) / 100 : Math.round(v), source: r.source })
+      }
+    }
+
+    // Gom input theo parentLineId (hỗ trợ nhiều dòng con tách từ 1 dòng gốc).
+    const inputGroups = new Map<string, { idx: number; line: InputLine }[]>()
+    for (let i = 0; i < input.length; i++) {
+      const l = input[i]
+      const arr = inputGroups.get(l.parentLineId) || []
+      arr.push({ idx: i, line: l })
+      inputGroups.set(l.parentLineId, arr)
+    }
 
     const errors: string[] = []
-    const seen = new Set<string>()
-    const rows = input.map((l, i) => {
-      const n = i + 1
-      const eff = effById.get(l.parentLineId)
-      const item = itemById.get(l.itemId)
-      const soLuong = Number(l.soLuong)
-      const donGia = Number(l.donGia)
-      if (!eff) { errors.push(`Dòng ${n}: không thuộc phiếu gốc`); return null }
-      if (seen.has(l.parentLineId)) errors.push(`Dòng ${n}: bị lặp`)
-      seen.add(l.parentLineId)
-      if (!item) { errors.push(`Dòng ${n}: vật tư không có trong danh mục kho`); return null }
-      if (!(soLuong > 0)) errors.push(`Dòng ${n}: số lượng phải > 0`)
-      if (soLuong < eff.received) errors.push(`Dòng ${n}: số lượng duyệt mới (${soLuong}) không được nhỏ hơn số đã nhập (${eff.received})`)
-      const allocated = allocatedByLine.get(l.parentLineId) || 0
-      if (allocated > 0 && soLuong < allocated) {
-        errors.push(`Dòng ${n}: đã phân bổ ${allocated} cho biên bản bảo trì — số lượng mới không được nhỏ hơn (gỡ bớt phân bổ trước)`)
-      }
-      if (allocated > 0 && item.id !== eff.item_id) {
-        errors.push(`Dòng ${n}: đã phân bổ cho biên bản bảo trì — không đổi mã được (gỡ phân bổ trước)`)
-      }
-      if (!(donGia >= 0)) errors.push(`Dòng ${n}: đơn giá không hợp lệ`)
-      if (item.id === eff.item_id && soLuong === eff.so_luong && donGia === eff.don_gia) {
-        errors.push(`Dòng ${n}: không có gì thay đổi`)
-      }
-      const pct = priceDeviationPct(donGia, eff.don_gia)
-      return {
-        factory_id: actor.factoryId,
-        sort_order: i,
-        item_id: item.id,
-        item_code: item.code,
-        item_name: item.name,
-        unit: item.unit,
-        so_luong: soLuong,
-        don_gia: donGia,
-        thanh_tien: Math.round(soLuong * donGia * 100) / 100,
-        muc_dich: rootById.get(l.parentLineId)?.muc_dich ?? null,
-        image_urls: rootById.get(l.parentLineId)?.image_urls ?? [],
-        mua_tai: rootById.get(l.parentLineId)?.mua_tai ?? null,
-        ngay_co_hang: rootById.get(l.parentLineId)?.ngay_co_hang ?? null,
-        ngay_can_hang: rootById.get(l.parentLineId)?.ngay_can_hang ?? null,
-        maintenance_record_id: rootById.get(l.parentLineId)?.maintenance_record_id ?? null,
-        ghi_chu: l.ghiChu?.trim() || null,
-        gia_goi_y: eff.don_gia,
-        nguon_gia_goi_y: "gia_duyet_truoc",
-        lech_gia_pct: pct === null ? null : Math.round(pct * 10) / 10,
-        ly_do_lech_gia: isPriceDeviationExceeded(pct) ? lyDo : null,
-        la_vat_tu_moi: false,
-        parent_line_id: l.parentLineId,
-        truoc_item_id: eff.item_id,
-        truoc_item_code: eff.item_code,
-        truoc_item_name: eff.item_name,
-        truoc_so_luong: eff.so_luong,
-        truoc_don_gia: eff.don_gia,
-      }
-    })
-    // Đổi mã: vật tư ↔ dịch vụ bị chặn; dòng đã nhập kho cần đủ tồn mã cũ (cặp phiếu điều chỉnh khi duyệt).
-    for (const [i, l] of input.entries()) {
-      const eff = effById.get(l.parentLineId)
-      if (!eff || !eff.item_id || eff.item_id === l.itemId || !itemById.get(l.itemId)) continue
-      const chk = await checkPurchaseItemChange(actor.factoryId, l.parentLineId, eff.item_id, l.itemId)
-      for (const p of chk.problems) errors.push(`Dòng ${i + 1}: ${p}`)
-      for (const w of chk.warnings) warnings.push(`Dòng ${i + 1}: ${w}`)
+    const warnings: string[] = []
+    type BuiltRow = {
+      factory_id: string; sort_order: number; item_id: string; item_code: string | null; item_name: string
+      unit: string | null; so_luong: number; don_gia: number; thanh_tien: number
+      muc_dich: string | null; image_urls: string[]; mua_tai: string | null
+      ngay_co_hang: string | null; ngay_can_hang: string | null; maintenance_record_id: string | null
+      ghi_chu: string | null; gia_goi_y: number | null; nguon_gia_goi_y: string | null; lech_gia_pct: number | null
+      ly_do_lech_gia: string | null; la_vat_tu_moi: boolean; parent_line_id: string
+      truoc_item_id: string | null; truoc_item_code: string | null; truoc_item_name: string | null
+      truoc_so_luong: number; truoc_don_gia: number
     }
+    const builtRows: (BuiltRow | null)[] = new Array(input.length).fill(null)
+
+    for (const [parentLineId, group] of inputGroups) {
+      const effList = effGroupByRoot.get(parentLineId)
+      if (!effList?.length) {
+        for (const g of group) errors.push(`Dòng ${g.idx + 1}: không thuộc phiếu gốc`)
+        continue
+      }
+      const rootMeta = rootById.get(parentLineId)
+      const seenItems = new Set<string>()
+      let totalNewQty = 0
+      const newQtyByItem = new Map<string, number>()
+
+      for (const { idx, line: l } of group) {
+        const n = idx + 1
+        const item = itemById.get(l.itemId)
+        const soLuong = Number(l.soLuong)
+        const donGia = Number(l.donGia)
+        if (!item) { errors.push(`Dòng ${n}: vật tư không có trong danh mục kho`); continue }
+        if (seenItems.has(item.id)) errors.push(`Dòng ${n}: trùng mã vật tư "${item.name}" trong cùng nhóm tách dòng`)
+        seenItems.add(item.id)
+        if (!(soLuong > 0)) errors.push(`Dòng ${n}: số lượng phải > 0`)
+        else {
+          totalNewQty += soLuong
+          newQtyByItem.set(item.id, (newQtyByItem.get(item.id) || 0) + soLuong)
+        }
+        if (!(donGia >= 0)) errors.push(`Dòng ${n}: đơn giá không hợp lệ`)
+      }
+
+      const totalReceived = effList.reduce((s, e) => s + (Number(e.received) || 0), 0)
+      if (totalNewQty + 1e-9 < totalReceived) {
+        errors.push(
+          `Dòng ${group[0].idx + 1}: tổng số lượng duyệt mới (${totalNewQty}) không được nhỏ hơn tổng đã nhập (${totalReceived})`,
+        )
+      }
+
+      // Phân bổ biên bản bảo trì: phần giữ lại ở mã cũ phải ≥ SL đã phân bổ.
+      const allocated = allocatedByLine.get(parentLineId) || 0
+      if (allocated > 0) {
+        const keepAllocatedOld = effList.reduce((s, e) => s + (e.item_id ? newQtyByItem.get(e.item_id) || 0 : 0), 0)
+        if (keepAllocatedOld + 1e-9 < allocated) {
+          errors.push(
+            `Dòng ${group[0].idx + 1}: đã phân bổ ${allocated} cho biên bản bảo trì — phần giữ lại ở mã cũ (${keepAllocatedOld}) không được nhỏ hơn (gỡ bớt phân bổ trước)`,
+          )
+        }
+      }
+
+      // Kiểm nhóm có thực sự thay đổi không.
+      const unchanged =
+        group.length === effList.length &&
+        effList.every((e) => {
+          const match = group.find((g) => g.line.itemId === e.item_id)
+          return !!match && Number(match.line.soLuong) === e.so_luong && Number(match.line.donGia) === e.don_gia
+        })
+      if (unchanged) {
+        errors.push(`Dòng ${group[0].idx + 1}: không có gì thay đổi`)
+      }
+
+      // Tìm dòng hiệu lực nguồn khi chụp "trước điều chỉnh": cùng mã → chính nó; mã mới tách ra → dòng có SL giảm (hoặc dòng đầu).
+      const decreasedSource = effList.find((e) => e.item_id && (newQtyByItem.get(e.item_id) || 0) < e.so_luong) || effList[0]
+
+      for (const { idx, line: l } of group) {
+        const item = itemById.get(l.itemId)
+        if (!item) continue
+        const soLuong = Number(l.soLuong)
+        const donGia = Number(l.donGia)
+        const sameItemEff = effList.find((e) => e.item_id === item.id)
+        const srcEff = sameItemEff || decreasedSource
+        const ref = sameItemEff ? null : refByItem.get(item.id) || null
+        const giaGoiY = sameItemEff ? srcEff.don_gia : ref?.value ?? null
+        const pct = giaGoiY ? priceDeviationPct(donGia, giaGoiY) : null
+        const lyDoLech = l.lyDoLechGia?.trim() || ""
+        if (!sameItemEff && isPriceDeviationExceeded(pct) && !lyDoLech) {
+          errors.push(
+            `Dòng ${idx + 1}: đơn giá ${donGia} lệch ${Math.round(pct! * 10) / 10}% so với giá tham chiếu ${giaGoiY} của ${item.code || item.name} — nhập lý do lệch giá`,
+          )
+          continue
+        }
+        builtRows[idx] = {
+          factory_id: actor.factoryId,
+          sort_order: idx,
+          item_id: item.id,
+          item_code: item.code,
+          item_name: item.name,
+          unit: item.unit,
+          so_luong: soLuong,
+          don_gia: donGia,
+          thanh_tien: Math.round(soLuong * donGia * 100) / 100,
+          muc_dich: rootMeta?.muc_dich ?? null,
+          image_urls: rootMeta?.image_urls ?? [],
+          mua_tai: rootMeta?.mua_tai ?? null,
+          ngay_co_hang: rootMeta?.ngay_co_hang ?? null,
+          ngay_can_hang: rootMeta?.ngay_can_hang ?? null,
+          maintenance_record_id: rootMeta?.maintenance_record_id ?? null,
+          ghi_chu: l.ghiChu?.trim() || null,
+          gia_goi_y: giaGoiY ?? null,
+          nguon_gia_goi_y: sameItemEff ? "gia_duyet_truoc" : ref ? ref.source : null,
+          lech_gia_pct: pct === null ? null : Math.round(pct * 10) / 10,
+          ly_do_lech_gia: isPriceDeviationExceeded(pct) ? lyDoLech || lyDo : null,
+          la_vat_tu_moi: false,
+          parent_line_id: parentLineId,
+          truoc_item_id: srcEff.item_id,
+          truoc_item_code: srcEff.item_code,
+          truoc_item_name: srcEff.item_name,
+          truoc_so_luong: srcEff.so_luong,
+          truoc_don_gia: srcEff.don_gia,
+        }
+      }
+
+      // Kiểm đổi mã / tách dòng cho từng mã cũ trong nhóm: chỉ yêu cầu tồn ≥ excess = max(0, received - keepQty).
+      const seenProblems = new Set<string>()
+      const seenWarnings = new Set<string>()
+      for (const eff of effList) {
+        if (!eff.item_id) continue
+        const keepQty = newQtyByItem.get(eff.item_id) || 0
+        const excess = Math.max(0, Math.round((eff.received - keepQty) * 10000) / 10000)
+        for (const { idx, line: l } of group) {
+          if (!l.itemId || l.itemId === eff.item_id || !itemById.get(l.itemId)) continue
+          const chk = await checkPurchaseItemChange(actor.factoryId, parentLineId, eff.item_id, l.itemId, { transferQty: excess })
+          for (const p of chk.problems) {
+            const key = `${parentLineId}:${p}`
+            if (seenProblems.has(key)) continue
+            seenProblems.add(key)
+            errors.push(`Dòng ${idx + 1}: ${p}`)
+          }
+          for (const w of chk.warnings) {
+            const key = `${parentLineId}:${w}`
+            if (seenWarnings.has(key)) continue
+            seenWarnings.add(key)
+            warnings.push(`Dòng ${idx + 1}: ${w}`)
+          }
+        }
+      }
+    }
+
     if (errors.length) return NextResponse.json({ error: errors.join("\n") }, { status: 400 })
 
     // Admin lập hộ ⇒ admin đứng tên phiếu điều chỉnh (tên khớp người đề nghị).
@@ -160,7 +275,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { data: so, error: soErr } = await supabaseAdmin.rpc("get_next_purchase_so", { p_factory_id: actor.factoryId, p_nam: nam })
     if (soErr || !so) return NextResponse.json({ error: soErr?.message || "Không cấp được số phiếu" }, { status: 500 })
 
-    const lineRows = rows.filter(Boolean) as NonNullable<(typeof rows)[number]>[]
+    const lineRows = builtRows.filter(Boolean) as BuiltRow[]
     const { data: created, error: insErr } = await supabaseAdmin
       .from("purchase_requests")
       .insert({
@@ -192,7 +307,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       .from("purchase_request_lines")
       .insert(lineRows.map((l) => ({ ...l, request_id: adjId })))
     if (lineErr) {
-      // Không để phiếu điều chỉnh rỗng chặn các lần điều chỉnh sau — huỷ luôn (số vẫn giữ).
       await supabaseAdmin.from("purchase_requests").update({ trang_thai: "huy", ly_do_huy: `Lỗi tạo dòng: ${lineErr.message}` }).eq("id", adjId)
       return NextResponse.json({ error: lineErr.message }, { status: 400 })
     }

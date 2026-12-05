@@ -18,7 +18,7 @@ type Body = {
   nhaCungCap?: string | null
   ghiChu?: string | null
   imageUrls?: string[]
-  lines: { lineId: string; soLuong: number; donGia: number; ghiChu?: string | null }[]
+  lines: { lineId: string; itemId?: string | null; effectiveLineId?: string | null; soLuong: number; donGia: number; ghiChu?: string | null }[]
 }
 
 const MAX_IMAGES = 10
@@ -48,6 +48,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       .slice(0, MAX_IMAGES)
     const lines = (Array.isArray(body.lines) ? body.lines : []).map((l) => ({
       line_id: l.lineId,
+      item_id: l.itemId || null,
+      effective_line_id: l.effectiveLineId || null,
       quantity: Number(l.soLuong),
       don_gia: Number(l.donGia),
       note: l.ghiChu?.trim() || null,

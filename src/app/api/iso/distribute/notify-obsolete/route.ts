@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 import nodemailer from "nodemailer"
 import { isoActorHasPermission, isoAuthErrorStatus, resolveIsoActor } from "../../_lib/iso-actor"
+import { getAllowedChannels } from "@/lib/notification-settings-server"
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -85,6 +86,11 @@ export async function POST(req: NextRequest) {
     const ten = (obsoleteDoc?.ten_tai_lieu as string) || "Tài liệu"
     const lanBanHanh = (obsoleteDoc?.lan_ban_hanh as string | null) || ""
 
+    const allowed = await getAllowedChannels(factoryId, "iso")
+    if (!allowed.bell && !allowed.telegram && !allowed.email) {
+      return NextResponse.json({ ok: true, skipped: "muted" })
+    }
+
     const errors: string[] = []
 
     // ── 1. In-app notifications ──────────────────────────────────────────────
@@ -92,36 +98,40 @@ export async function POST(req: NextRequest) {
       ? `${APP_URL}/dashboard/iso/documents/${newDocId}`
       : `${APP_URL}/dashboard/iso/kho`
 
-    const notifRows = recipientUserIds.map((uid) => ({
-      factory_id: factoryId,
-      user_id: uid,
-      type: "het_hieu_luc",
-      doc_id: obsoleteDocId,
-      doc_type: "iso_document",
-      title: `Tài liệu ${ma} bạn đã nhận đã hết hiệu lực`,
-      body: `"${ten}" (Lần ban hành ${lanBanHanh || "cũ"}) đã hết hiệu lực.${
-        newDoc ? ` Đã có bản mới ${(newDoc.ma_tai_lieu as string | null) || ""}` : ""
-      } Hãy liên hệ Ban ISO để nhận bản cập nhật.`,
-      is_read: false,
-      link: newDocLink,
-    }))
+    if (allowed.bell) {
+      const notifRows = recipientUserIds.map((uid) => ({
+        factory_id: factoryId,
+        user_id: uid,
+        type: "het_hieu_luc",
+        doc_id: obsoleteDocId,
+        doc_type: "iso_document",
+        title: `Tài liệu ${ma} bạn đã nhận đã hết hiệu lực`,
+        body: `"${ten}" (Lần ban hành ${lanBanHanh || "cũ"}) đã hết hiệu lực.${
+          newDoc ? ` Đã có bản mới ${(newDoc.ma_tai_lieu as string | null) || ""}` : ""
+        } Hãy liên hệ Ban ISO để nhận bản cập nhật.`,
+        is_read: false,
+        link: newDocLink,
+      }))
 
-    const { error: notifErr } = await supabaseAdmin
-      .from("notifications")
-      .insert(notifRows)
-    if (notifErr) errors.push(`In-app: ${notifErr.message}`)
+      const { error: notifErr } = await supabaseAdmin
+        .from("notifications")
+        .insert(notifRows)
+      if (notifErr) errors.push(`In-app: ${notifErr.message}`)
+    }
 
     // Lấy profiles người nhận
-    const { data: recipientProfiles } = await supabaseAdmin
-      .from("profiles")
-      .select("id, full_name, username")
-      .in("id", recipientUserIds)
+    const { data: recipientProfiles } = (allowed.telegram || allowed.email)
+      ? await supabaseAdmin
+          .from("profiles")
+          .select("id, full_name, username")
+          .in("id", recipientUserIds)
+      : { data: [] }
 
     // ── 2. Telegram ──────────────────────────────────────────────────────────
     const botToken = process.env.ISO_TELEGRAM_BOT_TOKEN
     const chatId = process.env.ISO_TELEGRAM_CHAT_ID
 
-    if (botToken && chatId) {
+    if (allowed.telegram && botToken && chatId) {
       const recipientNames = (
         recipientProfiles as Array<{
           full_name: string | null
@@ -175,7 +185,7 @@ export async function POST(req: NextRequest) {
     const gmailUser = process.env.GMAIL_USER
     const gmailPass = process.env.GMAIL_APP_PASSWORD
 
-    if (gmailUser && gmailPass) {
+    if (allowed.email && gmailUser && gmailPass) {
       const recipientFullNames = (
         recipientProfiles as Array<{
           full_name: string | null

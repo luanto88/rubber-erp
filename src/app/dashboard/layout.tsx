@@ -8,6 +8,7 @@ import {
   CalendarCheck,
   BarChart3,
   Bell,
+  BellOff,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
@@ -57,12 +58,25 @@ import {
   type CustomerPortalLang,
 } from "@/lib/customer-portal-i18n"
 import { CustomerPortalLangToggle } from "./customer-portal/_components/lang-toggle"
+import { authFetch } from "@/lib/auth-fetch"
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  NOTIFICATION_SETTINGS_EVENT,
+  hasAnyNotificationMuted,
+  isNotificationChannelMuted,
+  normalizeNotificationSettings,
+  resolveNotificationModuleFromPath,
+  resolveNotificationModuleFromRow,
+  summarizeMutedNotificationState,
+  type NotificationMuteSettings,
+} from "@/lib/notification-settings"
 
 interface AppNotification {
   id: string
   title: string
   body: string | null
   link: string | null
+  doc_type?: string | null
   is_read: boolean
   created_at: string
 }
@@ -205,8 +219,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // Notifications
   const [notifications, setNotifications] = useState<AppNotification[]>([])
   const [notifOpen, setNotifOpen] = useState(false)
+  const [notifSettings, setNotifSettings] = useState<NotificationMuteSettings>(DEFAULT_NOTIFICATION_SETTINGS)
   const notifRef = useRef<HTMLDivElement>(null)
-  const unreadCount = notifications.filter((n) => !n.is_read).length
+
+  const bellMutedGlobally = isNotificationChannelMuted(notifSettings, null, "bell")
+  const currentRouteModule = resolveNotificationModuleFromPath(pathname)
+  const bellMutedForCurrentModule = isNotificationChannelMuted(notifSettings, currentRouteModule, "bell")
+  const visibleNotifications = bellMutedGlobally
+    ? []
+    : notifications.filter((n) => !isNotificationChannelMuted(notifSettings, resolveNotificationModuleFromRow(n), "bell"))
+  const unreadCount = visibleNotifications.filter((n) => !n.is_read).length
+  const canManageNotifSettings = !!user && (user.role === "admin" || hasPermission(user, "settings.manage_config"))
+  const anyNotifMuted = hasAnyNotificationMuted(notifSettings)
 
   // Việc cần làm theo module hiện tại (live-computed theo route, xem module-tasks.ts) —
   // độc lập với bảng notifications, không cần migration.
@@ -452,6 +476,38 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }, [isPublicStorageLookup])
 
+  // Load notification mute config for current factory (and react immediately to toggles in Settings)
+  useEffect(() => {
+    if (isPublicStorageLookup) return
+    if (!user?.id || !user?.factory_id) return
+    let alive = true
+    const loadNotifSettings = async () => {
+      try {
+        const res = await authFetch("/api/settings/notification-config")
+        if (!res.ok) return
+        const json = (await res.json()) as { settings?: unknown }
+        if (alive && json.settings) {
+          setNotifSettings(normalizeNotificationSettings(json.settings))
+        }
+      } catch {
+        // fail-open: giữ mặc định bật tất cả
+      }
+    }
+    void loadNotifSettings()
+    const onSettingsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<NotificationMuteSettings>).detail
+      if (detail) setNotifSettings(normalizeNotificationSettings(detail))
+    }
+    const onFocus = () => { void loadNotifSettings() }
+    window.addEventListener(NOTIFICATION_SETTINGS_EVENT, onSettingsChanged)
+    window.addEventListener("focus", onFocus)
+    return () => {
+      alive = false
+      window.removeEventListener(NOTIFICATION_SETTINGS_EVENT, onSettingsChanged)
+      window.removeEventListener("focus", onFocus)
+    }
+  }, [isPublicStorageLookup, user?.id, user?.factory_id])
+
   // Load notifications when user is available
   useEffect(() => {
     if (isPublicStorageLookup) return
@@ -459,7 +515,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const load = async () => {
       const { data } = await supabase
         .from("notifications")
-        .select("id, title, body, link, is_read, created_at")
+        .select("id, title, body, link, doc_type, is_read, created_at")
         .eq("factory_id", user.factory_id as string)
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
@@ -491,6 +547,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const refreshModuleTasks = useCallback(async () => {
     if (isPublicStorageLookup) return
     if (!user?.id || !user?.factory_id) { setModuleTasks(null); return }
+    if (bellMutedForCurrentModule) { setModuleTasks(null); return }
     try {
       const summary = await getModuleTasks(pathname, user.factory_id as string, user)
       setModuleTasks(summary)
@@ -498,15 +555,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       setModuleTasks(null)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPublicStorageLookup, user?.id, user?.factory_id, pathname])
+  }, [isPublicStorageLookup, user?.id, user?.factory_id, pathname, bellMutedForCurrentModule])
 
   useEffect(() => {
     void refreshModuleTasks()
     // Cố ý KHÔNG phụ thuộc `refreshModuleTasks` (identity đổi theo `pathname` đầy đủ) — chỉ
-    // recompute khi đổi MODULE, giữ đúng chủ đích ban đầu. Việc làm mới trong cùng module do
-    // 2 cơ chế khác lo: bấm mở chuông, và realtime bên dưới.
+    // recompute khi đổi MODULE hoặc khi cấu hình tắt chuông thay đổi, giữ đúng chủ đích ban đầu.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPublicStorageLookup, user?.id, user?.factory_id, moduleRoutePrefix])
+  }, [isPublicStorageLookup, user?.id, user?.factory_id, moduleRoutePrefix, bellMutedForCurrentModule])
 
   // Realtime: dữ liệu nghiệp vụ đổi (ký/duyệt/trả về...) thì tính lại "Việc cần làm" ngay,
   // không để chuông giữ số cũ cho tới lần đổi module kế tiếp. Mirror pattern đã dùng ở
@@ -561,8 +617,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       .catch(() => {})
   }, [isPublicStorageLookup, user?.id, user?.factory_id])
 
-  // count > 0 ở module hiện tại → có đầu việc theo module
-  const hasModuleTasks = !!moduleTasks && moduleTasks.items.some((i) => i.count > 0)
+  // count > 0 ở module hiện tại → có đầu việc theo module (ẩn nếu chuông module này đang bị tắt)
+  const hasModuleTasks = !bellMutedForCurrentModule && !!moduleTasks && moduleTasks.items.some((i) => i.count > 0)
 
   const goToNotification = (link: string | null) => {
     setNotifOpen(false)
@@ -895,6 +951,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           {isCustomer && (
             <CustomerPortalLangToggle lang={customerLang} onChange={broadcastCustomerPortalLangChange} />
           )}
+          {/* Nhãn nhắc quản trị viên khi đang bật chế độ tắt thông báo (chế độ Test) */}
+          {canManageNotifSettings && anyNotifMuted && !isCustomer && (
+            <button
+              type="button"
+              onClick={() => router.push("/dashboard/settings?tab=cau_hinh_nha_may&sub=thong_bao")}
+              className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100 transition-colors"
+              title={`${summarizeMutedNotificationState(notifSettings)} — Bấm để mở Cài đặt thông báo`}
+            >
+              <BellOff size={13} className="shrink-0 text-amber-600" />
+              <span className="hidden sm:inline max-w-[200px] truncate">{summarizeMutedNotificationState(notifSettings)}</span>
+              <span className="sm:hidden">Đang tắt TB</span>
+            </button>
+          )}
           {/* Bell notifications */}
           <div ref={notifRef} className="relative">
             <button
@@ -903,12 +972,27 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 setNotifOpen(next)
                 // Tính lại ngay khi MỞ — lớp bảo vệ chính, không phụ thuộc realtime có kết nối
                 // được hay không. Trước đây chuông giữ số cũ tới lần đổi module kế tiếp.
-                if (next) void refreshModuleTasks()
+                if (next && !bellMutedForCurrentModule) void refreshModuleTasks()
               }}
-              className="relative flex h-10 w-10 items-center justify-center rounded-xl hover:bg-slate-100 transition-colors"
-              title={tc("notifications")}
+              className={
+                "relative flex h-10 w-10 items-center justify-center rounded-xl transition-colors " +
+                (bellMutedGlobally || bellMutedForCurrentModule
+                  ? "bg-amber-50/70 hover:bg-amber-100/70"
+                  : "hover:bg-slate-100")
+              }
+              title={
+                bellMutedGlobally
+                  ? "Thông báo chuông đang được tạm tắt"
+                  : bellMutedForCurrentModule
+                    ? "Thông báo chuông của module này đang tạm tắt"
+                    : tc("notifications")
+              }
             >
-              <Bell size={17} className="text-slate-500" />
+              {bellMutedGlobally || bellMutedForCurrentModule ? (
+                <BellOff size={17} className="text-amber-600" />
+              ) : (
+                <Bell size={17} className="text-slate-500" />
+              )}
               {unreadCount > 0 && (
                 <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white leading-none">
                   {unreadCount > 9 ? "9+" : unreadCount}
@@ -938,10 +1022,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                       {unreadCount > 0 && (
                         <button
                           onClick={async () => {
-                            const ids = notifications.filter((n) => !n.is_read).map((n) => n.id)
+                            const ids = visibleNotifications.filter((n) => !n.is_read).map((n) => n.id)
                             if (ids.length === 0) return
                             await supabase.from("notifications").update({ is_read: true }).in("id", ids)
-                            setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })))
+                            setNotifications((prev) => prev.map((n) => (ids.includes(n.id) ? { ...n, is_read: true } : n)))
                           }}
                           className="text-[11px] font-bold text-emerald-600 hover:text-emerald-800"
                         >
@@ -958,72 +1042,109 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     </div>
                   </div>
                   <div className="max-h-[65dvh] overflow-y-auto md:max-h-80">
-                    {/* 1. Đầu việc cần làm theo module hiện tại */}
-                    {hasModuleTasks && (
-                      <div className="border-b border-slate-100 bg-slate-50/60">
-                        <div className="px-4 pt-2.5 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                          {tc("tasksToDoPrefix")} — {moduleTasks!.moduleLabel}
+                    {bellMutedGlobally ? (
+                      <div className="px-4 py-6 text-center space-y-2">
+                        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-amber-50 text-amber-600">
+                          <BellOff size={18} />
                         </div>
-                        {moduleTasks!.items.map((item) => (
+                        <p className="text-xs font-bold text-slate-700">Kênh chuông đang được tạm tắt</p>
+                        <p className="text-[11px] text-slate-500">
+                          Hệ thống đang tạm ngưng hiển thị và ghi mới thông báo chuông.
+                        </p>
+                        {canManageNotifSettings && (
                           <button
-                            key={item.label}
-                            onClick={() => goToNotification(item.link)}
-                            disabled={item.count === 0}
-                            className="w-full flex items-center justify-between gap-3 text-left px-4 py-2.5 border-b border-slate-100/70 transition-colors hover:bg-slate-100/70 disabled:opacity-40 disabled:hover:bg-transparent"
+                            type="button"
+                            onClick={() => goToNotification("/dashboard/settings?tab=cau_hinh_nha_may&sub=thong_bao")}
+                            className="mt-1 inline-flex items-center gap-1 rounded-lg bg-amber-100 px-3 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-200 transition-colors"
                           >
-                            <span className="text-xs font-semibold text-slate-700">{item.label}</span>
-                            <span
-                              className={
-                                "shrink-0 min-w-5 rounded-full px-2 py-0.5 text-center text-[11px] font-bold " +
-                                (item.count > 0 ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-400")
-                              }
-                            >
-                              {item.count}
-                            </span>
+                            Mở cài đặt thông báo
                           </button>
-                        ))}
+                        )}
                       </div>
-                    )}
-
-                    {/* 2. Danh sách thông báo in-app gần đây */}
-                    {notifications.length === 0 ? (
-                      !hasModuleTasks ? (
-                        <div className="py-8 text-center text-sm text-slate-400">{tc("noNotifications")}</div>
-                      ) : null
                     ) : (
                       <>
-                        {hasModuleTasks && (
-                          <div className="px-4 pt-2.5 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400 bg-white">
-                            {tc("notifications")}
+                        {bellMutedForCurrentModule && (
+                          <div className="flex items-center justify-between gap-2 border-b border-amber-100 bg-amber-50/80 px-4 py-2 text-[11px] text-amber-800">
+                            <span className="font-semibold">Chuông của module này đang tạm tắt.</span>
+                            {canManageNotifSettings && (
+                              <button
+                                type="button"
+                                onClick={() => goToNotification("/dashboard/settings?tab=cau_hinh_nha_may&sub=thong_bao")}
+                                className="shrink-0 font-bold underline hover:text-amber-950"
+                              >
+                                Cài đặt
+                              </button>
+                            )}
                           </div>
                         )}
-                        {notifications.map((n) => (
-                          <button
-                            key={n.id}
-                            onClick={async () => {
-                              if (!n.is_read) {
-                                await supabase.from("notifications").update({ is_read: true }).eq("id", n.id)
-                                setNotifications((prev) => prev.map((x) => x.id === n.id ? { ...x, is_read: true } : x))
-                              }
-                              goToNotification(n.link)
-                            }}
-                            className={
-                              "w-full text-left px-4 py-3 border-b border-slate-50 transition-colors hover:bg-slate-50 " +
-                              (n.is_read ? "opacity-60" : "")
-                            }
-                          >
-                            <div className="flex items-start gap-2">
-                              {!n.is_read && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-emerald-500" />}
-                              <div className={!n.is_read ? "" : "pl-4"}>
-                                <p className="text-xs font-bold text-slate-800 line-clamp-1">{n.title}</p>
-                                {n.body && <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{n.body}</p>}
-                                <p className="text-[10px] text-slate-400 mt-1">
-                                  {new Date(n.created_at).toLocaleDateString(chromeLang === "en" ? "en-US" : "vi-VN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
-                                </p>
-                              </div>
+                        {/* 1. Đầu việc cần làm theo module hiện tại */}
+                        {hasModuleTasks && (
+                          <div className="border-b border-slate-100 bg-slate-50/60">
+                            <div className="px-4 pt-2.5 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                              {tc("tasksToDoPrefix")} — {moduleTasks!.moduleLabel}
                             </div>
-                          </button>
-                        ))}
+                            {moduleTasks!.items.map((item) => (
+                              <button
+                                key={item.label}
+                                onClick={() => goToNotification(item.link)}
+                                disabled={item.count === 0}
+                                className="w-full flex items-center justify-between gap-3 text-left px-4 py-2.5 border-b border-slate-100/70 transition-colors hover:bg-slate-100/70 disabled:opacity-40 disabled:hover:bg-transparent"
+                              >
+                                <span className="text-xs font-semibold text-slate-700">{item.label}</span>
+                                <span
+                                  className={
+                                    "shrink-0 min-w-5 rounded-full px-2 py-0.5 text-center text-[11px] font-bold " +
+                                    (item.count > 0 ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-400")
+                                  }
+                                >
+                                  {item.count}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* 2. Danh sách thông báo in-app gần đây */}
+                        {visibleNotifications.length === 0 ? (
+                          !hasModuleTasks ? (
+                            <div className="py-8 text-center text-sm text-slate-400">{tc("noNotifications")}</div>
+                          ) : null
+                        ) : (
+                          <>
+                            {hasModuleTasks && (
+                              <div className="px-4 pt-2.5 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400 bg-white">
+                                {tc("notifications")}
+                              </div>
+                            )}
+                            {visibleNotifications.map((n) => (
+                              <button
+                                key={n.id}
+                                onClick={async () => {
+                                  if (!n.is_read) {
+                                    await supabase.from("notifications").update({ is_read: true }).eq("id", n.id)
+                                    setNotifications((prev) => prev.map((x) => x.id === n.id ? { ...x, is_read: true } : x))
+                                  }
+                                  goToNotification(n.link)
+                                }}
+                                className={
+                                  "w-full text-left px-4 py-3 border-b border-slate-50 transition-colors hover:bg-slate-50 " +
+                                  (n.is_read ? "opacity-60" : "")
+                                }
+                              >
+                                <div className="flex items-start gap-2">
+                                  {!n.is_read && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-emerald-500" />}
+                                  <div className={!n.is_read ? "" : "pl-4"}>
+                                    <p className="text-xs font-bold text-slate-800 line-clamp-1">{n.title}</p>
+                                    {n.body && <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{n.body}</p>}
+                                    <p className="text-[10px] text-slate-400 mt-1">
+                                      {new Date(n.created_at).toLocaleDateString(chromeLang === "en" ? "en-US" : "vi-VN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                                    </p>
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                          </>
+                        )}
                       </>
                     )}
                   </div>

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 import nodemailer from "nodemailer"
+import { getAllowedChannels } from "@/lib/notification-settings-server"
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -106,39 +107,48 @@ export async function POST(req: NextRequest) {
     const body = labelInfo.body(tieu_de, actorName, lyDo)
     const link = `${APP_URL}/dashboard/iso/forms/${instanceId}`
 
+    const allowed = await getAllowedChannels(factoryId, "iso")
+    if (!allowed.bell && !allowed.telegram && !allowed.email) {
+      return NextResponse.json({ ok: true, skipped: "muted" })
+    }
+
     const errors: string[] = []
 
     // ── 1. In-app notifications ────────────────────────────────────────────────
-    const notifRows = recipientUserIds.map((uid) => ({
-      factory_id: factoryId,
-      user_id: uid,
-      type: "cho_ky",
-      doc_id: instanceId,
-      doc_type: "iso_form",
-      title,
-      body,
-      is_read: false,
-      link,
-    }))
+    if (allowed.bell) {
+      const notifRows = recipientUserIds.map((uid) => ({
+        factory_id: factoryId,
+        user_id: uid,
+        type: "cho_ky",
+        doc_id: instanceId,
+        doc_type: "iso_form",
+        title,
+        body,
+        is_read: false,
+        link,
+      }))
 
-    const { error: notifErr } = await supabaseAdmin
-      .from("notifications")
-      .insert(notifRows)
-    if (notifErr) {
-      errors.push(`In-app: ${notifErr.message}`)
+      const { error: notifErr } = await supabaseAdmin
+        .from("notifications")
+        .insert(notifRows)
+      if (notifErr) {
+        errors.push(`In-app: ${notifErr.message}`)
+      }
     }
 
     // Lấy profiles người nhận (cần full_name để tra email)
-    const { data: recipientProfiles } = await supabaseAdmin
-      .from("profiles")
-      .select("id, full_name, username")
-      .in("id", recipientUserIds)
+    const { data: recipientProfiles } = (allowed.telegram || allowed.email)
+      ? await supabaseAdmin
+          .from("profiles")
+          .select("id, full_name, username")
+          .in("id", recipientUserIds)
+      : { data: [] }
 
     // ── 2. Telegram ────────────────────────────────────────────────────────────
     const botToken = process.env.ISO_FORM_TOKEN
     const chatId = process.env.ISO_FORM_CHAT_ID
 
-    if (botToken && chatId) {
+    if (allowed.telegram && botToken && chatId) {
       const recipientNames = (
         recipientProfiles as Array<{
           full_name: string | null
@@ -186,7 +196,7 @@ export async function POST(req: NextRequest) {
     const gmailUser = process.env.GMAIL_USER
     const gmailPass = process.env.GMAIL_APP_PASSWORD
 
-    if (gmailUser && gmailPass) {
+    if (allowed.email && gmailUser && gmailPass) {
       const recipientFullNames = (
         recipientProfiles as Array<{
           full_name: string | null

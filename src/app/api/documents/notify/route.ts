@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { supabaseAdmin } from "@/app/api/account/_lib/security"
 import nodemailer from "nodemailer"
+import { getAllowedChannels } from "@/lib/notification-settings-server"
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://qlsxkpt.vercel.app"
 const TG_TOKEN = process.env.ISO_TELEGRAM_BOT_TOKEN || ""
@@ -257,32 +258,43 @@ export async function POST(req: NextRequest) {
     const actorName =
       actorProfile?.full_name || actorProfile?.username || "Người dùng"
 
+    const allowed = await getAllowedChannels(factoryId, "documents")
+    if (!allowed.bell && !allowed.telegram && !allowed.email) {
+      return NextResponse.json({ ok: true, skipped: "muted" })
+    }
+
     const errors: string[] = []
 
     // Channel 1: In-app
-    await sendInApp(docId, factoryId, action, recipientUserIds, docTen, actorName, lyDo).catch(
-      (e: unknown) => errors.push(`in-app: ${e instanceof Error ? e.message : String(e)}`),
-    )
+    if (allowed.bell) {
+      await sendInApp(docId, factoryId, action, recipientUserIds, docTen, actorName, lyDo).catch(
+        (e: unknown) => errors.push(`in-app: ${e instanceof Error ? e.message : String(e)}`),
+      )
+    }
 
     // Channel 2: Telegram
-    await sendTelegram(docId, action, docTen, docMa, actorName, factoryName, lyDo, stepN).catch(
-      (e: unknown) => errors.push(`telegram: ${e instanceof Error ? e.message : String(e)}`),
-    )
+    if (allowed.telegram) {
+      await sendTelegram(docId, action, docTen, docMa, actorName, factoryName, lyDo, stepN).catch(
+        (e: unknown) => errors.push(`telegram: ${e instanceof Error ? e.message : String(e)}`),
+      )
+    }
 
     // Channel 3: Email
-    await sendEmail(
-      docId,
-      action,
-      docTen,
-      docMa,
-      actorName,
-      factoryName,
-      recipientUserIds,
-      lyDo,
-      stepN,
-    ).catch((e: unknown) =>
-      errors.push(`email: ${e instanceof Error ? e.message : String(e)}`),
-    )
+    if (allowed.email) {
+      await sendEmail(
+        docId,
+        action,
+        docTen,
+        docMa,
+        actorName,
+        factoryName,
+        recipientUserIds,
+        lyDo,
+        stepN,
+      ).catch((e: unknown) =>
+        errors.push(`email: ${e instanceof Error ? e.message : String(e)}`),
+      )
+    }
 
     if (errors.length) {
       return NextResponse.json({ ok: true, errors }, { status: 207 })

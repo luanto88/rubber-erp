@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 import nodemailer from "nodemailer"
 import { isoActorHasPermission, isoAuthErrorStatus, resolveIsoActor, type IsoActor } from "../_lib/iso-actor"
+import { getAllowedChannels } from "@/lib/notification-settings-server"
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -346,36 +347,40 @@ export async function POST(req: NextRequest) {
       .map((d) => `${d.ma ? `${d.ma} — ` : ""}${d.ten}`)
       .join(", ")
 
-    // ── 1. In-app notifications ──────────────────────────────────────────────
-    const notifRows = newPairs.map((p) => {
-      const itm = itemSummaries.find((d) => d.id === p.docId)
-      const ma = itm?.ma || ""
-      const ten = itm?.ten || ""
-      return {
-        factory_id: factoryId,
-        user_id: p.uid,
-        type: "phan_phoi",
-        doc_id: p.docId,
-        doc_type: isForm ? "iso_form" : "iso_document",
-        title: isForm
-          ? `Hồ sơ ISO ${ma ? `${ma} ` : ""}đã được phân phối đến bạn`
-          : `Tài liệu ${ma} đã được phân phối đến bạn`,
-        body: `"${ten}" đã được phân phối. Truy cập Kho của tôi để xem.`,
-        is_read: false,
-        link: `${APP_URL}/dashboard/iso/kho`,
-      }
-    })
+    const allowed = await getAllowedChannels(factoryId, "iso")
 
-    const { error: notifErr } = await supabaseAdmin
-      .from("notifications")
-      .insert(notifRows)
-    if (notifErr) errors.push(`In-app: ${notifErr.message}`)
+    // ── 1. In-app notifications ──────────────────────────────────────────────
+    if (allowed.bell) {
+      const notifRows = newPairs.map((p) => {
+        const itm = itemSummaries.find((d) => d.id === p.docId)
+        const ma = itm?.ma || ""
+        const ten = itm?.ten || ""
+        return {
+          factory_id: factoryId,
+          user_id: p.uid,
+          type: "phan_phoi",
+          doc_id: p.docId,
+          doc_type: isForm ? "iso_form" : "iso_document",
+          title: isForm
+            ? `Hồ sơ ISO ${ma ? `${ma} ` : ""}đã được phân phối đến bạn`
+            : `Tài liệu ${ma} đã được phân phối đến bạn`,
+          body: `"${ten}" đã được phân phối. Truy cập Kho của tôi để xem.`,
+          is_read: false,
+          link: `${APP_URL}/dashboard/iso/kho`,
+        }
+      })
+
+      const { error: notifErr } = await supabaseAdmin
+        .from("notifications")
+        .insert(notifRows)
+      if (notifErr) errors.push(`In-app: ${notifErr.message}`)
+    }
 
     // ── 2. Telegram ──────────────────────────────────────────────────────────
     const botToken = process.env.ISO_TELEGRAM_BOT_TOKEN
     const chatId = process.env.ISO_TELEGRAM_CHAT_ID
 
-    if (botToken && chatId) {
+    if (allowed.telegram && botToken && chatId) {
       const recipientNames = (
         recipientProfiles as Array<{
           id: string
@@ -430,7 +435,7 @@ export async function POST(req: NextRequest) {
     const gmailUser = process.env.GMAIL_USER
     const gmailPass = process.env.GMAIL_APP_PASSWORD
 
-    if (gmailUser && gmailPass) {
+    if (allowed.email && gmailUser && gmailPass) {
       const recipientFullNames = (
         recipientProfiles as Array<{
           full_name: string | null

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
+import { shouldSendNotification } from "@/lib/notification-settings-server"
 
 // Thông báo module KPI (Quản lý công việc & Đánh giá KPI) — CHỈ Telegram (không in-app, không
 // email), theo đúng yêu cầu người dùng. Dùng riêng bot QL_CONG_VIEC_CHAT_TOKEN/CHAT_ID (mirror
@@ -37,6 +38,10 @@ export async function POST(req: NextRequest) {
 
     if (!title || !Array.isArray(lines) || lines.length === 0) {
       return NextResponse.json({ error: "Thiếu tham số" }, { status: 400 })
+    }
+
+    if (!(await shouldSendNotification(factoryId, "kpi", "telegram"))) {
+      return NextResponse.json({ ok: true, skipped: "muted" })
     }
 
     const botToken = process.env.QL_CONG_VIEC_CHAT_TOKEN

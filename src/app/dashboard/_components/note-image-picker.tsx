@@ -1,7 +1,7 @@
 "use client"
 /* eslint-disable @next/next/no-img-element */
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ImagePlus, Loader2, X } from "lucide-react"
 import { uploadOperationNoteImage, getErrorMessage, OPERATION_NOTE_MAX_IMAGES } from "@/lib/operation-notes"
 
@@ -10,17 +10,28 @@ type NoteImagePickerProps = {
   images: string[]
   onChange: (urls: string[]) => void
   compact?: boolean
+  onUploadingChange?: (uploading: boolean) => void
 }
 
 /**
  * Chọn/upload nhiều ảnh cho 1 ghi chú (tối đa OPERATION_NOTE_MAX_IMAGES),
  * dùng chung cho widget Dashboard và modal thêm/sửa ở /dashboard/notes.
  */
-export function NoteImagePicker({ factoryId, images, onChange, compact = false }: NoteImagePickerProps) {
+export function NoteImagePicker({
+  factoryId,
+  images,
+  onChange,
+  compact = false,
+  onUploadingChange,
+}: NoteImagePickerProps) {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [zoomUrl, setZoomUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    onUploadingChange?.(uploading)
+  }, [uploading, onUploadingChange])
 
   const remaining = OPERATION_NOTE_MAX_IMAGES - images.length
   const sizeClass = compact ? "h-12 w-12" : "h-16 w-16"

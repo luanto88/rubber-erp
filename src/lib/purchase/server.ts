@@ -255,51 +255,69 @@ export async function onPurchaseAdjustmentApproved(
 }
 
 /**
- * Đợt 2 GĐ3: dòng điều chỉnh ĐỔI MÃ ⇒ RPC purchase_apply_item_change (cặp phiếu Xuất mã cũ + Nhập mã mới, la_dieu_chinh,
- * idempotent theo dòng). Dòng gốc chưa nhập gì ⇒ RPC không tạo phiếu kho. Lỗi (vd thiếu tồn giữa lúc kiểm và lúc duyệt)
- * ghi nhật ký phiếu gốc để người dùng xử lý tay — KHÔNG làm hỏng lượt ký đã thành công.
+ * Đợt 2 GĐ3 + Phần 2 (tách dòng): áp đổi mã / tách dòng theo từng nhóm `parent_line_id` của phiếu điều chỉnh
+ * qua RPC `purchase_apply_root_line_adjustment` (cặp phiếu Xuất mã cũ + Nhập mã mới, la_dieu_chinh, idempotent).
+ * Dòng gốc chưa nhập gì hoặc phần giữ lại ≥ đã nhập ⇒ RPC không tạo phiếu kho. Lỗi ghi nhật ký phiếu gốc —
+ * KHÔNG làm hỏng lượt ký đã thành công.
  */
 async function applyAdjustedItemChanges(factoryId: string, adjustmentId: string, parentId: string, actorUserId: string | null): Promise<void> {
   const supabase = getSupabaseAdmin()
   const { data } = await supabase
     .from("purchase_request_lines")
-    .select("id, item_id, truoc_item_id, item_name")
+    .select("id, parent_line_id, item_id, truoc_item_id, item_name")
     .eq("request_id", adjustmentId)
+    .order("sort_order")
   let actor = actorUserId
   if (!actor) {
     const { data: adj } = await supabase.from("purchase_requests").select("nguoi_de_nghi_id").eq("id", adjustmentId).maybeSingle()
     actor = (adj as { nguoi_de_nghi_id: string } | null)?.nguoi_de_nghi_id || null
   }
-  for (const l of (data || []) as { id: string; item_id: string | null; truoc_item_id: string | null; item_name: string }[]) {
-    if (!l.item_id || !l.truoc_item_id || l.item_id === l.truoc_item_id) continue
-    const { error } = await supabase.rpc("purchase_apply_item_change", {
-      p_factory_id: factoryId, p_adjust_line_id: l.id, p_actor_id: actor,
+  type AdjLine = { id: string; parent_line_id: string | null; item_id: string | null; truoc_item_id: string | null; item_name: string }
+  const groups = new Map<string, AdjLine[]>()
+  for (const l of (data || []) as AdjLine[]) {
+    if (!l.parent_line_id) continue
+    const arr = groups.get(l.parent_line_id) || []
+    arr.push(l)
+    groups.set(l.parent_line_id, arr)
+  }
+  for (const [rootLineId, lines] of groups) {
+    const hasSwapOrSplit = lines.length > 1 || lines.some((l) => l.item_id && l.truoc_item_id && l.item_id !== l.truoc_item_id)
+    if (!hasSwapOrSplit) continue
+    const { error } = await supabase.rpc("purchase_apply_root_line_adjustment", {
+      p_factory_id: factoryId, p_adjustment_id: adjustmentId, p_root_line_id: rootLineId, p_actor_id: actor,
     })
     if (error) {
       console.warn("[purchase] Không đổi mã sau nhập kho được:", error.message)
+      const label = lines.map((l) => l.item_name).join(" + ")
       await insertPurchaseLog({
         requestId: parentId, factoryId, userId: null, hanhDong: "doi_ma_loi",
-        noiDung: `${l.item_name}: chưa tạo được cặp phiếu điều chỉnh tồn — ${error.message}`,
+        noiDung: `${label}: chưa tạo được cặp phiếu điều chỉnh tồn — ${error.message}`,
       })
     }
   }
 }
 
 /**
- * GĐ4 A5: phiếu điều chỉnh vừa duyệt xong — dòng nào đổi đơn giá thì áp giá mới cho MỌI lần nhập kho
- * (đã ghi sổ) + xác nhận gia công của dòng gốc (RPC purchase_apply_line_price, không kiểm 10%).
+ * GĐ4 A5 + Phần 2: phiếu điều chỉnh vừa duyệt xong — dòng nào đổi đơn giá thì áp giá mới cho MỌI lần nhập kho
+ * (đã ghi sổ) + xác nhận gia công của dòng gốc khớp ĐÚNG `item_id` (tránh ghi đè giá giữa các mã đã tách).
  */
 async function applyAdjustedPricesToActuals(factoryId: string, adjustmentId: string, parentId: string): Promise<void> {
   const supabase = getSupabaseAdmin()
   const { data } = await supabase
     .from("purchase_request_lines")
-    .select("parent_line_id, item_name, don_gia, truoc_don_gia")
+    .select("parent_line_id, item_id, truoc_item_id, item_name, don_gia, truoc_don_gia")
     .eq("request_id", adjustmentId)
-  for (const l of (data || []) as { parent_line_id: string | null; item_name: string; don_gia: number | null; truoc_don_gia: number | null }[]) {
+  type PriceLine = {
+    parent_line_id: string | null; item_id: string | null; truoc_item_id: string | null
+    item_name: string; don_gia: number | null; truoc_don_gia: number | null
+  }
+  for (const l of (data || []) as PriceLine[]) {
     const price = Number(l.don_gia)
-    if (!l.parent_line_id || !(price > 0) || price === Number(l.truoc_don_gia)) continue
+    const priceChanged = price !== Number(l.truoc_don_gia)
+    const itemChanged = !!l.item_id && l.item_id !== l.truoc_item_id
+    if (!l.parent_line_id || !(price > 0) || (!priceChanged && !itemChanged)) continue
     const { data: n, error } = await supabase.rpc("purchase_apply_line_price", {
-      p_factory_id: factoryId, p_request_id: parentId, p_line_id: l.parent_line_id, p_price: price,
+      p_factory_id: factoryId, p_request_id: parentId, p_line_id: l.parent_line_id, p_price: price, p_item_id: l.item_id,
     })
     if (error) { console.warn("[purchase] Không áp được giá điều chỉnh:", error.message); continue }
     if (Number(n) > 0) {

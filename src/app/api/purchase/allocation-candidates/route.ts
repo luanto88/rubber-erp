@@ -67,6 +67,7 @@ export async function GET(req: NextRequest) {
     for (const { data: rows, error: e } of results) {
       if (e) return NextResponse.json({ error: e.message }, { status: 400 })
       for (const r of (rows || []) as { root_line_id: string; item_id: string | null; so_luong: number; received: number; don_gia: number; pending_adjust: boolean }[]) {
+        if (r.item_id !== itemId) continue
         eff.set(r.root_line_id, { item_id: r.item_id, so_luong: Number(r.so_luong) || 0, received: Number(r.received) || 0, don_gia: Number(r.don_gia) || 0, pending_adjust: !!r.pending_adjust })
       }
     }

@@ -27,7 +27,7 @@ import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background
 const PAGE_SIZE = 60
 
 function emptyForm(): NoteFormValue {
-  return { noiDung: "", ngayXayRa: getTodayISODate(), images: [] }
+  return { noiDung: "", ngayXayRa: getTodayISODate(), images: [], attachments: [] }
 }
 
 export default function NotesPage() {
@@ -54,6 +54,7 @@ export default function NotesPage() {
   const [modal, setModal] = useState<"add" | "edit" | null>(null)
   const [editId, setEditId] = useState<string | null>(null)
   const [form, setForm] = useState<NoteFormValue>(emptyForm())
+  const [uploadingMedia, setUploadingMedia] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [delConfirm, setDelConfirm] = useState<string | null>(null)
@@ -139,6 +140,7 @@ export default function NotesPage() {
   const openAdd = () => {
     setForm(emptyForm())
     setSaveError(null)
+    setUploadingMedia(false)
     setEditId(null)
     setModal("add")
   }
@@ -147,8 +149,14 @@ export default function NotesPage() {
   // 1 tham chiếu duy nhất cho toàn bộ danh sách, thay vì tạo closure mới mỗi lần render (điều
   // kiện bắt buộc để React.memo trên NoteCard thực sự có tác dụng).
   const openEdit = useCallback((note: OperationNote) => {
-    setForm({ noiDung: note.noi_dung, ngayXayRa: note.ngay_xay_ra, images: note.image_urls || [] })
+    setForm({
+      noiDung: note.noi_dung,
+      ngayXayRa: note.ngay_xay_ra,
+      images: note.image_urls || [],
+      attachments: note.attachments || [],
+    })
     setSaveError(null)
+    setUploadingMedia(false)
     setEditId(note.id)
     setModal("edit")
   }, [])
@@ -156,7 +164,10 @@ export default function NotesPage() {
   const requestDelete = useCallback((noteId: string) => setDelConfirm(noteId), [])
   const openShare = useCallback((note: OperationNote) => setShareNote(note), [])
 
-  const closeModal = () => setModal(null)
+  const closeModal = () => {
+    setUploadingMedia(false)
+    setModal(null)
+  }
 
   const handleSave = async () => {
     if (!factoryId || !form.noiDung.trim()) return
@@ -168,6 +179,7 @@ export default function NotesPage() {
           noiDung: form.noiDung,
           ngayXayRa: form.ngayXayRa,
           imageUrls: form.images,
+          attachments: form.attachments,
         })
         setNotes((prev) => prev.map((n) => (n.id === editId ? updated : n)).sort(compareOperationNotes))
       } else {
@@ -176,6 +188,7 @@ export default function NotesPage() {
           noiDung: form.noiDung,
           ngayXayRa: form.ngayXayRa,
           imageUrls: form.images,
+          attachments: form.attachments,
           createdBy: currentUser?.id ?? null,
           nguoiTao: currentUser?.full_name || currentUser?.username || null,
         })
@@ -210,7 +223,7 @@ export default function NotesPage() {
       <PageBackgroundMotif theme="rose"/>
       <PageHeaderBanner
         title="Ghi chú nhanh"
-        subtitle="Ghi chú riêng tư kèm hình ảnh — chỉ bạn thấy, trừ khi bạn chia sẻ cho người khác"
+        subtitle="Ghi chú riêng tư kèm hình ảnh & tệp đính kèm — chỉ bạn thấy, trừ khi bạn chia sẻ cho người khác"
         theme="rose"
         icon={NotebookPen}
         action={
@@ -311,11 +324,11 @@ export default function NotesPage() {
               </button>
               <button
                 onClick={handleSave}
-                disabled={saving || !form.noiDung.trim()}
+                disabled={saving || uploadingMedia || !form.noiDung.trim()}
                 className="flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 font-bold text-white shadow-md transition-all hover:bg-emerald-700 disabled:opacity-50"
               >
-                {saving && <Loader2 size={14} className="animate-spin" />}
-                {saving ? "Đang lưu..." : "Lưu"}
+                {(saving || uploadingMedia) && <Loader2 size={14} className="animate-spin" />}
+                {uploadingMedia ? "Đang tải tệp..." : saving ? "Đang lưu..." : "Lưu"}
               </button>
             </>
           }
@@ -325,6 +338,7 @@ export default function NotesPage() {
             onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
             factoryId={factoryId}
             textareaRows={5}
+            onUploadingChange={setUploadingMedia}
           />
           {saveError && (
             <div className="mt-3 flex items-center gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-bold text-red-600">

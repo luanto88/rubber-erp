@@ -5,6 +5,7 @@ import { escapeHtml } from "@/lib/html-escape"
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { purchaseRequestKind, purchaseUrgency, type PurchaseRequestKind } from "@/lib/purchase/types"
 import { buildInventoryReportSummary } from "@/lib/inventory-daily-report/server"
+import { getAllowedChannels } from "@/lib/notification-settings-server"
 import { signingDocLabel, isUuid, buildMaintenanceDocLabel, formatMaHoSoDisplay } from "./labels"
 
 // Thông báo 3 kênh cho hệ thống ký số dùng chung (Chất lượng / Điều xe / Bảo trì).
@@ -437,10 +438,13 @@ export async function sendSigningNotifications(plan: SigningNotifyPlan): Promise
 
   // 3 kênh độc lập: lỗi 1 kênh không được chặn 2 kênh còn lại, và không kênh nào được ném ra
   // ngoài — thông báo tuyệt đối không được làm hỏng hành động ký ĐÃ thành công.
+  const allowed = await getAllowedChannels(ctx.factoryId, ctx.modun)
+  if (!allowed.bell && !allowed.telegram && !allowed.email) return
+
   const errors: string[] = []
-  await sendInApp(ctx).catch((e) => errors.push(`in-app: ${errMsg(e)}`))
-  await sendTelegram(ctx).catch((e) => errors.push(`telegram: ${errMsg(e)}`))
-  await sendEmail(ctx).catch((e) => errors.push(`email: ${errMsg(e)}`))
+  if (allowed.bell) await sendInApp(ctx).catch((e) => errors.push(`in-app: ${errMsg(e)}`))
+  if (allowed.telegram) await sendTelegram(ctx).catch((e) => errors.push(`telegram: ${errMsg(e)}`))
+  if (allowed.email) await sendEmail(ctx).catch((e) => errors.push(`email: ${errMsg(e)}`))
 
   if (errors.length) {
     console.error(`[signing/notify] ${plan.event} ${plan.yeuCauId}: ${errors.join(" | ")}`)
@@ -464,6 +468,9 @@ export async function sendModuleBroadcast(params: {
   docId: string
   docType: string
 }): Promise<void> {
+  const allowed = await getAllowedChannels(params.factoryId, params.modun)
+  if (!allowed.bell && !allowed.telegram && !allowed.email) return
+
   const supabase = getSupabaseAdmin()
   const recipients = [...new Set(params.recipientUserIds)].filter((id) => !!id && id !== params.actorUserId)
   const [{ data: actor }, { data: factory }] = await Promise.all([
@@ -474,7 +481,7 @@ export async function sendModuleBroadcast(params: {
   const factoryName = ((factory?.name as string) || "Nhà máy")
   const errors: string[] = []
 
-  if (recipients.length) {
+  if (allowed.bell && recipients.length) {
     const { error } = await supabase.from("notifications").insert(
       recipients.map((uid) => ({
         factory_id: params.factoryId, user_id: uid, type: params.notifType, doc_id: params.docId,
@@ -486,7 +493,7 @@ export async function sendModuleBroadcast(params: {
   }
 
   const { token, chat } = resolveTelegram(params.modun)
-  if (token && chat) {
+  if (allowed.telegram && token && chat) {
     const text = [
       `🔔 <b>${escapeHtml(params.title)}</b>`, ``,
       `🏭 ${escapeHtml(factoryName)}`, `📄 ${escapeHtml(params.docLabel)}`, `👤 ${escapeHtml(actorName)}`,
@@ -503,7 +510,7 @@ export async function sendModuleBroadcast(params: {
 
   const gmailUser = process.env.GMAIL_USER
   const gmailPass = process.env.GMAIL_APP_PASSWORD
-  if (gmailUser && gmailPass && recipients.length) {
+  if (allowed.email && gmailUser && gmailPass && recipients.length) {
     try {
       const { data: staffRows } = await supabase.from("maintenance_staff").select("email, profile_id").in("profile_id", recipients)
       const to = ((staffRows || []) as { email: string | null }[]).map((r) => r.email).filter((e): e is string => !!e && e.includes("@"))

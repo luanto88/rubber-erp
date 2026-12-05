@@ -500,7 +500,18 @@ function PurchaseDetailInner() {
                 </tr>
               </thead>
               <tbody>
-                {detail.lines.map((l, i) => {
+                {(() => {
+                  const splitTotals = new Map<string, number>()
+                  if (isAdjustment) {
+                    for (const row of detail.lines) {
+                      if (row.parent_line_id) splitTotals.set(row.parent_line_id, (splitTotals.get(row.parent_line_id) || 0) + 1)
+                    }
+                  }
+                  const splitCursor = new Map<string, number>()
+                  return detail.lines.map((l, i) => {
+                  const splitTotal = isAdjustment && l.parent_line_id ? splitTotals.get(l.parent_line_id) || 0 : 0
+                  const splitIdx = splitTotal > 1 && l.parent_line_id ? (splitCursor.get(l.parent_line_id) || 0) + 1 : 0
+                  if (splitTotal > 1 && l.parent_line_id) splitCursor.set(l.parent_line_id, splitIdx)
                   const lech = l.lech_gia_pct !== null && Math.abs(Number(l.lech_gia_pct)) > 10
                   const snap = l.insight_snapshot || null
                   const warnCount = snap ? insightWarnings(snap).length : 0
@@ -515,6 +526,11 @@ function PurchaseDetailInner() {
                           {l.item_id && detail.serviceItemIds?.includes(l.item_id) && (
                             <StatusBadge tone="accent" label="Dịch vụ" size="xs" className="ml-1.5" />
                           )}
+                          {splitTotal > 1 && (
+                            <span className="ml-1.5 inline-block rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-700">
+                              Tách dòng ({splitIdx}/{splitTotal})
+                            </span>
+                          )}
                         </p>
                         <p className="text-xs text-slate-500 font-mono">{l.current_item_code || l.item_code} · {l.unit}</p>
                         {l.item_code && l.current_item_code && l.item_code !== l.current_item_code && (
@@ -527,7 +543,9 @@ function PurchaseDetailInner() {
                           </Link>
                         )}
                         {!isAdjustment && !l.maintenance_record_id && (() => {
-                          const eff = detail.effectiveLines.find((e) => e.root_line_id === l.id)
+                          const eff =
+                            detail.effectiveLines.find((e) => e.root_line_id === l.id && e.item_id === l.item_id)
+                            || detail.effectiveLines.find((e) => e.root_line_id === l.id)
                           const allocs = (detail.allocations || []).filter((a) => a.lineId === l.id)
                           if (!eff || (!allocs.length && !detail.perms.canAllocate)) return null
                           return (
@@ -577,7 +595,7 @@ function PurchaseDetailInner() {
                       <td className="px-2 py-2 text-xs text-slate-600">
                         {isAdjustment && (
                           <p className="text-slate-500">
-                            Trước: {(l.truoc_item_code || "") !== (l.item_code || "") ? `${l.truoc_item_code} ${l.truoc_item_name} · ` : ""}
+                            Trước: {splitTotal > 1 || (l.truoc_item_code || "") !== (l.item_code || "") ? `${l.truoc_item_code || ""} ${l.truoc_item_name || ""} · `.trim() + " " : ""}
                             SL {formatQty(l.truoc_so_luong)} · giá {formatMoney(l.truoc_don_gia, req.loai_tien)}
                           </p>
                         )}
@@ -622,7 +640,8 @@ function PurchaseDetailInner() {
                     )}
                     </Fragment>
                   )
-                })}
+                })
+                })()}
               </tbody>
             </table>
           </ResponsiveTableWrapper>

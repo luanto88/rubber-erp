@@ -2,9 +2,18 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { memo } from "react"
-import { Pencil, Share2, Trash2, Users } from "lucide-react"
+import { Download, ExternalLink, Pencil, Share2, Trash2, Users } from "lucide-react"
 import { formatDateDisplay } from "@/lib/date-utils"
-import { notePastelBg, type OperationNote } from "@/lib/operation-notes"
+import {
+  formatAttachmentSize,
+  getAttachmentExtension,
+  notePastelBg,
+  type OperationNote,
+} from "@/lib/operation-notes"
+import { buildStorageDownloadUrl } from "@/lib/storage-download"
+import { getNoteFileVisual } from "./note-file-picker"
+
+const INLINE_VIEWABLE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "webp", "gif", "txt", "md", "json", "xml"])
 
 type NoteCardProps = {
   note: OperationNote
@@ -101,6 +110,84 @@ function NoteCardBase({
               onClick={() => onImageClick?.(url)}
             />
           ))}
+        </div>
+      )}
+
+      {note.attachments.length > 0 && (
+        <div className={compact ? "mt-2.5 flex flex-wrap gap-1.5" : "mt-3 space-y-1.5"}>
+          {note.attachments.map((att, i) => {
+            const { Icon, tone } = getNoteFileVisual(att.name || att.url)
+            const ext = getAttachmentExtension(att.name || att.url)
+            const canViewInline = INLINE_VIEWABLE_EXTS.has(ext)
+            const downloadUrl = buildStorageDownloadUrl(att.url, att.name) || att.url
+            const sizeLabel = formatAttachmentSize(att.size)
+
+            if (compact) {
+              return (
+                <a
+                  key={`${att.url}-${i}`}
+                  href={canViewInline ? att.url : downloadUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={sizeLabel ? `${att.name} (${sizeLabel})` : att.name}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-white/75 px-2 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:bg-white hover:text-emerald-700"
+                >
+                  <span className={`grid h-4 w-4 shrink-0 place-items-center rounded ${tone}`}>
+                    <Icon size={10} />
+                  </span>
+                  <span className="max-w-[160px] truncate">{att.name}</span>
+                  <Download size={10} className="shrink-0 text-slate-400" />
+                </a>
+              )
+            }
+
+            return (
+              <div
+                key={`${att.url}-${i}`}
+                className="flex items-center gap-2 rounded-xl bg-white/75 px-2.5 py-1.5 shadow-2xs transition hover:bg-white"
+              >
+                <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg ${tone}`}>
+                  <Icon size={13} />
+                </span>
+                <a
+                  href={canViewInline ? att.url : downloadUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={att.name}
+                  className="min-w-0 flex-1"
+                >
+                  <span className="block truncate text-xs font-bold text-slate-700 hover:text-emerald-700 hover:underline">
+                    {att.name}
+                  </span>
+                  {sizeLabel && <span className="text-[10px] font-medium text-slate-400">{sizeLabel}</span>}
+                </a>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  {canViewInline && (
+                    <a
+                      href={att.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-100 hover:text-emerald-700"
+                      title="Mở xem tệp"
+                      aria-label={`Xem tệp ${att.name}`}
+                    >
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
+                  <a
+                    href={downloadUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-100 hover:text-emerald-700"
+                    title="Tải xuống"
+                    aria-label={`Tải tệp ${att.name}`}
+                  >
+                    <Download size={12} />
+                  </a>
+                </div>
+              </div>
+            )
+          })}
         </div>
       )}
 

@@ -1,5 +1,7 @@
 "use client"
 
+import { UnitCombobox } from "@/app/dashboard/_components/unit-combobox"
+import { invalidateUnitOptions } from "@/lib/unit-options"
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { useSearchParams } from "next/navigation"
@@ -48,6 +50,7 @@ import { Kpi5sZonesTab } from "./_components/kpi-5s-zones-tab"
 import { KpiCriteriaTab } from "./_components/kpi-criteria-tab"
 import { KpiScoreWeightsTab } from "./_components/kpi-score-weights-tab"
 import { AttendanceConfigTab } from "./_components/attendance-config-tab"
+import { NotificationSettingsTab } from "./_components/notification-settings-tab"
 import {
   StaffAttendanceFields,
   STAFF_ATTENDANCE_COLUMNS,
@@ -249,7 +252,7 @@ type VanBanDocumentTypeRow = {
   is_active: boolean
 }
 
-type FactoryConfigTab = "warehouses" | "categories" | "items" | "delivery-points" | "forest-plots" | "quality-targets" | "shift-assignments" | "opening-stock" | "export-pallet-types" | "product-packaging" | "product-grade" | "pallet-components" | "norms"
+type FactoryConfigTab = "warehouses" | "categories" | "items" | "delivery-points" | "forest-plots" | "quality-targets" | "shift-assignments" | "opening-stock" | "export-pallet-types" | "product-packaging" | "product-grade" | "pallet-components" | "norms" | "notifications"
 
 type MaintenanceTab = "assets" | "staff" | "vehicles" | "ext-materials"
 type ListSearchKey =
@@ -938,6 +941,11 @@ function downloadConfigTemplate(tab: FactoryConfigTab) {
     "pallet-components": {
       // Tab này không dùng nút "Tải mẫu"/"Nhập CSV" (bị ẩn), giữ entry để thỏa mãn kiểu Record đầy đủ.
       filename: "thanh_phan_pallet.csv",
+      rows: [],
+    },
+    notifications: {
+      // Tab Thông báo không dùng nút "Tải mẫu"/"Nhập CSV" (bị ẩn), giữ entry cho kiểu Record đầy đủ.
+      filename: "thong_bao.csv",
       rows: [],
     },
   }
@@ -1865,6 +1873,7 @@ export default function SettingsPage() {
       const rulesPayload = invItemForm.selected_warehouse_ids.map((wId, idx) => ({ factory_id: factoryId, item_id: itemId, warehouse_id: wId, min_stock: Number(invItemForm.min_stock) || 0, max_stock: Number(invItemForm.max_stock) || 0, reorder_point: Number(invItemForm.min_stock) || 0, safety_stock: Number(invItemForm.min_stock) || 0, is_primary: idx === 0, location_code: (invItemForm.location_codes[wId] || "").trim() || null }))
       const rulesResult = await supabase.from("inventory_item_warehouse_rules").insert(rulesPayload)
       if (rulesResult.error) { setConfigError(rulesResult.error.message); return }
+      invalidateUnitOptions(factoryId)
       setConfigModal(null)
       void loadConfigData(factoryId)
     } catch (err) {
@@ -2407,6 +2416,7 @@ export default function SettingsPage() {
     if (qTab === "kpi_5s") setTab("kpi-5s")
     if (qTab === "cham_cong") setTab("attendance")
     if (qSub === "lo_vuon") setConfigTab("forest-plots")
+    if (qSub === "thong_bao") setConfigTab("notifications")
     if (qSub === "lo_vuon" && qAction === "add" && (isAdmin || hasPermission(user, "settings.manage_config"))) {
       setConfigError("")
       setConfigEditId(null)
@@ -4222,7 +4232,7 @@ export default function SettingsPage() {
                 <SlidersHorizontal size={16} className="text-amber-600" />
                 <span className="font-extrabold text-slate-700">Cấu hình nhà máy</span>
               </div>
-              {canManageSettings && configTab !== "quality-targets" && configTab !== "shift-assignments" && configTab !== "opening-stock" && configTab !== "export-pallet-types" && configTab !== "product-packaging" && configTab !== "product-grade" && configTab !== "pallet-components" && configTab !== "norms" && (
+              {canManageSettings && configTab !== "quality-targets" && configTab !== "shift-assignments" && configTab !== "opening-stock" && configTab !== "export-pallet-types" && configTab !== "product-packaging" && configTab !== "product-grade" && configTab !== "pallet-components" && configTab !== "norms" && configTab !== "notifications" && (
                 <div className="flex flex-wrap items-center gap-2">
                   {configTab !== "forest-plots" && (
                     <>
@@ -4313,6 +4323,7 @@ export default function SettingsPage() {
                   { key: "pallet-components" as const, label: "Thành phần pallet" },
                   { key: "export-pallet-types" as const, label: "Loại pallet xuất" },
                   ...(hasPermission(user, "norms.view") ? [{ key: "norms" as const, label: "Định mức KTKT" }] : []),
+                  { key: "notifications" as const, label: "Thông báo" },
                 ].map((item) => (
                   <button
                     key={item.key}
@@ -4655,6 +4666,8 @@ export default function SettingsPage() {
                 <PalletComponentsTab factoryId={factoryId} canManage={canManageSettings} />
               ) : configTab === "norms" ? (
                 <NormsConfig factoryId={factoryId} user={user} />
+              ) : configTab === "notifications" ? (
+                <NotificationSettingsTab factoryId={factoryId} canManage={canManageSettings} />
               ) : configTab === "shift-assignments" ? (
                 <ShiftAssignmentsTab
                   factoryId={factoryId}
@@ -6524,7 +6537,7 @@ export default function SettingsPage() {
                     </div>
                     <div>
                       <label className="text-xs font-bold text-slate-600 block mb-1.5">Đơn vị *</label>
-                      <input value={invItemForm.unit} onChange={(e) => setInvItemForm((p) => ({ ...p, unit: e.target.value }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500" />
+                      <UnitCombobox factoryId={factoryId} value={invItemForm.unit} onChange={(v) => setInvItemForm((p) => ({ ...p, unit: v }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500" />
                     </div>
                   </div>
                   <div>

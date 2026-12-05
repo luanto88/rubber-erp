@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 import nodemailer from "nodemailer"
+import { getAllowedChannels } from "@/lib/notification-settings-server"
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -43,13 +44,18 @@ export async function POST(req: NextRequest) {
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://qlsxkpt.vercel.app"
     const recordUrl = `${appUrl}/dashboard/maintenance/records/${recordId}`
 
+    const allowed = await getAllowedChannels(factoryId, "maintenance")
+    if (!allowed.telegram && !allowed.email) {
+      return NextResponse.json({ ok: true, skipped: "muted" })
+    }
+
     const errors: string[] = []
 
     // ── 1. Gửi Telegram ──────────────────────────────────────────────────────
     const botToken = process.env.TELEGRAM_BOT_TOKEN
     const chatId = process.env.TELEGRAM_CHAT_ID
 
-    if (botToken && chatId) {
+    if (allowed.telegram && botToken && chatId) {
       const tgMsg = [
         `🔔 <b>Biên bản bảo trì cần phê duyệt</b>`,
         ``,
@@ -82,7 +88,7 @@ export async function POST(req: NextRequest) {
     const gmailUser = process.env.GMAIL_USER
     const gmailPass = process.env.GMAIL_APP_PASSWORD
 
-    if (gmailUser && gmailPass) {
+    if (allowed.email && gmailUser && gmailPass) {
       // Tìm email của BGĐ phụ trách và Giám đốc
       const recipients = [rec.bgd_phu_trach, rec.giam_doc].filter(Boolean) as string[]
 

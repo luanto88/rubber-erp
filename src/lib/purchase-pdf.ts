@@ -45,6 +45,8 @@ export type PurchasePdfLine = {
   /** Bằng chứng chụp lúc gửi ký: tồn, tiêu hao 90 ngày, lần mua gần nhất (GĐ2e). */
   insight?: PurchaseInsightSnapshot | null
   truoc?: { item_code: string | null; item_name: string | null; so_luong: number | null; don_gia: number | null } | null
+  /** Chỉ phiếu điều chỉnh tách dòng: thứ tự dòng con trong cùng dòng gốc (vd 1/2, 2/2). */
+  splitInfo?: { index: number; total: number } | null
 }
 
 export type PurchasePdfInput = {
@@ -137,15 +139,20 @@ export function subRowText(l: PurchasePdfLine): { text: string; warn: boolean } 
   return { text: `(!) ${ins.warnings.join("; ")}  —  ${text}`, warn: true }
 }
 
-/** Ô "Trước điều chỉnh": mã/tên cũ (nếu đổi), SL và đơn giá đã duyệt trước đó. */
+/** Ô "Trước điều chỉnh": mã/tên cũ (nếu đổi hoặc tách dòng), SL và đơn giá đã duyệt trước đó. */
 function beforeText(l: PurchasePdfLine, loaiTien: string): string {
   const t = l.truoc
   if (!t) return ""
+  const isSplit = !!l.splitInfo && l.splitInfo.total > 1
   const parts: string[] = []
-  if ((t.item_code || "") !== (l.item_code || "")) parts.push(`${t.item_code || ""} ${t.item_name || ""}`.trim())
+  if (isSplit || (t.item_code || "") !== (l.item_code || "")) {
+    const label = `${t.item_code || ""} ${t.item_name || ""}`.trim()
+    if (label) parts.push(label)
+  }
   if (t.so_luong !== null && t.so_luong !== undefined) parts.push(`SL ${formatQty(t.so_luong)}`)
   if (t.don_gia !== null && t.don_gia !== undefined) parts.push(`giá ${formatMoney(t.don_gia, loaiTien)}`)
-  return parts.join("; ")
+  const body = parts.join("; ")
+  return isSplit ? `Tách dòng (${l.splitInfo!.index}/${l.splitInfo!.total}): ${body}` : body
 }
 
 export async function buildPurchasePdfForSigning(input: PurchasePdfInput): Promise<PurchaseSigningPdf> {

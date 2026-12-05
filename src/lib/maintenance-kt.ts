@@ -237,21 +237,28 @@ async function loadLinkedReceipts(factoryId: string, lines: LinkedLine[], allocs
     if (!dl.length) continue
     const docIds = Array.from(new Set(dl.map((d) => d.document_id)))
     const [docsRes, recRes] = await Promise.all([
-      sb.from("inventory_documents").select("id, status").in("id", docIds),
+      sb.from("inventory_documents").select("id, status, document_type, la_dieu_chinh, purchase_adjust_line_id").in("id", docIds),
       sb.from("purchase_receipts").select("inventory_document_id, warehouse_id, created_at").eq("factory_id", factoryId).in("inventory_document_id", docIds),
     ])
     if (docsRes.error) throw new Error(docsRes.error.message)
     if (recRes.error) throw new Error(recRes.error.message)
-    const posted = new Set(((docsRes.data || []) as { id: string; status: string | null }[]).filter((d) => d.status === "posted").map((d) => d.id))
+    const docById = new Map(
+      ((docsRes.data || []) as { id: string; status: string | null; document_type: string | null; la_dieu_chinh: boolean | null; purchase_adjust_line_id: string | null }[])
+        .map((d) => [d.id, d]),
+    )
     const receiptByDoc = new Map(
       ((recRes.data || []) as { inventory_document_id: string; warehouse_id: string | null; created_at: string }[]).map((r) => [r.inventory_document_id, r]),
     )
     for (const d of dl) {
+      const dm = docById.get(d.document_id)
       const rcpt = receiptByDoc.get(d.document_id)
-      if (!d.item_id || !rcpt?.warehouse_id || !posted.has(d.document_id)) continue
+      if (!d.item_id || !rcpt?.warehouse_id || dm?.status !== "posted") continue
+      const isAdjExport = dm.document_type === "export" && !!dm.la_dieu_chinh && !!dm.purchase_adjust_line_id
+      if (dm.document_type !== "import" && !isAdjExport) continue
+      const signedQty = (isAdjExport ? -1 : 1) * (Number(d.quantity) || 0)
       const rec = recByLine.get(d.purchase_request_line_id)
       if (!rec) {
-        if (allocsByLine.has(d.purchase_request_line_id)) {
+        if (!isAdjExport && allocsByLine.has(d.purchase_request_line_id)) {
           const list = allocChunks.get(d.purchase_request_line_id) || []
           list.push({ wh: rcpt.warehouse_id, item: d.item_id, qty: Number(d.quantity) || 0, at: rcpt.created_at })
           allocChunks.set(d.purchase_request_line_id, list)
@@ -259,10 +266,12 @@ async function loadLinkedReceipts(factoryId: string, lines: LinkedLine[], allocs
         continue
       }
       const ek = `${rec}:${rcpt.warehouse_id}:${d.item_id}`
-      earmark.set(ek, (earmark.get(ek) || 0) + (Number(d.quantity) || 0))
-      const lk = `${rec}:${d.item_id}`
-      const cur = latest.get(lk)
-      if (!cur || rcpt.created_at > cur.at) latest.set(lk, { warehouseId: rcpt.warehouse_id, at: rcpt.created_at })
+      earmark.set(ek, Math.max(0, (earmark.get(ek) || 0) + signedQty))
+      if (!isAdjExport) {
+        const lk = `${rec}:${d.item_id}`
+        const cur = latest.get(lk)
+        if (!cur || rcpt.created_at > cur.at) latest.set(lk, { warehouseId: rcpt.warehouse_id, at: rcpt.created_at })
+      }
     }
   }
   for (const [lineId, list] of allocsByLine) {
@@ -396,10 +405,10 @@ export function allocateGroup(
   return alloc
 }
 
-/** SL hiệu lực + đã nhận của các dòng gốc (RPC purchase_effective_lines), gom nhiều phiếu. */
+/** SL hiệu lực + đã nhận của các dòng gốc (RPC purchase_effective_lines), gom nhiều phiếu. 1 dòng gốc có thể tách thành nhiều dòng hiệu lực. */
 async function loadEffectiveByLine(requestIds: string[]) {
   const sb = getSupabaseAdmin()
-  const out = new Map<string, { itemId: string | null; soLuong: number; received: number }>()
+  const out = new Map<string, { itemId: string | null; soLuong: number; received: number }[]>()
   for (let i = 0; i < requestIds.length; i += 10) {
     const results = await Promise.all(
       requestIds.slice(i, i + 10).map((id) => sb.rpc("purchase_effective_lines", { p_request_id: id })),
@@ -407,7 +416,9 @@ async function loadEffectiveByLine(requestIds: string[]) {
     for (const { data, error } of results) {
       if (error) throw new Error(error.message)
       for (const e of (data || []) as { root_line_id: string; item_id: string | null; so_luong: number; received: number }[]) {
-        out.set(e.root_line_id, { itemId: e.item_id, soLuong: Number(e.so_luong) || 0, received: Number(e.received) || 0 })
+        const arr = out.get(e.root_line_id) || []
+        arr.push({ itemId: e.item_id, soLuong: Number(e.so_luong) || 0, received: Number(e.received) || 0 })
+        out.set(e.root_line_id, arr)
       }
     }
   }
@@ -632,9 +643,10 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
   }
   for (const l of rootLines) {
     if (!PURCHASE_ACTIVE_FOR_KT.includes(requests.get(l.request_id)?.trang_thai || "")) continue
-    const eff = effective.get(l.id)
-    if (!eff?.itemId) continue
-    addPending(`${l.maintenance_record_id}:${eff.itemId}`, l.request_id, Math.max(0, eff.soLuong - eff.received))
+    for (const eff of effective.get(l.id) || []) {
+      if (!eff.itemId) continue
+      addPending(`${l.maintenance_record_id}:${eff.itemId}`, l.request_id, Math.max(0, eff.soLuong - eff.received))
+    }
   }
   const pendingReqsOf = (key: string) =>
     Array.from(pendingReqByKey.get(key)?.entries() || [])
@@ -679,12 +691,15 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
       byLine.set(a.line_id, list)
     }
     for (const [lineId, list] of byLine) {
-      const itemId = effective.get(lineId)?.itemId
-      if (!itemId) continue
+      const effs = effective.get(lineId) || []
+      if (!effs.length) continue
       const ordered = [...list].sort(allocOrder)
       const done = (doneByLine.get(lineId) || []).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
       const dist = distributeByAllocation(done.map((d) => ({ tag: d.at, qty: d.qty })), ordered.map((a) => ({ key: a.id, qty: a.so_luong })))
       for (const a of ordered) {
+        const matched = effs.find((e) => e.itemId && (serviceNeed.has(`${a.maintenance_record_id}:${e.itemId}`) || extNeed.has(`${a.maintenance_record_id}:${e.itemId}`))) || effs[0]
+        const itemId = matched?.itemId
+        if (!itemId) continue
         const key = `${a.maintenance_record_id}:${itemId}`
         if (serviceNeed.has(key)) {
           const got = (dist.get(a.id) || []).reduce((s, g) => s + g.qty, 0)
@@ -715,7 +730,9 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
 
   const allocsByKey = new Map<string, KtItemAllocation[]>()
   for (const a of allocs) {
-    const itemId = effective.get(a.line_id)?.itemId
+    const effs = effective.get(a.line_id) || []
+    const matched = effs.find((e) => e.itemId && (serviceNeed.has(`${a.maintenance_record_id}:${e.itemId}`) || extNeed.has(`${a.maintenance_record_id}:${e.itemId}`))) || effs[0]
+    const itemId = matched?.itemId
     const r = requests.get(a.request_id)
     if (!itemId || !r) continue
     const key = `${a.maintenance_record_id}:${itemId}`

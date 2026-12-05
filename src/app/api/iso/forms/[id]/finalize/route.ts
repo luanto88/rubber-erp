@@ -8,6 +8,7 @@ import JSZip from "jszip"
 import { randomUUID } from "crypto"
 import { convertOfficeUrlToPdfDocumentWithRetry } from "@/app/api/sign/_lib/cloud-convert"
 import { mintSignedUrlForPath } from "@/lib/secure-file-url"
+import { shouldSendNotification } from "@/lib/notification-settings-server"
 import { SIGN_AS_OPTIONS, type SignAsType, type ThuTuKyStep, stepSignerUserId, type IsoFormInstanceStatus } from "@/app/dashboard/iso/_components/iso-types"
 import { clampRectToBox, findRoleBoxForStep, squareRect } from "@/lib/signing/template-layout"
 import { getSignatureImage } from "@/lib/signing/signature-image"
@@ -702,7 +703,7 @@ export async function POST(
         })
 
         const nextSignerUserId = thuTuKy[nextBuoc]?.user_id
-        if (nextSignerUserId) {
+        if (nextSignerUserId && (await shouldSendNotification(factoryId, "iso", "bell"))) {
           try {
             await supabaseAdmin.from("notifications").insert({
               factory_id: factoryId,
@@ -947,7 +948,7 @@ export async function POST(
           note: lyDo || null,
         })
 
-        if (instance.nguoi_tao && instance.nguoi_tao !== userId) {
+        if (instance.nguoi_tao && instance.nguoi_tao !== userId && (await shouldSendNotification(factoryId, "iso", "bell"))) {
           try {
             await supabaseAdmin.from("notifications").insert({
               factory_id: factoryId,

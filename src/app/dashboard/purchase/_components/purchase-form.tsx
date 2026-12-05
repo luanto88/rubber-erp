@@ -7,8 +7,7 @@ import {
 import { supabase } from "@/lib/supabase"
 import { authFetch } from "@/lib/auth-fetch"
 import { convertCurrency, CURRENCIES, setCurrencyRates } from "@/lib/currency"
-import { findSimilarNames, normalizeName } from "@/lib/similar-name"
-import { ModalShell } from "@/app/dashboard/_components/modal-shell"
+import { normalizeName } from "@/lib/similar-name"
 import {
   formatMoney, formatSoPhieuFull, isPriceDeviationExceeded, isServiceItem, pickReferencePrice, priceDeviationPct,
   PRICE_DEVIATION_LIMIT_PCT, purchaseUrgency,
@@ -20,6 +19,7 @@ import { readCachedSessionUser } from "@/lib/auth"
 import { fetchApprovers, readJson, type ApproversResponse } from "./purchase-client"
 import { ImageLightbox, PurchaseImagePicker } from "./purchase-image-picker"
 import { PurchaseInsightPanel } from "./purchase-insight-panel"
+import { NewItemModal } from "./new-item-modal"
 
 // ── Kiểu dữ liệu ─────────────────────────────────────────────────────────────
 
@@ -121,18 +121,29 @@ const CATEGORY_MIN_REQUESTS = 2
  * nhóm (khi đủ mẫu). Quy đổi về tiền của phiếu. Trước đây trung vị nhóm đứng trước giá danh mục nên
  * 1-2 phiếu lẻ trong nhóm kéo giá gợi ý của cả nhóm về cùng một con số.
  */
+/**
+ * Giá tham chiếu của CHÍNH vật tư (lần mua đã duyệt gần nhất → giá danh mục), quy về tiền của phiếu.
+ * Dùng chung form đề nghị + hộp lập phiếu điều chỉnh. Không có ⇒ null.
+ */
+export function referenceSuggestion(
+  recentPurchases: PurchaseItemInsight["recentPurchases"] | null | undefined,
+  item: ItemOpt | undefined,
+  currency: string,
+): { value: number; source: "lan_mua_truoc" | "danh_muc"; label: string } | null {
+  // Cùng quy tắc với biên bản bảo trì (pickReferencePrice) để 2 nơi luôn ra cùng một giá.
+  const ref = pickReferencePrice(recentPurchases, item)
+  if (!ref) return null
+  return {
+    value: roundPrice(convertCurrency(ref.value, ref.loaiTien, currency), currency),
+    source: ref.source,
+    label: ref.source === "lan_mua_truoc" ? `theo phiếu ${formatSoPhieuFull(ref.so, ref.nam)} (${fmtDate(ref.ngay)})` : "giá danh mục kho",
+  }
+}
+
 function computeSuggestion(line: DraftLine, item: ItemOpt | undefined, currency: string): Suggestion | null {
   const ins = line.insight
-  // Cùng quy tắc với biên bản bảo trì (pickReferencePrice) để 2 nơi luôn ra cùng một giá.
-  const ref = pickReferencePrice(ins?.recentPurchases, item)
-  if (ref) {
-    return {
-      value: roundPrice(convertCurrency(ref.value, ref.loaiTien, currency), currency),
-      source: ref.source,
-      label: ref.source === "lan_mua_truoc" ? `theo phiếu ${formatSoPhieuFull(ref.so, ref.nam)} (${fmtDate(ref.ngay)})` : "giá danh mục kho",
-      binding: true,
-    }
-  }
+  const ref = referenceSuggestion(ins?.recentPurchases, item, currency)
+  if (ref) return { ...ref, binding: true }
   const raw = (ins?.categorySamples || []).filter((s) => convertCurrency(s.donGia, s.loaiTien, currency) > 0)
   const reqIds = new Set(raw.map((s) => s.requestId).filter(Boolean))
   // Bản chụp cũ không có requestId → chỉ xét số mẫu.
@@ -361,12 +372,8 @@ export function PurchaseForm({
   const [saving, setSaving] = useState<"" | "save" | "submit">("")
   const [error, setError] = useState<string | null>(null)
 
-  // Modal tạo vật tư mới
-  const [newItemFor, setNewItemFor] = useState<string | null>(null)
-  const [newItem, setNewItem] = useState({ code: "", name: "", unit: "", categoryId: "", warehouseId: "", specification: "", laDichVu: false })
-  const [newItemConfirmed, setNewItemConfirmed] = useState(false)
-  const [newItemSaving, setNewItemSaving] = useState(false)
-  const [newItemError, setNewItemError] = useState<string | null>(null)
+  // Modal tạo vật tư mới (component dùng chung NewItemModal)
+  const [newItemFor, setNewItemFor] = useState<{ key: string; name: string; categoryId: string; asService: boolean } | null>(null)
 
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items])
 
@@ -464,65 +471,8 @@ export function PurchaseForm({
     )
 
   // ── Vật tư mới ──
-  const similar = useMemo(
-    () => (newItemFor ? findSimilarNames(newItem.name, items, (i) => i.name) : []),
-    [newItemFor, newItem.name, items],
-  )
-  const newItemCode = newItem.code.trim().toUpperCase()
-  const codeClash = newItemCode ? items.find((i) => String(i.code || "").toUpperCase() === newItemCode) || null : null
-
   const openNewItem = (key: string, name: string, categoryId = "", asService = false) => {
-    setNewItemFor(key)
-    setNewItem({ code: "", name, unit: "", categoryId, warehouseId: warehouses[0]?.id || "", specification: "", laDichVu: asService })
-    setNewItemConfirmed(false)
-    setNewItemError(null)
-  }
-
-  const saveNewItem = async () => {
-    if (!newItemFor) return
-    // 2026-11-10: mã bắt buộc nhập tay (không để hệ thống tự sinh) — server cũng chặn.
-    if (!newItemCode) {
-      setNewItemError(`Chưa nhập mã ${newItem.laDichVu ? "dịch vụ" : "vật tư"}.`)
-      return
-    }
-    if (similar.length && !newItemConfirmed) {
-      setNewItemError("Có vật tư tên gần giống — chọn vật tư có sẵn hoặc tick xác nhận không trùng.")
-      return
-    }
-    if (codeClash) {
-      setNewItemError(`Mã ${newItemCode} đã thuộc vật tư "${codeClash.name}" — đổi mã khác hoặc bấm "Dùng vật tư này".`)
-      return
-    }
-    setNewItemSaving(true)
-    setNewItemError(null)
-    try {
-      const res = await authFetch("/api/purchase/items", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...newItem, code: newItemCode }),
-      })
-      const json = (await res.json()) as { item?: ItemOpt; error?: string; existing?: ItemOpt }
-      if (!res.ok || !json.item) {
-        setNewItemError(json.error || "Không tạo được vật tư")
-        return
-      }
-      const created: ItemOpt = {
-        ...json.item,
-        nguon_tao: json.item.nguon_tao || (newItem.laDichVu ? "bao_tri_gia_cong" : "de_nghi_mua"),
-        la_dich_vu: json.item.la_dich_vu ?? newItem.laDichVu,
-      }
-      setItems((prev) => [...prev, created].sort((a, b) => a.code.localeCompare(b.code, "vi")))
-      selectItem(newItemFor, created, true)
-      setNewItemFor(null)
-    } finally {
-      setNewItemSaving(false)
-    }
-  }
-
-  const pickExistingInstead = (item: ItemOpt) => {
-    if (!newItemFor) return
-    selectItem(newItemFor, item)
-    setNewItemFor(null)
+    setNewItemFor({ key, name, categoryId, asService })
   }
 
   // ── Lưu ──
@@ -943,104 +893,26 @@ export function PurchaseForm({
       </div>
 
       {newItemFor && (
-        <ModalShell
-          title={newItem.laDichVu ? "Tạo dịch vụ gia công mới" : "Tạo vật tư mới vào danh mục kho"}
+        <NewItemModal
+          factoryId={factoryId}
+          items={items}
+          categories={categories}
+          warehouses={warehouses}
+          initialName={newItemFor.name}
+          initialCategoryId={newItemFor.categoryId}
+          asService={newItemFor.asService}
+          currency={loaiTien}
           onClose={() => setNewItemFor(null)}
-          maxWidth="lg"
-          footer={
-            <>
-              <button onClick={() => setNewItemFor(null)} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">Huỷ</button>
-              <button onClick={saveNewItem} disabled={newItemSaving} className="flex items-center gap-1.5 px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl disabled:opacity-60">
-                {newItemSaving && <Loader2 size={14} className="animate-spin" />} Tạo & chọn
-              </button>
-            </>
-          }
-        >
-          <div className="space-y-3">
-            <div>
-              <label className={labelCls}>Loại</label>
-              <div className="grid grid-cols-2 gap-2">
-                {([false, true] as const).map((dv) => (
-                  <button
-                    key={String(dv)}
-                    type="button"
-                    onClick={() => setNewItem((v) => ({ ...v, laDichVu: dv }))}
-                    className={`px-3 py-2 rounded-xl border text-sm font-bold ${newItem.laDichVu === dv ? (dv ? "bg-violet-50 border-violet-400 text-violet-800" : "bg-emerald-50 border-emerald-400 text-emerald-800") : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}
-                  >
-                    {dv ? "Dịch vụ gia công ngoài" : "Vật tư nhập kho"}
-                  </button>
-                ))}
-              </div>
-              {newItem.laDichVu && (
-                <p className="mt-1 text-xs text-violet-700">Không qua kho, không có tồn kho. Sau khi phiếu duyệt, người đề nghị bấm “Xác nhận hoàn thành” thay cho nhập kho.</p>
-              )}
-            </div>
-            <div>
-              <label className={labelCls}>Tên {newItem.laDichVu ? "dịch vụ" : "vật tư"} *</label>
-              <input className={inputCls} value={newItem.name} autoFocus onChange={(e) => { setNewItem((v) => ({ ...v, name: e.target.value })); setNewItemConfirmed(false) }} />
-            </div>
-            {similar.length > 0 && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2">
-                <p className="text-xs font-bold text-amber-800 flex items-center gap-1"><AlertTriangle size={13} /> Có thể trùng với vật tư đã có:</p>
-                {similar.map(({ item, score }) => (
-                  <div key={item.id} className="flex items-center gap-2 text-sm">
-                    <span className="font-mono text-xs text-slate-500">{item.code}</span>
-                    <span className="flex-1 font-semibold text-slate-800">{item.name}</span>
-                    <span className="text-xs text-amber-700">{Math.round(score * 100)}%</span>
-                    <button type="button" onClick={() => pickExistingInstead(item)} className="px-2 py-1 text-xs font-bold bg-white border border-amber-300 rounded-lg hover:bg-amber-100">Dùng vật tư này</button>
-                  </div>
-                ))}
-                <label className="flex items-center gap-2 text-xs font-semibold text-amber-900">
-                  <input type="checkbox" checked={newItemConfirmed} onChange={(e) => setNewItemConfirmed(e.target.checked)} />
-                  Tôi xác nhận đây là vật tư KHÁC, không trùng
-                </label>
-              </div>
-            )}
-            <div>
-              <label className={labelCls}>Mã {newItem.laDichVu ? "dịch vụ" : "vật tư"} *</label>
-              <input
-                className={`${inputCls} font-mono uppercase`}
-                value={newItem.code}
-                placeholder={newItem.laDichVu ? "VD: GC-TIEN-001" : "VD: PTCB-019"}
-                onChange={(e) => setNewItem((v) => ({ ...v, code: e.target.value.toUpperCase().replace(/\s+/g, "") }))}
-              />
-              {codeClash && (
-                <div className="mt-1.5 flex items-center gap-2 text-xs">
-                  <span className="flex-1 font-semibold text-red-600">Mã đã có: {codeClash.name}</span>
-                  <button type="button" onClick={() => pickExistingInstead(codeClash)} className="px-2 py-1 font-bold bg-white border border-red-300 rounded-lg hover:bg-red-50">Dùng vật tư này</button>
-                </div>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={labelCls}>Đơn vị tính *</label>
-                <input className={inputCls} value={newItem.unit} onChange={(e) => setNewItem((v) => ({ ...v, unit: e.target.value }))} />
-              </div>
-              <div>
-                <label className={labelCls}>Phân loại *</label>
-                <select className={inputCls} value={newItem.categoryId} onChange={(e) => setNewItem((v) => ({ ...v, categoryId: e.target.value }))}>
-                  <option value="">— Chọn —</option>
-                  {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </div>
-              {!newItem.laDichVu && (
-                <div>
-                  <label className={labelCls}>Kho nhập dự kiến *</label>
-                  <select className={inputCls} value={newItem.warehouseId} onChange={(e) => setNewItem((v) => ({ ...v, warehouseId: e.target.value }))}>
-                    <option value="">— Chọn —</option>
-                    {warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}
-                  </select>
-                </div>
-              )}
-              <div>
-                <label className={labelCls}>Quy cách</label>
-                <input className={inputCls} value={newItem.specification} onChange={(e) => setNewItem((v) => ({ ...v, specification: e.target.value }))} />
-              </div>
-            </div>
-            <p className="text-xs text-slate-500">Mã do người lập nhập theo quy ước mã của kho (in hoa, không dấu cách), không trùng mã đã có. Vật tư được gắn nhãn &quot;Vật tư mới&quot; để Kế toán rà khi ký.</p>
-            {newItemError && <p className="text-sm font-semibold text-red-600">{newItemError}</p>}
-          </div>
-        </ModalShell>
+          onCreated={(created) => {
+            setItems((prev) => [...prev, created].sort((x, y) => x.code.localeCompare(y.code, "vi")))
+            selectItem(newItemFor.key, created, true)
+            setNewItemFor(null)
+          }}
+          onPickExisting={(item) => {
+            selectItem(newItemFor.key, item)
+            setNewItemFor(null)
+          }}
+        />
       )}
     </div>
   )

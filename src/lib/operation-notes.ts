@@ -1,10 +1,31 @@
 "use client"
 
 import { supabase } from "@/lib/supabase"
+import { authFetch } from "@/lib/auth-fetch"
 import { getTodayISODate } from "@/lib/date-utils"
 import { prepareImageForUploadOrThrow } from "@/lib/image-upload"
+import {
+  OPERATION_NOTE_FILES_BUCKET,
+  OPERATION_NOTE_MAX_FILE_BYTES,
+  OPERATION_NOTE_MAX_FILES,
+  OPERATION_NOTE_MAX_IMAGES,
+  buildOperationNoteFilePath,
+  formatAttachmentSize,
+  getAttachmentExtension,
+  normalizeOperationNoteAttachments,
+  validateOperationNoteFile,
+  type OperationNoteAttachment,
+} from "@/lib/operation-notes-shared"
 
-export const OPERATION_NOTE_MAX_IMAGES = 10
+export {
+  OPERATION_NOTE_FILES_BUCKET,
+  OPERATION_NOTE_MAX_FILE_BYTES,
+  OPERATION_NOTE_MAX_FILES,
+  OPERATION_NOTE_MAX_IMAGES,
+  formatAttachmentSize,
+  getAttachmentExtension,
+  type OperationNoteAttachment,
+}
 
 // Lỗi Supabase là plain object, không phải `Error` — xem `@/lib/error-message`.
 export { getErrorMessage } from "@/lib/error-message"
@@ -15,6 +36,7 @@ export type OperationNote = {
   noi_dung: string
   ngay_xay_ra: string
   image_urls: string[]
+  attachments: OperationNoteAttachment[]
   created_by: string | null
   nguoi_tao: string | null
   created_at: string
@@ -40,7 +62,24 @@ export function compareOperationNotes(a: OperationNote, b: OperationNote): numbe
 }
 
 const SELECT_COLS =
-  "id, factory_id, noi_dung, ngay_xay_ra, image_urls, created_by, nguoi_tao, created_at, updated_at"
+  "id, factory_id, noi_dung, ngay_xay_ra, image_urls, attachments, created_by, nguoi_tao, created_at, updated_at"
+
+function normalizeOperationNoteRow(row: Record<string, unknown>): OperationNote {
+  return {
+    id: String(row.id ?? ""),
+    factory_id: String(row.factory_id ?? ""),
+    noi_dung: String(row.noi_dung ?? ""),
+    ngay_xay_ra: String(row.ngay_xay_ra ?? ""),
+    image_urls: Array.isArray(row.image_urls)
+      ? row.image_urls.filter((u): u is string => typeof u === "string" && u.length > 0)
+      : [],
+    attachments: normalizeOperationNoteAttachments(row.attachments),
+    created_by: typeof row.created_by === "string" ? row.created_by : null,
+    nguoi_tao: typeof row.nguoi_tao === "string" ? row.nguoi_tao : null,
+    created_at: String(row.created_at ?? ""),
+    updated_at: String(row.updated_at ?? ""),
+  }
+}
 
 export async function fetchOperationNotes(
   factoryId: string,
@@ -64,7 +103,7 @@ export async function fetchOperationNotes(
 
   const { data, error } = await q
   if (error) throw error
-  return (data || []) as OperationNote[]
+  return ((data || []) as Record<string, unknown>[]).map(normalizeOperationNoteRow)
 }
 
 export async function uploadOperationNoteImage(factoryId: string, rawFile: File): Promise<string> {
@@ -78,6 +117,69 @@ export async function uploadOperationNoteImage(factoryId: string, rawFile: File)
   return data.publicUrl
 }
 
+const SERVER_FALLBACK_MAX_BYTES = 4 * 1024 * 1024 // tránh vượt trần body ~4.5MB của Vercel Serverless Function
+
+function shouldFallbackToServerUpload(err: unknown): boolean {
+  const msg =
+    err && typeof err === "object" && "message" in err && typeof err.message === "string"
+      ? err.message
+      : String(err || "")
+  return /bucket.*not found|row-level security|not authorized|permission|policy|404|403/i.test(msg)
+}
+
+/**
+ * Tải tệp đính kèm (PDF, Office, ZIP, TXT...) lên bucket `note-files`.
+ * Đường chính: upload thẳng từ trình duyệt lên Supabase Storage (hỗ trợ tối đa 20MB).
+ * Đường dự phòng: nếu bucket chưa sẵn sàng hoặc lệch policy giữa các môi trường và tệp <= 4MB,
+ * tự chuyển qua `/api/notes/upload-file` để tạo bucket và upload an toàn.
+ */
+export async function uploadOperationNoteFile(
+  factoryId: string,
+  file: File,
+): Promise<OperationNoteAttachment> {
+  const validationError = validateOperationNoteFile(file)
+  if (validationError) throw new Error(validationError)
+
+  const path = buildOperationNoteFilePath(factoryId, file.name)
+  const { error } = await supabase.storage
+    .from(OPERATION_NOTE_FILES_BUCKET)
+    .upload(path, file, {
+      upsert: false,
+      contentType: file.type || "application/octet-stream",
+    })
+
+  if (!error) {
+    const { data } = supabase.storage.from(OPERATION_NOTE_FILES_BUCKET).getPublicUrl(path)
+    return {
+      url: data.publicUrl,
+      path,
+      name: file.name,
+      size: file.size,
+      type: file.type || undefined,
+    }
+  }
+
+  if (shouldFallbackToServerUpload(error) && file.size <= SERVER_FALLBACK_MAX_BYTES) {
+    const formData = new FormData()
+    formData.append("factoryId", factoryId)
+    formData.append("file", file)
+    const res = await authFetch("/api/notes/upload-file", {
+      method: "POST",
+      body: formData,
+    })
+    const json = (await res.json().catch(() => null)) as {
+      attachment?: OperationNoteAttachment
+      error?: string
+    } | null
+    if (!res.ok || !json?.attachment) {
+      throw new Error(json?.error || "Không tải được tệp đính kèm lên máy chủ.")
+    }
+    return json.attachment
+  }
+
+  throw error
+}
+
 // Trả về row vừa tạo (không chỉ throw-on-error) — để caller cập nhật danh sách cục bộ
 // (prepend) thay vì phải tải lại toàn bộ trang sau mỗi lần lưu.
 export async function createOperationNote(input: {
@@ -85,6 +187,7 @@ export async function createOperationNote(input: {
   noiDung: string
   ngayXayRa: string
   imageUrls: string[]
+  attachments?: OperationNoteAttachment[]
   createdBy: string | null
   nguoiTao: string | null
 }): Promise<OperationNote> {
@@ -95,24 +198,31 @@ export async function createOperationNote(input: {
       noi_dung: input.noiDung.trim(),
       ngay_xay_ra: input.ngayXayRa || getTodayISODate(),
       image_urls: input.imageUrls,
+      attachments: input.attachments ?? [],
       created_by: input.createdBy,
       nguoi_tao: input.nguoiTao,
     })
     .select(SELECT_COLS)
     .single()
   if (error) throw error
-  return data as OperationNote
+  return normalizeOperationNoteRow(data as Record<string, unknown>)
 }
 
 // Trả về row đã cập nhật — dùng để patch đúng vị trí trong mảng cục bộ thay vì tải lại toàn bộ.
 export async function updateOperationNote(
   id: string,
-  patch: { noiDung?: string; ngayXayRa?: string; imageUrls?: string[] },
+  patch: {
+    noiDung?: string
+    ngayXayRa?: string
+    imageUrls?: string[]
+    attachments?: OperationNoteAttachment[]
+  },
 ): Promise<OperationNote> {
   const payload: Record<string, unknown> = {}
   if (patch.noiDung !== undefined) payload.noi_dung = patch.noiDung.trim()
   if (patch.ngayXayRa !== undefined) payload.ngay_xay_ra = patch.ngayXayRa
   if (patch.imageUrls !== undefined) payload.image_urls = patch.imageUrls
+  if (patch.attachments !== undefined) payload.attachments = patch.attachments
   const { data, error } = await supabase
     .from("operation_notes")
     .update(payload)
@@ -120,7 +230,7 @@ export async function updateOperationNote(
     .select(SELECT_COLS)
     .single()
   if (error) throw error
-  return data as OperationNote
+  return normalizeOperationNoteRow(data as Record<string, unknown>)
 }
 
 export async function deleteOperationNote(id: string) {

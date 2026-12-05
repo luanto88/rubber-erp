@@ -10,6 +10,8 @@
 // dòng vật tư trong phiếu, kèm 1 link duy nhất (route server tự ghép domain) để GĐ/PGĐ bấm vào
 // phê duyệt (chỉ Nhập/Xuất — Chuyển kho không có bước phê duyệt nên không truyền linkPath).
 
+import { getActiveFactoryId } from "@/lib/auth"
+
 function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
@@ -24,12 +26,19 @@ function formatQty(value: number): string {
   return value.toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-function sendInventoryText(text: string, linkPath?: string | null): void {
-  void fetch("/api/inventory/notify", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, linkPath: linkPath || undefined }),
-  }).catch(() => {})
+function sendInventoryText(text: string, linkPath?: string | null, factoryId?: string | null): void {
+  void (async () => {
+    const resolvedFactoryId = factoryId || (await getActiveFactoryId().catch(() => null))
+    await fetch("/api/inventory/notify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        linkPath: linkPath || undefined,
+        factoryId: resolvedFactoryId || undefined,
+      }),
+    })
+  })().catch(() => {})
 }
 
 export type LowStockAlertInput = {

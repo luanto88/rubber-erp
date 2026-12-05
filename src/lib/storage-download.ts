@@ -15,7 +15,28 @@
 // động khi người dùng chuột phải "Mở trong tab mới" / "Lưu liên kết".
 
 /** Phần mở rộng hợp lệ suy được từ đường dẫn file trên Storage. */
-const KNOWN_EXTS = ["pdf", "docx", "xlsx", "doc", "xls", "png", "jpg", "jpeg", "zip"]
+const KNOWN_EXTS = [
+  "pdf",
+  "docx",
+  "xlsx",
+  "pptx",
+  "doc",
+  "xls",
+  "ppt",
+  "csv",
+  "txt",
+  "md",
+  "json",
+  "xml",
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "gif",
+  "zip",
+  "rar",
+  "7z",
+]
 
 /**
  * Làm sạch tên file để đặt vào Content-Disposition.

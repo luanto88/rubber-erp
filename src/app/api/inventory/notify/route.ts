@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { shouldSendNotification } from "@/lib/notification-settings-server"
 
 // Thông báo Telegram module Nhập Xuất Tồn (Kho vật tư) — CHỈ Telegram, dùng bot riêng
 // XNT_CHAT_TOKEN/XNT_CHAT_ID (mirror pattern các module khác — mỗi module 1 bot riêng, xem
@@ -17,9 +18,17 @@ const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://qlsxkpt.vercel.app"
 
 export async function POST(req: NextRequest) {
   try {
-    const { text, linkPath } = (await req.json()) as { text?: string; linkPath?: string | null }
+    const { text, linkPath, factoryId } = (await req.json()) as {
+      text?: string
+      linkPath?: string | null
+      factoryId?: string | null
+    }
     if (!text) {
       return NextResponse.json({ error: "Thiếu nội dung tin nhắn" }, { status: 400 })
+    }
+
+    if (!(await shouldSendNotification(factoryId, "inventory", "telegram"))) {
+      return NextResponse.json({ ok: true, skipped: "muted" })
     }
 
     const botToken = process.env.XNT_CHAT_TOKEN

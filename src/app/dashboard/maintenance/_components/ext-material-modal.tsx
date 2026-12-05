@@ -11,6 +11,8 @@
 // - Loại "Gia công ngoài" (dịch vụ: tiện trục, quấn motor...): KHÔNG có kho, không tồn kho
 //   (inventory_items.la_dich_vu = true); trên đề nghị mua dùng "Xác nhận hoàn thành" thay nhập kho.
 
+import { UnitCombobox } from "@/app/dashboard/_components/unit-combobox"
+import { invalidateUnitOptions } from "@/lib/unit-options"
 import { useDeferredValue, useEffect, useMemo, useState } from "react"
 import { AlertTriangle, History, Loader2 } from "lucide-react"
 import { supabase } from "@/lib/supabase"
@@ -214,9 +216,11 @@ export function ExtMaterialModal({
           .eq("id", editItemId)
           .eq("factory_id", factoryId)
         if (updErr) { setError(updErr.message); return }
+        invalidateUnitOptions(factoryId)
         onUpdated?.()
         return
       }
+      invalidateUnitOptions(factoryId)
       const res = await authFetch("/api/maintenance/external-items", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -424,7 +428,7 @@ export function ExtMaterialModal({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className={labelCls}>Đơn vị tính *</label>
-              <input value={form.dvt} onChange={(e) => patch({ dvt: e.target.value })} placeholder="Cái, kg, lít..." className={inputCls} />
+              <UnitCombobox factoryId={factoryId} value={form.dvt} onChange={(v) => patch({ dvt: v })} className={inputCls} />
             </div>
             <div>
               <label className={labelCls}>Đơn giá *</label>

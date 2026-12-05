@@ -94,24 +94,38 @@ export async function loadPurchaseStats(f: PurchaseStatsFilters): Promise<Purcha
     for (const it of (data || []) as { id: string }[]) serviceIds.add(it.id)
   }
 
-  // Thực chi: nhập kho đã ghi sổ + xác nhận gia công (giá thực tế, nguyên tệ của phiếu).
-  const thucChiByLine = new Map<string, number>()
+  // Thực chi: nhập kho đã ghi sổ (- xuất điều chỉnh khi tách/đổi mã) + xác nhận gia công theo (root_line_id, item_id).
+  const thucChiByKey = new Map<string, number>()
+  const addThucChi = (lineId: string, itemId: string | null, delta: number) => {
+    const key = `${lineId}:${itemId || ""}`
+    thucChiByKey.set(key, (thucChiByKey.get(key) || 0) + delta)
+  }
   for (const c of chunks(lineIds, 200)) {
-    const imp = await fetchAllPaginated<{ id: string; quantity: number; don_gia: number | null; purchase_request_line_id: string }>((from, to) =>
+    type ImpRow = {
+      id: string; item_id: string | null; quantity: number; don_gia: number | null; purchase_request_line_id: string
+      inventory_documents: { status: string; document_type: string; la_dieu_chinh: boolean | null; purchase_adjust_line_id: string | null } | null
+    }
+    const imp = await fetchAllPaginated<ImpRow>((from, to) =>
       sb.from("inventory_document_lines")
-        .select("id, quantity, don_gia, purchase_request_line_id, inventory_documents!inner(status)")
+        .select("id, item_id, quantity, don_gia, purchase_request_line_id, inventory_documents!inner(status, document_type, la_dieu_chinh, purchase_adjust_line_id)")
         .in("purchase_request_line_id", c)
         .eq("inventory_documents.status", "posted")
         .order("id")
-        .range(from, to),
+        .range(from, to) as unknown as PromiseLike<{ data: ImpRow[] | null; error: unknown }>,
     )
     for (const r of imp) {
-      thucChiByLine.set(r.purchase_request_line_id, (thucChiByLine.get(r.purchase_request_line_id) || 0) + Number(r.quantity || 0) * Number(r.don_gia || 0))
+      const d = r.inventory_documents
+      if (!d) continue
+      const amt = Number(r.quantity || 0) * Number(r.don_gia || 0)
+      if (d.document_type === "import") addThucChi(r.purchase_request_line_id, r.item_id, amt)
+      else if (d.document_type === "export" && d.la_dieu_chinh && d.purchase_adjust_line_id) {
+        addThucChi(r.purchase_request_line_id, r.item_id, -amt)
+      }
     }
-    const svc = await fetchAllPaginated<{ id: string; line_id: string; so_luong: number; don_gia: number | null }>((from, to) =>
-      sb.from("purchase_service_completions").select("id, line_id, so_luong, don_gia").in("line_id", c).order("id").range(from, to),
+    const svc = await fetchAllPaginated<{ id: string; line_id: string; item_id: string | null; so_luong: number; don_gia: number | null }>((from, to) =>
+      sb.from("purchase_service_completions").select("id, line_id, item_id, so_luong, don_gia").in("line_id", c).order("id").range(from, to),
     )
-    for (const r of svc) thucChiByLine.set(r.line_id, (thucChiByLine.get(r.line_id) || 0) + Number(r.so_luong || 0) * Number(r.don_gia || 0))
+    for (const r of svc) addThucChi(r.line_id, r.item_id, Number(r.so_luong || 0) * Number(r.don_gia || 0))
   }
 
   // Biên bản: phân bổ (bảng có thể chưa tồn tại ⇒ bỏ qua).
@@ -179,7 +193,7 @@ export async function loadPurchaseStats(f: PurchaseStatsFilters): Promise<Purcha
         trangThai: r.trang_thai,
         kind,
         boPhan: r.bo_phan,
-        lineId: e.root_line_id,
+        lineId: e.effective_line_id || `${e.root_line_id}:${e.item_id || ""}`,
         itemId: e.item_id,
         itemCode: e.item_code,
         itemName: e.item_name,
@@ -190,7 +204,7 @@ export async function loadPurchaseStats(f: PurchaseStatsFilters): Promise<Purcha
         thanhTien: Math.round(soLuong * donGia * 100) / 100,
         loaiTien: r.loai_tien || "USD",
         daMua: Number(e.received) || 0,
-        thucChi: Math.round((thucChiByLine.get(e.root_line_id) || 0) * 100) / 100,
+        thucChi: Math.round(Math.max(0, thucChiByKey.get(`${e.root_line_id}:${e.item_id || ""}`) ?? thucChiByKey.get(`${e.root_line_id}:`) ?? 0) * 100) / 100,
         bienBan: [...recIds].map((id) => ({ id, ma: maBb.get(id) || "(chưa có mã)" })),
         ghiChu: root?.ghi_chu || null,
         lapBu,

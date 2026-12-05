@@ -73,7 +73,7 @@ export type ReceivePayload = {
   nhaCungCap: string
   ghiChu: string
   imageUrls: string[]
-  lines: { lineId: string; soLuong: number; donGia: number; lotNo: string | null; expiryDate: string | null; ghiChu: string | null }[]
+  lines: { lineId: string; itemId?: string | null; effectiveLineId?: string | null; soLuong: number; donGia: number; lotNo: string | null; expiryDate: string | null; ghiChu: string | null }[]
 }
 
 export async function receivePurchase(requestId: string, payload: ReceivePayload) {
@@ -89,7 +89,7 @@ export type CompleteServicePayload = {
   nhaCungCap: string
   ghiChu: string
   imageUrls: string[]
-  lines: { lineId: string; soLuong: number; donGia: number; ghiChu: string | null }[]
+  lines: { lineId: string; itemId?: string | null; effectiveLineId?: string | null; soLuong: number; donGia: number; ghiChu: string | null }[]
 }
 
 export async function completeService(requestId: string, payload: CompleteServicePayload) {
@@ -102,7 +102,7 @@ export async function completeService(requestId: string, payload: CompleteServic
 
 export type AdjustPayload = {
   lyDo: string
-  lines: { parentLineId: string; itemId: string; soLuong: number; donGia: number; ghiChu: string | null }[]
+  lines: { parentLineId: string; itemId: string; soLuong: number; donGia: number; ghiChu: string | null; lyDoLechGia?: string | null }[]
 }
 
 export async function createAdjustment(requestId: string, payload: AdjustPayload): Promise<string> {
@@ -255,28 +255,47 @@ function buildPurchasePdfInput(
           lyDo: req.ly_do_dieu_chinh || "",
         }
       : null,
-    lines: detail.lines.map((l) => ({
-      truoc: req.loai === "dieu_chinh"
-        ? { item_code: l.truoc_item_code ?? null, item_name: l.truoc_item_name ?? null, so_luong: l.truoc_so_luong ?? null, don_gia: l.truoc_don_gia ?? null }
-        : null,
-      // PDF dựng mới (nháp / gửi ký lại) in mã HIỆN HÀNH; PDF đã ký giữ nguyên bản cũ.
-      item_code: l.current_item_code ?? l.item_code,
-      item_name: l.item_name,
-      unit: l.unit,
-      so_luong: Number(l.so_luong),
-      don_gia: Number(l.don_gia),
-      thanh_tien: Number(l.thanh_tien),
-      muc_dich: l.muc_dich,
-      ghi_chu: l.ghi_chu,
-      la_vat_tu_moi: l.la_vat_tu_moi,
-      la_dich_vu: !!l.item_id && (detail.serviceItemIds || []).includes(l.item_id),
-      lech_gia_pct: l.lech_gia_pct,
-      ly_do_lech_gia: l.ly_do_lech_gia,
-      mua_tai: l.mua_tai ?? null,
-      ngay_co_hang: l.ngay_co_hang ?? null,
-      ngay_can_hang: l.ngay_can_hang ?? null,
-      insight: insightOf(l.id),
-    })),
+    lines: (() => {
+      const splitTotals = new Map<string, number>()
+      if (req.loai === "dieu_chinh") {
+        for (const l of detail.lines) {
+          if (l.parent_line_id) splitTotals.set(l.parent_line_id, (splitTotals.get(l.parent_line_id) || 0) + 1)
+        }
+      }
+      const splitCursor = new Map<string, number>()
+      return detail.lines.map((l) => {
+        const total = l.parent_line_id ? splitTotals.get(l.parent_line_id) || 0 : 0
+        let splitInfo: { index: number; total: number } | null = null
+        if (req.loai === "dieu_chinh" && l.parent_line_id && total > 1) {
+          const nextIdx = (splitCursor.get(l.parent_line_id) || 0) + 1
+          splitCursor.set(l.parent_line_id, nextIdx)
+          splitInfo = { index: nextIdx, total }
+        }
+        return {
+          truoc: req.loai === "dieu_chinh"
+            ? { item_code: l.truoc_item_code ?? null, item_name: l.truoc_item_name ?? null, so_luong: l.truoc_so_luong ?? null, don_gia: l.truoc_don_gia ?? null }
+            : null,
+          splitInfo,
+          // PDF dựng mới (nháp / gửi ký lại) in mã HIỆN HÀNH; PDF đã ký giữ nguyên bản cũ.
+          item_code: l.current_item_code ?? l.item_code,
+          item_name: l.item_name,
+          unit: l.unit,
+          so_luong: Number(l.so_luong),
+          don_gia: Number(l.don_gia),
+          thanh_tien: Number(l.thanh_tien),
+          muc_dich: l.muc_dich,
+          ghi_chu: l.ghi_chu,
+          la_vat_tu_moi: l.la_vat_tu_moi,
+          la_dich_vu: !!l.item_id && (detail.serviceItemIds || []).includes(l.item_id),
+          lech_gia_pct: l.lech_gia_pct,
+          ly_do_lech_gia: l.ly_do_lech_gia,
+          mua_tai: l.mua_tai ?? null,
+          ngay_co_hang: l.ngay_co_hang ?? null,
+          ngay_can_hang: l.ngay_can_hang ?? null,
+          insight: insightOf(l.id),
+        }
+      })
+    })(),
     qrUrl: `${window.location.origin}/dashboard/purchase/${requestId}`,
   }
 }

@@ -228,6 +228,8 @@ export type PurchaseLineRow = PurchaseLineInput & {
 /** Thông số hiệu lực của 1 dòng gốc (sau các phiếu điều chỉnh đã duyệt) — từ RPC purchase_effective_lines. */
 export type PurchaseEffectiveLine = {
   root_line_id: string
+  /** Khoá duy nhất của dòng hiệu lực (bằng id dòng điều chỉnh nếu đã điều chỉnh/tách, hoặc root_line_id). */
+  effective_line_id?: string
   item_id: string | null
   item_code: string | null
   item_name: string
@@ -239,6 +241,11 @@ export type PurchaseEffectiveLine = {
   pending_adjust: boolean
   /** Dịch vụ gia công ngoài (inventory_items.la_dich_vu) — không nhập kho, chỉ "Xác nhận hoàn thành". */
   la_dich_vu?: boolean
+}
+
+/** Khoá React / định danh duy nhất cho 1 dòng hiệu lực (hỗ trợ 1 dòng gốc tách thành nhiều dòng khác mã). */
+export function effectiveLineKey(e: Pick<PurchaseEffectiveLine, "effective_line_id" | "root_line_id" | "item_id">): string {
+  return e.effective_line_id || `${e.root_line_id}:${e.item_id || ""}`
 }
 
 /** 1 lần "Xác nhận hoàn thành" dịch vụ gia công (bảng purchase_service_completions). */
@@ -273,8 +280,11 @@ export type PurchaseReceiptRow = {
   created_by: string | null
   created_at: string
   /** `id` = inventory_document_lines.id (sửa giá thực tế), `line_id` = dòng đề nghị gốc. */
-  lines: { id?: string; line_id?: string | null; item_name: string; unit: string | null; quantity: number; don_gia: number | null; lot_no: string | null }[]
+  lines: { id?: string; line_id?: string | null; item_id?: string | null; item_name: string; unit: string | null; quantity: number; don_gia: number | null; lot_no: string | null }[]
   cancelled: boolean
+  /** 'export' với phiếu xuất điều chỉnh tồn khi tách/đổi mã một phần. */
+  document_type?: "import" | "export"
+  is_adjustment?: boolean
 }
 
 export type PurchaseAdjustmentSummary = {
