@@ -65,6 +65,7 @@ import type { MaintenanceSigningStatus } from "../_components/maintenance-sign-t
 import { SignStatusBadge } from "@/app/dashboard/_components/sign-status-badge"
 import { computeMyTurn } from "@/app/dashboard/_components/signing-my-turn"
 import { DetailSplitLayout } from "@/app/dashboard/_components/doc-ui/detail-split-layout"
+import { pickReturnAction } from "@/app/dashboard/_components/doc-ui/mobile-sign-bar"
 import { DetailPageHeader, HeaderButton } from "@/app/dashboard/_components/doc-ui/detail-page-header"
 import { HeaderQr } from "@/app/dashboard/_components/doc-ui/header-qr"
 import { DocViewer } from "@/app/dashboard/_components/doc-ui/doc-viewer"
@@ -4016,6 +4017,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
   const renderViewMode = () => (
     <DetailSplitLayout
         mobilePrimary={primaryAction}
+        mobileDanger={pickReturnAction(dangerActions)}
       mobileTab={mobileTab}
       onMobileTabChange={setMobileTab}
       header={
@@ -4165,7 +4167,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
               </p>
             </div>
           )}
-          <SignActionBox
+          <SignActionBox mobileDocked
             primary={primaryAction}
             secondary={secondaryActions}
             danger={dangerActions}

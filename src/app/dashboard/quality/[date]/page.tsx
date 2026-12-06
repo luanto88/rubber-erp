@@ -16,6 +16,7 @@ import { computeMyTurn } from "@/app/dashboard/_components/signing-my-turn"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
 import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme"
 import { DetailSplitLayout } from "@/app/dashboard/_components/doc-ui/detail-split-layout"
+import { pickReturnAction } from "@/app/dashboard/_components/doc-ui/mobile-sign-bar"
 import { DetailPageHeader, HeaderButton } from "@/app/dashboard/_components/doc-ui/detail-page-header"
 import { DocViewer } from "@/app/dashboard/_components/doc-ui/doc-viewer"
 import { useIsDesktop } from "@/app/dashboard/_components/doc-ui/use-is-desktop"
@@ -332,6 +333,7 @@ export default function QualityDateDetailPage() {
       {toastNode}
       <DetailSplitLayout
         mobilePrimary={primary}
+        mobileDanger={pickReturnAction((signingReturn.action ? [signingReturn.action] : []))}
         mobileTab={mobileTab}
         onMobileTabChange={setMobileTab}
         header={
@@ -425,7 +427,7 @@ export default function QualityDateDetailPage() {
                 </span>
               ) : undefined}
             />
-            <SignActionBox primary={primary} secondary={secondary} danger={signingReturn.action ? [signingReturn.action] : []} />
+            <SignActionBox mobileDocked primary={primary} secondary={secondary} danger={signingReturn.action ? [signingReturn.action] : []} />
             <InspectorCard
               title="Tiến trình ký"
               icon={FileText}

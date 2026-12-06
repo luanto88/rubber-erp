@@ -18,6 +18,7 @@ import { openSecureFile } from "@/app/dashboard/_components/secure-file-open"
 import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme"
 import { DetailPageHeader, HeaderButton } from "@/app/dashboard/_components/doc-ui/detail-page-header"
 import { DetailSplitLayout } from "@/app/dashboard/_components/doc-ui/detail-split-layout"
+import { pickReturnAction } from "@/app/dashboard/_components/doc-ui/mobile-sign-bar"
 import { DocViewer } from "@/app/dashboard/_components/doc-ui/doc-viewer"
 import { HeaderQr } from "@/app/dashboard/_components/doc-ui/header-qr"
 import { InspectorCard, MetaList, MetaRow, StatusSummaryBar } from "@/app/dashboard/_components/doc-ui/inspector-card"
@@ -794,7 +795,7 @@ function PurchaseDetailInner() {
         </div>
       )}
       {(primary || secondary.length > 0 || danger.length > 0) && (
-        <SignActionBox title="Hành động" primary={primary} secondary={secondary} danger={danger} />
+        <SignActionBox mobileDocked title="Hành động" primary={primary} secondary={secondary} danger={danger} />
       )}
       {!isDept && (
         <InspectorCard title="Tiến trình ký" icon={Workflow}>
@@ -878,6 +879,7 @@ function PurchaseDetailInner() {
     <div className={`space-y-4 ${moduleThemeClass("teal")}`}>
       <DetailSplitLayout
         mobilePrimary={primary}
+        mobileDanger={pickReturnAction(danger)}
         mobileTab={mobileTab}
         onMobileTabChange={setMobileTab}
         header={

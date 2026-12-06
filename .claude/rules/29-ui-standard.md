@@ -116,8 +116,9 @@ TRƯỚC mọi `return` sớm của trang. Trang chi tiết mới có ký số �
   Tên thống nhất: ISO (tài liệu + Thực hiện hồ sơ) = "Từ chối"; module khác = "Trả về".
 - Mọi hộp lý do trả về / từ chối dùng `ReasonConfirmDialog` (Enter gửi, Shift+Enter xuống dòng, Esc thôi; prop `error` hiện lỗi máy chủ).
 - Chân màn ký MỘT hàng ở mọi khổ: mobile ẩn chữ phụ / nút Hủy (đã có nút đóng trên thanh tiêu đề), nút chính ghi "Ký".
-- Trang chi tiết mobile: `MobileSignBar` (`doc-ui/mobile-sign-bar.tsx`) — nút chính nổi ở đáy cả 2 tab "Tài liệu / Ký duyệt";
-  `DetailSplitLayout` nhận `mobilePrimary` (truyền đúng `primary` của SignActionBox). Đã gắn: Văn bản, ISO tài liệu, Thực hiện hồ sơ,
-  Bảo trì, Đề nghị mua, Kiểm nghiệm ngày.
+- Trang chi tiết mobile: `MobileSignBar` (`doc-ui/mobile-sign-bar.tsx`) ghim ở đáy cả 2 tab "Tài liệu / Ký duyệt", chia đôi
+  [Trả về / Từ chối | nút ký] khi có quyền trả lại. `DetailSplitLayout` nhận `mobilePrimary` + `mobileDanger={pickReturnAction(danger)}`;
+  `SignActionBox mobileDocked` ẩn 2 nút đó dưới `lg` (CHỈ đặt ở đáy, không trùng trong hộp — sửa sau test production 2026-12-06).
+  Đã gắn: Văn bản, ISO tài liệu, Thực hiện hồ sơ, Bảo trì, Đề nghị mua, Kiểm nghiệm ngày.
 - Icon mắt bật/tắt tên / chức vụ / tiền tố: góc PHẢI TRÊN, ra ngoài khung (`-top-3.5 -right-3.5`, tròn 24px nền trắng);
   núm co giãn giữ góc phải dưới.

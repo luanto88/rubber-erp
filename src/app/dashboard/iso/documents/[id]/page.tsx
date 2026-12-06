@@ -1,7 +1,7 @@
 "use client"
 
 import { ReasonConfirmDialog } from "../../../_components/reason-confirm-dialog"
-import { MobileSignBar } from "../../../_components/doc-ui/mobile-sign-bar"
+import { MobileSignBar, pickReturnAction } from "../../../_components/doc-ui/mobile-sign-bar"
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
@@ -3809,7 +3809,7 @@ export default function IsoDocumentDetailPage() {
           </div>
         )}
         {/* Nút ký chính nổi ở đáy trên mobile — đọc xong ở tab Tài liệu bấm ký luôn (2026-12-06). */}
-        {isViewMode && doc && <MobileSignBar action={isoPrimary} />}
+        {isViewMode && doc && <MobileSignBar action={isoPrimary} danger={pickReturnAction(isoDanger)} />}
 
         {!isNew && doc && childDocs.length > 0 && (
           <div className="rounded-2xl border border-brand-200/90 bg-brand-50/60 p-4 text-sm text-brand-950 shadow-2xs">
@@ -4026,7 +4026,7 @@ export default function IsoDocumentDetailPage() {
             {isViewMode && doc && (
               <>
                 <StatusSummaryBar domain="iso" status={trangThai} />
-                <SignActionBox
+                <SignActionBox mobileDocked
                   title="Hành động ký"
                   primary={isoPrimary}
                   secondary={isoSecondary}

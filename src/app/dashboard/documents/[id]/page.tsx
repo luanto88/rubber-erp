@@ -84,6 +84,7 @@ import {
 import { collectPreviewBoxes, groupPreviewBoxesByPage } from "@/lib/signing/placement-preview"
 import { getKyBuocColor, getPlacementKeyColor, ROLE_COLORS } from "@/lib/signing/template-colors"
 import { DetailSplitLayout } from "@/app/dashboard/_components/doc-ui/detail-split-layout"
+import { pickReturnAction } from "@/app/dashboard/_components/doc-ui/mobile-sign-bar"
 import { DetailPageHeader, HeaderButton } from "@/app/dashboard/_components/doc-ui/detail-page-header"
 import { SignActionBox, type SignAction } from "@/app/dashboard/_components/doc-ui/sign-action-box"
 import { TimelineSteps, TimelineProgress, type TimelineStepItem } from "@/app/dashboard/_components/doc-ui/timeline-steps"
@@ -2643,6 +2644,7 @@ export default function DocumentDetailPage() {
 
       <DetailSplitLayout
         mobilePrimary={signPrimary}
+        mobileDanger={pickReturnAction(signDanger)}
         mobileTab={mobileTab}
         onMobileTabChange={setMobileTab}
         header={
@@ -2841,7 +2843,7 @@ export default function DocumentDetailPage() {
               )}
             </div>
           )}
-          <SignActionBox
+          <SignActionBox mobileDocked
             title="Hành động ký"
             primary={signPrimary}
             secondary={signSecondary}

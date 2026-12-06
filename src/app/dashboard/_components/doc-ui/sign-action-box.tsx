@@ -1,6 +1,7 @@
 "use client"
 
 import type { ReactNode } from "react"
+import { pickReturnAction } from "./mobile-sign-bar"
 import { Loader2 } from "lucide-react"
 
 export type SignAction = {
@@ -24,7 +25,13 @@ export function SignActionBox({
   secondary = [],
   danger = [],
   hint,
+  mobileDocked = false,
 }: {
+  /**
+   * Nút chính + Trả về/Từ chối đã ghim ở thanh đáy mobile (`MobileSignBar`) ⇒ ẩn 2 nút này dưới `lg`
+   * để không trùng (2026-12-06). Hộp còn nút phụ thì vẫn hiện trên mobile, không còn gì thì ẩn cả hộp.
+   */
+  mobileDocked?: boolean
   title?: ReactNode
   primary?: SignAction | null
   secondary?: SignAction[]
@@ -33,6 +40,10 @@ export function SignActionBox({
 }) {
   if (!primary && secondary.length === 0 && danger.length === 0) return null
   const others = [...secondary, ...danger]
+  const dockedDanger = mobileDocked ? pickReturnAction(danger) : null
+  // Ẩn trên mobile: nút chính + nút trả lại đã ghim ở đáy.
+  const mobileHidden = (a: SignAction) => mobileDocked && (a === primary || a === dockedDanger)
+  const nothingOnMobile = mobileDocked && others.every((a) => a === dockedDanger)
 
   const primaryBtn = (a: SignAction) => (
     <button
@@ -53,7 +64,7 @@ export function SignActionBox({
       onClick={a.onClick}
       disabled={a.disabled || a.loading}
       title={a.title}
-      className={`inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${extraCls} ${
+      className={`${extraCls.includes("hidden") ? "" : "inline-flex"} min-h-9 w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${extraCls} ${
         isDanger
           ? "border-red-200 bg-white text-red-600 hover:bg-red-50"
           : "border-slate-200 bg-white text-slate-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800"
@@ -65,12 +76,12 @@ export function SignActionBox({
   )
 
   return (
-      <section className="overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-sm">
+      <section className={`overflow-hidden rounded-[14px] border border-slate-200 bg-white shadow-sm ${nothingOnMobile ? "hidden lg:block" : ""}`}>
         <header className="border-b border-slate-100 bg-slate-50/80 px-4 py-3">
           <h3 className="text-[13.5px] font-bold text-slate-800">{title}</h3>
         </header>
         <div className="space-y-2.5 p-4">
-          {primary && primaryBtn(primary)}
+          {primary && <div className={mobileHidden(primary) ? "hidden lg:block" : ""}>{primaryBtn(primary)}</div>}
           {others.length > 0 && (
             // Một lưới 2 cột cân đối: 1 nút → trải cả hàng; số lẻ → nút cuối trải cả hàng.
             <div className="grid grid-cols-2 gap-2">
@@ -78,7 +89,7 @@ export function SignActionBox({
                 otherBtn(
                   a,
                   i >= secondary.length,
-                  others.length % 2 === 1 && i === others.length - 1 ? "col-span-2" : "",
+                  `${others.length % 2 === 1 && i === others.length - 1 ? "col-span-2" : ""} ${mobileHidden(a) ? "hidden lg:inline-flex" : ""}`,
                 ),
               )}
             </div>

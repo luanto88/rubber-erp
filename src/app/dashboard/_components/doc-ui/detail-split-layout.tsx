@@ -20,7 +20,10 @@ export function DetailSplitLayout({
   mobileTab,
   onMobileTabChange,
   mobilePrimary,
+  mobileDanger,
 }: {
+  /** Trả về / Từ chối ghim cạnh nút ký ở thanh đáy mobile (dùng `pickReturnAction(danger)`). */
+  mobileDanger?: SignAction | null
   /** Nút ký chính nổi ở đáy trên mobile (cả 2 tab) — thường truyền đúng `primary` của SignActionBox. */
   mobilePrimary?: SignAction | null
   header?: ReactNode
@@ -60,7 +63,7 @@ export function DetailSplitLayout({
           {inspector}
         </aside>
       </div>
-      <MobileSignBar action={mobilePrimary} />
+      <MobileSignBar action={mobilePrimary} danger={mobileDanger} />
     </div>
   )
 }
