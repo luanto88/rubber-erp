@@ -252,6 +252,7 @@ function getSignerTextValuesForStep(step: SignStep, signerInfo?: SignerInfoMap):
 function isChildOfficeDoc(doc: Record<string, unknown>): boolean {
   const loaiTaiLieu = String(doc.loai_tai_lieu || "")
   const phanLoaiTl = String(doc.phan_loai_tl || "")
+  if (doc.parent_doc_id || phanLoaiTl === "con") return true
   return loaiTaiLieu === "F" || ((loaiTaiLieu === "PL" || loaiTaiLieu === "HD") && phanLoaiTl === "con")
 }
 
@@ -947,7 +948,8 @@ export async function POST(req: NextRequest) {
     const isAuxReviewFile = fileKind === "change_request" || fileKind === "review_request"
     const shouldStampAuxQr = !isAuxReviewFile || step === "soan_thao"
     const shouldFillAuxBodyValues = isAuxReviewFile && step === "soan_thao"
-    const shouldApplyFooterStatusText = !isAuxReviewFile
+    // Dòng trạng thái ở footer chỉ áp cho HỒ SƠ CON (2026-12-06) — tài liệu cha không ghi.
+    const shouldApplyFooterStatusText = !isAuxReviewFile && isChildOffice
     const signerInfo = await resolveSignerInfo(doc, factoryId)
     const values = buildTextValues(doc, statusText, { includeAuxBodyValues: shouldFillAuxBodyValues, step, signerInfo })
     const stepTags = getStepTags(step)

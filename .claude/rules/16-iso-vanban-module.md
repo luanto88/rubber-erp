@@ -741,3 +741,30 @@ còn mở modal đặt vị trí cũ từng file một. Bộ chỉ Office → h�
 
 Trang `iso/documents/[id]` không còn modal đặt vị trí từng file (`placementModal`). Mọi bước ký có PDF
 đi qua `IsoBatchSignModal`; bộ chỉ DOCX/XLSX đi qua `PinDialog` → `doTransition`.
+
+## Sửa ký số bộ tài liệu — GĐ1 (2026-12-06, chờ test tay, không migration)
+Kế hoạch 5 GĐ: `C:\Users\Software\.claude\plans\lexical-waddling-moonbeam-of-808cb637-0d84-4997-8015-e1cf1d940f54.md`.
+- Màn cài đặt vị trí (`ky/mau-vi-tri`): chuyển thẻ trong "Bộ hồ sơ" KHÔNG còn bắt lưu — khung đặt dở giữ trong `draftsRef`
+  (theo docId, kèm khổ giấy); "Xác nhận" kiểm cả bộ rồi lưu thẻ đang mở + mọi bản nháp 1 lần. Badge thẻ: "Đã đặt (chưa lưu)",
+  "Thiếu N (chưa lưu)", "Thiếu QR".
+- QR BẮT BUỘC ở mọi tài liệu của bộ (cha + từng phụ lục): `isRequiredForConfirm` (ISO có docId, không áp Thực hiện hồ sơ);
+  modal ký hàng loạt chặn bước Soạn thảo khi tài liệu nào thiếu `qrConfig`.
+- Mẫu tài liệu cha lưu theo MÃ (`iso:loai:QLCL-QT01`), không theo loại dùng chung (`iso:loai:QT`); loại chỉ là `fallbackLoai`
+  để nạp mẫu cũ. Thứ tự tra khoá: `iso:code:<mã>` → `iso:loai:<mã>` → `iso:loai:<loại>`.
+- Trang chi tiết: "Cài đặt vị trí ký" ↔ "Ký & Gửi" tính từ `mau_vi_tri` (mọi tài liệu PDF của bộ có mẫu chứa QR), không còn
+  dựa `?confirmedSignTemplate=1` ⇒ reload / người soạn thảo khác thấy đúng nút.
+- Modal ký hàng loạt: phụ lục KHÔNG có khung ký của bước vẫn được đóng dấu (placement `showSignature:false`) ⇒ có QR + footer
+  trạng thái mới; trước đây bị bỏ qua nên phụ lục không có QR.
+- Footer "Mã (lần BH-ngày hiệu lực) Trạng thái" CHỈ vẽ cho hồ sơ con (`isChildIsoDoc`: `parent_doc_id` / `phan_loai_tl='con'` /
+  F, PL, HD con) — generate-pdf (2 nhánh + fillMetadataPlaceholders) và generate-office. PDF đã ký trước đó bất biến.
+- GĐ1b (sau test 2026-12-06, chờ test tay): bước Soạn thảo, modal ký hàng loạt coi QR của MỌI tài liệu là "điểm cần xem"
+  (`qr:<docId>:<kind>`) ⇒ "Xem tiếp" đi qua từng phụ lục, nút Ký khoá tới khi xem đủ; khung QR (`QrAdjustBox`, ảnh QR thật)
+  kéo / co giãn được, luôn vuông 12–25 mm (34–71 pt), ghi vào `qrConfig`. Mẫu có ô QR > 25 mm ⇒ thu về giữ tâm + dòng nhắc.
+  Màn cài đặt vị trí: `normalizeQrRole` ép QR vuông 12–25 mm khi đặt/co giãn/nạp mẫu (mẫu cũ to ⇒ báo + đánh dấu chưa lưu).
+  generate-pdf `capQrSide` kẹp QR ≤ 71 pt.
+- GĐ1c (sau test 2026-12-06, chờ chạy migration 20261245 + test tay): mẫu vị trí CHỈ GỢI Ý — mỗi tài liệu (cha + từng phụ lục)
+  phải được xác nhận ở màn cài đặt vị trí cho đúng file hiện tại: cột `iso_documents.vi_tri_ky_xac_nhan_at / _boi /
+  vi_tri_ky_file_goc` (ghi khi bấm Xác nhận ở `ky/mau-vi-tri`). Trang chi tiết chỉ hiện "Ký & Gửi" khi mọi tài liệu PDF có dấu
+  này khớp `file_goc_url` + mẫu có QR; thay file ⇒ phải cài đặt lại. Migration đánh dấu sẵn tài liệu không còn Nháp/Trả về.
+  Khung QR của mẫu = VÙNG CHO PHÉP (tối thiểu 12 mm, không giới hạn trên); lúc ký Soạn thảo QR vuông 12–25 mm đặt giữa vùng,
+  chỉ kéo / co giãn TRONG vùng (`qrConfig.region`, viền nét đứt). Thay quy tắc GĐ1b "ép ô QR ≤ 25 mm ở màn cài đặt".

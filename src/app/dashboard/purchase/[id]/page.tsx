@@ -877,6 +877,7 @@ function PurchaseDetailInner() {
   return (
     <div className={`space-y-4 ${moduleThemeClass("teal")}`}>
       <DetailSplitLayout
+        mobilePrimary={primary}
         mobileTab={mobileTab}
         onMobileTabChange={setMobileTab}
         header={

@@ -3,6 +3,8 @@
 import { useState, type ReactNode } from "react"
 import { FileText, PenLine } from "lucide-react"
 import { SegmentedTabs } from "./segmented-tabs"
+import { MobileSignBar } from "./mobile-sign-bar"
+import type { SignAction } from "./sign-action-box"
 
 /**
  * Khung trang chi tiết dùng chung (Doc-UI, GĐ2): cột tài liệu ~70% + bảng điều khiển ~30%.
@@ -17,7 +19,10 @@ export function DetailSplitLayout({
   defaultMobileTab = "info",
   mobileTab,
   onMobileTabChange,
+  mobilePrimary,
 }: {
+  /** Nút ký chính nổi ở đáy trên mobile (cả 2 tab) — thường truyền đúng `primary` của SignActionBox. */
+  mobilePrimary?: SignAction | null
   header?: ReactNode
   banners?: ReactNode
   document: ReactNode
@@ -55,6 +60,7 @@ export function DetailSplitLayout({
           {inspector}
         </aside>
       </div>
+      <MobileSignBar action={mobilePrimary} />
     </div>
   )
 }

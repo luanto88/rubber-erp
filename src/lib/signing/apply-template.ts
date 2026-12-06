@@ -69,6 +69,12 @@ export type TemplateMauMeta = {
   loai_tai_lieu: string
   phien_ban: number
   chot_luc: string
+  /**
+   * Mẫu KHÔNG có khung QR — người soạn thảo đã được cảnh báo ở màn cài đặt vị trí và chọn "Bỏ qua"
+   * (2026-12-06) ⇒ file PDF KHÔNG đóng QR (không còn QR dự phòng góc phải trên mọi trang).
+   * Văn bản chốt mẫu trước ngày này không có cờ ⇒ giữ hành vi cũ.
+   */
+  khong_qr?: boolean
 }
 
 // Định nghĩa thật nằm ở `template-layout.ts` (module THUẦN, client import được — file này kéo
@@ -175,6 +181,7 @@ export function buildPlacementKyFromTemplate(params: {
     loai_tai_lieu: params.loaiTaiLieu,
     phien_ban: params.phienBan,
     chot_luc: new Date().toISOString(),
+    ...((byBase.get("qr") || []).length === 0 ? { khong_qr: true } : {}),
   }
   result[MAU_META_KEY] = meta
   return result

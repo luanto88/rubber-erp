@@ -270,6 +270,25 @@ function isConDoc(loaiTaiLieu: string | null, phanLoaiTl: string | null): boolea
   return false
 }
 
+/** Lưới an toàn: QR không bao giờ lớn hơn 25 mm (71 pt) dù client gửi ô to — giữ tâm (2026-12-06). */
+const QR_MAX_SIDE_PT = 71
+function capQrSide<T extends { x: number; y: number; width: number; height: number }>(r: T): T {
+  if (!(r.width > QR_MAX_SIDE_PT)) return r
+  const side = QR_MAX_SIDE_PT
+  return { ...r, x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side }
+}
+
+/**
+ * Hồ sơ con (biểu mẫu / phụ lục thuộc 1 tài liệu cha). Footer "Mã (lần BH-ngày hiệu lực) Trạng
+ * thái" CHỈ áp dụng cho hồ sơ con (2026-12-06) — tài liệu cha không vẽ dòng này nữa. Xét thêm
+ * `parent_doc_id` / `phan_loai_tl` vì phụ lục PL/HD có thể thiếu cờ `phan_loai_tl='con'`.
+ */
+function isChildIsoDoc(doc: Record<string, unknown>): boolean {
+  if (doc.parent_doc_id) return true
+  if (doc.phan_loai_tl === "con") return true
+  return isConDoc((doc.loai_tai_lieu as string | null) ?? null, (doc.phan_loai_tl as string | null) ?? null)
+}
+
 async function getProfile(userId: string | null): Promise<SignerProfile | null> {
   if (!userId) return null
   const { data } = await supabaseAdmin
@@ -738,12 +757,9 @@ async function fillMetadataPlaceholders(
   const headerPatterns = getHeaderPatterns(doc, maTl, lsStr, dateStr, statusText)
   const mismatchPatterns = getMismatchPatterns(chonQuyTrinh)
   const isAuxReviewFileMeta = signFileKind === "change_request" || signFileKind === "review_request"
-  const shouldDrawDefaultChildQr =
-    !isAuxReviewFileMeta && isConDoc(
-      (doc.loai_tai_lieu as string | null) ?? null,
-      (doc.phan_loai_tl as string | null) ?? null,
-    )
-  const shouldTouchFooter = signFileKind === "main"
+  const shouldDrawDefaultChildQr = !isAuxReviewFileMeta && isChildIsoDoc(doc)
+  // Footer mã-lần BH-ngày hiệu lực-trạng thái: chỉ file chính của HỒ SƠ CON.
+  const shouldTouchFooter = signFileKind === "main" && isChildIsoDoc(doc)
 
   try {
     const pdfjsDoc = await openPdfjsDocument(pdfBytes)
@@ -1273,10 +1289,7 @@ export async function POST(req: NextRequest) {
     const lsStr = normalizeRevisionText(doc.lan_ban_hanh)
     const trangThai = doc.trang_thai as string
     const statusText = getTargetStatusText(action, trangThai, doc.cap_tl as string | undefined)
-    const docIsConVal = isConDoc(
-      (doc.loai_tai_lieu as string | null) ?? null,
-      (doc.phan_loai_tl as string | null) ?? null,
-    )
+    const docIsConVal = isChildIsoDoc(doc)
     const effectiveDate = action === "phe_duyet"
       ? ((doc.ngay_hieu_luc as string) || new Date().toISOString())
       : ((doc.ngay_hieu_luc as string) || "")
@@ -1383,14 +1396,14 @@ export async function POST(req: NextRequest) {
       typeof soanPlacement.qrWidth === "number" &&
       typeof soanPlacement.qrHeight === "number"
     )
-      ? squareRect({
+      ? capQrSide(squareRect({
           x: soanPlacement.qrX,
           y: soanPlacement.qrY,
           width: soanPlacement.qrWidth,
           height: soanPlacement.qrHeight,
           page: soanPlacement.qrPage || 1,
           allPages: Boolean(soanPlacement.qrAllPages),
-        })
+        }))
       : null
 
     const [pSoan, pXem, pPhe] = await Promise.all([
@@ -1534,7 +1547,7 @@ export async function POST(req: NextRequest) {
             // Vẽ footer cho tất cả trang của main file.
             // Bỏ qua trang đã được fillMetadataPlaceholders điền footer (giữ vị trí gốc trong template).
             // Khi fillMetadataPlaceholders lỗi, vẫn vẽ footer để đảm bảo footer luôn có mặt.
-            if (signFileKind === "main") {
+            if (signFileKind === "main" && docIsConVal) {
               drawFooterOnAllPages(
                 originalPages,
                 stampFont,
@@ -1778,7 +1791,7 @@ export async function POST(req: NextRequest) {
         shouldFillAuxBodyValues,
       )
       // Vẽ footer fallback, bỏ qua trang đã được fillMetadataPlaceholders xử lý
-      if (!metaResult.error && signFileKind === "main") {
+      if (!metaResult.error && signFileKind === "main" && docIsConVal) {
         drawFooterOnAllPages(
           originalPages,
           stampFont,

@@ -589,6 +589,9 @@ async function performFileStamp(
     width: 160,
     margin: 1,
   }).catch(() => null)
+  // Mẫu chốt không có QR (người soạn thảo chọn "Bỏ qua" ở màn cài đặt vị trí) ⇒ PDF không đóng QR.
+  const templateNoQr = (d.placement_ky?._mau as { khong_qr?: boolean } | undefined)?.khong_qr === true
+  const pdfQrBuf = templateNoQr ? null : qrBuf
   // Ngày in lên chứng từ (tag Office {{NGAY_BAN_HANH}}/{{NGAY_KY_BUOC_N}} và khung "Ngày ký" của
   // mẫu vị trí) — PHẢI theo múi giờ nhà máy. `toLocaleDateString` không truyền timeZone sẽ lấy
   // TZ của server: đúng ở localhost (máy UTC+7) nhưng sai trên Vercel (UTC) trong khoảng
@@ -641,7 +644,7 @@ async function performFileStamp(
         signerName,
         chucVuByKey: await loadSignerChucVu(factoryId, userId),
         prefixText,
-        qrBuf,
+        qrBuf: pdfQrBuf,
         qrEntry: getTemplateQrPlacement(d.placement_ky),
         ghiChu:
           ghiChuEntry && ghiChuText
@@ -683,7 +686,7 @@ async function performFileStamp(
         : ((d.placement_ky?.qr as QrBox | undefined) ?? null)
       const defaultX =
         stepKey === "phe_duyet" ? 460 : (parseInt(stepKey) - 1) * 120 + 30
-      await stampPdfStep(asPdfLib, sigBuf, signerName, prefixText, placement, defaultX, qrBuf, qrBox)
+      await stampPdfStep(asPdfLib, sigBuf, signerName, prefixText, placement, defaultX, pdfQrBuf, qrBox)
       // Cùng công thức khung "hiệu lực" mà stampPdfStep dùng để vẽ (placement hoặc mặc định).
       const linkPageIdx = Math.max(0, (placement?.page ?? 1) - 1)
       if (linkPageIdx < pageCount) {
@@ -981,11 +984,9 @@ export async function POST(req: NextRequest) {
       // sửa mẫu giữa chừng không làm lệch vị trí của văn bản đang luân chuyển dở.
       let seededPlacementKy: Record<string, unknown> = {}
       const isPdfSource = getFileExt(d.file_goc_url) === "pdf"
-      // GĐ7: văn bản CHỈ Lãnh đạo ký (0 bước) không dùng mẫu vị trí — Lãnh đạo tự kéo-thả chữ ký,
-      // tên và QR khi phê duyệt (luồng ký tự do, placement_ky rỗng).
-      const leaderOnly = d.so_buoc_tong === 0
+      // 2026-12-06: văn bản CHỈ Lãnh đạo ký (0 bước) cũng chốt mẫu như mọi văn bản (bỏ luồng ký tự do GĐ7).
       try {
-        if (isPdfSource && !leaderOnly) {
+        if (isPdfSource) {
           const templateKey = d.loai_van_ban || d.phong_ban || "KHONG_MA"
           const template = await getLatestSignTemplate(factoryId, templateKey)
           if (template?.khung?.length) {
@@ -1002,11 +1003,9 @@ export async function POST(req: NextRequest) {
         seededPlacementKy = {}
       }
 
-      const effectivePlacementKy = leaderOnly
-        ? {}
-        : Object.keys(seededPlacementKy).length > 0 ? seededPlacementKy : (d.placement_ky || {})
+      const effectivePlacementKy = Object.keys(seededPlacementKy).length > 0 ? seededPlacementKy : (d.placement_ky || {})
 
-      if (isPdfSource && !leaderOnly && Object.keys(effectivePlacementKy).length === 0) {
+      if (isPdfSource && Object.keys(effectivePlacementKy).length === 0) {
         return NextResponse.json(
           { error: "Văn bản PDF chưa được cài đặt vị trí ký. Vui lòng vào màn Cài đặt vị trí ký để thiết lập trước khi gửi đi." },
           { status: 400 },

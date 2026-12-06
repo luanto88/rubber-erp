@@ -567,6 +567,9 @@ function reconcileIsoRoles(
 // % tương ứng GRID_STEP_PX theo 1 trục cụ thể — trục ngang/dọc có tỉ lệ px/% khác nhau khi
 // container không vuông, nên phải tính riêng cho từng trục tại thời điểm kéo/resize (dùng
 // rectW/rectH đo thật lúc bắt đầu thao tác), không dùng 1 hằng số % chung cho cả 2 trục.
+/** Cạnh QR tối thiểu (point PDF) = 12 mm — vùng QR của mẫu không được nhỏ hơn. */
+const QR_MIN_PT = 34
+
 function pctStepFor(axisPx: number): number {
   return axisPx > 0 ? (GRID_STEP_PX / axisPx) * 100 : 0
 }
@@ -584,6 +587,8 @@ export default function SignTemplateEditorPage() {
   const paramDocLabel = searchParams.get("docLabel") || paramLoai
   const returnTo = searchParams.get("returnTo") || ""
   const docId = searchParams.get("docId") || ""
+  /** Khoá mẫu dự phòng của tài liệu cha ISO (loại, vd "QT") — nạp mẫu cũ khi chưa có mẫu theo mã. */
+  const paramFallbackLoai = searchParams.get("fallbackLoai") || ""
   const formInstanceId = searchParams.get("formInstanceId") || ""
   const paramSoBuocTong = searchParams.get("soBuocTong") ? parseInt(searchParams.get("soBuocTong")!, 10) : null
   const paramStepsJson = useMemo(() => {
@@ -609,6 +614,24 @@ export default function SignTemplateEditorPage() {
    * "co_khung" = đã đặt khung · "rong" = đã lưu là không cần khung · không có khoá = chưa có mẫu.
    */
   const [docTemplateStatus, setDocTemplateStatus] = useState<Record<string, "co_khung" | "rong">>({})
+  /** Mẫu đã lưu của từng tài liệu trong bộ có khung QR chưa (QR bắt buộc ở mọi tài liệu ISO — 2026-12-06). */
+  const [docQrStatus, setDocQrStatus] = useState<Record<string, boolean>>({})
+  /**
+   * Bản nháp CHƯA LƯU của các tài liệu khác trong "Bộ hồ sơ" — chuyển thẻ không còn bắt lưu, bấm
+   * "Xác nhận" lưu cả bộ 1 lần (2026-12-06). Tài liệu đang mở dùng state `roles` như cũ.
+   */
+  const draftsRef = useRef<Map<string, {
+    roles: EditorRole[]
+    initialSnapshot: string
+    templateExisted: boolean
+    dims: Record<number, { w: number; h: number }>
+    loai: string
+    label: string
+    cloneSeq: Record<string, number>
+    missing: string[]
+    outOfBounds: string[]
+  }>>(new Map())
+  const [draftsVersion, setDraftsVersion] = useState(0)
   const [isoDocData, setIsoDocData] = useState<{
     id: string
     ma_tai_lieu: string | null
@@ -694,6 +717,8 @@ export default function SignTemplateEditorPage() {
   const [pendingSwitch, setPendingSwitch] = useState<{ id: string; url: string; loai: string; label: string } | null>(null)
   /** Xác nhận lưu biểu mẫu KHÔNG có khung nào (biểu mẫu không cần ký). */
   const [emptySaveConfirm, setEmptySaveConfirm] = useState(false)
+  /** Văn bản: chưa đặt QR ⇒ hỏi "Bỏ qua (không có QR) / Quay lại đặt QR". */
+  const [qrSkipConfirm, setQrSkipConfirm] = useState(false)
 
   const [roles, setRoles] = useState<EditorRole[]>(() => {
     const order = isIso ? ISO_ROLE_ORDER : ROLE_ORDER
@@ -912,6 +937,21 @@ export default function SignTemplateEditorPage() {
     [],
   )
 
+  // Khung QR của mẫu là VÙNG CHO PHÉP (người soạn thảo đặt QR vuông 12–25 mm bên trong lúc ký).
+  // Vùng tối thiểu 12 mm mỗi chiều để chứa được QR nhỏ nhất (2026-12-06).
+  const normalizeQrRole = useCallback(
+    (r: EditorRole): EditorRole => {
+      if (r.loai !== "qr" || !r.placed) return r
+      const dim = pageDims[r.page] || pageDims[1]
+      if (!dim || dim.w <= 0 || dim.h <= 0) return r
+      const wPct = Math.max(r.box.wPct, (QR_MIN_PT / dim.w) * 100)
+      const hPct = Math.max(r.box.hPct, (QR_MIN_PT / dim.h) * 100)
+      if (Math.abs(wPct - r.box.wPct) < 0.01 && Math.abs(hPct - r.box.hPct) < 0.01) return r
+      return { ...r, box: { ...r.box, wPct, hPct } }
+    },
+    [pageDims],
+  )
+
   // Giá trị phụ thuộc tài liệu đang mở, đọc qua ref để effect nạp mẫu KHÔNG chạy lại mỗi khi
   // chúng đổi (trước đây deps có isoChildDocs/isExemptIsoDoc ⇒ nạp chồng 3-4 lần khi chuyển thẻ).
   const docCtxRef = useRef({ isoChildDocs, isExemptIsoDoc, isoDocData, paramStepsJson, paramSoBuocTong, docLoaded, docFetchOk })
@@ -924,6 +964,20 @@ export default function SignTemplateEditorPage() {
     // liệu mới theo khổ giấy của tài liệu cũ trong lúc chuyển thẻ.
     if (!factoryId || !activeLoai || numPages === 0 || !pageDims[1] || dimsForUrl !== activePdfUrl) return
     let cancelled = false
+    // Quay lại thẻ đã chỉnh trong phiên này ⇒ khôi phục bản nháp chưa lưu, không nạp lại mẫu từ DB.
+    const draft = isIso && activeDocId ? draftsRef.current.get(activeDocId) : undefined
+    if (draft) {
+      draftsRef.current.delete(activeDocId)
+      setDraftsVersion((v) => v + 1)
+      cloneSeqRef.current = { ...draft.cloneSeq }
+      setRoles(draft.roles)
+      setInitialSnapshot(draft.initialSnapshot)
+      setTemplateExisted(draft.templateExisted)
+      setLoading(false)
+      setTemplateLoaded(true)
+      setSwitchingDoc(false)
+      return
+    }
     const run = async () => {
       const ctx = docCtxRef.current
       const isoChildDocs = ctx.isoChildDocs
@@ -939,11 +993,15 @@ export default function SignTemplateEditorPage() {
       const canReconcileIso = isIso && ctx.docLoaded && ctx.docFetchOk && (!!isoDocData || !!paramStepsJson)
       const commit = (list: EditorRole[], existed: boolean, hasBoxes: boolean) => {
         if (cancelled) return
-        const final = canReconcileIso
+        const reconciled = canReconcileIso
           ? reconcileIsoRoles(list, isoSteps, isoTotalSteps, isExemptIsoDoc, cloneSeqRef)
           : list
+        // Mẫu cũ có vùng QR nhỏ hơn 12 mm ⇒ nới ra và để trạng thái "chưa lưu" để người dùng lưu lại.
+        const final = reconciled.map(normalizeQrRole)
+        const qrShrunk = final.some((r, i) => r !== reconciled[i])
         setRoles(final)
-        setInitialSnapshot(JSON.stringify(final))
+        setInitialSnapshot(JSON.stringify(qrShrunk ? reconciled : final))
+        if (qrShrunk) showToast("Vùng QR trong mẫu nhỏ hơn 12 mm — đã nới ra, kiểm tra rồi bấm Xác nhận để lưu lại.")
         setTemplateExisted(existed)
         if (isIso && activeDocId) {
           setDocTemplateStatus((prev) => {
@@ -952,6 +1010,7 @@ export default function SignTemplateEditorPage() {
             else next[activeDocId] = hasBoxes ? "co_khung" : "rong"
             return next
           })
+          setDocQrStatus((prev) => ({ ...prev, [activeDocId]: existed && list.some((r) => r.placed && r.loai === "qr") }))
         }
       }
       try {
@@ -959,7 +1018,13 @@ export default function SignTemplateEditorPage() {
         const token = sessionData.session?.access_token || ""
         const keyToLoad = isIso ? formatIsoTemplateKey(activeLoai) : activeLoai
         const childObj = isIso && isoChildDocs.length > 0 ? isoChildDocs.find((c) => c.id === activeDocId) : null
-        const fallbackLoai = childObj?.loai_tai_lieu ? formatIsoTemplateKey(childObj.loai_tai_lieu) : undefined
+        // Tài liệu cha lưu theo mã (iso:loai:QLCL-QT01); mẫu cũ theo loại (iso:loai:QT) chỉ là dự phòng.
+        const parentFallback = isIso && activeDocId === docId
+          ? (paramFallbackLoai || isoDocData?.loai_tai_lieu || "")
+          : ""
+        const fallbackLoai = childObj?.loai_tai_lieu
+          ? formatIsoTemplateKey(childObj.loai_tai_lieu)
+          : parentFallback ? formatIsoTemplateKey(parentFallback) : undefined
         const fallbackQuery = fallbackLoai && fallbackLoai !== keyToLoad ? `&fallbackLoai=${encodeURIComponent(fallbackLoai)}` : ""
         const res = await fetch(
           `/api/signing/templates?factoryId=${factoryId}&loaiTaiLieu=${encodeURIComponent(keyToLoad)}${isIso ? "&modun=iso" : ""}${fallbackQuery}`,
@@ -1120,7 +1185,7 @@ export default function SignTemplateEditorPage() {
     }
     void run()
     return () => { cancelled = true }
-  }, [factoryId, activeLoai, activeDocId, activePdfUrl, numPages, pageDims, dimsForUrl, boxPctFromTemplate, isIso])
+  }, [factoryId, activeLoai, activeDocId, activePdfUrl, numPages, pageDims, dimsForUrl, boxPctFromTemplate, isIso, docId, paramFallbackLoai, normalizeQrRole])
 
   // ── Nạp dữ liệu người ký thật của văn bản đang mở (chỉ khi có docId hoặc formInstanceId) ──
   useEffect(() => {
@@ -1251,36 +1316,48 @@ export default function SignTemplateEditorPage() {
               .like("loai_tai_lieu", "iso:%")
               .order("phien_ban", { ascending: false })
             if (!cancelled) {
-              const latestByKey = new Map<string, number>()
+              const latestByKey = new Map<string, { n: number; hasQr: boolean }>()
               for (const t of (tmplRows || []) as Array<{ loai_tai_lieu: string; khung: unknown }>) {
                 if (!latestByKey.has(t.loai_tai_lieu)) {
-                  latestByKey.set(t.loai_tai_lieu, Array.isArray(t.khung) ? t.khung.length : 0)
+                  const khung = Array.isArray(t.khung) ? (t.khung as Array<{ vai_tro?: string; loai?: string }>) : []
+                  latestByKey.set(t.loai_tai_lieu, {
+                    n: khung.length,
+                    hasQr: khung.some((k) => k.vai_tro === "qr" || k.loai === "qr"),
+                  })
                 }
               }
-              // Cùng thứ tự khoá mà màn này dùng khi nạp mẫu (formatIsoTemplateKey của mã, rồi loại).
+              // Cùng thứ tự khoá mà màn ký hàng loạt dùng (mã trước, loại sau).
               const statusOf = (item: { ma_tai_lieu: string | null; loai_tai_lieu: string | null }) => {
                 const keys = [
-                  item.ma_tai_lieu ? `iso:loai:${item.ma_tai_lieu}` : "",
                   item.ma_tai_lieu ? `iso:code:${item.ma_tai_lieu}` : "",
+                  item.ma_tai_lieu ? `iso:loai:${item.ma_tai_lieu}` : "",
                   item.loai_tai_lieu ? `iso:loai:${item.loai_tai_lieu}` : "",
                 ].filter(Boolean)
                 for (const k of keys) {
-                  const n = latestByKey.get(k)
-                  if (n !== undefined) return n > 0 ? ("co_khung" as const) : ("rong" as const)
+                  const st = latestByKey.get(k)
+                  if (st !== undefined) return st
                 }
                 return null
               }
               const statusMap: Record<string, "co_khung" | "rong"> = {}
+              const qrMap: Record<string, boolean> = {}
               const mainStatus = statusOf(data)
-              if (mainStatus) statusMap[data.id] = mainStatus
+              if (mainStatus) {
+                statusMap[data.id] = mainStatus.n > 0 ? "co_khung" : "rong"
+                qrMap[data.id] = mainStatus.hasQr
+              }
               if (children) {
                 children.forEach((c) => {
                   const st = statusOf(c)
-                  if (st) statusMap[c.id] = st
+                  if (st) {
+                    statusMap[c.id] = st.n > 0 ? "co_khung" : "rong"
+                    qrMap[c.id] = st.hasQr
+                  }
                 })
               }
               // Gộp, không ghi đè trạng thái mà bộ nạp mẫu đã xác định cho thẻ đang mở.
               setDocTemplateStatus((prev) => ({ ...statusMap, ...prev }))
+              setDocQrStatus((prev) => ({ ...qrMap, ...prev }))
             }
           }
 
@@ -1433,6 +1510,21 @@ export default function SignTemplateEditorPage() {
   // KHÔNG tự lưu mẫu khi chuyển thẻ (bản cũ tự lưu ⇒ ghi đè hàng chục phiên bản rỗng).
   const doSwitchIsoDoc = async (target: { id: string; url: string; loai: string; label: string }) => {
     setPendingSwitch(null)
+    // Giữ nguyên các khung đang đặt dở của tài liệu hiện tại (chưa lưu) — lưu cả bộ khi Xác nhận.
+    if (activeDocId && templateLoaded) {
+      draftsRef.current.set(activeDocId, {
+        roles,
+        initialSnapshot,
+        templateExisted,
+        dims: pageDims,
+        loai: activeLoai,
+        label: activeDocLabel,
+        cloneSeq: { ...cloneSeqRef.current },
+        missing: missingRequired.map((r) => r.label),
+        outOfBounds: outOfBoundsRoles.map((r) => r.label),
+      })
+      setDraftsVersion((v) => v + 1)
+    }
     setSwitchingDoc(true)
     setTemplateLoaded(false)
     setInitialSnapshot("")
@@ -1456,12 +1548,9 @@ export default function SignTemplateEditorPage() {
     targetLabel: string,
   ) => {
     if (targetDocId === activeDocId || switchingDoc) return
-    const target = { id: targetDocId, url: targetUrl, loai: targetLoai, label: targetLabel }
-    if (dirty && templateLoaded) {
-      setPendingSwitch(target)
-      return
-    }
-    void doSwitchIsoDoc(target)
+    if (!templateLoaded) return
+    // Không còn bắt "Lưu & chuyển": khung đặt dở được giữ làm bản nháp của tài liệu đó.
+    void doSwitchIsoDoc({ id: targetDocId, url: targetUrl, loai: targetLoai, label: targetLabel })
   }
 
   const dirty = useMemo(() => {
@@ -1611,6 +1700,10 @@ export default function SignTemplateEditorPage() {
   // ĐẶC BIỆT: Biểu mẫu (F) và Phụ lục (HD, PL) trong ISO không áp dụng quy tắc ký đủ 3 khung bắt buộc.
   const isRequiredForConfirm = useCallback(
     (role: EditorRole) => {
+      // QR BẮT BUỘC ở mọi tài liệu của bộ ISO (cha + từng phụ lục) — chốt 2026-12-06.
+      if (isIso && docId && !formInstanceId && role.loai === "qr" && !role.isClone && !role.id.includes("__ban")) {
+        return !role.hiddenForDoc
+      }
       if (isExemptIsoDoc) return false
       if (role.loai !== "chu_ky") return false
       if (role.isClone || role.id.includes("__ban")) return false
@@ -1631,6 +1724,14 @@ export default function SignTemplateEditorPage() {
     },
     [isExemptIsoDoc, docId, formInstanceId, docSteps, docSignerByRoleId, isIso],
   )
+  // Mọi tài liệu PDF của bộ hồ sơ ISO (cha + phụ lục) — dùng để kiểm cả bộ trước khi lưu.
+  const isoSetDocs = useMemo(() => {
+    if (!isIso || !docId) return [] as Array<{ id: string; label: string }>
+    return [
+      { id: docId, label: isoDocData?.ma_tai_lieu || "Quy trình chính" },
+      ...isoChildDocs.map((c) => ({ id: c.id, label: c.ma_tai_lieu || c.ten_tai_lieu || "Biểu mẫu" })),
+    ]
+  }, [isIso, docId, isoDocData, isoChildDocs])
   const missingRequired = useMemo(
     () => roles.filter((r) => isRequiredForConfirm(r) && !r.placed && !r.hiddenForDoc),
     [roles, isRequiredForConfirm],
@@ -1642,7 +1743,7 @@ export default function SignTemplateEditorPage() {
 
   const isCurrentDocFullyPlaced = useMemo(() => {
     if (isExemptIsoDoc) {
-      return roles.some((r) => r.placed)
+      return roles.some((r) => r.placed) && missingRequired.length === 0
     }
     const hasPlaced = roles.some((r) => r.placed && !r.hiddenForDoc)
     if (!hasPlaced) return false
@@ -1656,7 +1757,7 @@ export default function SignTemplateEditorPage() {
 
   // ── Cập nhật trạng thái ngoài-khổ-giấy ──
   const recomputeBounds = useCallback((list: EditorRole[]) => {
-    return list.map((r) => ({
+    return list.map(normalizeQrRole).map((r) => ({
       ...r,
       outOfBounds:
         r.box.xPct < -BOUNDS_EPSILON_PCT ||
@@ -1664,7 +1765,7 @@ export default function SignTemplateEditorPage() {
         r.box.xPct + r.box.wPct > 100 + BOUNDS_EPSILON_PCT ||
         r.box.yPct + r.box.hPct > 100 + BOUNDS_EPSILON_PCT,
     }))
-  }, [])
+  }, [normalizeQrRole])
 
   /** Kéo một khung đang nằm ngoài khổ giấy về lại trong trang — lối thoát khi khung không còn nhìn thấy được. */
   const bringRoleIntoPage = useCallback(
@@ -2069,11 +2170,14 @@ export default function SignTemplateEditorPage() {
     showToast(`Đã làm mới: Hiển thị đúng ${totalSteps} bước theo quy trình hiện tại`)
   }
 
-  const buildKhungPayload = (): SignTemplateBox[] => {
-    return roles
+  const buildKhungPayload = (
+    rolesArg: EditorRole[] = roles,
+    dimsArg: Record<number, { w: number; h: number }> = pageDims,
+  ): SignTemplateBox[] => {
+    return rolesArg
       .filter((r) => r.placed)
       .map((r): SignTemplateBox | null => {
-        const dim = pageDims[r.page] || pageDims[1] || { w: 595.28, h: 841.89 }
+        const dim = dimsArg[r.page] || dimsArg[1] || { w: 595.28, h: 841.89 }
         const w_pt = (r.box.wPct / 100) * dim.w
         const h_pt = (r.box.hPct / 100) * dim.h
         const x_pt = (r.box.xPct / 100) * dim.w
@@ -2098,6 +2202,36 @@ export default function SignTemplateEditorPage() {
   }
 
   /** Lưu mẫu của tài liệu đang mở thành phiên bản mới. Mẫu rỗng chỉ khi `allowEmpty` tường minh. */
+  /** Lưu mẫu của 1 tài liệu bất kỳ trong bộ (bản nháp thẻ khác). */
+  const saveTemplateFor = async (
+    loai: string,
+    rolesArg: EditorRole[],
+    dimsArg: Record<number, { w: number; h: number }>,
+    targetDocId: string,
+  ) => {
+    if (!factoryId || !me) throw new Error("Phiên đăng nhập đã hết hạn.")
+    const khung = buildKhungPayload(rolesArg, dimsArg)
+    const { data: sessionData } = await supabase.auth.getSession()
+    const token = sessionData.session?.access_token || ""
+    const res = await fetch("/api/signing/templates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        factoryId,
+        loaiTaiLieu: isIso ? formatIsoTemplateKey(loai) : (loai || "KHONG_MA"),
+        khung,
+        modun: isIso ? "iso" : "van_ban",
+        allowEmpty: khung.length === 0,
+      }),
+    })
+    const json = (await res.json()) as { template?: unknown; error?: string }
+    if (!res.ok) throw new Error(json.error || "Lỗi lưu mẫu vị trí")
+    if (isIso && targetDocId) {
+      setDocTemplateStatus((prev) => ({ ...prev, [targetDocId]: khung.length ? "co_khung" : "rong" }))
+      setDocQrStatus((prev) => ({ ...prev, [targetDocId]: khung.some((k) => k.loai === "qr") }))
+    }
+  }
+
   const saveCurrentTemplate = async (allowEmpty = false) => {
     if (!factoryId || !me) throw new Error("Phiên đăng nhập đã hết hạn.")
     if (!templateLoaded) throw new Error("Mẫu vị trí đang tải — vui lòng thử lại.")
@@ -2123,10 +2257,11 @@ export default function SignTemplateEditorPage() {
     setTemplateExisted(true)
     if (isIso && activeDocId) {
       setDocTemplateStatus((prev) => ({ ...prev, [activeDocId]: khung.length ? "co_khung" : "rong" }))
+      setDocQrStatus((prev) => ({ ...prev, [activeDocId]: khung.some((k) => k.loai === "qr") }))
     }
   }
 
-  const handleConfirmAndSend = async (opts?: { allowEmpty?: boolean }) => {
+  const handleConfirmAndSend = async (opts?: { allowEmpty?: boolean; skipQr?: boolean }) => {
     if (missingRequired.length > 0) {
       setMissingStepsAlert({
         open: true,
@@ -2145,25 +2280,33 @@ export default function SignTemplateEditorPage() {
       })
       return
     }
-    // Ràng buộc đối với ISO: tất cả tài liệu & biểu mẫu kèm theo phải được cài đặt vị trí trước khi gửi duyệt
-    if (isIso && returnTo) {
-      const missingDocs: string[] = []
-      if (activeDocId !== docId && !docTemplateStatus[docId]) {
-        missingDocs.push(isoDocData?.ma_tai_lieu || "Quy trình chính")
+    // Văn bản: QR không bắt buộc nhưng phải được người soạn thảo xác nhận bỏ qua — bỏ qua thì file
+    // KHÔNG có QR (route ký đọc cờ khong_qr của mẫu chốt), không còn tự chèn QR góc phải trên (2026-12-06).
+    if (!isIso && !opts?.skipQr && !roles.some((r) => r.loai === "qr" && r.placed && !r.hiddenForDoc)) {
+      setQrSkipConfirm(true)
+      return
+    }
+    // Ràng buộc đối với ISO: MỌI tài liệu của bộ (cha + phụ lục) phải có mẫu vị trí, và mẫu phải có
+    // khung QR. Thẻ đã chỉnh trong phiên này (bản nháp chưa lưu) được kiểm theo bản nháp.
+    if (isIso && docId && !formInstanceId && isoSetDocs.length > 0) {
+      const problems: string[] = []
+      for (const d of isoSetDocs) {
+        if (d.id === activeDocId) continue // đã kiểm bằng missingRequired ở trên
+        const draft = draftsRef.current.get(d.id)
+        if (draft) {
+          if (draft.missing.length > 0) problems.push(`${d.label}: chưa đặt ${draft.missing.join(", ")}`)
+          else if (draft.outOfBounds.length > 0) problems.push(`${d.label}: có khung nằm ngoài khổ giấy`)
+          continue
+        }
+        if (!docTemplateStatus[d.id]) problems.push(`${d.label}: chưa cài đặt vị trí`)
+        else if (!docQrStatus[d.id]) problems.push(`${d.label}: chưa đặt QR`)
       }
-      if (isoChildDocs.length > 0) {
-        isoChildDocs.forEach((c) => {
-          if (c.id !== activeDocId && !docTemplateStatus[c.id]) {
-            missingDocs.push(c.ma_tai_lieu || c.ten_tai_lieu || "Biểu mẫu")
-          }
-        })
-      }
-      if (missingDocs.length > 0) {
+      if (problems.length > 0) {
         setMissingStepsAlert({
           open: true,
           title: "Bộ hồ sơ chưa cài đặt đủ vị trí ký",
-          message: `Chưa thể gửi đi: Còn ${missingDocs.length} tài liệu/biểu mẫu chưa cài đặt vị trí. Vui lòng chọn từng tài liệu trên thanh "Bộ hồ sơ" để đặt vị trí trước khi gửi đi.`,
-          details: missingDocs,
+          message: `Chưa thể lưu: còn ${problems.length} tài liệu chưa đủ. Chọn từng tài liệu trên thanh "Bộ hồ sơ" để đặt vị trí — các khung đã đặt ở tài liệu khác được giữ nguyên, bấm Xác nhận 1 lần để lưu cả bộ.`,
+          details: problems,
         })
         return
       }
@@ -2256,13 +2399,57 @@ export default function SignTemplateEditorPage() {
         await saveCurrentTemplate(true)
       }
 
+      // Lưu bản nháp các tài liệu khác của bộ (đã chỉnh trong phiên này) — 1 lần bấm cho cả bộ.
+      if (isIso) {
+        for (const [draftDocId, d] of Array.from(draftsRef.current.entries())) {
+          const changed = JSON.stringify(d.roles) !== d.initialSnapshot
+          if (changed || !d.templateExisted) {
+            try {
+              await saveTemplateFor(d.loai, d.roles, d.dims, draftDocId)
+            } catch (e) {
+              throw new Error(`${d.label}: ${e instanceof Error ? e.message : "lỗi lưu mẫu vị trí"}`)
+            }
+          }
+          draftsRef.current.delete(draftDocId)
+          setDraftsVersion((v) => v + 1)
+        }
+      }
+
+      // Ghi dấu "đã cài đặt vị trí" cho TỪNG tài liệu của bộ, kèm file gốc hiện tại (migration 20261245).
+      // Mẫu chỉ gợi ý — trang chi tiết chỉ cho "Ký & Gửi" khi mọi tài liệu có dấu này đúng file.
+      if (isIso && docId && !formInstanceId) {
+        const ids = isoSetDocs.map((d) => d.id)
+        const { data: rows, error: rowsErr } = await supabase
+          .from("iso_documents")
+          .select("id, file_goc_url")
+          .eq("factory_id", factoryId)
+          .in("id", ids)
+        if (rowsErr) throw new Error("Không đọc được bộ tài liệu để ghi xác nhận vị trí: " + rowsErr.message)
+        const nowIso = new Date().toISOString()
+        for (const r of (rows || []) as Array<{ id: string; file_goc_url: string | null }>) {
+          const { error: markErr } = await supabase
+            .from("iso_documents")
+            .update({ vi_tri_ky_xac_nhan_at: nowIso, vi_tri_ky_xac_nhan_boi: me.id, vi_tri_ky_file_goc: r.file_goc_url })
+            .eq("id", r.id)
+            .eq("factory_id", factoryId)
+          if (markErr) {
+            throw new Error(
+              markErr.message.includes("vi_tri_ky")
+                ? "Chưa chạy migration 20261245_iso_sign_position_confirm.sql — không ghi được xác nhận vị trí ký."
+                : "Không ghi được xác nhận vị trí ký: " + markErr.message,
+            )
+          }
+        }
+      }
+
       // Khi cài đặt vị trí thành công cho tài liệu ISO cụ thể, gửi thông báo giao_soan_thao cho người soạn thảo
-      if (isIso && activeDocId) {
+      const notifyDocId = docId || activeDocId
+      if (isIso && notifyDocId && !formInstanceId) {
         try {
           const { data: docData } = await supabase
             .from("iso_documents")
             .select("id, soan_thao_user_id")
-            .eq("id", activeDocId)
+            .eq("id", notifyDocId)
             .single()
           const targetStId = docData?.soan_thao_user_id || isoDocData?.soan_thao_user_id
           if (targetStId && targetStId !== me?.id) {
@@ -2270,7 +2457,7 @@ export default function SignTemplateEditorPage() {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                docId: activeDocId,
+                docId: notifyDocId,
                 factoryId,
                 action: "giao_soan_thao",
                 recipientUserIds: [targetStId],
@@ -2354,6 +2541,29 @@ export default function SignTemplateEditorPage() {
     )
   }
 
+  // Nhãn thẻ KHÔNG đang mở trong "Bộ hồ sơ": ưu tiên bản nháp chưa lưu của phiên này, sau đó mẫu đã lưu.
+  // draftsVersion buộc vẽ lại khi bản nháp thay đổi (draftsRef là ref).
+  const renderSetTabBadge = (id: string) => {
+    void draftsVersion
+    const draft = draftsRef.current.get(id)
+    if (draft) {
+      if (draft.missing.length > 0 || draft.outOfBounds.length > 0) {
+        return <span className="px-1 py-0.5 rounded text-[9px] bg-amber-500 text-white font-bold" title={draft.missing.join(", ")}>• Thiếu {draft.missing.length || ""} (chưa lưu)</span>
+      }
+      const changed = JSON.stringify(draft.roles) !== draft.initialSnapshot
+      return changed || !draft.templateExisted
+        ? <span className="px-1 py-0.5 rounded text-[9px] bg-sky-600 text-white font-bold">✓ Đã đặt (chưa lưu)</span>
+        : <span className="px-1 py-0.5 rounded text-[9px] bg-emerald-800 text-emerald-100 font-bold">✓ Đã đặt</span>
+    }
+    if (!docTemplateStatus[id]) {
+      return <span className="px-1 py-0.5 rounded text-[9px] bg-amber-500 text-white font-bold">• Chưa đặt</span>
+    }
+    if (!docQrStatus[id]) {
+      return <span className="px-1 py-0.5 rounded text-[9px] bg-amber-500 text-white font-bold">• Thiếu QR</span>
+    }
+    return <span className="px-1 py-0.5 rounded text-[9px] bg-emerald-800 text-emerald-100 font-bold">✓ Đã đặt</span>
+  }
+
   // Nhãn của thẻ đang mở: chỉ tính từ khung sống SAU KHI mẫu nạp xong (trước đó báo "Đang tải").
   const renderActiveDocBadge = (id: string) => {
     if (!templateLoaded || switchingDoc) {
@@ -2377,14 +2587,14 @@ export default function SignTemplateEditorPage() {
         <h3 className="text-[11px] font-extrabold uppercase tracking-wide text-slate-400 mb-1">Vai trò cần đặt khung</h3>
         {isExemptIsoDoc ? (
           <div className="mb-3 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] leading-snug">
-            ℹ️ <strong>Biểu mẫu / Phụ lục</strong>: Không áp dụng quy tắc ký đủ 3 khung. Bạn có thể đặt số khung ký tùy ý (hoặc không đặt khung nếu biểu mẫu không yêu cầu ký).
+            ℹ️ <strong>Biểu mẫu / Phụ lục</strong>: Không áp dụng quy tắc ký đủ 3 khung — đặt số khung ký tùy ý. <strong>QR là bắt buộc</strong> ở mọi tài liệu của bộ.
           </div>
         ) : (
           <p className="text-[11px] text-slate-500 leading-relaxed mb-3">
             Vai trò đã đặt có thể <strong>&quot;Nhân bản&quot;</strong> nếu tài liệu có thêm bước ký khác (vd nhiều phòng ban ký nối tiếp). Chỉ khung chữ ký mới có tuỳ chọn hiện tên/chức vụ.
           </p>
         )}
-        {missingRequired.length > 0 && roles.some((r) => r.placed) && !isExemptIsoDoc && (
+        {missingRequired.length > 0 && roles.some((r) => r.placed) && (
           <div className="mb-3 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-snug">
             <div className="font-bold flex items-center gap-1.5 text-amber-800 mb-1">
               <AlertTriangle size={13} className="text-amber-600 shrink-0" />
@@ -2750,7 +2960,8 @@ export default function SignTemplateEditorPage() {
                 void handleSwitchIsoDoc(
                   docId,
                   isoDocData?.file_signed_pdf_url || isoDocData?.file_goc_url || paramPdfUrl,
-                  isoDocData?.loai_tai_lieu || paramLoai,
+                  // Tài liệu cha lưu mẫu theo MÃ (không theo loại dùng chung) — 2026-12-06.
+                  isoDocData?.ma_tai_lieu || isoDocData?.loai_tai_lieu || paramLoai,
                   isoDocData?.ma_tai_lieu ? `${isoDocData.ma_tai_lieu} · ${isoDocData.ten_tai_lieu || ""}` : (isoDocData?.ten_tai_lieu || paramLoai),
                 )
               }
@@ -2760,15 +2971,7 @@ export default function SignTemplateEditorPage() {
             }`}
           >
             <span>📄 Quy trình chính ({isoDocData?.ma_tai_lieu || "Tài liệu"})</span>
-            {activeDocId === docId ? (
-              renderActiveDocBadge(docId)
-            ) : docTemplateStatus[docId] === "co_khung" ? (
-              <span className="px-1 py-0.5 rounded text-[9px] bg-emerald-800 text-emerald-100 font-bold">✓ Đã đặt</span>
-            ) : docTemplateStatus[docId] === "rong" ? (
-              <span className="px-1 py-0.5 rounded text-[9px] bg-white/20 text-white/80 font-medium" title="Đã lưu là biểu mẫu không cần khung ký">Không ký</span>
-            ) : (
-              <span className="px-1 py-0.5 rounded text-[9px] bg-amber-500 text-white font-bold">• Chưa đặt</span>
-            )}
+            {activeDocId === docId ? renderActiveDocBadge(docId) : renderSetTabBadge(docId)}
           </button>
           {isoChildDocs.map((child, idx) => (
             <button
@@ -2786,15 +2989,7 @@ export default function SignTemplateEditorPage() {
               }`}
             >
               <span>📑 Biểu mẫu: {child.ma_tai_lieu || child.ten_tai_lieu || `Hồ sơ ${idx + 1}`}</span>
-              {activeDocId === child.id ? (
-                renderActiveDocBadge(child.id)
-              ) : docTemplateStatus[child.id] === "co_khung" ? (
-                <span className="px-1 py-0.5 rounded text-[9px] bg-emerald-800 text-emerald-100 font-bold">✓ Đã đặt</span>
-              ) : docTemplateStatus[child.id] === "rong" ? (
-                <span className="px-1 py-0.5 rounded text-[9px] bg-white/20 text-white/80 font-medium" title="Đã lưu là biểu mẫu không cần khung ký">Không ký</span>
-              ) : (
-                <span className="px-1 py-0.5 rounded text-[9px] bg-amber-500 text-white font-bold">• Chưa đặt</span>
-              )}
+              {activeDocId === child.id ? renderActiveDocBadge(child.id) : renderSetTabBadge(child.id)}
             </button>
           ))}
         </div>
@@ -3320,6 +3515,37 @@ export default function SignTemplateEditorPage() {
                 className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-700 text-white hover:bg-slate-800 shadow-sm"
               >
                 Đúng, không cần ký
+              </button>
+            </div>
+          </div>
+        </ModalShell>
+      )}
+      {qrSkipConfirm && (
+        <ModalShell title="QR chưa đặt vị trí" onClose={() => setQrSkipConfirm(false)} maxWidth="sm">
+          <div className="space-y-4 pt-2">
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Chưa đặt khung <strong>QR tra cứu</strong> trên văn bản. Nếu <strong>bỏ qua</strong>, file sau khi ký sẽ
+              {" "}<strong>không có mã QR</strong> ở bất kỳ trang nào.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2 justify-end pt-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => {
+                  setQrSkipConfirm(false)
+                  const qrRole = roles.find((r) => r.loai === "qr" && !r.hiddenForDoc)
+                  if (qrRole) armRole(qrRole.id, pendingAnchorByRole[qrRole.id] ?? "dau")
+                }}
+                className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50"
+              >
+                Quay lại đặt QR
+              </button>
+              <button
+                type="button"
+                onClick={() => { setQrSkipConfirm(false); void handleConfirmAndSend({ skipQr: true }) }}
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-700 text-white hover:bg-slate-800 shadow-sm"
+              >
+                Bỏ qua — không có QR
               </button>
             </div>
           </div>

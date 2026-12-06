@@ -1244,3 +1244,11 @@ Báo cáo định mức "Ký nhiều bước qua Văn bản nội bộ" tạo v�
 - "Sửa thông tin" (`edit-doc-modal.tsx`, Nháp / Bị trả về) có ô **Người phê duyệt**: Công ty ⇒ `/api/documents/approvers`, Đơn vị
   ⇒ `/api/documents/dept-leader`; loại người đang ký bước; lưu `phe_duyet_user_id` + `phe_duyet` (tên). KT./TM./TL./TUQ. vẫn chọn
   lúc ký (`phe_duyet_is_kt` là LEGACY, không sửa).
+
+## GĐ2 sửa ký số (2026-12-06, chờ test tay, không migration)
+- Màn cài đặt vị trí (Văn bản): chưa đặt khung QR ⇒ hộp "QR chưa đặt vị trí — Quay lại đặt QR / Bỏ qua — không có QR".
+  `buildPlacementKyFromTemplate` ghi `_mau.khong_qr = true` khi mẫu không có khung QR ⇒ route ký (`pdfQrBuf`) KHÔNG đóng QR
+  (bỏ QR dự phòng góc phải trên mọi trang). Văn bản chốt mẫu trước đây (không cờ) giữ hành vi cũ. Office {{QR}} không đổi.
+- Văn bản CHỈ Lãnh đạo ký (`so_buoc_tong = 0`) nay cũng bắt buộc qua màn cài đặt vị trí (bỏ nhánh `leaderOnly` ở
+  `handleGuiKy` + route `gui_ky` — thay quy tắc GĐ7 2026-11-30). Nút "Vào cài đặt vị trí" cho mọi văn bản PDF. Văn bản đang
+  luân chuyển với `placement_ky = {}` vẫn ký kiểu kéo-thả cũ.

@@ -4015,6 +4015,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
 
   const renderViewMode = () => (
     <DetailSplitLayout
+        mobilePrimary={primaryAction}
       mobileTab={mobileTab}
       onMobileTabChange={setMobileTab}
       header={

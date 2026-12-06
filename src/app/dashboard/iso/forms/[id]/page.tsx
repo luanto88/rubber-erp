@@ -49,6 +49,7 @@ import { IsoShell } from "../../_components/iso-shell"
 import { canSeeAllIsoForms, isFormInstanceRelated, readCachedIsoUser } from "../../_components/iso-access"
 import { DistributionModal } from "../../_components/distribution-modal"
 import { ModalShell } from "../../../_components/modal-shell"
+import { ReasonConfirmDialog } from "../../../_components/reason-confirm-dialog"
 import { PinDialog } from "../../../_components/doc-ui/pin-dialog"
 import { authFetch } from "@/lib/auth-fetch"
 import {
@@ -143,38 +144,20 @@ function urlIsPdf(url: string | null): boolean {
 }
 
 
-// ─── Return Modal ─────────────────────────────────────────────────────────────
+// ─── Từ chối (Return) Modal ────────────────────────────────────────────────────
+// Hộp lý do dùng chung: Enter gửi, Shift+Enter xuống dòng. Tên nút ISO thống nhất "Từ chối" (2026-12-06).
 function ReturnModal({ onConfirm, onClose }: { onConfirm: (lyDo: string) => void; onClose: () => void }) {
-  const [lyDo, setLyDo] = useState("")
-  const [err, setErr] = useState("")
   return (
-    <ModalShell
-      title="Trả về hồ sơ"
-      onClose={onClose}
-      maxWidth="sm"
-      footer={
-        <>
-          <button onClick={onClose} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">Hủy</button>
-          <button
-            onClick={() => { if (!lyDo.trim()) { setErr("Vui lòng nhập lý do"); return } onConfirm(lyDo) }}
-            className="flex items-center gap-2 px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold rounded-xl"
-          >
-            Xác nhận trả về
-          </button>
-        </>
-      }
-    >
-      <label className="text-xs font-bold text-slate-600 block mb-1.5">Lý do trả về</label>
-      <textarea
-        className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-rose-400 resize-none mb-3"
-        rows={3}
-        value={lyDo}
-        onChange={(e) => { setLyDo(e.target.value); setErr("") }}
-        placeholder="Nhập lý do..."
-        autoFocus
-      />
-      {err && <div className="mb-3 text-xs text-red-600 flex items-center gap-1"><AlertTriangle size={12} />{err}</div>}
-    </ModalShell>
+    <ReasonConfirmDialog
+      title="Từ chối hồ sơ"
+      points={["Hồ sơ quay về người lập để chỉnh sửa và ký lại từ đầu."]}
+      reasonLabel="Lý do từ chối"
+      reasonPlaceholder="Nhập lý do..."
+      confirmLabel="Từ chối"
+      busy={false}
+      onConfirm={(lyDo) => onConfirm(lyDo)}
+      onCancel={onClose}
+    />
   )
 }
 
@@ -430,7 +413,10 @@ function SignPlacementModal({
   errorMessage,
   onConfirm,
   onClose,
+  onReturn,
 }: {
+  /** Có quyền từ chối ở bước này ⇒ hiện nút "Từ chối" ngay trong màn ký (2026-12-06). */
+  onReturn?: () => void
   action: "soan_thao" | "xem_xet" | "phe_duyet" | "ky_buoc"
   stepIndex?: number
   totalSteps?: number
@@ -487,7 +473,9 @@ function SignPlacementModal({
   // Luồng ký chia 2 bước: PIN phải xác thực đúng (chặn, gọi /api/sign/verify)
   // TRƯỚC khi hiện canvas PDF đặt vị trí chữ ký — mirror iso/documents/[id]/page.tsx
   // (pinModal/placementModal) và documents/[id]/page.tsx (Cập nhật 2026-07-24).
-  const [step, setStep] = useState<"pin" | "placement">("pin")
+  // Chuẩn ký thống nhất (2026-12-06): vào màn ký đọc hồ sơ trước, bấm "Ký" mới hỏi PIN.
+  const [step] = useState<"pin" | "placement">("placement")
+  const [pinOpen, setPinOpen] = useState(false)
   const [pin, setPin] = useState("")
   const [pinError, setPinError] = useState("")
   const [pinVerifying, setPinVerifying] = useState(false)
@@ -1168,7 +1156,8 @@ function SignPlacementModal({
       })
       const json = await res.json() as { error?: string }
       if (!res.ok) { setPinError(json.error ?? "PIN không đúng"); return }
-      setStep("placement")
+      setPinOpen(false)
+      void handleConfirm()
     } catch {
       setPinError("Không thể xác thực PIN, vui lòng thử lại")
     } finally {
@@ -1176,8 +1165,25 @@ function SignPlacementModal({
     }
   }
 
+  // Bấm "Ký": kiểm nội dung bắt buộc + đã xem đủ vị trí ký, rồi mới mở hộp PIN.
+  const handleConfirmClick = () => {
+    setConfirmError("")
+    if (isFinalStep && ghiChuBox && !ghiChuOff && !userNote.trim()) {
+      setConfirmError("Mẫu hồ sơ này có khung Ghi chú. Vui lòng nhập ý kiến chỉ đạo, hoặc bấm “Không ghi ý kiến” nếu không cần.")
+      return
+    }
+    if (showCanvas && unreviewedPages.length > 0) {
+      goToPage(unreviewedPages[0])
+      setConfirmError(`Bạn chưa kiểm tra vị trí ký tại Trang ${unreviewedPages[0]}. Vui lòng duyệt qua tất cả các vị trí ký trước khi xác nhận.`)
+      return
+    }
+    setPin("")
+    setPinError("")
+    setPinOpen(true)
+  }
+
   const handleConfirm = async () => {
-    if (!pin.trim()) { setStep("pin"); setPinError("Vui lòng nhập lại PIN"); return }
+    if (!pin.trim()) { setPinOpen(true); setPinError("Vui lòng nhập lại PIN"); return }
 
     if (isFinalStep && ghiChuBox && !ghiChuOff && !userNote.trim()) {
       setConfirmError("Mẫu hồ sơ này có khung Ghi chú. Vui lòng nhập ý kiến chỉ đạo, hoặc bấm “Không ghi ý kiến” nếu không cần.")
@@ -1327,23 +1333,6 @@ function SignPlacementModal({
     ? `Ký bước ${stepIndex + 1}/${totalSteps}${isFirstStep ? " (Người lập)" : isFinalStep ? " (Phê duyệt)" : ""}`
     : action === "soan_thao" ? "Ký và gửi hồ sơ" : action === "xem_xet" ? "Ký xem xét" : "Ký phê duyệt"
 
-  // Bước 1: chỉ hiện PIN, chưa tải/hiện PDF. Đúng PIN mới chuyển sang bước 2.
-  if (step === "pin") {
-    return (
-      <PinDialog
-        title={stepLabel}
-        icon={Pen}
-        pin={pin}
-        onPinChange={(v) => { setPin(v); setPinError("") }}
-        error={pinError}
-        busy={pinVerifying}
-        busyLabel="Đang xác thực..."
-        onConfirm={() => void handleVerifyPin()}
-        onClose={onClose}
-      />
-    )
-  }
-
   // Bước 2: PIN đã xác thực đúng — overlay toàn màn hình để đặt vị trí chữ ký,
   // chỉ còn cuộn dọc thay vì hộp thoại max-w-3xl/55vh cũ (2 thanh cuộn ngang+dọc).
   // Rail thumbnail các trang (Doc-UI GĐ5 — vỏ dùng chung) — trang có khung ký sáng màu vai trò
@@ -1436,6 +1425,22 @@ function SignPlacementModal({
   ) : null
 
   return (
+    <>
+    {pinOpen && (
+      <PinDialog
+        title={stepLabel}
+        icon={Pen}
+        pin={pin}
+        onPinChange={(v) => { setPin(v); setPinError("") }}
+        error={pinError}
+        busy={pinVerifying || acting}
+        busyLabel={pinVerifying ? "Đang xác thực..." : "Đang ký..."}
+        confirmLabel="Ký"
+        onConfirm={() => void handleVerifyPin()}
+        onClose={() => setPinOpen(false)}
+        zIndexClassName="z-[60]"
+      />
+    )}
     <SignWorkspaceShell
       eyebrow="Ký hồ sơ thực hiện ISO"
       title={stepLabel}
@@ -1532,11 +1537,21 @@ function SignPlacementModal({
           </div>
         )}
 
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-1.5">
+          {onReturn && (
+            <button
+              type="button"
+              onClick={onReturn}
+              disabled={acting}
+              className="rounded-xl border border-rose-200 px-3 py-2.5 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+            >
+              Từ chối
+            </button>
+          )}
           <SignFooterActions
             onCancel={onClose}
-            onConfirm={() => void handleConfirm()}
-            confirmLabel={acting ? "Đang xử lý..." : "Ký xác nhận"}
+            onConfirm={handleConfirmClick}
+            confirmLabel={acting ? "Đang xử lý..." : "Ký"}
             confirmIcon={<Pen size={13} />}
             busy={acting}
           />
@@ -2120,6 +2135,7 @@ function SignPlacementModal({
         )}
       </SignCanvasArea>
     </SignWorkspaceShell>
+    </>
   )
 }
 
@@ -2946,6 +2962,7 @@ export default function IsoFormInstancePage() {
     const prevTrangThai = instance.trang_thai
     const prevCapTl = instance.cap_tl
     setShowReturnModal(false)
+    setSignModal(null)
     setSaving(true)
     setActionError(null)
     try {
@@ -3293,7 +3310,7 @@ export default function IsoFormInstancePage() {
     signSecondary.push({ key: "recall", label: "Thu hồi", icon: <Undo2 size={14} />, onClick: () => { setRecallReason(""); setRecallOpen(true) }, title: "Đưa hồ sơ đã gửi về bản nháp để sửa hoặc xoá" })
   }
   const signDanger: SignAction[] = canReturn
-    ? [{ key: "tra_ve", label: "Trả về", icon: <RotateCcw size={14} />, onClick: () => setShowReturnModal(true) }]
+    ? [{ key: "tra_ve", label: "Từ chối", icon: <RotateCcw size={14} />, onClick: () => setShowReturnModal(true) }]
     : []
 
   // ── Doc-UI GĐ2: dữ liệu timeline — cùng công thức với bản TimelineStep cũ ──
@@ -3481,6 +3498,7 @@ export default function IsoFormInstancePage() {
         )}
 
         <DetailSplitLayout
+        mobilePrimary={signPrimary}
           mobileTab={mobileTab}
           onMobileTabChange={setMobileTab}
           document={<>
@@ -4014,6 +4032,7 @@ export default function IsoFormInstancePage() {
           errorMessage={actionError}
           onConfirm={handleSignConfirm}
           onClose={() => setSignModal(null)}
+          onReturn={canReturn ? () => setShowReturnModal(true) : undefined}
         />
       )}
 

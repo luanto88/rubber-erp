@@ -331,6 +331,7 @@ export default function QualityDateDetailPage() {
     <div className={moduleThemeClass("mint")}>
       {toastNode}
       <DetailSplitLayout
+        mobilePrimary={primary}
         mobileTab={mobileTab}
         onMobileTabChange={setMobileTab}
         header={

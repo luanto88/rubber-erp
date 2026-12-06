@@ -107,3 +107,17 @@ Hook `src/app/dashboard/_components/use-signing-return.tsx` (`useSigningReturn({
 trước đã ký); trả `action` (đưa vào `danger` của `SignActionBox`) + `dialog` (`ReasonConfirmDialog`, lý do bắt buộc, POST
 `/api/signing/return-request`). Đã gắn: Bảo trì, Đề nghị mua, Kiểm nghiệm ngày, Báo cáo định mức, Báo cáo kho theo ngày. Hook gọi
 TRƯỚC mọi `return` sớm của trang. Trang chi tiết mới có ký số ⇒ dùng hook này, không tự viết lại điều kiện.
+
+## I. Chuẩn màn ký số (GĐ3, 2026-12-06, chờ test tay)
+Áp cho Văn bản, ISO tài liệu (ký hàng loạt), ISO Thực hiện hồ sơ, màn ký chung `ky/[id]` (Bảo trì / Điều xe / KN / ĐNMVT…).
+- Luồng: bấm "Ký / Phê duyệt" ⇒ VÀO MÀN KÝ đọc tài liệu + xê dịch khung ⇒ bấm "Ký" ⇒ hộp PIN (`PinDialog`, z-[60] trên màn ký;
+  Enter = ký). Đã bỏ bước nhập PIN TRƯỚC khi xem tài liệu ở Văn bản + Thực hiện hồ sơ. Server vẫn kiểm PIN khi ký.
+- Màn ký có nút trả lại ngay trong chân màn: "Trả về" (Văn bản, `ky/[id]`), "Từ chối" (ISO). Nút ngoài trang chi tiết giữ nguyên.
+  Tên thống nhất: ISO (tài liệu + Thực hiện hồ sơ) = "Từ chối"; module khác = "Trả về".
+- Mọi hộp lý do trả về / từ chối dùng `ReasonConfirmDialog` (Enter gửi, Shift+Enter xuống dòng, Esc thôi; prop `error` hiện lỗi máy chủ).
+- Chân màn ký MỘT hàng ở mọi khổ: mobile ẩn chữ phụ / nút Hủy (đã có nút đóng trên thanh tiêu đề), nút chính ghi "Ký".
+- Trang chi tiết mobile: `MobileSignBar` (`doc-ui/mobile-sign-bar.tsx`) — nút chính nổi ở đáy cả 2 tab "Tài liệu / Ký duyệt";
+  `DetailSplitLayout` nhận `mobilePrimary` (truyền đúng `primary` của SignActionBox). Đã gắn: Văn bản, ISO tài liệu, Thực hiện hồ sơ,
+  Bảo trì, Đề nghị mua, Kiểm nghiệm ngày.
+- Icon mắt bật/tắt tên / chức vụ / tiền tố: góc PHẢI TRÊN, ra ngoài khung (`-top-3.5 -right-3.5`, tròn 24px nền trắng);
+  núm co giãn giữ góc phải dưới.

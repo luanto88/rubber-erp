@@ -24,7 +24,10 @@ export function ReasonConfirmDialog({
   onConfirm,
   onCancel,
   extra,
+  error,
 }: {
+  /** Lỗi từ máy chủ hiển thị ngay dưới ô lý do (hộp vẫn mở để sửa / thử lại). */
+  error?: string
   title: string
   subtitle?: ReactNode
   points: ReactNode[]
@@ -132,6 +135,7 @@ export function ReasonConfirmDialog({
               <span className="mt-1 block text-[11px] text-slate-400">Enter = xác nhận · Shift+Enter = xuống dòng · Esc = thôi</span>
             </label>
           ) : null}
+          {error ? <p className="mt-2 text-xs font-semibold text-red-600">{error}</p> : null}
         </div>
 
         <div className="grid grid-cols-2 gap-2 border-t border-slate-200 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:flex sm:justify-end sm:px-5 sm:pb-4">

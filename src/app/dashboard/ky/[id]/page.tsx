@@ -1,5 +1,6 @@
 "use client"
 
+import { ReasonConfirmDialog } from "../../_components/reason-confirm-dialog"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { BarChart3, ChevronDown, ChevronUp, Loader2, X } from "lucide-react"
@@ -142,7 +143,6 @@ export default function SignScreenPage() {
   // "Trả về" — chỉ có ý nghĩa khi có (các) người ký TRƯỚC mình đã ký xong; nếu mình là người
   // đầu tiên thì không có gì để trả về (dùng "Hủy yêu cầu" ở màn danh sách module thay thế).
   const [returnOpen, setReturnOpen] = useState(false)
-  const [returnReason, setReturnReason] = useState("")
   const [returnError, setReturnError] = useState("")
   const [returning, setReturning] = useState(false)
 
@@ -649,14 +649,14 @@ export default function SignScreenPage() {
   }
 
   const openReturn = () => {
-    setReturnReason("")
     setReturnError("")
     setReturnOpen(true)
   }
 
-  const handleConfirmReturn = async () => {
+  const handleConfirmReturn = async (reasonArg?: string) => {
     if (!me || !yeuCau) return
-    if (!returnReason.trim()) {
+    const returnReason = (reasonArg ?? "").trim()
+    if (!returnReason) {
       setReturnError("Vui lòng nhập lý do trả về")
       return
     }
@@ -672,7 +672,7 @@ export default function SignScreenPage() {
       const res = await fetch("/api/signing/return-request", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
-        body: JSON.stringify({ yeuCauId: yeuCau.id, lyDo: returnReason.trim() }),
+        body: JSON.stringify({ yeuCauId: yeuCau.id, lyDo: returnReason }),
       })
       const json = (await res.json()) as { error?: string }
       if (!res.ok) {
@@ -983,8 +983,9 @@ export default function SignScreenPage() {
         </div>
 
         {/* Action bar */}
-        <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-3.5 shadow-[0_-4px_12px_rgba(15,23,42,0.06)] lg:right-64">
-          <div className="text-[12.5px] font-semibold text-slate-500">
+        {/* Một hàng ở mọi khổ màn hình (2026-12-06): mobile ẩn câu mô tả khi đang có nút hành động. */}
+        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 py-2.5 shadow-[0_-4px_12px_rgba(15,23,42,0.06)] sm:gap-3 sm:px-5 sm:py-3.5 lg:right-64">
+          <div className={`min-w-0 text-[12.5px] font-semibold text-slate-500 ${myNguoiKy && !iAlreadySigned && myTurn ? "hidden sm:block" : ""}`}>
             {!myNguoiKy
               ? "Bạn không có phần ký trên hồ sơ này — chỉ xem."
               : iAlreadySigned
@@ -994,11 +995,11 @@ export default function SignScreenPage() {
                   : <>Có <b className="text-slate-800">{mySignaturePositions.length}</b> khung cần ký — không cần đọc hết tài liệu.</>}
           </div>
           {myNguoiKy && !iAlreadySigned && myTurn && (
-            <div className="flex gap-2.5">
+            <div className="flex w-full items-center gap-1.5 sm:w-auto sm:gap-2.5">
               {canReturn && (
                 <button
                   onClick={openReturn}
-                  className="rounded-xl border border-rose-300 bg-white px-4 py-2 text-[13px] font-bold text-rose-600 hover:bg-rose-50"
+                  className="rounded-xl border border-rose-300 bg-white px-3 py-2 text-[13px] font-bold text-rose-600 hover:bg-rose-50 sm:px-4"
                 >
                   Trả về
                 </button>
@@ -1006,15 +1007,15 @@ export default function SignScreenPage() {
               <button
                 onClick={onPreviewNext}
                 disabled={!myFields.length}
-                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-[13px] font-bold text-slate-700 hover:bg-slate-50"
+                className="min-w-0 flex-1 truncate rounded-xl border border-slate-300 bg-white px-3 py-2 text-[13px] font-bold text-slate-700 hover:bg-slate-50 sm:flex-none sm:px-4"
               >
-                {previewPage === -1 ? "Xem khung của tôi" : "Khung tiếp theo"}
+                {previewPage === -1 ? (<><span className="sm:hidden">Khung của tôi</span><span className="hidden sm:inline">Xem khung của tôi</span></>) : "Khung tiếp"}
               </button>
               <button
                 onClick={openConfirm}
-                className="rounded-xl bg-[#2f5d52] px-4 py-2 text-[13px] font-bold text-white hover:bg-[#1c3a32]"
+                className="shrink-0 rounded-xl bg-[#2f5d52] px-4 py-2 text-[13px] font-bold text-white hover:bg-[#1c3a32]"
               >
-                Ký xác nhận
+                Ký
               </button>
             </div>
           )}
@@ -1030,7 +1031,7 @@ export default function SignScreenPage() {
         {mobileFlowOpen ? <ChevronDown size={14} className="text-slate-400" /> : <ChevronUp size={14} className="text-slate-400" />}
       </button>
 
-      {(mobileFlowOpen || confirmOpen || returnOpen) && (
+      {(mobileFlowOpen || confirmOpen) && (
         <div
           className="fixed inset-0 z-40 bg-slate-900/35"
           onClick={() => {
@@ -1131,55 +1132,22 @@ export default function SignScreenPage() {
         </div>
       )}
 
-      {/* Return-request sheet — cùng cơ chế canh giữa với sheet xác nhận ký ở trên. */}
+      {/* Trả về — hộp lý do dùng chung (Enter gửi, Shift+Enter xuống dòng, Esc thôi) — 2026-12-06. */}
       {returnOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
-        <div className="w-full max-w-[420px] max-h-[85dvh] overflow-y-auto rounded-t-2xl bg-white p-5 shadow-[0_-12px_32px_rgba(15,23,42,0.25)] sm:rounded-2xl sm:shadow-2xl">
-          <div className="mx-auto mb-3.5 h-1 w-10 rounded-full bg-slate-200 sm:hidden" />
-          <div className="mb-1 flex items-start justify-between">
-            <h4 className="text-[15px] font-extrabold text-slate-800">Trả về hồ sơ</h4>
-            <button onClick={() => !returning && setReturnOpen(false)} className="text-slate-400 hover:text-slate-600">
-              <X size={18} />
-            </button>
-          </div>
-          <p className="mb-4 text-xs text-slate-500">
-            Khung ký của người ký trước sẽ được đặt lại về &quot;chưa ký&quot; để họ sửa & ký lại.
-            Chỉ dùng khi cần sửa vị trí ký/chọn nhầm người — nếu cần sửa nội dung/số liệu trên
-            file, hãy dùng &quot;Hủy yêu cầu&quot; ở màn danh sách rồi tạo lại từ đầu.
-          </p>
-          <div className="mb-4">
-            <label className="mb-1 block text-[10.5px] font-bold uppercase tracking-wide text-slate-400">
-              Lý do trả về <span className="text-rose-500">*</span>
-            </label>
-            <textarea
-              value={returnReason}
-              onChange={(e) => setReturnReason(e.target.value)}
-              rows={3}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-rose-500"
-              placeholder="Vd: đặt sai vị trí ký, cần đổi người phê duyệt..."
-              autoFocus
-            />
-            {returnError && <p className="mt-1 text-xs font-semibold text-red-600">{returnError}</p>}
-          </div>
-          <div className="flex gap-2.5">
-            <button
-              onClick={() => setReturnOpen(false)}
-              disabled={returning}
-              className="flex-1 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50"
-            >
-              Để sau
-            </button>
-            <button
-              onClick={handleConfirmReturn}
-              disabled={returning}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 py-2.5 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-60"
-            >
-              {returning && <Loader2 size={14} className="animate-spin" />}
-              Trả về
-            </button>
-          </div>
-        </div>
-        </div>
+        <ReasonConfirmDialog
+          title="Trả về hồ sơ"
+          points={[
+            "Khung ký của người ký trước được đặt lại về \"chưa ký\" để họ sửa & ký lại.",
+            "Cần sửa nội dung / số liệu trên file: dùng \"Hủy yêu cầu\" ở màn danh sách rồi tạo lại.",
+          ]}
+          reasonLabel="Lý do trả về"
+          reasonPlaceholder="Vd: đặt sai vị trí ký, cần đổi người phê duyệt..."
+          confirmLabel="Trả về"
+          busy={returning}
+          error={returnError}
+          onConfirm={(reason) => void handleConfirmReturn(reason)}
+          onCancel={() => { if (!returning) setReturnOpen(false) }}
+        />
       )}
 
       {/* Ngăn kéo "Bằng chứng tồn kho" — chỉ module Đề nghị mua. Số liệu là BẢN CHỤP lúc gửi ký. */}

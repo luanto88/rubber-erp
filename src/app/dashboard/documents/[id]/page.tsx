@@ -89,6 +89,7 @@ import { SignActionBox, type SignAction } from "@/app/dashboard/_components/doc-
 import { TimelineSteps, TimelineProgress, type TimelineStepItem } from "@/app/dashboard/_components/doc-ui/timeline-steps"
 import { StatusSummaryBar } from "@/app/dashboard/_components/doc-ui/inspector-card"
 import { computeAutoFitFontSize } from "@/lib/signing/text-fit"
+import { ReasonConfirmDialog } from "../../_components/reason-confirm-dialog"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { PinDialog } from "@/app/dashboard/_components/doc-ui/pin-dialog"
 import {
@@ -226,7 +227,7 @@ function SignBlockCard({
 
   return (
     <div
-      className={`relative w-full h-full border rounded flex justify-center pl-1 pr-5 transition-colors ${
+      className={`relative w-full h-full border rounded flex justify-center px-1 transition-colors ${
         alignBottom ? "items-end pb-0.5" : "items-center"
       } ${active ? toneCls.on : "border-dashed border-slate-300 bg-slate-100/85 text-slate-400 opacity-60"}`}
       style={{ fontFamily: SIGN_TEXT_FONT_FAMILY }}
@@ -245,11 +246,12 @@ function SignBlockCard({
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => { e.stopPropagation(); onToggle() }}
         title={toggleTitle}
-        className={`absolute -top-1 -right-1 p-2 rounded-full flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-black/5 ${
+        // Icon mắt ở GÓC PHẢI TRÊN, ra ngoài khung — tách xa núm co giãn (góc phải dưới) để dễ bấm (2026-12-06).
+        className={`absolute -top-3.5 -right-3.5 h-6 w-6 rounded-full bg-white shadow ring-1 ring-slate-200 flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-slate-50 ${
           active ? toneCls.eye : "text-slate-400 hover:text-slate-700"
         }`}
       >
-        {active ? <Eye size={12} /> : <EyeOff size={12} />}
+        {active ? <Eye size={13} /> : <EyeOff size={13} />}
       </button>
     </div>
   )
@@ -321,7 +323,10 @@ function SignPlacementModal({
   docId,
   onConfirm,
   onClose,
+  onReturn,
 }: {
+  /** Có quyền trả về ở bước này ⇒ hiện nút "Trả về" ngay trong màn ký (2026-12-06). */
+  onReturn?: () => void
   stepLabel: string
   sourceFileUrl: string | null
   fileExt: string | null
@@ -396,7 +401,9 @@ function SignPlacementModal({
   // (chặn, gọi /api/sign/verify) TRƯỚC khi hiện canvas PDF đặt vị trí chữ ký — tránh vừa
   // tốn công đặt vị trí vừa phải nhập lại PIN nếu gõ sai, và không tải PDF lãng phí nếu
   // người dùng hủy ngay ở bước nhập PIN.
-  const [step, setStep] = useState<"pin" | "placement">("pin")
+  // Chuẩn ký thống nhất (2026-12-06): vào màn ký ĐỌC văn bản trước, bấm "Xác nhận ký" mới hỏi PIN.
+  const [step] = useState<"pin" | "placement">("placement")
+  const [pinOpen, setPinOpen] = useState(false)
   const [pin, setPin] = useState("")
   const [pinError, setPinError] = useState("")
   const [pinVerifying, setPinVerifying] = useState(false)
@@ -770,9 +777,9 @@ function SignPlacementModal({
       })
       const json = await res.json()
       if (!res.ok) { setPinError(json.error || "PIN không đúng"); return }
-      // Kể cả khi vị trí đã khoá theo mẫu vẫn sang bước xem PDF — người ký phải đọc được nội
-      // dung văn bản và xê dịch chữ ký trong khung trước khi ký, không ký "mù" như trước.
-      setStep("placement")
+      // PIN đúng ⇒ đóng hộp PIN và ký luôn với vị trí đang đặt trên màn ký.
+      setPinOpen(false)
+      handleConfirm()
     } catch {
       setPinError("Không thể xác thực PIN, vui lòng thử lại")
     } finally {
@@ -780,8 +787,22 @@ function SignPlacementModal({
     }
   }
 
+  // Bấm "Xác nhận ký": kiểm nội dung bắt buộc trước, rồi mới mở hộp PIN.
+  const handleConfirmClick = () => {
+    setConfirmError("")
+    if (lockedEntry && lockedGhiChuBox && !ghiChuOff && !ghiChuText.trim()) {
+      setConfirmError(
+        "Mẫu văn bản này có khung Ghi chú. Vui lòng nhập ý kiến chỉ đạo, hoặc bấm “Không ghi ý kiến” nếu không cần.",
+      )
+      return
+    }
+    setPin("")
+    setPinError("")
+    setPinOpen(true)
+  }
+
   const handleConfirm = () => {
-    if (!pin.trim()) { setStep("pin"); setPinError("Vui lòng nhập lại PIN"); return }
+    if (!pin.trim()) { setPinOpen(true); setPinError("Vui lòng nhập lại PIN"); return }
 
     // Chế độ khoá theo mẫu: khung do người soạn thảo chốt, chỉ gửi lên bố cục 3 khối con.
     // Chạy TRƯỚC nhánh kiểm tra canvas để vẫn ký được khi PDF không tải lên xem trước được
@@ -858,31 +879,6 @@ function SignPlacementModal({
     onConfirm(pin, placementObj, signAs)
   }
 
-  // Bước 1: chỉ hiện PIN, chưa tải/hiện PDF. Hộp PIN dùng chung Doc-UI (GĐ4); logic xác
-  // thực vẫn là handleVerifyPin ở trên. Đúng PIN mới chuyển sang bước 2.
-  if (step === "pin") {
-    return (
-      <PinDialog
-        title={stepLabel}
-        icon={ShieldCheck}
-        pin={pin}
-        onPinChange={(v) => { setPin(v); setPinError("") }}
-        error={pinError}
-        busy={pinVerifying || acting}
-        busyLabel={pinVerifying ? "Đang xác thực..." : "Đang ký..."}
-        confirmLabel={lockedPlacement ? "Xác nhận ký" : "Xác nhận"}
-        onConfirm={() => void handleVerifyPin()}
-        onClose={onClose}
-        after={lockedPlacement ? (
-          <p className="text-xs text-brand-800 bg-brand-50 border border-brand-200 rounded-xl px-3 py-2 leading-snug">
-            Vị trí khung ký đã được cố định theo mẫu do người soạn thảo cài đặt. Nhập PIN xong
-            bạn sẽ xem được nội dung văn bản và xê dịch chữ ký trong khung trước khi ký.
-          </p>
-        ) : undefined}
-      />
-    )
-  }
-
   // Bước 2: PIN đã xác thực đúng — hiện canvas PDF toàn màn hình để đặt vị trí chữ ký,
   // mirror layout placementModal của iso/documents/[id]/page.tsx (fixed inset-0 flex-col,
   // vùng canvas flex-1 overflow-auto căn giữa) thay vì hộp thoại max-w-3xl/55vh cũ vốn
@@ -952,6 +948,22 @@ function SignPlacementModal({
   ) : null
 
   return (
+    <>
+    {pinOpen && (
+      <PinDialog
+        title={stepLabel}
+        icon={ShieldCheck}
+        pin={pin}
+        onPinChange={(v) => { setPin(v); setPinError("") }}
+        error={pinError}
+        busy={pinVerifying || acting}
+        busyLabel={pinVerifying ? "Đang xác thực..." : "Đang ký..."}
+        confirmLabel="Ký"
+        onConfirm={() => void handleVerifyPin()}
+        onClose={() => setPinOpen(false)}
+        zIndexClassName="z-[60]"
+      />
+    )}
     <SignWorkspaceShell
       eyebrow="Ký số văn bản"
       title={stepLabel}
@@ -1115,8 +1127,8 @@ function SignPlacementModal({
             </div>
           )}
 
-          <div className="flex items-center gap-2 justify-between flex-wrap">
-            <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 justify-between">
+            <div className="flex min-w-0 items-center gap-2">
               {/* Nhảy thẳng tới trang có khung của mình — tài liệu nhiều trang không phải lật tay */}
               {showCanvas && myFirstPage != null && myFirstPage !== currentPage ? (
                 <button
@@ -1125,11 +1137,12 @@ function SignPlacementModal({
                   className="text-xs font-bold px-3 py-2 rounded-xl border bg-white hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
                   style={{ color: myColor.fg, borderColor: `${myColor.fg}66` }}
                 >
-                  Đi đến vị trí chưa ký (trang {myFirstPage})
+                  <span className="sm:hidden">Tới trang {myFirstPage}</span>
+                  <span className="hidden sm:inline">Đi đến vị trí chưa ký (trang {myFirstPage})</span>
                 </button>
               ) : null}
               {showCanvas && myBoxes.length > 0 && (
-                <span className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
+                <span className="hidden sm:inline text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
                   {myPages.includes(currentPage) ? (
                     <span className="text-emerald-700 font-bold">✓ Đang ở trang ký ({myBoxes.filter((b) => b.page === currentPage).length}/{myBoxes.length} khung)</span>
                   ) : (
@@ -1138,13 +1151,25 @@ function SignPlacementModal({
                 </span>
               )}
             </div>
-            <SignFooterActions
-              onCancel={onClose}
-              onConfirm={() => void handleConfirm()}
-              confirmLabel={acting ? "Đang xử lý..." : "Xác nhận ký"}
-              confirmIcon={<PenLine size={14} />}
-              busy={acting}
-            />
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onReturn && (
+                <button
+                  type="button"
+                  onClick={onReturn}
+                  disabled={acting}
+                  className="rounded-xl border border-rose-200 px-3 py-2.5 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                >
+                  Trả về
+                </button>
+              )}
+              <SignFooterActions
+                onCancel={onClose}
+                onConfirm={handleConfirmClick}
+                confirmLabel={acting ? "Đang xử lý..." : "Ký"}
+                confirmIcon={<PenLine size={14} />}
+                busy={acting}
+              />
+            </div>
           </div>
         </div>
       }
@@ -1908,6 +1933,7 @@ function SignPlacementModal({
           )}
       </SignCanvasArea>
     </SignWorkspaceShell>
+    </>
   )
 }
 
@@ -1943,7 +1969,6 @@ export default function DocumentDetailPage() {
 
   // Trả về modal
   const [traVeModal, setTraVeModal] = useState(false)
-  const [traVeLyDo, setTraVeLyDo] = useState("")
 
   // Đổi người ký bước hiện tại — gỡ kẹt khi người ký đích danh đi vắng
   const [doiNguoiKyModal, setDoiNguoiKyModal] = useState(false)
@@ -2102,12 +2127,8 @@ export default function DocumentDetailPage() {
   // này, gửi thẳng như cũ. Đây CHỈ là điều hướng UI — chưa đụng gì tới
   // api/documents/sign/route.ts hay logic đóng dấu PDF thật.
   const handleGuiKy = async () => {
-    // GĐ7: văn bản CHỈ Lãnh đạo ký (0 bước) ⇒ không qua màn mẫu vị trí — Lãnh đạo tự kéo-thả chữ ký,
-    // tên và QR lúc phê duyệt (luồng ký tự do sẵn có, `allowQrPlacement`).
-    if (doc && (doc.so_buoc_tong || 0) === 0) {
-      void doAction("gui_ky")
-      return
-    }
+    // 2026-12-06: văn bản CHỈ Lãnh đạo ký (0 bước) cũng phải qua màn cài đặt vị trí như mọi văn bản —
+    // người soạn thảo đặt khung, Lãnh đạo chỉ xê dịch trong khung (bỏ luồng ký tự do của GĐ7).
     if (doc && docExt === "pdf" && docSourceUrl) {
       const result = await fetchSecureUrl(`/api/documents/${doc.id}/file-url`)
       if (!result.ok) {
@@ -2244,9 +2265,11 @@ export default function DocumentDetailPage() {
     }
   }
 
-  const handleTraVe = () => void doAction("tra_ve", { ly_do: traVeLyDo }).then(() => {
+  const handleTraVe = (lyDo: string) => void doAction("tra_ve", { ly_do: lyDo }).then(() => {
     setTraVeModal(false)
-    setTraVeLyDo("")
+    // Trả về từ trong màn ký ⇒ đóng luôn màn ký.
+    setSignModal(null)
+    setSignedSourceFileUrl(null)
   })
 
   // Đổi người ký bước đang chờ — nạp danh sách người trong ĐÚNG phòng ban của bước đó
@@ -2484,7 +2507,7 @@ export default function DocumentDetailPage() {
     // đó). File Office đi thẳng (dùng tag {{…}}, không có màn vị trí).
     signPrimary = {
       key: "gui_ky",
-      label: (doc.so_buoc_tong || 0) === 0 ? "Gửi phê duyệt" : docExt === "pdf" ? "Vào cài đặt vị trí" : "Gửi ký",
+      label: docExt === "pdf" ? "Vào cài đặt vị trí" : (doc.so_buoc_tong || 0) === 0 ? "Gửi phê duyệt" : "Gửi ký",
       icon: <Send size={16} />,
       onClick: () => void handleGuiKy(),
       loading: acting,
@@ -2528,7 +2551,7 @@ export default function DocumentDetailPage() {
     })
   }
   const signDanger: SignAction[] = canTraVe
-    ? [{ key: "tra_ve", label: "Trả về", icon: <RotateCcw size={14} />, onClick: () => { setTraVeModal(true); setTraVeLyDo("") }, disabled: acting }]
+    ? [{ key: "tra_ve", label: "Trả về", icon: <RotateCcw size={14} />, onClick: () => setTraVeModal(true), disabled: acting }]
     : []
 
   // ── Doc-UI GĐ2: dữ liệu timeline — cùng công thức với bản TimelineStep cũ ──
@@ -2619,6 +2642,7 @@ export default function DocumentDetailPage() {
       )}
 
       <DetailSplitLayout
+        mobilePrimary={signPrimary}
         mobileTab={mobileTab}
         onMobileTabChange={setMobileTab}
         header={
@@ -2881,6 +2905,7 @@ export default function DocumentDetailPage() {
           docId={doc.id}
           onConfirm={handleSignConfirm}
           onClose={() => { setSignModal(null); setSignedSourceFileUrl(null) }}
+          onReturn={canTraVe ? () => setTraVeModal(true) : undefined}
         />
       )}
 
@@ -2990,43 +3015,18 @@ export default function DocumentDetailPage() {
         </ModalShell>
       )}
 
-      {/* Trả về Modal */}
+      {/* Trả về Modal — hộp lý do dùng chung: Enter gửi, Shift+Enter xuống dòng (2026-12-06) */}
       {traVeModal && (
-        <ModalShell
+        <ReasonConfirmDialog
           title="Trả về văn bản"
-          onClose={() => setTraVeModal(false)}
-          maxWidth="sm"
-          footer={
-            <>
-              <button
-                onClick={handleTraVe}
-                disabled={acting || !traVeLyDo.trim()}
-                className="flex-1 py-2.5 text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-xl transition-all"
-              >
-                {acting ? "Đang xử lý..." : "Trả về"}
-              </button>
-              <button
-                onClick={() => setTraVeModal(false)}
-                disabled={acting}
-                className="px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-all"
-              >
-                Hủy
-              </button>
-            </>
-          }
-        >
-            <div>
-              <label className="text-xs font-bold text-slate-600 block mb-1.5">Lý do trả về <span className="text-red-500">*</span></label>
-              <textarea
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 resize-none"
-                rows={3}
-                placeholder="Nhập lý do hoặc yêu cầu chỉnh sửa..."
-                value={traVeLyDo}
-                onChange={(e) => setTraVeLyDo(e.target.value)}
-                autoFocus
-              />
-            </div>
-        </ModalShell>
+          points={["Văn bản quay về người soạn thảo để chỉnh sửa và gửi ký lại."]}
+          reasonLabel="Lý do trả về"
+          reasonPlaceholder="Nhập lý do hoặc yêu cầu chỉnh sửa..."
+          confirmLabel="Trả về"
+          busy={acting}
+          onConfirm={(lyDo) => handleTraVe(lyDo)}
+          onCancel={() => setTraVeModal(false)}
+        />
       )}
 
       {/* Đổi người ký bước đang chờ */}

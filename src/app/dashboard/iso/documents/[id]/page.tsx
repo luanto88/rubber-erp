@@ -1,5 +1,8 @@
 "use client"
 
+import { ReasonConfirmDialog } from "../../../_components/reason-confirm-dialog"
+import { MobileSignBar } from "../../../_components/doc-ui/mobile-sign-bar"
+
 import { Fragment, useCallback, useEffect, useRef, useState } from "react"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { supabase } from "@/lib/supabase"
@@ -491,10 +494,72 @@ export default function IsoDocumentDetailPage() {
     if (!doc || !factoryId) return
     if (searchParams.get("confirmedSignTemplate") !== "1") return
     autoSendTriedRef.current = true
-    setTemplateConfirmed(true)
+    // KHÔNG bật templateConfirmed ở đây — trạng thái đọc từ mau_vi_tri (effect bên dưới), để
+    // reload trang / người ký khác đăng nhập vẫn thấy đúng nút "Ký & Gửi" (lỗi 2026-12-06).
     router.replace(`/dashboard/iso/documents/${docId}`)
     showToast(true, "Đã lưu cài đặt vị trí ký thành công. Vui lòng bấm Ký để tiến hành gửi duyệt.")
   }, [doc, factoryId, searchParams, docId, router])
+
+  // Bộ tài liệu đã cài đặt đủ vị trí ký chưa — đọc từ mau_vi_tri (cùng thứ tự khoá với màn ký
+  // hàng loạt): mọi tài liệu PDF trong bộ (cha + phụ lục) phải có mẫu chứa khung QR.
+  const [templateMissingDocs, setTemplateMissingDocs] = useState<string[]>([])
+  const markOf = (d: unknown) => {
+    const m = d as { vi_tri_ky_xac_nhan_at?: string | null; vi_tri_ky_file_goc?: string | null } | null
+    return `${m?.vi_tri_ky_xac_nhan_at || ""}@${m?.vi_tri_ky_file_goc || ""}`
+  }
+  const childDocsKey = childDocs.map((c) => `${c.id}:${c.ma_tai_lieu || ""}:${c.loai_tai_lieu || ""}:${c.file_goc_url || ""}:${markOf(c)}`).join("|")
+  const parentMarkKey = markOf(doc)
+  useEffect(() => {
+    if (isNew || !doc || !factoryId) return
+    let cancelled = false
+    const run = async () => {
+      const isPdf = (u?: string | null) => !!u && /\.pdf$/i.test(u.split("?")[0])
+      const items = [doc, ...childDocs].filter((d) => isPdf(d.file_goc_url) || isPdf(d.file_signed_pdf_url))
+      if (items.length === 0) {
+        setTemplateMissingDocs([])
+        setTemplateConfirmed(true)
+        return
+      }
+      const keysFor = (d: Pick<IsoDocument, "ma_tai_lieu" | "loai_tai_lieu">) => {
+        const ma = (d.ma_tai_lieu || "").trim()
+        const loai = (d.loai_tai_lieu || "").trim()
+        return [ma ? `iso:code:${ma}` : "", ma ? `iso:loai:${ma}` : "", ma, loai ? `iso:loai:${loai}` : ""].filter(Boolean)
+      }
+      const allKeys = Array.from(new Set(items.flatMap(keysFor)))
+      const { data, error } = await supabase
+        .from("mau_vi_tri")
+        .select("loai_tai_lieu, phien_ban, khung")
+        .eq("factory_id", factoryId)
+        .in("loai_tai_lieu", allKeys)
+        .order("phien_ban", { ascending: false })
+      if (cancelled) return
+      if (error) {
+        console.warn("[iso] không đọc được mẫu vị trí ký:", error.message)
+        return
+      }
+      const latest = new Map<string, Array<{ vai_tro?: string; loai?: string }>>()
+      for (const row of (data || []) as Array<{ loai_tai_lieu: string; khung: unknown }>) {
+        if (!latest.has(row.loai_tai_lieu)) latest.set(row.loai_tai_lieu, Array.isArray(row.khung) ? row.khung : [])
+      }
+      const missing: string[] = []
+      for (const d of items) {
+        const key = keysFor(d).find((k) => latest.has(k))
+        const khung = key ? latest.get(key) || [] : []
+        const hasQr = khung.some((k) => k.vai_tro === "qr" || k.loai === "qr")
+        // Mẫu chỉ GỢI Ý: từng tài liệu (cha + phụ lục) phải được xác nhận vị trí ở màn cài đặt cho
+        // đúng file hiện tại (migration 20261245). Thay file ⇒ phải cài đặt lại.
+        const mark = d as unknown as { vi_tri_ky_xac_nhan_at?: string | null; vi_tri_ky_file_goc?: string | null }
+        const confirmedForFile = !!mark.vi_tri_ky_xac_nhan_at && (mark.vi_tri_ky_file_goc || "") === (d.file_goc_url || "")
+        if (!hasQr || !confirmedForFile) missing.push(d.ma_tai_lieu || d.ten_tai_lieu || "Tài liệu")
+      }
+      setTemplateMissingDocs(missing)
+      setTemplateConfirmed(missing.length === 0)
+    }
+    void run()
+    return () => { cancelled = true }
+    // childDocsKey đại diện childDocs (mảng đổi identity mỗi lần nạp).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNew, doc?.id, doc?.ma_tai_lieu, doc?.loai_tai_lieu, doc?.file_goc_url, doc?.file_signed_pdf_url, childDocsKey, parentMarkKey, factoryId])
 
   // Modal ký duyệt tập trung ISO (Soạn thảo, Xem xét & Phê duyệt)
   const [batchSignModal, setBatchSignModal] = useState<{
@@ -2260,15 +2325,17 @@ export default function IsoDocumentDetailPage() {
     return null
   }
 
-  const handleReturnConfirm = async () => {
+  const handleReturnConfirm = async (reasonArg?: string) => {
     if (!returnModal) return
-    const lyDo = lyDoTraVe.trim()
+    const lyDo = (reasonArg ?? lyDoTraVe).trim()
     if (!lyDo) { setReturnError("Vui lòng nhập lý do."); return }
     setReturnBusy(true)
     try {
       await doTransition(returnModal.action, null, null, lyDo)
       setReturnModal(null)
       setLyDoTraVe("")
+      // Từ chối ngay trong màn ký ⇒ đóng màn ký.
+      setBatchSignModal(null)
     } finally {
       setReturnBusy(false)
     }
@@ -2541,9 +2608,14 @@ export default function IsoDocumentDetailPage() {
       setSaveError(result.error)
       return
     }
-    const loai = doc?.loai_tai_lieu || form.loai_tai_lieu || doc?.ma_tai_lieu || ""
+    // M\u1eabu v\u1ecb tr\u00ed c\u1ee7a t\u00e0i li\u1ec7u cha l\u01b0u theo M\u00c3 t\u00e0i li\u1ec7u (vd QLCL-QT01), kh\u00f4ng theo lo\u1ea1i (QT) \u2014
+    // kho\u00e1 theo lo\u1ea1i d\u00f9ng chung cho m\u1ecdi quy tr\u00ecnh c\u1ee7a nh\u00e0 m\u00e1y (l\u1ed7i 2026-12-06). Lo\u1ea1i ch\u1ec9 l\u00e0
+    // kho\u00e1 d\u1ef1 ph\u00f2ng \u0111\u1ec3 n\u1ea1p m\u1eabu c\u0169.
+    const typeLoai = doc?.loai_tai_lieu || form.loai_tai_lieu || ""
+    const loai = doc?.ma_tai_lieu || typeLoai
     const label = doc?.ma_tai_lieu ? `${doc.ma_tai_lieu} \u00b7 ${doc.ten_tai_lieu || ""}` : (doc?.ten_tai_lieu || loai)
-    const url = `/dashboard/ky/mau-vi-tri?modun=iso&docId=${docId}&loaiTaiLieu=${encodeURIComponent(loai)}&pdfUrl=${encodeURIComponent(result.url)}&docLabel=${encodeURIComponent(label)}&returnTo=${encodeURIComponent(`/dashboard/iso/documents/${docId}`)}`
+    const fallbackParam = typeLoai && typeLoai !== loai ? `&fallbackLoai=${encodeURIComponent(typeLoai)}` : ""
+    const url = `/dashboard/ky/mau-vi-tri?modun=iso&docId=${docId}&loaiTaiLieu=${encodeURIComponent(loai)}${fallbackParam}&pdfUrl=${encodeURIComponent(result.url)}&docLabel=${encodeURIComponent(label)}&returnTo=${encodeURIComponent(`/dashboard/iso/documents/${docId}`)}`
     router.push(url)
   }
 
@@ -3394,7 +3466,9 @@ export default function IsoDocumentDetailPage() {
         icon: <FileSignature size={16} />,
         onClick: () => void goToTemplateSetup(),
         disabled: !signStepsReadyIso,
-        title: "Cài đặt mẫu vị trí ký cho quy trình và các biểu mẫu trước khi gửi duyệt",
+        title: templateMissingDocs.length > 0
+          ? `Chưa cài đặt vị trí ký / QR cho: ${templateMissingDocs.join(", ")}`
+          : "Cài đặt mẫu vị trí ký cho quy trình và các biểu mẫu trước khi gửi duyệt",
       }
     } else {
       if (hasAnySourceFile) {
@@ -3444,11 +3518,11 @@ export default function IsoDocumentDetailPage() {
   }
   if (!isNew && trangThai === "cho_phe_duyet" && canApprove) {
     isoPrimary = { key: "phe_duyet", label: "Phê duyệt & Ban hành", icon: <CheckCircle2 size={16} />, onClick: () => openSignStep("phe_duyet", "Phê duyệt & Ban hành") }
-    isoDanger.push({ key: "tu_choi_phe_duyet", label: "Không phê duyệt", icon: <X size={14} />, onClick: () => { setReturnModal({ action: "tu_choi_phe_duyet", label: "Không phê duyệt" }); setLyDoTraVe(""); setReturnError("") } })
+    isoDanger.push({ key: "tu_choi_phe_duyet", label: "Từ chối", icon: <X size={14} />, onClick: () => { setReturnModal({ action: "tu_choi_phe_duyet", label: "Từ chối phê duyệt" }); setLyDoTraVe(""); setReturnError("") } })
   }
   if (!isNew && trangThai === "bi_tu_choi_phe_duyet" && canXemXet) {
     isoPrimary = { key: "gui_lai_phe_duyet", label: "Ký xem xét & Gửi phê duyệt lại", icon: <Send size={16} />, onClick: () => openSignStep("gui_lai_phe_duyet", "Ký xem xét & Gửi phê duyệt lại") }
-    isoDanger.push({ key: "tra_ve_nhap", label: "Trả về Nháp", icon: <RotateCcw size={14} />, onClick: () => { setReturnModal({ action: "tra_ve_nhap", label: "Trả về Nháp" }); setLyDoTraVe(""); setReturnError("") } })
+    isoDanger.push({ key: "tra_ve_nhap", label: "Từ chối", icon: <RotateCcw size={14} />, onClick: () => { setReturnModal({ action: "tra_ve_nhap", label: "Từ chối — trả về Nháp" }); setLyDoTraVe(""); setReturnError("") } })
   }
   if (canRecall) {
     isoSecondary.push({ key: "recall", label: "Thu hồi", icon: <Undo2 size={14} />, onClick: () => { setRecallReason(""); setRecallOpen(true) }, title: "Đưa tài liệu đã gửi về bản nháp để sửa hoặc xoá" })
@@ -3734,6 +3808,8 @@ export default function IsoDocumentDetailPage() {
             />
           </div>
         )}
+        {/* Nút ký chính nổi ở đáy trên mobile — đọc xong ở tab Tài liệu bấm ký luôn (2026-12-06). */}
+        {isViewMode && doc && <MobileSignBar action={isoPrimary} />}
 
         {!isNew && doc && childDocs.length > 0 && (
           <div className="rounded-2xl border border-brand-200/90 bg-brand-50/60 p-4 text-sm text-brand-950 shadow-2xs">
@@ -4825,47 +4901,22 @@ export default function IsoDocumentDetailPage() {
           />
         )}
 
-        {/* Trả về / Từ chối / Không phê duyệt — không PIN, lý do bắt buộc */}
+        {/* Từ chối (xem xét / phê duyệt / trả về Nháp) — không PIN, lý do bắt buộc; hộp lý do dùng chung:
+            Enter gửi, Shift+Enter xuống dòng (2026-12-06). Tên nút ISO thống nhất "Từ chối". */}
         {returnModal && (
-          <ModalShell
+          <ReasonConfirmDialog
             title={returnModal.label}
-            onClose={() => { if (!returnBusy) { setReturnModal(null); setLyDoTraVe(""); setReturnError("") } }}
-            maxWidth="md"
-            footer={
-              <>
-                <button
-                  type="button"
-                  disabled={returnBusy}
-                  onClick={() => { setReturnModal(null); setLyDoTraVe(""); setReturnError("") }}
-                  className="px-5 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl disabled:opacity-50"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="button"
-                  disabled={returnBusy || !lyDoTraVe.trim()}
-                  onClick={() => void handleReturnConfirm()}
-                  className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-bold rounded-xl shadow-md disabled:opacity-50 inline-flex items-center gap-2"
-                >
-                  {returnBusy && <Loader2 size={14} className="animate-spin" />}
-                  {returnModal.label}
-                </button>
-              </>
-            }
-          >
-            <label className="text-xs font-bold text-slate-600 block mb-1.5">
-              {returnModal.action === "khong_xem_xet" ? "Lý do từ chối xem xét" : returnModal.action === "tu_choi_phe_duyet" ? "Lý do không phê duyệt" : "Lý do trả về"} <span className="text-red-500">*</span>
-            </label>
-            <textarea
-              value={lyDoTraVe}
-              onChange={(e) => { setLyDoTraVe(e.target.value); setReturnError("") }}
-              rows={4}
-              autoFocus
-              placeholder="Nhập lý do để người soạn thảo biết cần sửa gì..."
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 resize-none"
-            />
-            {returnError && <p className="mt-2 text-xs font-semibold text-red-600">{returnError}</p>}
-          </ModalShell>
+            points={[
+              "Tài liệu (cả bộ hồ sơ kèm theo) bị từ chối và quay về bước trước để xử lý lại.",
+            ]}
+            reasonLabel="Lý do từ chối"
+            reasonPlaceholder="Nhập lý do để người soạn thảo biết cần sửa gì..."
+            confirmLabel="Từ chối"
+            busy={returnBusy}
+            error={returnError}
+            onConfirm={(reason) => void handleReturnConfirm(reason)}
+            onCancel={() => { if (!returnBusy) { setReturnModal(null); setLyDoTraVe(""); setReturnError("") } }}
+          />
         )}
       </div>
 
@@ -4895,6 +4946,15 @@ export default function IsoDocumentDetailPage() {
           currentUser={user}
           initialSignAs={signAs}
           onTransitionSuccess={handleBatchTransitionSuccess}
+          onReturn={
+            batchSignModal.action === "gui_phe_duyet"
+              ? () => { setReturnModal({ action: "khong_xem_xet", label: "Từ chối xem xét" }); setLyDoTraVe(""); setReturnError("") }
+              : batchSignModal.action === "phe_duyet"
+                ? () => { setReturnModal({ action: "tu_choi_phe_duyet", label: "Từ chối phê duyệt" }); setLyDoTraVe(""); setReturnError("") }
+                : batchSignModal.action === "gui_lai_phe_duyet"
+                  ? () => { setReturnModal({ action: "tra_ve_nhap", label: "Từ chối — trả về Nháp" }); setLyDoTraVe(""); setReturnError("") }
+                  : undefined
+          }
         />
       )}
     </IsoShell>

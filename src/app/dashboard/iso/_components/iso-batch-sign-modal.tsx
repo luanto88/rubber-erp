@@ -2,6 +2,7 @@
 
 import { Fragment, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Draggable from "react-draggable"
+import { QRCodeSVG } from "qrcode.react"
 import {
   AlertTriangle,
   ArrowRight,
@@ -355,7 +356,8 @@ function BatchInteractiveSignBox({
                 e.stopPropagation()
                 onUpdate({ showChucVu: !box.showChucVu })
               }}
-              className={`absolute -top-1 -right-1 p-2 rounded-full flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-black/5 ${
+              // Icon mắt ở góc phải TRÊN, ra ngoài khung — tách xa núm co giãn góc phải dưới (2026-12-06).
+              className={`absolute -top-3.5 -right-3.5 h-6 w-6 rounded-full bg-white shadow ring-1 ring-slate-200 flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-slate-50 ${
                 box.showChucVu ? "text-violet-600 hover:text-violet-900" : "text-slate-400 hover:text-slate-700"
               }`}
               title={box.showChucVu ? "Ẩn chức vụ" : "Hiện lại chức vụ"}
@@ -446,7 +448,8 @@ function BatchInteractiveSignBox({
                 e.stopPropagation()
                 onUpdate({ showName: !box.showName })
               }}
-              className={`absolute -top-1 -right-1 p-2 rounded-full flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-black/5 ${
+              // Icon mắt ở góc phải TRÊN, ra ngoài khung — tách xa núm co giãn góc phải dưới (2026-12-06).
+              className={`absolute -top-3.5 -right-3.5 h-6 w-6 rounded-full bg-white shadow ring-1 ring-slate-200 flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-slate-50 ${
                 box.showName ? "text-sky-600 hover:text-sky-900" : "text-slate-400 hover:text-slate-700"
               }`}
               title={box.showName ? "Ẩn họ tên" : "Hiện lại họ tên"}
@@ -499,6 +502,103 @@ function BatchInteractiveSignBox({
   )
 }
 
+/**
+ * Khung QR trên trang: bước Soạn thảo kéo/co giãn được (luôn vuông, 12–25 mm), các bước sau chỉ xem.
+ * Toạ độ trả về theo point PDF, gốc dưới-trái.
+ */
+function QrAdjustBox({
+  qr,
+  dim,
+  editable,
+  qrValue,
+  onChange,
+}: {
+  qr: NonNullable<BatchSignDoc["qrConfig"]>
+  dim: { w: number; h: number }
+  editable: boolean
+  qrValue: string
+  onChange: (xPt: number, yPt: number, sidePt: number) => void
+}) {
+  const boxRef = useRef<HTMLDivElement>(null)
+  const startDrag = (e: import("react").PointerEvent, mode: "move" | "resize") => {
+    if (!editable) return
+    e.preventDefault()
+    e.stopPropagation()
+    const page = boxRef.current?.parentElement?.getBoundingClientRect()
+    if (!page || page.width <= 0) return
+    const ptPerPxX = dim.w / page.width
+    const ptPerPxY = dim.h / page.height
+    const sx = e.clientX
+    const sy = e.clientY
+    const start = { x: qr.xPt, y: qr.yPt, side: qr.wPt }
+    const onMove = (ev: PointerEvent) => {
+      const dxPt = (ev.clientX - sx) * ptPerPxX
+      const dyPt = (ev.clientY - sy) * ptPerPxY
+      if (mode === "move") {
+        onChange(start.x + dxPt, start.y - dyPt, start.side)
+      } else {
+        // Co giãn từ góc phải dưới: giữ cạnh trên-trái, cạnh vuông theo trục kéo nhiều hơn.
+        const delta = Math.abs(dxPt) > Math.abs(dyPt) ? dxPt : dyPt
+        const side = Math.min(QR_MAX_PT, Math.max(QR_MIN_PT, start.side + delta))
+        // Giữ cạnh trên cố định (gốc dưới-trái ⇒ y đổi theo cạnh); updateQr kẹp trong vùng.
+        onChange(start.x, start.y + start.side - side, side)
+      }
+    }
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+    }
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+  }
+  const sideMm = Math.round((qr.wPt / 72) * 25.4)
+  const reg = qr.region
+  return (
+    <>
+    {editable && reg && (
+      <div
+        className="pointer-events-none absolute z-[9] rounded border-2 border-dashed border-sky-300 bg-sky-50/30"
+        style={{ left: `${reg.xPct}%`, top: `${reg.yPct}%`, width: `${reg.wPct}%`, height: `${reg.hPct}%` }}
+      />
+    )}
+    <div
+      ref={boxRef}
+      onPointerDown={(e) => startDrag(e, "move")}
+      className={`absolute z-10 rounded-md border-2 bg-white/90 p-0.5 shadow-xs touch-none ${
+        editable ? "border-sky-500 cursor-move" : "pointer-events-none border-dashed border-sky-400"
+      }`}
+      style={{ left: `${qr.xPct}%`, top: `${qr.yPct}%`, width: `${qr.wPct}%`, height: `${qr.hPct}%` }}
+      title={editable ? `Kéo để di chuyển trong vùng nét đứt, kéo góc phải dưới để đổi cỡ (12–25 mm, hiện ${sideMm} mm)` : "Mã QR tra cứu"}
+    >
+      <QRCodeSVG value={qrValue} level="L" style={{ width: "100%", height: "100%" }} />
+      {editable && (
+        <>
+          <span className="pointer-events-none absolute -top-5 left-0 whitespace-nowrap rounded bg-sky-600 px-1 text-[9px] font-bold text-white">
+            QR · {sideMm} mm
+          </span>
+          <span
+            onPointerDown={(e) => startDrag(e, "resize")}
+            className="absolute -bottom-3 -right-3 flex h-6 w-6 cursor-nwse-resize items-center justify-center rounded-full border-2 border-white bg-sky-600 shadow"
+            title="Kéo để đổi cỡ QR"
+          >
+            <QrCode size={11} className="text-white" />
+          </span>
+        </>
+      )}
+    </div>
+    </>
+  )
+}
+
+/** Id "điểm cần xem" của QR một tài liệu (bước Soạn thảo). */
+function qrTargetId(d: Pick<BatchSignDoc, "docId" | "kind">): string {
+  return `qr:${d.docId}:${d.kind}`
+}
+
+/** QR trên tài liệu ISO: luôn vuông, cạnh 12–25 mm (34–71 pt) — chốt 2026-12-06. */
+const QR_MIN_PT = 34
+const QR_MAX_PT = 71
+
 export type BatchSignDoc = {
   docId: string
   kind: SignFileKind
@@ -522,6 +622,8 @@ export type BatchSignDoc = {
     yPt: number
     wPt: number
     hPt: number
+    /** Vùng cho phép (khung QR của mẫu) — QR chỉ di chuyển / co giãn bên trong. */
+    region?: { xPt: number; yPt: number; wPt: number; hPt: number; xPct: number; yPct: number; wPct: number; hPct: number }
   }
   requiresSign: boolean
 }
@@ -554,6 +656,8 @@ interface IsoBatchSignModalProps {
     token: string,
     signAs: SignAsType,
   ) => Promise<void>
+  /** Có quyền từ chối ở bước này ⇒ hiện nút "Từ chối" ngay trong màn ký (2026-12-06). */
+  onReturn?: () => void
 }
 
 export function IsoBatchSignModal({
@@ -566,6 +670,7 @@ export function IsoBatchSignModal({
   currentUser,
   initialSignAs = "none",
   onTransitionSuccess,
+  onReturn,
 }: IsoBatchSignModalProps) {
   const isSoanThao = action === "gui_xem_xet"
   const isPheDuyet = action === "phe_duyet"
@@ -619,17 +724,21 @@ export function IsoBatchSignModal({
   const activeDoc = docItems[activeDocIndex] || null
 
   // Danh sách toàn bộ các khung ký của người ký này trên tất cả các tài liệu cần ký
+  // Danh sách "điểm cần xem" trước khi ký: mọi khung ký của người này + (bước Soạn thảo) QR của MỌI
+  // tài liệu trong bộ — buộc người soạn thảo đi qua từng phụ lục để cân chỉnh QR (2026-12-06).
   const allRequiredBoxes = useMemo(() => {
     const list: {
+      id: string
       docIndex: number
       docLabel: string
       page: number
-      box: BatchBox
+      box?: BatchBox
     }[] = []
     docItems.forEach((d, dIdx) => {
       if (d.requiresSign) {
         d.boxes.forEach((b) => {
           list.push({
+            id: b.id,
             docIndex: dIdx,
             docLabel: d.label,
             page: b.page,
@@ -637,33 +746,42 @@ export function IsoBatchSignModal({
           })
         })
       }
+      if (isSoanThao && d.kind === "main" && d.qrConfig) {
+        list.push({ id: qrTargetId(d), docIndex: dIdx, docLabel: d.label, page: d.qrConfig.page || 1 })
+      }
     })
     return list
-  }, [docItems])
+  }, [docItems, isSoanThao])
 
   const totalBoxesCount = allRequiredBoxes.length
-  const viewedBoxesCount = allRequiredBoxes.filter((item) => viewedBoxIds.has(item.box.id)).length
+  const viewedBoxesCount = allRequiredBoxes.filter((item) => viewedBoxIds.has(item.id)).length
   const allBoxesViewed = totalBoxesCount === 0 || viewedBoxesCount >= totalBoxesCount
 
   // Tự động ghi nhận các khung chữ ký trên trang hiện tại đã được lướt qua
   useEffect(() => {
     const currentDoc = docItems[activeDocIndex]
-    if (!currentDoc || !currentDoc.requiresSign) return
-    const currentBoxesOnPage = currentDoc.boxes.filter((b) => b.page === activePage)
-    if (currentBoxesOnPage.length === 0) return
+    if (!currentDoc) return
+    const ids: string[] = currentDoc.requiresSign
+      ? currentDoc.boxes.filter((b) => b.page === activePage).map((b) => b.id)
+      : []
+    const qr = currentDoc.qrConfig
+    if (isSoanThao && currentDoc.kind === "main" && qr && (qr.allPages || (qr.page || 1) === activePage)) {
+      ids.push(qrTargetId(currentDoc))
+    }
+    if (ids.length === 0) return
 
     setViewedBoxIds((prev) => {
       let changed = false
       const next = new Set(prev)
-      currentBoxesOnPage.forEach((b) => {
-        if (!next.has(b.id)) {
-          next.add(b.id)
+      ids.forEach((id) => {
+        if (!next.has(id)) {
+          next.add(id)
           changed = true
         }
       })
       return changed ? next : prev
     })
-  }, [activeDocIndex, activePage, docItems])
+  }, [activeDocIndex, activePage, docItems, isSoanThao])
 
   // Tra cứu URL ảnh chữ ký cá nhân của người dùng — qua route mint Signed URL (bucket private)
   useEffect(() => {
@@ -924,10 +1042,21 @@ export function IsoBatchSignModal({
               const isMoiTrang = qrBox.neo_trang === "moi_trang" || Number(qrBox.so_trang) === 0
               const qrPage = isMoiTrang ? 1 : Math.min(Math.max(Number(qrBox.so_trang) || 1, 1), numPages)
               const qrDim = dims[qrPage] || dims[1] || { w: 595.28, h: 841.89 }
-              const qrXPt = Number(qrBox.x_pt) || 30
-              const qrYPt = Number(qrBox.y_pt) || 30
-              const qrWPt = Number(qrBox.w_pt) || 40
-              const qrHPt = Number(qrBox.h_pt) || 40
+              const rawX = Number(qrBox.x_pt) || 30
+              const rawY = Number(qrBox.y_pt) || 30
+              const rawW = Number(qrBox.w_pt) || 40
+              const rawH = Number(qrBox.h_pt) || 40
+              // Khung QR của mẫu = VÙNG CHO PHÉP; QR thật luôn vuông 12–25 mm, đặt giữa vùng, chỉ di chuyển /
+              // co giãn bên trong vùng (2026-12-06).
+              const regX = Math.min(Math.max(0, rawX), Math.max(0, qrDim.w - QR_MIN_PT))
+              const regY = Math.min(Math.max(0, rawY), Math.max(0, qrDim.h - QR_MIN_PT))
+              const regW = Math.max(QR_MIN_PT, Math.min(rawW, qrDim.w - regX))
+              const regH = Math.max(QR_MIN_PT, Math.min(rawH, qrDim.h - regY))
+              const side = Math.min(QR_MAX_PT, Math.min(regW, regH))
+              const qrWPt = side
+              const qrHPt = side
+              const qrXPt = regX + (regW - side) / 2
+              const qrYPt = regY + (regH - side) / 2
 
               docQrConfig = {
                 page: qrPage,
@@ -940,6 +1069,16 @@ export function IsoBatchSignModal({
                 yPt: qrYPt,
                 wPt: qrWPt,
                 hPt: qrHPt,
+                region: {
+                  xPt: regX,
+                  yPt: regY,
+                  wPt: regW,
+                  hPt: regH,
+                  xPct: (regX / qrDim.w) * 100,
+                  yPct: ((qrDim.h - regY - regH) / qrDim.h) * 100,
+                  wPct: (regW / qrDim.w) * 100,
+                  hPct: (regH / qrDim.h) * 100,
+                },
               }
             }
 
@@ -1163,10 +1302,10 @@ export function IsoBatchSignModal({
   // Khung tiếp theo (ưu tiên nhảy đến khung ký CHƯA ĐƯỢC LƯỚT QUA)
   const handleNextFrame = () => {
     // 1. Ưu tiên tìm khung ký chưa xem qua
-    const nextUnviewed = allRequiredBoxes.find((item) => !viewedBoxIds.has(item.box.id))
+    const nextUnviewed = allRequiredBoxes.find((item) => !viewedBoxIds.has(item.id))
     if (nextUnviewed) {
       handleSelectDoc(nextUnviewed.docIndex, nextUnviewed.page)
-      setSelectedBoxId(nextUnviewed.box.id)
+      if (nextUnviewed.box) setSelectedBoxId(nextUnviewed.box.id)
       return
     }
 
@@ -1194,6 +1333,35 @@ export function IsoBatchSignModal({
     }
   }
 
+  // Người soạn thảo chỉnh QR của từng tài liệu (vuông, 12–25 mm, kẹp trong trang). yPt = gốc dưới-trái.
+  const updateQr = (docIndex: number, xPt: number, yPt: number, sidePt: number) => {
+    setDocItems((prev) =>
+      prev.map((d, idx) => {
+        if (idx !== docIndex || !d.qrConfig) return d
+        const dim = d.pageDims[d.qrConfig.page || 1] || d.pageDims[1] || { w: 595.28, h: 841.89 }
+        const reg = d.qrConfig.region || { xPt: 0, yPt: 0, wPt: dim.w, hPt: dim.h }
+        const maxSide = Math.min(QR_MAX_PT, reg.wPt, reg.hPt)
+        const side = Math.min(maxSide, Math.max(Math.min(QR_MIN_PT, maxSide), sidePt))
+        const x = Math.min(Math.max(reg.xPt, xPt), reg.xPt + reg.wPt - side)
+        const y = Math.min(Math.max(reg.yPt, yPt), reg.yPt + reg.hPt - side)
+        return {
+          ...d,
+          qrConfig: {
+            ...d.qrConfig,
+            xPt: x,
+            yPt: y,
+            wPt: side,
+            hPt: side,
+            xPct: (x / dim.w) * 100,
+            yPct: ((dim.h - y - side) / dim.h) * 100,
+            wPct: (side / dim.w) * 100,
+            hPct: (side / dim.h) * 100,
+          },
+        }
+      }),
+    )
+  }
+
   // Cập nhật cấu hình khung (Hiện tên / Hiện chức vụ / Tiền tố)
   const updateBoxConfig = (boxId: string, updates: Partial<BatchBox>) => {
     setDocItems((prev) =>
@@ -1215,6 +1383,20 @@ export function IsoBatchSignModal({
     const parent = docItems.find((d) => d.isParent)
     if (!parent || parent.boxes.length === 0) {
       return { valid: false, reason: "Quy trình chính chưa được đặt vị trí chữ ký", allBoxesViewed: false }
+    }
+
+    // QR bắt buộc ở MỌI tài liệu trong bộ (tài liệu cha + từng phụ lục) — chốt 2026-12-06.
+    // Chỉ kiểm ở bước Soạn thảo: QR đóng dấu 1 lần ở bước này, các bước sau dùng lại.
+    if (isSoanThao) {
+      const missingQr = docItems.filter((d) => d.kind === "main" && !d.qrConfig)
+      if (missingQr.length > 0) {
+        return {
+          valid: false,
+          reason: `Chưa cài đặt vị trí QR cho: ${missingQr.map((d) => d.label).join(", ")}. Người soạn thảo/tạo cần vào "Cài đặt vị trí ký" đặt QR cho từng tài liệu.`,
+          missingDocs: missingQr,
+          allBoxesViewed: false,
+        }
+      }
     }
 
     const childRequired = docItems.filter((d) => !d.isParent && d.requiresSign)
@@ -1243,7 +1425,7 @@ export function IsoBatchSignModal({
 
     const totalBoxes = docItems.reduce((sum, d) => sum + (d.requiresSign ? d.boxes.length : 0), 0)
     return { valid: true, count: totalBoxes, flexibleMode: false, allBoxesViewed: true }
-  }, [docItems, allBoxesViewed, viewedBoxesCount, totalBoxesCount])
+  }, [docItems, allBoxesViewed, viewedBoxesCount, totalBoxesCount, isSoanThao])
 
   // 5. Thao tác Ký & Hoàn tất
   const handleStartSign = () => {
@@ -1302,8 +1484,12 @@ export function IsoBatchSignModal({
 
       const token = verifyJson.token as string
 
-      // Thu thập các file cần ký
-      const docsToSign = docItems.filter((d) => d.requiresSign && d.boxes.length > 0)
+      // Thu thập các file cần ký. Phụ lục KHÔNG có khung ký của người này vẫn phải đóng dấu lại
+      // (QR ở bước soạn thảo + dòng trạng thái footer của hồ sơ con) — trước 2026-12-06 bị bỏ sót
+      // nên phụ lục chỉ có QR ra file không có QR.
+      const docsToSign = docItems.filter(
+        (d) => (d.requiresSign && d.boxes.length > 0) || (d.kind === "main" && !d.isParent),
+      )
       const completedPlacements: SignedFilePlacement[] = []
 
       // Chạy vòng lặp ký từng file
@@ -1314,6 +1500,31 @@ export function IsoBatchSignModal({
           total: docsToSign.length,
           title: item.label,
         })
+
+        if (item.boxes.length === 0) {
+          // Phụ lục không có khung ký của bước này: chỉ đóng QR (bước soạn thảo) + footer, không vẽ chữ ký.
+          completedPlacements.push({
+            docId: item.docId,
+            kind: item.kind,
+            placement: {
+              page: 1,
+              x: 0,
+              y: 0,
+              width: 1,
+              height: 1,
+              showSignature: false,
+              showSignerName: false,
+              showChucVu: false,
+              qrPage: item.qrConfig?.page || 1,
+              qrAllPages: Boolean(item.qrConfig?.allPages),
+              qrX: item.qrConfig?.xPt,
+              qrY: item.qrConfig?.yPt,
+              qrWidth: item.qrConfig?.wPt,
+              qrHeight: item.qrConfig?.hPt,
+            },
+          })
+          continue
+        }
 
         const mainBox = item.boxes[0]
         const cloneBoxes = item.boxes.slice(1)
@@ -1553,69 +1764,76 @@ export function IsoBatchSignModal({
 
   if (!open) return null
 
+  // Chân màn ký — MỘT hàng ở mọi khổ màn hình (2026-12-06): [tiến độ xem] [Xem tiếp] … [Từ chối] [Hủy] [Ký].
+  // Mobile: bỏ chữ phụ, "Hủy" ẩn (đã có nút đóng trên thanh tiêu đề); lý do chưa ký được hiện 1 dòng trên.
   const footerNode = (
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-center justify-between sm:justify-start gap-2 text-xs text-slate-600">
-          <div className="flex items-center gap-1.5 font-bold text-slate-800 text-[11px] sm:text-xs">
-            <FileCheck size={15} className="text-brand-600 shrink-0" />
-            <span className="hidden sm:inline">Bộ hồ sơ:</span> {docItems.length} tài liệu ({docItems.reduce((acc, d) => acc + d.numPages, 0)} tr)
+      <div className="flex flex-col gap-1.5">
+        {!validationResult.valid && allBoxesViewed && (
+          <div className="flex items-center gap-1 text-red-600 font-semibold text-[11px] sm:text-xs">
+            <AlertTriangle size={13} className="shrink-0" />
+            <span className="line-clamp-2">{validationResult.reason}</span>
           </div>
-          <span className="text-slate-300">|</span>
-          <div className="text-[11px] sm:text-xs flex items-center gap-1.5">
-            <span className="hidden sm:inline">Vị trí ký: </span>
+        )}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 text-xs text-slate-600">
+            <span className="hidden sm:inline-flex items-center gap-1.5 font-bold text-slate-800">
+              <FileCheck size={15} className="text-brand-600 shrink-0" />
+              {docItems.length} tài liệu ({docItems.reduce((acc, d) => acc + d.numPages, 0)} tr)
+            </span>
             <span
-              className={`font-extrabold px-1.5 py-0.5 rounded text-[10px] sm:text-xs ${
-                allBoxesViewed
-                  ? "bg-emerald-100 text-emerald-800"
-                  : "bg-amber-100 text-amber-800 animate-pulse"
+              className={`shrink-0 font-extrabold px-1.5 py-0.5 rounded text-[10px] sm:text-xs ${
+                allBoxesViewed ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
               }`}
+              title={allBoxesViewed ? `Đã xem đủ ${totalBoxesCount} vị trí` : `Đã xem ${viewedBoxesCount}/${totalBoxesCount} vị trí`}
             >
-              {allBoxesViewed ? `✓ Đã xem đủ ${totalBoxesCount} vị trí` : `Đã xem ${viewedBoxesCount}/${totalBoxesCount} vị trí`}
+              {allBoxesViewed ? `✓ ${totalBoxesCount}/${totalBoxesCount}` : `${viewedBoxesCount}/${totalBoxesCount}`}
+              <span className="hidden sm:inline"> vị trí</span>
             </span>
           </div>
-          {!validationResult.valid && (
-            <div className="flex items-center gap-1 text-red-600 font-semibold text-[11px] sm:text-xs ml-1 sm:ml-3">
-              <AlertTriangle size={13} className="shrink-0" />
-              <span className="truncate max-w-[150px] sm:max-w-none">{validationResult.reason}</span>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 justify-end">
-          {!allBoxesViewed && (
+          <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+            {!allBoxesViewed && (
+              <button
+                type="button"
+                onClick={handleNextFrame}
+                className="flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 px-2.5 sm:px-4 py-2 sm:py-2.5 text-xs font-bold text-amber-900 shadow-2xs"
+                title="Nhảy đến vị trí ký tiếp theo bạn chưa xem qua"
+              >
+                <span>Xem tiếp</span>
+                <ArrowRight size={14} className="text-amber-700" />
+              </button>
+            )}
+            {onReturn && (
+              <button
+                type="button"
+                onClick={onReturn}
+                disabled={pinLoading}
+                className="rounded-xl border border-rose-200 bg-white px-2.5 sm:px-4 py-2 sm:py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+              >
+                Từ chối
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleNextFrame}
-              className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 px-3 sm:px-4 py-2 sm:py-2.5 text-xs font-bold text-amber-900 transition-all shadow-2xs cursor-pointer animate-pulse"
-              title="Nhảy đến vị trí ký tiếp theo bạn chưa xem qua"
+              onClick={onClose}
+              className="hidden sm:inline-flex rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
             >
-              <span>Xem tiếp ({viewedBoxesCount}/{totalBoxesCount})</span>
-              <ArrowRight size={14} className="text-amber-700" />
+              Hủy
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-slate-200 bg-white px-3 sm:px-4 py-2 sm:py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50 transition-all"
-          >
-            Hủy
-          </button>
-
-          <button
-            type="button"
-            onClick={handleStartSign}
-            disabled={!validationResult.valid || !allBoxesViewed || loading}
-            className="flex-1 sm:flex-initial flex items-center justify-center gap-2 rounded-xl px-4 sm:px-5 py-2 sm:py-2.5 text-xs font-extrabold text-white shadow-md transition-all hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-            style={{ background: theme.headerBg }}
-            title={
-              !allBoxesViewed
-                ? `Vui lòng lướt qua đủ tất cả ${totalBoxesCount} vị trí ký trước khi ký (Hiện đã xem ${viewedBoxesCount}/${totalBoxesCount})`
-                : undefined
-            }
-          >
-            <CheckCircle2 size={15} /> {theme.actionLabel}
-          </button>
+            <button
+              type="button"
+              onClick={handleStartSign}
+              disabled={!validationResult.valid || !allBoxesViewed || loading}
+              className="flex items-center justify-center gap-1.5 rounded-xl px-3.5 sm:px-5 py-2 sm:py-2.5 text-xs font-extrabold text-white shadow-md hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+              style={{ background: theme.headerBg }}
+              title={
+                !allBoxesViewed
+                  ? `Vui lòng lướt qua đủ tất cả ${totalBoxesCount} vị trí ký trước khi ký (Hiện đã xem ${viewedBoxesCount}/${totalBoxesCount})`
+                  : validationResult.valid ? undefined : validationResult.reason
+              }
+            >
+              <CheckCircle2 size={15} /> <span className="sm:hidden">Ký</span><span className="hidden sm:inline">{theme.actionLabel}</span>
+            </button>
+          </div>
         </div>
       </div>
   )
@@ -1858,6 +2076,11 @@ export function IsoBatchSignModal({
                 </div>
               </div>
 
+              {isSoanThao && (
+                <div className="shrink-0 border-b border-sky-100 bg-sky-50 px-3 py-1 text-[11px] text-sky-800">
+                  Đi qua từng tài liệu bằng &quot;Xem tiếp&quot; để kiểm tra QR — QR chỉ di chuyển / đổi cỡ (12–25 mm) trong vùng nét đứt đã cài đặt.
+                </div>
+              )}
               {/* Khu vực hiển thị trang tài liệu & Khung chữ ký chuẩn màn Soạn thảo */}
               <div className="relative flex-1 overflow-auto bg-app-bg p-2 sm:p-4">
                 <div
@@ -1902,19 +2125,13 @@ export function IsoBatchSignModal({
 
                   {/* Vùng QR code theo mẫu (nếu trang này có cấu hình QR hoặc chọn mọi trang) */}
                   {activeDoc?.qrConfig && (activeDoc.qrConfig.allPages || activeDoc.qrConfig.page === activePage) && (
-                    <div
-                      className="absolute pointer-events-none rounded-lg border-2 border-dashed border-sky-400 bg-sky-50/80 p-1 flex flex-col items-center justify-center shadow-xs z-10"
-                      style={{
-                        left: `${activeDoc.qrConfig.xPct}%`,
-                        top: `${activeDoc.qrConfig.yPct}%`,
-                        width: `${activeDoc.qrConfig.wPct}%`,
-                        height: `${activeDoc.qrConfig.hPct}%`,
-                      }}
-                    >
-                      <QrCode size={18} className="text-sky-600 mb-0.5" />
-                      <span className="text-[9px] font-bold text-sky-700">Mã QR tra cứu</span>
-                      <span className="text-[7.5px] text-sky-600/70">(Tự động tạo)</span>
-                    </div>
+                    <QrAdjustBox
+                      qr={activeDoc.qrConfig}
+                      dim={activeDoc.pageDims[activePage] || activeDoc.pageDims[1] || { w: 595.28, h: 841.89 }}
+                      editable={isSoanThao && activeDoc.kind === "main"}
+                      qrValue={typeof window !== "undefined" ? `${window.location.origin}/dashboard/iso/documents/${activeDoc.docId}` : activeDoc.docId}
+                      onChange={(xPt, yPt, side) => updateQr(activeDocIndex, xPt, yPt, side)}
+                    />
                   )}
 
                   {/* Khung chữ ký tương tác chuẩn của người duyệt (cố định theo mẫu, chữ ký & tên & chức vụ di chuyển độc lập) */}
