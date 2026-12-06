@@ -5,6 +5,7 @@ import { scheduleSigningNotify } from "@/lib/signing/notify"
 import { syncPurchaseFromSigning } from "@/lib/purchase/server"
 import { syncNormReportFromSigning } from "@/lib/norms/server"
 import { syncInventoryDailyReportFromSigning } from "@/lib/inventory-daily-report/server"
+import { syncProductReportFromSigning } from "@/lib/product-report-sign/server"
 
 export const dynamic = "force-dynamic"
 
@@ -40,6 +41,7 @@ export async function POST(req: NextRequest) {
     await syncNormReportFromSigning(yeuCauId)
     // Kho vật tư: báo cáo sử dụng theo ngày Đã ký / Bị trả về. No-op với module khác.
     await syncInventoryDailyReportFromSigning(yeuCauId)
+    await syncProductReportFromSigning(yeuCauId)
 
     return NextResponse.json(result)
   } catch (err) {

@@ -434,7 +434,7 @@ export default function IsoDocumentDetailPage() {
   const [saveError, setSaveError] = useState<string | null>(null)
   const [isEditMode, setIsEditMode] = useState(isNew)
   // Doc-UI GĐ2: tab "Tài liệu / Thông tin" trên mobile ở chế độ xem
-  const [mobilePane, setMobilePane] = useState<"doc" | "info">("info")
+  const [mobilePane, setMobilePane] = useState<"doc" | "info">("doc")
   // Doc-UI GĐ3: file đang xem trong khung xem PDF nhúng (chế độ xem)
   // "child:<id>" = xem hồ sơ con của bộ ngay trong khung xem (2026-10-13)
   const [viewVariant, setViewVariant] = useState<string>("main")
@@ -3808,8 +3808,6 @@ export default function IsoDocumentDetailPage() {
             />
           </div>
         )}
-        {/* Nút ký chính nổi ở đáy trên mobile — đọc xong ở tab Tài liệu bấm ký luôn (2026-12-06). */}
-        {isViewMode && doc && <MobileSignBar action={isoPrimary} danger={pickReturnAction(isoDanger)} />}
 
         {!isNew && doc && childDocs.length > 0 && (
           <div className="rounded-2xl border border-brand-200/90 bg-brand-50/60 p-4 text-sm text-brand-950 shadow-2xs">
@@ -4933,6 +4931,9 @@ export default function IsoDocumentDetailPage() {
           }}
         />
       )}
+
+      {/* Nút ký chính nổi ở đáy trên mobile — đặt CUỐI trang: phần đệm h-16 của nó chỉ được nằm sau nội dung (2026-12-06). */}
+      {isViewMode && doc && <MobileSignBar action={isoPrimary} danger={pickReturnAction(isoDanger)} />}
 
       {/* Modal Ký duyệt tập trung (Xem xét & Phê duyệt) */}
       {batchSignModal?.open && doc && factoryId && user && (

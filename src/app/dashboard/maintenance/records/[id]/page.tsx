@@ -1814,7 +1814,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
 
   // U1b — chế độ xem: tab mobile (Tài liệu/Ký duyệt) + tab cột tài liệu (File đã ký/Nội dung).
   const isDesktop = useIsDesktop()
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const [docTab, setDocTab] = useState<"file" | "content" | null>(null)
 
   const recordQrUrl = useMemo(() => {

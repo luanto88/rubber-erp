@@ -71,7 +71,7 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
   const [detail, setDetail] = useState<StorageDetailData | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const [docTab, setDocTab] = useState<DocTab>("file")
   const [geoJson, setGeoJson] = useState<StorageGeoJsonCollection | null>(null)
   const [geoLoading, setGeoLoading] = useState(false)

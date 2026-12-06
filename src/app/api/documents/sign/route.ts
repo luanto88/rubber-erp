@@ -921,6 +921,8 @@ export async function POST(req: NextRequest) {
       ghi_chu_phe_duyet?: string
       /** Lãnh đạo chủ động TẮT khung Ghi chú — để phân biệt với "quên chưa nhập". */
       ghi_chu_tat?: boolean
+      /** gui_ky: gửi thẳng không qua màn cài đặt vị trí (vị trí đã chốt cho đúng file + mẫu chưa đổi). */
+      giu_vi_tri?: boolean | number
     }
     const {
       docId,
@@ -937,6 +939,7 @@ export async function POST(req: NextRequest) {
       ghi_chu_tat,
       stepIndex,
       newUserId,
+      giu_vi_tri,
     } = body
 
     if (!docId || !factoryId || !action) {
@@ -989,6 +992,18 @@ export async function POST(req: NextRequest) {
         if (isPdfSource) {
           const templateKey = d.loai_van_ban || d.phong_ban || "KHONG_MA"
           const template = await getLatestSignTemplate(factoryId, templateKey)
+          // Gửi thẳng (nhớ vị trí, 2026-12-06): chỉ khi lần chốt trước đúng file gốc hiện tại VÀ mẫu chưa đổi phiên bản.
+          if (giu_vi_tri) {
+            const prevMau = (d.placement_ky?._mau ?? null) as { file_goc?: string; phien_ban?: number } | null
+            const sameFile = !!prevMau?.file_goc && prevMau.file_goc === d.file_goc_url
+            const sameVersion = !!template && prevMau?.phien_ban === template.phien_ban
+            if (!sameFile || !sameVersion) {
+              return NextResponse.json(
+                { error: "Vị trí ký cần cài đặt lại (file hoặc mẫu vị trí đã thay đổi).", code: "CAN_CAI_DAT_VI_TRI" },
+                { status: 409 },
+              )
+            }
+          }
           if (template?.khung?.length) {
             seededPlacementKy =
               buildPlacementKyFromTemplate({
@@ -1003,6 +1018,11 @@ export async function POST(req: NextRequest) {
         seededPlacementKy = {}
       }
 
+      // Ghi file gốc của lần chốt ⇒ lần gửi lại (sau Trả về) cùng file được đi thẳng (nhớ vị trí như ISO).
+      const seededMau = seededPlacementKy._mau
+      if (seededMau && typeof seededMau === "object") {
+        seededPlacementKy._mau = { ...(seededMau as Record<string, unknown>), file_goc: d.file_goc_url }
+      }
       const effectivePlacementKy = Object.keys(seededPlacementKy).length > 0 ? seededPlacementKy : (d.placement_ky || {})
 
       if (isPdfSource && Object.keys(effectivePlacementKy).length === 0) {

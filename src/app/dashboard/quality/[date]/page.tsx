@@ -78,7 +78,7 @@ export default function QualityDateDetailPage() {
   const [stLoaded, setStLoaded] = useState(false)
   const [stError, setStError] = useState(false)
   const stSeq = useRef(0)
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const [docTab, setDocTab] = useState<"file" | "content">("file")
   const [signModal, setSignModal] = useState<QualityKqknResult[] | null>(null)
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null)

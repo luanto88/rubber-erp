@@ -370,6 +370,16 @@ export async function getInventoryTasks(factoryId: string): Promise<ModuleTaskSu
   }
 }
 
+// ── Thành phẩm ───────────────────────────────────────────────────────────────
+// Báo cáo ngày F11 / F12 chờ chính người dùng ký (ký số modun "product", GĐ4 2026-12-06).
+export async function getProductTasks(): Promise<ModuleTaskSummary> {
+  const pending = await getMySigningPending("product", "/dashboard/product")
+  return {
+    moduleLabel: "Thành phẩm",
+    items: [{ label: "Báo cáo ngày (F11 / F12) chờ bạn ký", count: pending.count, link: pending.link }],
+  }
+}
+
 // ── Chất lượng ───────────────────────────────────────────────────────────────
 export async function getQualityTasks(factoryId: string): Promise<ModuleTaskSummary> {
   const count = await getRotHangLotCount(factoryId)
@@ -759,5 +769,6 @@ export async function getModuleTasks(
   if (isUnderRoute(pathname, "/dashboard/attendance")) return getAttendanceTasks(factoryId, user)
   if (isUnderRoute(pathname, "/dashboard/dispatch")) return getDispatchTasks(factoryId, user)
   if (isUnderRoute(pathname, "/dashboard/output")) return getOutputTasks(factoryId, user)
+  if (isUnderRoute(pathname, "/dashboard/product")) return getProductTasks()
   return null
 }

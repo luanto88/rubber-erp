@@ -56,7 +56,7 @@ export default function ProcessMeasurementDetailPage() {
   const [factoryName, setFactoryName] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const [docTab, setDocTab] = useState<"file" | "content">("file")
   const [zoomUrl, setZoomUrl] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)

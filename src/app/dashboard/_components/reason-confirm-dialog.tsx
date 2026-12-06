@@ -53,6 +53,28 @@ export function ReasonConfirmDialog({
     stateRef.current = { onConfirm, onCancel, busy, canConfirm, reason }
   })
 
+  // Bàn phím điện thoại chỉ thu nhỏ "visual viewport" — lớp `fixed inset-0` vẫn phủ cả vùng bị bàn phím che, ô lý do
+  // ở đáy tấm trượt nằm dưới bàn phím. Theo dõi visualViewport để lớp phủ đúng bằng phần màn hình còn nhìn thấy (2026-12-06).
+  const [viewport, setViewport] = useState<{ top: number; height: number } | null>(null)
+  useEffect(() => {
+    const vv = typeof window !== "undefined" ? window.visualViewport : null
+    if (!vv) return
+    const update = () => {
+      const shrunk = window.innerHeight - vv.height > 80
+      setViewport(shrunk ? { top: vv.offsetTop, height: vv.height } : null)
+      if (shrunk && document.activeElement === reasonRef.current) {
+        reasonRef.current?.scrollIntoView({ block: "nearest" })
+      }
+    }
+    update()
+    vv.addEventListener("resize", update)
+    vv.addEventListener("scroll", update)
+    return () => {
+      vv.removeEventListener("resize", update)
+      vv.removeEventListener("scroll", update)
+    }
+  }, [])
+
   useEffect(() => {
     if (showReason) reasonRef.current?.focus({ preventScroll: true })
     else confirmRef.current?.focus({ preventScroll: true })
@@ -81,6 +103,7 @@ export function ReasonConfirmDialog({
   return createPortal(
     <div
       className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-900/50 sm:items-center sm:p-4"
+      style={viewport ? { top: viewport.top, height: viewport.height, bottom: "auto" } : undefined}
       onClick={() => {
         if (!busy) onCancel()
       }}
@@ -89,7 +112,7 @@ export function ReasonConfirmDialog({
         role="alertdialog"
         aria-modal="true"
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:max-w-lg sm:rounded-2xl"
+        className="flex max-h-[90%] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:max-w-lg sm:rounded-2xl"
       >
         <div className="flex items-start gap-3 border-b border-slate-200 px-4 py-4 sm:px-5">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-red-50 text-red-600">

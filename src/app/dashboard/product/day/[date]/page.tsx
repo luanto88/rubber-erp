@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useParams } from "next/navigation"
-import { Boxes, CalendarDays, Download, FileText, ListChecks, Share2, ShieldCheck } from "lucide-react"
+import { BadgeCheck, Boxes, CalendarDays, Download, FileText, ListChecks, PenLine, Send, Share2, ShieldCheck } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { hasPermission, hydrateActiveSession } from "@/lib/auth"
 import { formatStorageDate } from "@/lib/storage-detail"
@@ -11,6 +11,7 @@ import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { normalizeLotStatus } from "@/app/dashboard/product/shared"
 import {
   loadReportLockState,
+  loadReportSnapshotBytes,
   resolveShiftReport,
   shiftBundleBytes,
   type ShiftReportBundle,
@@ -28,6 +29,25 @@ import { SignActionBox, type SignAction } from "@/app/dashboard/_components/doc-
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
+import { authFetch } from "@/lib/auth-fetch"
+import { openSecureFile } from "@/app/dashboard/_components/secure-file-open"
+import { ProductReportSignDialog } from "@/app/dashboard/product/_components/report-sign-dialog"
+
+type SignKind = "F11" | "F12"
+type DaySignItem = {
+  kind: SignKind
+  maTaiLieu: string
+  tenPhieu: string
+  snapshotId: string | null
+  signable: boolean
+  request: { yeu_cau_ky_id: string; trang_thai: "cho_ky" | "tra_ve" | "da_ky" | "huy"; file_hien_tai: string | null } | null
+  staleSignedYeuCauId: string | null
+}
+const SIGN_STATUS: Record<string, { tone: "pending" | "returned" | "valid" | "draft"; label: string }> = {
+  cho_ky: { tone: "pending", label: "Đang ký" },
+  tra_ve: { tone: "returned", label: "Bị trả về" },
+  da_ky: { tone: "valid", label: "Đã ký" },
+}
 
 /**
  * Trang chi tiết NGÀY thành phẩm (2026-10-26): nhúng Phiếu thành phẩm F09 của cả ngày (tất cả lô,
@@ -72,13 +92,16 @@ export default function ProductDayDetailPage() {
 
   const [factoryId, setFactoryId] = useState<string | null>(null)
   const [canReport, setCanReport] = useState(false)
+  const [canReportDaily, setCanReportDaily] = useState(false)
+  const [signItems, setSignItems] = useState<DaySignItem[]>([])
+  const [signDialog, setSignDialog] = useState<SignKind | null>(null)
   const [txs, setTxs] = useState<DayTx[]>([])
   const [ngans, setNgans] = useState<Record<string, string>>({})
   const [lockState, setLockState] = useState<DayLockState | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
-  const [docTab, setDocTab] = useState<"file" | "lots">("file")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
+  const [docTab, setDocTab] = useState<"file" | "F11" | "F12" | "lots">("file")
   const [bundle, setBundle] = useState<ShiftReportBundle | null>(null)
   const [bundleEmpty, setBundleEmpty] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -90,6 +113,19 @@ export default function ProductDayDetailPage() {
     setToast({ msg, ok })
     window.setTimeout(() => setToast(null), 3500)
   }, [])
+
+  // Trạng thái ký số F11 / F12 (GĐ4). Lỗi (chưa chạy migration...) ⇒ coi như chưa có.
+  const loadSigning = useCallback(async () => {
+    if (!validDate) return
+    try {
+      const res = await authFetch(`/api/product/report-sign?ngay=${date}`)
+      if (!res.ok) return
+      const json = (await res.json()) as { items?: DaySignItem[] }
+      setSignItems(json.items || [])
+    } catch {
+      /* bỏ qua */
+    }
+  }, [date, validDate])
 
   const load = useCallback(async () => {
     if (!validDate) {
@@ -115,6 +151,7 @@ export default function ProductDayDetailPage() {
       }
       setFactoryId(fid)
       setCanReport(user.role === "admin" || REPORT_SHIFT_PERMS.some((p) => hasPermission(user, p)))
+      setCanReportDaily(user.role === "admin" || hasPermission(user, "product.report_daily"))
 
       const [rows, lock] = await Promise.all([
         fetchAllPaginated<DayTx>((from, to) =>
@@ -132,6 +169,7 @@ export default function ProductDayDetailPage() {
       ])
       setTxs(rows)
       setLockState(lock)
+      void loadSigning()
       const nganIds = [...new Set(rows.map((r) => r.ngan_id).filter((v): v is string => Boolean(v)))]
       if (nganIds.length) {
         const { data } = await supabase.from("ngans").select("id, ten_ngan, ma_ngan").eq("factory_id", fid).in("id", nganIds)
@@ -146,7 +184,7 @@ export default function ProductDayDetailPage() {
     } finally {
       setLoading(false)
     }
-  }, [date, validDate])
+  }, [date, validDate, loadSigning])
 
   useEffect(() => {
     void load()
@@ -259,6 +297,77 @@ export default function ProductDayDetailPage() {
   }
   secondary.push({ key: "back", label: "Về danh sách", icon: <ListChecks size={16} />, onClick: () => window.location.assign("/dashboard/product") })
 
+  // ── Ký số F11 / F12 (GĐ4) ────────────────────────────────────────────────
+  const signItemOf = (k: SignKind) => signItems.find((i) => i.kind === k) || null
+  const activeSign = docTab === "F11" || docTab === "F12" ? signItemOf(docTab) : null
+  const signedFileEndpoint = (it: DaySignItem | null) =>
+    it?.request?.file_hien_tai ? `/api/signing/requests/${it.request.yeu_cau_ky_id}/file-url` : null
+  const openSignedFile = async (it: DaySignItem) => {
+    if (!it.request) return
+    const r = await openSecureFile(
+      `/api/signing/requests/${it.request.yeu_cau_ky_id}/file-url?view=1&name=${encodeURIComponent(`${it.maTaiLieu} ngày ${ngayLabel}`)}`,
+    )
+    if (!r.ok) showToast(r.error, false)
+  }
+  const reportViewer = (k: SignKind) => {
+    const it = signItemOf(k)
+    const endpoint = signedFileEndpoint(it)
+    if (endpoint) {
+      return (
+        <DocViewer
+          key={`${k}-signed-${it?.request?.file_hien_tai}`}
+          active={(isDesktop || mobileTab === "doc") && !signDialog}
+          endpoint={endpoint}
+          kind="pdf"
+          fileExt="pdf"
+          label={`${it?.maTaiLieu} · ${it?.request?.trang_thai === "da_ky" ? "bản đã ký" : "bản đang ký"}`}
+        />
+      )
+    }
+    if (it?.snapshotId && factoryId) {
+      const sid = it.snapshotId
+      return (
+        <DocViewer
+          key={`${k}-snap-${sid}`}
+          active={(isDesktop || mobileTab === "doc") && !signDialog}
+          loadBytes={() => loadReportSnapshotBytes(factoryId, sid)}
+          sourceKey={`${k}-${sid}`}
+          kind="pdf"
+          fileExt="pdf"
+          label={`${it.maTaiLieu} · bản cứng`}
+        />
+      )
+    }
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        {lockState?.fullyLocked
+          ? "Chưa lập Báo cáo ngày cho ngày này — vào danh sách Thành phẩm, bấm \"Báo cáo ngày\" ở dòng ngày để lập (lần lập đầu sau khi phê duyệt đủ ca sẽ lưu bản cứng)."
+          : "F11 / F12 chỉ ký số được sau khi ngày đã phê duyệt đủ các ca và đã lập Báo cáo ngày (bản cứng)."}
+      </div>
+    )
+  }
+  const signActions: SignAction[] = []
+  let signPrimary: SignAction | null = null
+  if (activeSign) {
+    const st = activeSign.request?.trang_thai
+    if (!st && activeSign.snapshotId && activeSign.signable && canReportDaily) {
+      signPrimary = { key: "send", label: `Gửi ký ${activeSign.kind}`, icon: <Send size={16} />, onClick: () => setSignDialog(activeSign.kind) }
+    } else if (st === "tra_ve" && canReportDaily) {
+      signPrimary = { key: "resend", label: `Gửi ký lại ${activeSign.kind}`, icon: <Send size={16} />, onClick: () => setSignDialog(activeSign.kind) }
+    }
+    if (st === "cho_ky" || st === "tra_ve") {
+      const yc = activeSign.request!.yeu_cau_ky_id
+      const open = { key: "sign", label: "Mở màn ký", icon: <PenLine size={16} />, onClick: () => window.location.assign(`/dashboard/ky/${yc}`) }
+      if (!signPrimary) signPrimary = open
+      else signActions.push(open)
+    }
+    if (activeSign.request?.file_hien_tai) {
+      const it = activeSign
+      signActions.push({ key: "file", label: st === "da_ky" ? "Xem file đã ký" : "Xem file đang ký", icon: <FileText size={16} />, onClick: () => void openSignedFile(it) })
+    }
+  }
+  const f09Snapshot = lockState?.current?.F09 || null
+
   const lotsTable = (
     <div className="space-y-4">
       {byCa.length === 0 ? (
@@ -312,7 +421,21 @@ export default function ProductDayDetailPage() {
   return (
     <div className={moduleThemeClass("forest")}>
       {toastNode}
+      {signDialog && (
+        <ProductReportSignDialog
+          ngay={date}
+          kind={signDialog}
+          title={`${signItemOf(signDialog)?.maTaiLieu || signDialog} ngày ${ngayLabel}`}
+          onClose={() => setSignDialog(null)}
+          onDone={(yc) => {
+            setSignDialog(null)
+            showToast("Đã gửi ký.")
+            window.location.assign(`/dashboard/ky/${yc}`)
+          }}
+        />
+      )}
       <DetailSplitLayout
+        mobilePrimary={signPrimary}
         mobileTab={mobileTab}
         onMobileTabChange={setMobileTab}
         header={
@@ -338,7 +461,9 @@ export default function ProductDayDetailPage() {
               value={docTab}
               onChange={setDocTab}
               items={[
-                { key: "file", label: "Phiếu thành phẩm", icon: FileText },
+                { key: "file", label: "F09 Phiếu TP", icon: FileText },
+                { key: "F11", label: "F11 Báo cáo lô", icon: FileText },
+                { key: "F12", label: "F12 Báo cáo SX", icon: FileText },
                 { key: "lots", label: "Danh sách lô", icon: Boxes, count: lotCount },
               ]}
             />
@@ -358,7 +483,7 @@ export default function ProductDayDetailPage() {
                   Xem Phiếu thành phẩm cần quyền tạo thành phẩm, xác nhận sản xuất hoặc phê duyệt ca. Xem danh sách lô ở tab bên cạnh.
                 </div>
               )
-            ) : lotsTable}
+            ) : docTab === "F11" || docTab === "F12" ? reportViewer(docTab) : lotsTable}
           </>
         }
         inspector={
@@ -372,7 +497,41 @@ export default function ProductDayDetailPage() {
             {bundle?.hint && <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-semibold text-sky-800">{bundle.hint}</div>}
             {bundle?.warning && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-800">{bundle.warning}</div>}
             {bundleEmpty && <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">Ngày này chưa có dữ liệu để dựng phiếu.</div>}
-            <SignActionBox title="Hành động" secondary={secondary} />
+            {activeSign && (
+              <InspectorCard title={`Ký số ${activeSign.maTaiLieu}`} icon={PenLine}>
+                <div className="space-y-2 text-sm">
+                  <div className="flex items-center gap-2">
+                    {activeSign.request && SIGN_STATUS[activeSign.request.trang_thai] ? (
+                      <StatusBadge tone={SIGN_STATUS[activeSign.request.trang_thai].tone} label={SIGN_STATUS[activeSign.request.trang_thai].label} size="md" />
+                    ) : (
+                      <StatusBadge tone="draft" label="Chưa gửi ký" size="md" />
+                    )}
+                    <span className="text-xs text-slate-500">Người lập → Giám đốc</span>
+                  </div>
+                  {activeSign.snapshotId && !activeSign.signable && (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      Bản cứng này tạo trước khi có khung ký — muốn ký số, admin hủy phê duyệt 1 ca rồi phê duyệt lại để tạo bản mới.
+                    </p>
+                  )}
+                  {activeSign.staleSignedYeuCauId && (
+                    <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                      Có bản đã ký thuộc bản cứng cũ (trước khi hủy phê duyệt ca).{" "}
+                      <a className="font-bold underline" href={`/dashboard/ky/${activeSign.staleSignedYeuCauId}`}>Xem</a>
+                    </p>
+                  )}
+                </div>
+              </InspectorCard>
+            )}
+            <SignActionBox mobileDocked title="Hành động" primary={signPrimary} secondary={[...signActions, ...secondary]} />
+            {docTab === "file" && f09Snapshot && (
+              <InspectorCard title="Bảo chứng bản cứng F09" icon={BadgeCheck}>
+                <MetaList>
+                  <MetaRow label="Xác nhận nhập kho" value={lockState?.lastLockName ? `${lockState.lastLockName}${lockState.lastLockAt ? ` · ${new Date(lockState.lastLockAt).toLocaleString("vi-VN")}` : ""}` : "—"} />
+                  <MetaRow label="Lưu bản cứng" value={`${f09Snapshot.createdByName} · ${new Date(f09Snapshot.createdAt).toLocaleString("vi-VN")}`} />
+                  <MetaRow label="Mã kiểm (SHA-256)" value={f09Snapshot.sha256 ? <span className="break-all font-mono text-[11px]">{f09Snapshot.sha256}</span> : "—"} />
+                </MetaList>
+              </InspectorCard>
+            )}
             <InspectorCard title="Tổng hợp" icon={CalendarDays}>
               <MetaList>
                 <MetaRow label="Ngày sản xuất" value={ngayLabel} />

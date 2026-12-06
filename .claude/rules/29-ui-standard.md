@@ -122,3 +122,13 @@ TRƯỚC mọi `return` sớm của trang. Trang chi tiết mới có ký số �
   Đã gắn: Văn bản, ISO tài liệu, Thực hiện hồ sơ, Bảo trì, Đề nghị mua, Kiểm nghiệm ngày.
 - Icon mắt bật/tắt tên / chức vụ / tiền tố: góc PHẢI TRÊN, ra ngoài khung (`-top-3.5 -right-3.5`, tròn 24px nền trắng);
   núm co giãn giữ góc phải dưới.
+
+## J. Màn ký trên mobile — sửa sau test GĐ3 (2026-12-06, chờ test tay)
+- Trang chi tiết mobile mặc định tab "Tài liệu" (`DetailSplitLayout` + mọi trang tự giữ `mobileTab`).
+- `MobileSignBar` phải nằm CUỐI trang (phần đệm h-16) — ISO tài liệu từng đặt sau thanh tab ⇒ khoảng trống.
+- Chân màn ký: `SignFooterActions` nhận `onReturn` + `returnLabel` ⇒ mobile lưới 3 ô đều [Trả về/Từ chối · Hủy · Ký]; bước không
+  trả lại được ⇒ ô đầu mờ (giữ bố cục). Áp Văn bản, Thực hiện ISO, ISO hàng loạt (Xem tiếp lên dòng trên), `ky/[id]`.
+- Phóng to / thu nhỏ: `doc-ui/sign-zoom.tsx` (`useSignZoom`: vừa bề ngang, pinch 2 ngón, Ctrl+lăn; `SignZoomFrame` scale CSS;
+  `SignZoomControls` −/%/+/vừa màn hình). Mọi `<Draggable>`/`<Resizable>` trong trang phải `scale={zoom}`; handler tự viết lấy
+  clientX thì chia zoom. Đã áp Văn bản, Thực hiện ISO, ISO hàng loạt. `ky/[id]` chưa (trang đã vừa bề ngang).
+- `ReasonConfirmDialog` theo dõi `visualViewport` ⇒ bàn phím không che ô lý do.

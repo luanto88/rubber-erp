@@ -1007,3 +1007,9 @@ Không có migration. Chi tiết chung GĐ3 ở rule 16 mục "GĐ3".
 - Log `iso_form_instance_logs` action `thu_hoi` (`ISO_LOG_ACTION_CONFIG.thu_hoi` = "Đã thu hồi về
   nháp"); báo người ký bước 2 qua `/api/iso/forms/notify`.
 - UI: nút "Thu hồi" sau "Trả về", `canRecall` = trạng thái chờ + (người tạo/người ký bước 1/admin).
+
+## Sửa sau test mobile (2026-12-06, chờ test tay)
+- Bỏ cờ "đã xem mẫu vị trí ký" (sống trong 1 lần mở trang): biểu mẫu ĐÃ có `mau_vi_tri` ⇒ người ký bước 1 "Ký & Gửi" ngay.
+  Chưa có mẫu ⇒ vẫn chặn + nút "Cài đặt vị trí ký" trên header.
+- Cột "Ký duyệt" sắp lại: Trạng thái → Hành động (chỉ ký / Đổi người ký / Thu hồi / Từ chối) → thẻ "Tệp hồ sơ" (Thay file, Xem /
+  Cài đặt mẫu vị trí ký, Tự chuyển PDF) → thẻ "Người ký" (bước ký + Ghi chú + Lưu cấu hình cuối thẻ) → thẻ "Tiến trình ký".

@@ -5,6 +5,7 @@ import { escapeHtml } from "@/lib/html-escape"
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { purchaseRequestKind, purchaseUrgency, type PurchaseRequestKind } from "@/lib/purchase/types"
 import { buildInventoryReportSummary } from "@/lib/inventory-daily-report/server"
+import { buildProductReportSummary } from "@/lib/product-report-sign/server"
 import { getAllowedChannels } from "@/lib/notification-settings-server"
 import { signingDocLabel, isUuid, buildMaintenanceDocLabel, formatMaHoSoDisplay } from "./labels"
 
@@ -411,7 +412,9 @@ export async function sendSigningNotifications(plan: SigningNotifyPlan): Promise
       ? await buildNormsSummary(yeuCau.ban_ghi_id as string).catch(() => null)
       : yeuCau.modun === "inventory_report" && yeuCau.ban_ghi_id
         ? await buildInventoryReportSummary(yeuCau.ban_ghi_id as string).catch(() => null)
-        : null
+        : yeuCau.modun === "product" && yeuCau.ban_ghi_id
+          ? await buildProductReportSummary(yeuCau.ban_ghi_id as string).catch(() => null)
+          : null
 
   const ctx: NotifyContext = {
     event: plan.event,

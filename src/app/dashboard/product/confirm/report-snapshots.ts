@@ -14,14 +14,26 @@
 import { createHash, randomUUID } from "crypto";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { mintSignedUrlForPath } from "@/lib/secure-file-url";
-import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import {
   REPORT_DAILY_PERMISSIONS,
   REPORT_SHIFT_PERMISSIONS,
   assertProductAccess,
 } from "@/app/dashboard/product/confirm/report-access";
+import {
+  REPORT_SNAPSHOT_BUCKET,
+  REPORT_SNAPSHOT_TABLE,
+  computeDayLocks,
+  loadCurrentSnapshots,
+  type ReportSnapshotKind,
+} from "@/app/dashboard/product/confirm/report-snapshots-core";
+import type { SnapshotSignBoxes } from "@/lib/system-report-sign/registry";
 
-const BUCKET = "product-shift-reports";
+// Phải dùng `export type { ... } from "..."` (có mệnh đề `from`) trong file `"use server"`,
+// nếu viết `export type { ReportSnapshotKind };` không có `from` thì Next.js/SWC server-actions
+// transform giữ lại tham chiếu runtime gây lỗi `ReferenceError: ReportSnapshotKind is not defined`.
+export type { ReportSnapshotKind } from "@/app/dashboard/product/confirm/report-snapshots-core";
+
+const BUCKET = REPORT_SNAPSHOT_BUCKET;
 
 // Xem bản cứng: ai xem được Thành phẩm, hoặc ai vốn được dựng chính phiếu/báo cáo đó (người trực ca
 // quét QR có thể không có product.view nhưng được in F09 — bản cứng thay đúng chỗ bản render sống).
@@ -31,9 +43,7 @@ const VIEW_PERMISSIONS = [
   ...REPORT_DAILY_PERMISSIONS,
   "product.approve_shift",
 ];
-const TABLE = "product_shift_report_snapshots";
-
-export type ReportSnapshotKind = "F09" | "F11" | "F12" | "F11_F12";
+const TABLE = REPORT_SNAPSHOT_TABLE;
 const KINDS: ReportSnapshotKind[] = ["F09", "F11", "F12", "F11_F12"];
 
 export type ReportSnapshotInfo = {
@@ -43,6 +53,10 @@ export type ReportSnapshotInfo = {
   createdAt: string;
   createdByName: string;
   inputs: Record<string, unknown> | null;
+  /** sha256 bản cứng — hiện ở thẻ "Bảo chứng" (2026-12-06). */
+  sha256?: string | null;
+  /** Bản cứng có khung ký (F11/F12 tạo sau GĐ4) ⇒ gửi ký số được. */
+  signable?: boolean;
 };
 
 export type DayLockState = {
@@ -71,91 +85,9 @@ function assertDay(ngay: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ngay)) throw new Error("Ngày sản xuất không hợp lệ.");
 }
 
-function isMissingRelation(err: { code?: string; message?: string } | null | undefined): boolean {
-  if (!err) return false;
-  return err.code === "42P01" || err.code === "PGRST205" || /does not exist|schema cache/i.test(err.message || "");
-}
-
 // Quyền SINH bản cứng theo loại = đúng quyền được dựng chính phiếu/báo cáo đó.
 function createPermissionsFor(loai: ReportSnapshotKind): string[] {
   return loai === "F09" ? REPORT_SHIFT_PERMISSIONS : REPORT_DAILY_PERMISSIONS;
-}
-
-/** Ca có phát sinh + bộ khóa active của ngày. `lockIds` đã sắp xếp. */
-async function computeDayLocks(factoryId: string, ngay: string) {
-  const supabase = getSupabaseAdmin();
-  const [txRows, locksRes] = await Promise.all([
-    fetchAllPaginated((from, to) =>
-      supabase
-        .from("lot_transactions")
-        .select("id, ca, lots!inner(factory_id)")
-        .eq("lots.factory_id", factoryId)
-        .eq("ngay_nhap", ngay)
-        .order("id", { ascending: true })
-        .range(from, to),
-    ),
-    supabase
-      .from("product_shift_locks")
-      .select("id, ca, locked_by, locked_at")
-      .eq("factory_id", factoryId)
-      .eq("ngay_sx", ngay)
-      .eq("is_active", true),
-  ]);
-  if (locksRes.error) throw new Error(locksRes.error.message);
-
-  const cas = [
-    ...new Set(
-      (txRows as Array<{ ca: string | null }>).map((r) => String(r.ca || "").trim()).filter(Boolean),
-    ),
-  ].sort();
-  const locks = (locksRes.data || []) as Array<{ id: string; ca: string; locked_by: string | null; locked_at: string | null }>;
-  const lockedCas = [...new Set(locks.map((l) => l.ca))].sort();
-  const fullyLocked = cas.length > 0 && cas.every((ca) => lockedCas.includes(ca));
-  const lockIds = locks.map((l) => l.id).sort();
-  const last = [...locks].sort((a, b) => (b.locked_at || "").localeCompare(a.locked_at || ""))[0];
-  return { cas, lockedCas, fullyLocked, lockIds, lastLockBy: last?.locked_by || null, lastLockAt: last?.locked_at || null };
-}
-
-function sameIds(a: string[] | null | undefined, b: string[]): boolean {
-  if (!a || a.length !== b.length) return false;
-  const sorted = [...a].sort();
-  return sorted.every((v, i) => v === b[i]);
-}
-
-type SnapshotRow = {
-  id: string;
-  loai: ReportSnapshotKind;
-  lock_ids: string[];
-  file_name: string;
-  storage_path: string;
-  inputs: Record<string, unknown> | null;
-  created_by: string | null;
-  created_at: string;
-};
-
-/** Bản hiện hành theo từng loại (mới nhất có lock_ids trùng bộ khóa hiện tại). */
-async function loadCurrentSnapshots(
-  factoryId: string,
-  ngay: string,
-  lockIds: string[],
-): Promise<{ missing: boolean; rows: Partial<Record<ReportSnapshotKind, SnapshotRow>> }> {
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from(TABLE)
-    .select("id, loai, lock_ids, file_name, storage_path, inputs, created_by, created_at")
-    .eq("factory_id", factoryId)
-    .eq("ngay_sx", ngay)
-    .order("created_at", { ascending: false });
-  if (error) {
-    if (isMissingRelation(error)) return { missing: true, rows: {} };
-    throw new Error(error.message);
-  }
-  const rows: Partial<Record<ReportSnapshotKind, SnapshotRow>> = {};
-  for (const r of (data || []) as SnapshotRow[]) {
-    if (rows[r.loai]) continue;
-    if (sameIds(r.lock_ids, lockIds)) rows[r.loai] = r;
-  }
-  return { missing: false, rows };
 }
 
 async function resolveNames(ids: string[]): Promise<Map<string, string>> {
@@ -191,6 +123,8 @@ export async function loadDayLockState(
       createdAt: r.created_at,
       createdByName: names.get(r.created_by || "") || "—",
       inputs: r.inputs,
+      sha256: r.sha256,
+      signable: !!r.sign_boxes,
     };
   }
   return {
@@ -253,6 +187,7 @@ export async function finalizeReportSnapshot(
   path: string,
   fileName: string,
   inputs?: Record<string, unknown> | null,
+  signBoxes?: SnapshotSignBoxes | null,
 ): Promise<ReportSnapshotInfo> {
   const { userId, lockIds } = await assertCanCreate(accessToken, factoryId, ngay, loai);
   const prefix = `${factoryId}/${ngay}/${loai}-`;
@@ -269,22 +204,24 @@ export async function finalizeReportSnapshot(
   }
   const sha256 = createHash("sha256").update(bytes).digest("hex");
 
-  const { data: row, error } = await supabase
-    .from(TABLE)
-    .insert({
-      factory_id: factoryId,
-      ngay_sx: ngay,
-      loai,
-      lock_ids: lockIds,
-      storage_path: path,
-      file_name: (fileName || `${loai}.pdf`).slice(0, 200),
-      sha256,
-      size_bytes: bytes.length,
-      inputs: inputs ?? null,
-      created_by: userId,
-    })
-    .select("id, loai, file_name, inputs, created_at")
-    .single();
+  const payload: Record<string, unknown> = {
+    factory_id: factoryId,
+    ngay_sx: ngay,
+    loai,
+    lock_ids: lockIds,
+    storage_path: path,
+    file_name: (fileName || `${loai}.pdf`).slice(0, 200),
+    sha256,
+    size_bytes: bytes.length,
+    inputs: inputs ?? null,
+    created_by: userId,
+  };
+  // Khung ký chỉ lưu cho F11 / F12 (phiếu ký số). Cột chưa có (migration 20261246 chưa chạy) ⇒ ghi như cũ.
+  const withBoxes = (loai === "F11" || loai === "F12") && signBoxes ? { ...payload, sign_boxes: signBoxes } : payload;
+  let { data: row, error } = await supabase.from(TABLE).insert(withBoxes).select("id, loai, file_name, inputs, created_at").single();
+  if (error && withBoxes !== payload && (error.code === "42703" || /sign_boxes/.test(error.message || ""))) {
+    ({ data: row, error } = await supabase.from(TABLE).insert(payload).select("id, loai, file_name, inputs, created_at").single());
+  }
   if (error || !row) throw new Error(error?.message || "Không ghi được bản cứng.");
 
   const names = await resolveNames([userId]);
@@ -295,6 +232,8 @@ export async function finalizeReportSnapshot(
     createdAt: row.created_at,
     createdByName: names.get(userId) || "—",
     inputs: (row.inputs as Record<string, unknown> | null) ?? null,
+    sha256,
+    signable: withBoxes !== payload,
   };
 }
 

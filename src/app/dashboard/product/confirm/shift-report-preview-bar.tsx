@@ -5,15 +5,15 @@
 //
 // Tách 2026-09-27 thành 2 thanh độc lập, khớp 2 hành động / 2 quyền (xem report-bundle.ts):
 //   - ShiftReportPreviewBar: Phiếu báo thành phẩm F09 — chia sẻ 1 ảnh + tải 1 PDF.
-//   - DailyReportPreviewBar: Báo cáo lô F11 + Báo cáo sản xuất hằng ngày F12 — chia sẻ 2 ẢNH TÁCH
-//     RỜI, tải 1 file PDF gộp F11 (dọc) + F12 (ngang).
+//   - DailyReportPreviewBar: Báo cáo lô F11 + Báo cáo sản xuất hằng ngày F12 — TỪNG phiếu có Xem / Tải /
+//     Chia sẻ ảnh riêng (2026-12-06), kèm nút tải bản gộp F11 (dọc) + F12 (ngang) để in nhanh.
 
 import { useState } from "react";
-import { FileDown, Loader2, Share2 } from "lucide-react";
+import { Eye, FileDown, Loader2, PenLine, Share2 } from "lucide-react";
 import {
   type PdfSource,
   downloadShiftReportPdfDoc,
-  shareReportImages,
+  openShiftReportPdfInNewTab,
   shareShiftReportImage,
 } from "@/app/dashboard/product/confirm/shift-report-pdf";
 
@@ -104,6 +104,35 @@ export function ShiftReportPreviewBar({
   );
 }
 
+/** 1 phiếu trong thanh Báo cáo ngày: [Xem] [Tải] [Chia sẻ ảnh] (tách F11 / F12, 2026-12-06). */
+function ReportPartRow({ label, doc, fileName }: { label: string; doc: PdfSource; fileName: string }) {
+  const [sharing, setSharing] = useState(false);
+  const share = async () => {
+    setSharing(true);
+    try {
+      await shareShiftReportImage(doc, fileName);
+    } finally {
+      setSharing(false);
+    }
+  };
+  const btn =
+    "inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-white px-2 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60";
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="min-w-0 flex-1 text-xs font-bold text-slate-700">{label}</span>
+      <button type="button" className={btn} onClick={() => openShiftReportPdfInNewTab(doc)} title={`Xem ${label}`}>
+        <Eye size={13} /> Xem
+      </button>
+      <button type="button" className={btn} onClick={() => downloadShiftReportPdfDoc(doc, fileName)} title={`Tải PDF ${label}`}>
+        <FileDown size={13} /> Tải
+      </button>
+      <button type="button" className={btn} disabled={sharing} onClick={() => void share()} title={`Chia sẻ ảnh ${label}`}>
+        {sharing ? <Loader2 size={13} className="animate-spin" /> : <Share2 size={13} />} Ảnh
+      </button>
+    </div>
+  );
+}
+
 export function DailyReportPreviewBar({
   lotDoc,
   lotFileName,
@@ -113,6 +142,7 @@ export function DailyReportPreviewBar({
   lotBundleFileName,
   hint = "Đã mở Báo cáo lô + Báo cáo sản xuất hằng ngày ở tab mới.",
   warning,
+  signHref,
 }: {
   lotDoc: PdfSource;
   lotFileName: string;
@@ -122,29 +152,36 @@ export function DailyReportPreviewBar({
   lotBundleFileName: string;
   hint?: string;
   warning?: string | null;
+  /** Trang ngày (gửi ký số F11 / F12). */
+  signHref?: string | null;
 }) {
-  const [sharing, setSharing] = useState(false);
-  const handleShare = async () => {
-    setSharing(true);
-    try {
-      await shareReportImages([
-        { doc: lotDoc, fileName: lotFileName },
-        { doc: dailyDoc, fileName: dailyFileName },
-      ]);
-    } finally {
-      setSharing(false);
-    }
-  };
   return (
-    <PreviewBarShell
-      hint={hint}
-      warning={warning}
-      sharing={sharing}
-      onShare={() => void handleShare()}
-      shareLabel="Chia sẻ 2 ảnh"
-      shareTitle="Chia sẻ Báo cáo lô + Báo cáo sản xuất hằng ngày (2 ảnh)"
-      onDownload={() => downloadShiftReportPdfDoc(lotBundleDoc, lotBundleFileName)}
-      downloadTitle="Tải PDF Báo cáo lô + Báo cáo sản xuất hằng ngày"
-    />
+    <div className="space-y-1.5">
+      <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-emerald-700">{hint}</span>
+          <button
+            type="button"
+            onClick={() => downloadShiftReportPdfDoc(lotBundleDoc, lotBundleFileName)}
+            className="ml-auto inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+            title="Tải 1 file gộp F11 + F12 để in nhanh"
+          >
+            <FileDown size={13} /> Tải bản gộp
+          </button>
+        </div>
+        <ReportPartRow label="F11 · Báo cáo lô sản xuất" doc={lotDoc} fileName={lotFileName} />
+        <ReportPartRow label="F12 · Báo cáo sản xuất hằng ngày" doc={dailyDoc} fileName={dailyFileName} />
+        {signHref && (
+          <a href={signHref} className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800 underline">
+            <PenLine size={13} /> Ký số F11 / F12 ở trang ngày
+          </a>
+        )}
+      </div>
+      {warning && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-700">
+          {warning}
+        </p>
+      )}
+    </div>
   );
 }

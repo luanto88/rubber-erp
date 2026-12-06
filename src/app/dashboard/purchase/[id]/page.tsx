@@ -126,7 +126,7 @@ function PurchaseDetailInner() {
   const [imageError, setImageError] = useState<string | null>(null)
   // Bố cục 70/30 (rule 29 mục C).
   const isDesktop = useIsDesktop()
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const [docTab, setDocTab] = useState<"file" | "content">("file")
   const [origin, setOrigin] = useState("")
 

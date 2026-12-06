@@ -71,7 +71,7 @@ export default function ExportOrderDetailPage() {
   const [exportStaffNames, setExportStaffNames] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const [docTab, setDocTab] = useState<"file" | "content">("file")
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null)
 

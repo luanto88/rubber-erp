@@ -36,6 +36,7 @@ import { prepareSharpCanvas } from "@/lib/pdf-render-scale"
 import { PinDialog } from "../../_components/doc-ui/pin-dialog"
 import { ensurePdfjsWorker } from "@/app/dashboard/_components/doc-ui/pdfjs-worker"
 import { SignWorkspaceShell } from "@/app/dashboard/_components/doc-ui/sign-workspace-shell"
+import { SignZoomControls, SignZoomFrame, SignZoomProvider, useSignZoom, useSignZoomValue } from "@/app/dashboard/_components/doc-ui/sign-zoom"
 
 function toTitleCase(str: string | null | undefined): string {
   if (!str) return ""
@@ -132,6 +133,7 @@ function BatchInteractiveSignBox({
   onSelect: () => void
   onUpdate: (updates: Partial<BatchBox>) => void
 }) {
+  const zoom = useSignZoomValue()
   const boxRef = useRef<HTMLDivElement>(null)
   const sigNodeRef = useRef<HTMLDivElement>(null)
   const nameNodeRef = useRef<HTMLDivElement>(null)
@@ -244,6 +246,7 @@ function BatchInteractiveSignBox({
 
       {/* Chữ ký */}
       <Draggable
+        scale={zoom}
         nodeRef={sigNodeRef as RefObject<HTMLElement>}
         position={{ x: sigInnerX, y: sigInnerY }}
         bounds="parent"
@@ -291,8 +294,8 @@ function BatchInteractiveSignBox({
               const curY = sigInnerY
 
               const onMove = (ev: PointerEvent) => {
-                const dx = ev.clientX - startX
-                const dy = ev.clientY - startY
+                const dx = (ev.clientX - startX) / zoom
+                const dy = (ev.clientY - startY) / zoom
                 const newW = Math.max(30, Math.min(bw - curX, startW + dx))
                 const newH = Math.max(15, Math.min(bh - curY, startH + dy))
                 onUpdate({ sigInnerW: newW, sigInnerH: newH, boxDomW: bw, boxDomH: bh })
@@ -318,6 +321,7 @@ function BatchInteractiveSignBox({
       {/* Chức vụ (TRÊN Họ tên) — Chỉ hiển thị khi mẫu vị trí cho phép */}
       {box.templateAllowChucVu !== false && (
         <Draggable
+          scale={zoom}
           nodeRef={cvNodeRef as RefObject<HTMLElement>}
           position={{ x: cvInnerX, y: cvInnerY }}
           bounds="parent"
@@ -381,8 +385,8 @@ function BatchInteractiveSignBox({
                   const curY = cvInnerY
 
                   const onMove = (ev: PointerEvent) => {
-                    const dx = ev.clientX - startX
-                    const dy = ev.clientY - startY
+                    const dx = (ev.clientX - startX) / zoom
+                    const dy = (ev.clientY - startY) / zoom
                     const newW = Math.max(30, Math.min(bw - curX, startW + dx))
                     const newH = Math.max(12, Math.min(bh - curY, startH + dy))
                     onUpdate({ cvInnerW: newW, cvInnerH: newH, boxDomW: bw, boxDomH: bh })
@@ -410,6 +414,7 @@ function BatchInteractiveSignBox({
       {/* Họ tên (DƯỚI Chức vụ) — Chỉ hiển thị khi mẫu vị trí cho phép */}
       {box.templateAllowName !== false && (
         <Draggable
+          scale={zoom}
           nodeRef={nameNodeRef as RefObject<HTMLElement>}
           position={{ x: nameInnerX, y: nameInnerY }}
           bounds="parent"
@@ -473,8 +478,8 @@ function BatchInteractiveSignBox({
                   const curY = nameInnerY
 
                   const onMove = (ev: PointerEvent) => {
-                    const dx = ev.clientX - startX
-                    const dy = ev.clientY - startY
+                    const dx = (ev.clientX - startX) / zoom
+                    const dy = (ev.clientY - startY) / zoom
                     const newW = Math.max(30, Math.min(bw - curX, startW + dx))
                     const newH = Math.max(12, Math.min(bh - curY, startH + dy))
                     onUpdate({ nameInnerW: newW, nameInnerH: newH, boxDomW: bw, boxDomH: bh })
@@ -710,6 +715,9 @@ export function IsoBatchSignModal({
   const renderTaskRef = useRef<{ cancel: () => void } | null>(null)
   const pdfDocsCache = useRef<Record<string, unknown>>({})
   const [canvasDims, setCanvasDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
+  // Phóng to / thu nhỏ trang (2026-12-06) — mặc định vừa bề ngang.
+  const signZoom = useSignZoom(canvasDims.w)
+  const zoom = signZoom.zoom
 
   // Modal PIN
   const [showPinModal, setShowPinModal] = useState(false)
@@ -1764,8 +1772,7 @@ export function IsoBatchSignModal({
 
   if (!open) return null
 
-  // Chân màn ký — MỘT hàng ở mọi khổ màn hình (2026-12-06): [tiến độ xem] [Xem tiếp] … [Từ chối] [Hủy] [Ký].
-  // Mobile: bỏ chữ phụ, "Hủy" ẩn (đã có nút đóng trên thanh tiêu đề); lý do chưa ký được hiện 1 dòng trên.
+  // Chân màn ký (2026-12-06): dòng trên = tiến độ xem + Xem tiếp; dòng dưới = 3 nút đều nhau [Từ chối] · Hủy · Ký.
   const footerNode = (
       <div className="flex flex-col gap-1.5">
         {!validationResult.valid && allBoxesViewed && (
@@ -1790,50 +1797,50 @@ export function IsoBatchSignModal({
               <span className="hidden sm:inline"> vị trí</span>
             </span>
           </div>
-          <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-            {!allBoxesViewed && (
-              <button
-                type="button"
-                onClick={handleNextFrame}
-                className="flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 px-2.5 sm:px-4 py-2 sm:py-2.5 text-xs font-bold text-amber-900 shadow-2xs"
-                title="Nhảy đến vị trí ký tiếp theo bạn chưa xem qua"
-              >
-                <span>Xem tiếp</span>
-                <ArrowRight size={14} className="text-amber-700" />
-              </button>
-            )}
-            {onReturn && (
-              <button
-                type="button"
-                onClick={onReturn}
-                disabled={pinLoading}
-                className="rounded-xl border border-rose-200 bg-white px-2.5 sm:px-4 py-2 sm:py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-              >
-                Từ chối
-              </button>
-            )}
+          {!allBoxesViewed && (
             <button
               type="button"
-              onClick={onClose}
-              className="hidden sm:inline-flex rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
+              onClick={handleNextFrame}
+              className="ml-auto flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs font-bold text-amber-900 shadow-2xs"
+              title="Nhảy đến vị trí ký tiếp theo bạn chưa xem qua"
             >
-              Hủy
+              <span>Xem tiếp</span>
+              <ArrowRight size={14} className="text-amber-700" />
             </button>
-            <button
-              type="button"
-              onClick={handleStartSign}
-              disabled={!validationResult.valid || !allBoxesViewed || loading}
-              className="flex items-center justify-center gap-1.5 rounded-xl px-3.5 sm:px-5 py-2 sm:py-2.5 text-xs font-extrabold text-white shadow-md hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{ background: theme.headerBg }}
-              title={
-                !allBoxesViewed
-                  ? `Vui lòng lướt qua đủ tất cả ${totalBoxesCount} vị trí ký trước khi ký (Hiện đã xem ${viewedBoxesCount}/${totalBoxesCount})`
-                  : validationResult.valid ? undefined : validationResult.reason
-              }
-            >
-              <CheckCircle2 size={15} /> <span className="sm:hidden">Ký</span><span className="hidden sm:inline">{theme.actionLabel}</span>
-            </button>
-          </div>
+          )}
+        </div>
+        {/* 3 nút đều nhau: [Từ chối] · Hủy · Ký — mobile trải hết bề ngang (rule 29 mục I). */}
+        <div className="grid grid-cols-3 gap-2 sm:flex sm:justify-end">
+          <button
+            type="button"
+            onClick={onReturn}
+            disabled={pinLoading || !onReturn}
+            title={onReturn ? undefined : "Bước này không từ chối được"}
+            className="inline-flex w-full items-center justify-center rounded-xl border border-rose-200 bg-white px-3 sm:px-4 py-2.5 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
+          >
+            Từ chối
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 sm:w-auto"
+          >
+            Hủy
+          </button>
+          <button
+            type="button"
+            onClick={handleStartSign}
+            disabled={!validationResult.valid || !allBoxesViewed || loading}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3.5 sm:px-5 py-2.5 text-sm font-extrabold text-white shadow-md hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed sm:w-auto"
+            style={{ background: theme.headerBg }}
+            title={
+              !allBoxesViewed
+                ? `Vui lòng lướt qua đủ tất cả ${totalBoxesCount} vị trí ký trước khi ký (Hiện đã xem ${viewedBoxesCount}/${totalBoxesCount})`
+                : validationResult.valid ? undefined : validationResult.reason
+            }
+          >
+            <CheckCircle2 size={15} /> <span className="sm:hidden">Ký</span><span className="hidden sm:inline">{theme.actionLabel}</span>
+          </button>
         </div>
       </div>
   )
@@ -2082,9 +2089,12 @@ export function IsoBatchSignModal({
                 </div>
               )}
               {/* Khu vực hiển thị trang tài liệu & Khung chữ ký chuẩn màn Soạn thảo */}
-              <div className="relative flex-1 overflow-auto bg-app-bg p-2 sm:p-4">
+              <div className="relative flex min-h-0 flex-1 flex-col">
+              <div ref={signZoom.areaRef} className="relative flex-1 overflow-auto bg-app-bg p-2 sm:p-4">
+                <SignZoomProvider zoom={zoom}>
+                <SignZoomFrame zoom={zoom} width={currentCanvasW} height={currentCanvasH}>
                 <div
-                  className="relative mx-auto rounded-lg bg-white shadow-2xl select-none"
+                  className="relative rounded-lg bg-white shadow-2xl select-none"
                   style={{
                     width: currentCanvasW,
                     height: currentCanvasH,
@@ -2160,6 +2170,12 @@ export function IsoBatchSignModal({
                       )
                     })}
                 </div>
+                </SignZoomFrame>
+                </SignZoomProvider>
+              </div>
+              <div className="pointer-events-none absolute bottom-3 right-3 z-40">
+                <SignZoomControls zoom={zoom} onZoomIn={signZoom.zoomIn} onZoomOut={signZoom.zoomOut} onFit={signZoom.fit} />
+              </div>
               </div>
             </div>
 

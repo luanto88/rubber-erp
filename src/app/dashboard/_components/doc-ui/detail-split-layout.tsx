@@ -16,7 +16,7 @@ export function DetailSplitLayout({
   banners,
   document,
   inspector,
-  defaultMobileTab = "info",
+  defaultMobileTab = "doc",
   mobileTab,
   onMobileTabChange,
   mobilePrimary,

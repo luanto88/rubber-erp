@@ -8,6 +8,8 @@ import { PDF_FONT_NAME, ensurePdfFont, safeName } from "@/lib/pdf-qr-shared";
 import type { ShiftReportData } from "@/app/dashboard/product/confirm/actions";
 import type { DailyReportData } from "@/app/dashboard/product/confirm/daily-report-actions";
 import { renderLotReport } from "@/app/dashboard/product/confirm/lot-report-pdf";
+import { SIGNATURE_BLOCK_H, drawSignatureBlock, rememberSignBoxes } from "@/lib/system-report-sign/pdf-block";
+import { SYSTEM_REPORTS } from "@/lib/system-report-sign/registry";
 
 export type DailyReportInputs = {
   doLit: number; // số lít dầu DO người dùng xác nhận cho ngày báo cáo
@@ -296,7 +298,16 @@ function renderDailyReportPage(
   doc.setTextColor(...INK);
   doc.text(DOC_CODE_LINE, PAGE_MARGIN, pageH - 8);
 
-  return (doc as PdfWithTable).lastAutoTable?.finalY ?? 0;
+  // Khối ký Người lập → Giám đốc (GĐ4 ký số, 2026-12-06). Phép thử "vừa 1 trang" tính cả khối này.
+  const tableEnd = (doc as PdfWithTable).lastAutoTable?.finalY ?? 0;
+  const signY = tableEnd + 3;
+  const signBoxes = drawSignatureBlock(doc, SYSTEM_REPORTS.product_f12.roles, {
+    y: signY,
+    left: PAGE_MARGIN,
+    width: pageW - PAGE_MARGIN * 2,
+  });
+  rememberSignBoxes(doc, signBoxes);
+  return signY + SIGNATURE_BLOCK_H;
 }
 
 function newLandscapeDoc(): jsPDF {

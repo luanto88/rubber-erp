@@ -50,7 +50,7 @@ export default function InventoryDailyReportDetailPage({ params }: { params: Pro
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [docTab, setDocTab] = useState<"pdf" | "data">("pdf")
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const [sendOpen, setSendOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [dataChanged, setDataChanged] = useState<boolean | null>(null)

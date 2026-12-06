@@ -767,7 +767,7 @@ export default function DispatchPage() {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
   // Trang chi tiết (chuẩn 70/30 — rule 29): tab mobile + tab cột tài liệu.
   const isDesktop = useIsDesktop()
-  const [detailMobileTab, setDetailMobileTab] = useState<"doc" | "info">("info")
+  const [detailMobileTab, setDetailMobileTab] = useState<"doc" | "info">("doc")
   const [detailDocTab, setDetailDocTab] = useState<"file" | "content" | "legacy">("file")
   const toggleExpanded = useCallback((id: string) => {
     setExpandedIds(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })
@@ -815,7 +815,7 @@ export default function DispatchPage() {
     if (found) {
       setPendingEntryId(null)
       pendingRetriedRef.current = false
-      setSelected(found); setDetailDocTab("file"); setDetailMobileTab("info"); setView("detail")
+      setSelected(found); setDetailDocTab("file"); setDetailMobileTab("doc"); setView("detail")
       try { window.history.replaceState(null, "", "/dashboard/dispatch") } catch { /* bỏ qua */ }
       return
     }
@@ -2277,7 +2277,7 @@ export default function DispatchPage() {
                 const signStatus = signingStatusByEntry.get(entry.id)
                 const signedFile = signStatus?.fileHienTai ?? null
                 const signDone = signStatus?.trangThai === "hoan_tat"
-                const openDetail = () => { setSelected(entry); setDetailDocTab("file"); setDetailMobileTab("info"); setView("detail") }
+                const openDetail = () => { setSelected(entry); setDetailDocTab("file"); setDetailMobileTab("doc"); setView("detail") }
                 const tripDetail = (
                   <table className="enterprise-table dense min-w-[760px]">
                     <thead>

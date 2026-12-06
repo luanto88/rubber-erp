@@ -1,6 +1,6 @@
 "use client"
 
-import { type CSSProperties, type ReactNode } from "react"
+import { type CSSProperties, type ReactNode, type Ref } from "react"
 import { ChevronLeft, ChevronRight, Loader2, X } from "lucide-react"
 
 /**
@@ -260,16 +260,36 @@ export function SignRailThumb({
  * Vùng canvas cuộn. KHÔNG căn giữa bằng flex: canvas rộng hơn màn hình (mobile) thì phần tràn
  * ở mép trái sẽ nằm ngoài vùng cuộn. Màn gọi tự đặt khung trang `relative w-max mx-auto`.
  */
-export function SignCanvasArea({ children, toolbar }: { children: ReactNode; toolbar?: ReactNode }) {
+export function SignCanvasArea({
+  children,
+  toolbar,
+  areaRef,
+  overlay,
+}: {
+  children: ReactNode
+  toolbar?: ReactNode
+  /** Ref vùng cuộn (cho `useSignZoom`: vừa bề ngang + pinch). */
+  areaRef?: Ref<HTMLDivElement>
+  /** Nút nổi góc phải dưới (vd `SignZoomControls`). */
+  overlay?: ReactNode
+}) {
   return (
     <>
       {toolbar && <div className="shrink-0 border-b border-slate-200 bg-white px-3 py-2">{toolbar}</div>}
-      <div className="min-h-0 flex-1 overflow-auto bg-app-bg p-2 sm:p-4">{children}</div>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={areaRef} className="min-h-0 flex-1 overflow-auto bg-app-bg p-2 sm:p-4">{children}</div>
+        {overlay && <div className="pointer-events-none absolute bottom-3 right-3 z-40">{overlay}</div>}
+      </div>
     </>
   )
 }
 
-/** Cặp nút cuối footer: Hủy + nút chính gradient brand. */
+/**
+ * Cụm nút cuối footer màn ký: [Trả về / Từ chối] · Hủy · Ký.
+ * Mobile: lưới đều cột, trải hết bề ngang (3 nút khi có `returnLabel`). Máy tính: canh phải, rộng theo chữ.
+ * `returnLabel` có mà `onReturn` không (bước không trả lại được, vd người ký bước 1) ⇒ ô đầu vẫn giữ chỗ, nút mờ —
+ * để mọi màn ký cùng bố cục 3 ô (rule 29 mục I, 2026-12-06).
+ */
 export function SignFooterActions({
   onCancel,
   cancelLabel = "Hủy",
@@ -278,6 +298,8 @@ export function SignFooterActions({
   confirmIcon,
   busy = false,
   confirmDisabled = false,
+  onReturn,
+  returnLabel,
 }: {
   onCancel?: () => void
   cancelLabel?: string
@@ -286,15 +308,31 @@ export function SignFooterActions({
   confirmIcon?: ReactNode
   busy?: boolean
   confirmDisabled?: boolean
+  onReturn?: () => void
+  returnLabel?: string
 }) {
+  const hasReturnSlot = !!returnLabel || !!onReturn
+  const cols = 1 + (onCancel ? 1 : 0) + (hasReturnSlot ? 1 : 0)
+  const gridCls = cols === 3 ? "grid-cols-3" : cols === 2 ? "grid-cols-2" : "grid-cols-1"
   return (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className={`grid w-full ${gridCls} gap-2 sm:flex sm:w-auto sm:shrink-0 sm:items-center`}>
+      {hasReturnSlot && (
+        <button
+          type="button"
+          onClick={onReturn}
+          disabled={busy || !onReturn}
+          title={onReturn ? undefined : "Bước này không trả lại được"}
+          className="inline-flex w-full items-center justify-center rounded-xl border border-rose-200 bg-white px-3 py-2.5 text-sm font-bold text-rose-700 transition-all hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
+        >
+          {returnLabel || "Trả về"}
+        </button>
+      )}
       {onCancel && (
         <button
           type="button"
           onClick={onCancel}
           disabled={busy}
-          className="rounded-xl px-4 py-2.5 text-sm font-bold text-slate-600 transition-all hover:bg-slate-100 disabled:opacity-50"
+          className="inline-flex w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-600 transition-all hover:bg-slate-100 disabled:opacity-50 sm:w-auto sm:border-transparent"
         >
           {cancelLabel}
         </button>
@@ -303,10 +341,10 @@ export function SignFooterActions({
         type="button"
         onClick={onConfirm}
         disabled={busy || confirmDisabled}
-        className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-5 py-2.5 text-sm font-bold text-white shadow-md transition-all hover:from-brand-700 hover:to-brand-900 disabled:opacity-50"
+        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 px-5 py-2.5 text-sm font-bold text-white shadow-md transition-all hover:from-brand-700 hover:to-brand-900 disabled:opacity-50 sm:w-auto"
       >
         {busy ? <Loader2 size={15} className="animate-spin" /> : confirmIcon}
-        {confirmLabel}
+        <span className="truncate">{confirmLabel}</span>
       </button>
     </div>
   )

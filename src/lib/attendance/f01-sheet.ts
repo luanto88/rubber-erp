@@ -391,9 +391,12 @@ export async function buildF01PdfBytes(model: F01Model): Promise<Uint8Array> {
   }
 
   // ── Dấu duyệt (bản cứng) ──
+  // Dấu xác nhận BẢO CHỨNG (2026-12-06): không ký số; bấm vào dấu mở trang chi tiết phiếu (kiểm bản cứng + người duyệt).
+  let stampLink: { page: number; box: { x: number; y: number; w: number; h: number } } | null = null
   if (model.approved && model.approval) {
     p.need(40)
-    drawApprovalStampCanvas(p.ctx, model.approval, PAGE_W - MX, p.y + 24, FONT)
+    const box = drawApprovalStampCanvas(p.ctx, model.approval, PAGE_W - MX, p.y + 24, FONT, "Phiếu đã được duyệt bởi")
+    stampLink = { page: p.pages.length, box }
     p.y += 40
   }
 
@@ -418,6 +421,13 @@ export async function buildF01PdfBytes(model: F01Model): Promise<Uint8Array> {
     if (i > 0) doc.addPage("a4", "portrait")
     doc.addImage(c.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 210, 297, undefined, "FAST")
   })
+  if (stampLink) {
+    const k = 210 / PAGE_W
+    doc.setPage(stampLink.page)
+    doc.link(stampLink.box.x * k, stampLink.box.y * k, stampLink.box.w * k, stampLink.box.h * k, {
+      url: buildAttendanceSheetUrl(model.sheetId),
+    })
+  }
   doc.setProperties({ title: `${model.form} ${model.maPhieu}` })
   return new Uint8Array(doc.output("arraybuffer"))
 }

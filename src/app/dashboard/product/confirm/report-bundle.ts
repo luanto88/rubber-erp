@@ -45,6 +45,8 @@ import {
   type ReportSnapshotKind,
 } from "@/app/dashboard/product/confirm/report-snapshots";
 
+import { signBoxesOf } from "@/lib/system-report-sign/pdf-block";
+
 const SNAPSHOT_BUCKET = "product-shift-reports";
 
 export type ShiftReportBundle = {
@@ -73,6 +75,8 @@ export type DailyReportBundle = {
   lotBundleFileName: string;
   hint?: string;
   warning?: string | null;
+  /** Trang ngày (gửi ký số F11 / F12) — chỉ khi ngày đã phê duyệt đủ ca (có bản cứng). */
+  signHref?: string | null;
 };
 
 async function getAccessToken(): Promise<string | null> {
@@ -110,13 +114,15 @@ async function saveReportSnapshot(
   fileName: string,
   inputs?: Record<string, unknown> | null,
 ): Promise<ReportSnapshotInfo> {
+  // Khung ký F11/F12 do builder gắn kèm doc (pdf-block.ts) — lưu cùng bản cứng để gửi ký số sau này.
+  const signBoxes = loai === "F11" || loai === "F12" ? signBoxesOf(doc) : null;
   const token = await getAccessToken();
   const { path, token: uploadToken } = await prepareReportSnapshotUpload(token, factoryId, ngay, loai);
   const { error } = await supabase.storage
     .from(SNAPSHOT_BUCKET)
     .uploadToSignedUrl(path, uploadToken, pdfSourceToBlob(doc), { contentType: "application/pdf" });
   if (error) throw new Error(error.message);
-  return finalizeReportSnapshot(await getAccessToken(), factoryId, ngay, loai, path, fileName, inputs ?? null);
+  return finalizeReportSnapshot(await getAccessToken(), factoryId, ngay, loai, path, fileName, inputs ?? null, signBoxes);
 }
 
 async function fetchSnapshotBlob(factoryId: string, snapshotId: string): Promise<Blob> {
@@ -124,6 +130,11 @@ async function fetchSnapshotBlob(factoryId: string, snapshotId: string): Promise
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Không tải được bản cứng (HTTP ${res.status}).`);
   return new Blob([await res.arrayBuffer()], { type: "application/pdf" });
+}
+
+/** Bytes 1 bản cứng (trang ngày nhúng F11 / F12 riêng, 2026-12-06). */
+export async function loadReportSnapshotBytes(factoryId: string, snapshotId: string): Promise<Uint8Array> {
+  return new Uint8Array(await (await fetchSnapshotBlob(factoryId, snapshotId)).arrayBuffer());
 }
 
 /** Mở 1 bản cứng ở tab mới (dùng cho nút "Xem" trong modal khóa ca). */
@@ -252,6 +263,7 @@ export async function prepareDailyReport(factoryId: string, ngay: string): Promi
           lotBundleDoc,
           lotBundleFileName: cur.F11_F12.fileName,
           hint: `Bản cứng (ngày đã khóa đủ ca) — tạo ${formatStamp(cur.F11_F12)}.`,
+          signHref: `/dashboard/product/day/${ngay}`,
         },
       };
     } catch {
@@ -309,6 +321,7 @@ export async function buildDailyReport(
       last = await saveReportSnapshot(factoryId, draft.daily.ngay, loai, doc, fileName, savedInputs);
     }
     if (last) bundle.hint = `Đã lưu bản cứng (ngày đã khóa đủ ca) — ${formatStamp(last)}.`;
+    bundle.signHref = `/dashboard/product/day/${draft.daily.ngay}`;
   } catch (err) {
     bundle.warning = `Chưa lưu được bản cứng: ${errorText(err)}. Mở lại Báo cáo ngày để thử lại.`;
   }

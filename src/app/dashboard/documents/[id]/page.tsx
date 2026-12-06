@@ -27,7 +27,7 @@ import {
   type ThuTuKyStep,
   type SignAsType,
 } from "../_components/documents-types"
-import { Lock } from "lucide-react"
+import { LayoutTemplate, Lock } from "lucide-react"
 import {
   AlertTriangle,
   X,
@@ -102,6 +102,7 @@ import {
   SignToolbarButton,
   SignWorkspaceShell,
 } from "@/app/dashboard/_components/doc-ui/sign-workspace-shell"
+import { SignZoomControls, SignZoomFrame, SignZoomProvider, useSignZoom, useSignZoomValue } from "@/app/dashboard/_components/doc-ui/sign-zoom"
 import { ensurePdfjsWorker } from "@/app/dashboard/_components/doc-ui/pdfjs-worker"
 
 const STORAGE_BUCKET = "iso-documents"
@@ -175,8 +176,10 @@ function ExtraDraggableBox({
   children: React.ReactNode
 }) {
   const nodeRef = useRef<HTMLDivElement>(null)
+  const zoom = useSignZoomValue()
   return (
     <Draggable
+      scale={zoom}
       nodeRef={nodeRef as RefObject<HTMLElement>}
       position={position}
       onDrag={onDrag}
@@ -426,6 +429,10 @@ function SignPlacementModal({
   const [thumbs, setThumbs] = useState<Record<number, string>>({})
   /** Kích thước THẬT từng trang (point, scale 1) — cần để quy đổi khung mẫu sang % trên thumbnail. */
   const [thumbDims, setThumbDims] = useState<Record<number, { w: number; h: number }>>({})
+  // Kích thước CSS canvas trang đang xem — cho phóng to / thu nhỏ (2026-12-06).
+  const [canvasCss, setCanvasCss] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
+  const signZoom = useSignZoom(canvasCss.w)
+  const zoom = signZoom.zoom
   const [thumbsLoading, setThumbsLoading] = useState(false)
   /** Hiện khung của các bước ký KHÁC (mờ, nét đứt) trên trang đang xem — người dùng tự bật/tắt. */
   const [showOtherBoxes, setShowOtherBoxes] = useState(true)
@@ -512,6 +519,7 @@ function SignPlacementModal({
 
     // Bitmap nét theo DPR (sửa 2026-11-30, PDF mờ trên mobile); khung hiển thị giữ đúng px CSS ⇒ toạ độ kéo-thả không đổi.
     const { viewport } = prepareSharpCanvas(page, canvas, scale)
+    setCanvasCss(canvasCssSize(canvas))
 
     const ctx = canvas.getContext("2d")
     if (!ctx) return
@@ -1128,8 +1136,8 @@ function SignPlacementModal({
             </div>
           )}
 
-          <div className="flex items-center gap-2 justify-between">
-            <div className="flex min-w-0 items-center gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-2 empty:hidden">
               {/* Nhảy thẳng tới trang có khung của mình — tài liệu nhiều trang không phải lật tay */}
               {showCanvas && myFirstPage != null && myFirstPage !== currentPage ? (
                 <button
@@ -1152,32 +1160,29 @@ function SignPlacementModal({
                 </span>
               )}
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {onReturn && (
-                <button
-                  type="button"
-                  onClick={onReturn}
-                  disabled={acting}
-                  className="rounded-xl border border-rose-200 px-3 py-2.5 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                >
-                  Trả về
-                </button>
-              )}
-              <SignFooterActions
-                onCancel={onClose}
-                onConfirm={handleConfirmClick}
-                confirmLabel={acting ? "Đang xử lý..." : "Ký"}
-                confirmIcon={<PenLine size={14} />}
-                busy={acting}
-              />
-            </div>
+            <SignFooterActions
+              onReturn={onReturn}
+              returnLabel="Trả về"
+              onCancel={onClose}
+              onConfirm={handleConfirmClick}
+              confirmLabel={acting ? "Đang xử lý..." : "Ký"}
+              confirmIcon={<PenLine size={14} />}
+              busy={acting}
+            />
           </div>
         </div>
       }
     >
-      <SignCanvasArea>
+      <SignCanvasArea
+        areaRef={signZoom.areaRef}
+        overlay={showCanvas && canvasReady ? (
+          <SignZoomControls zoom={zoom} onZoomIn={signZoom.zoomIn} onZoomOut={signZoom.zoomOut} onFit={signZoom.fit} />
+        ) : null}
+      >
         {showCanvas ? (
-          <div ref={containerRef} className="relative w-max mx-auto shadow-2xl bg-white select-none">
+          <SignZoomProvider zoom={zoom}>
+          <SignZoomFrame zoom={zoom} width={canvasCss.w || 893} height={canvasCss.h || 1263}>
+          <div ref={containerRef} className="relative w-max shadow-2xl bg-white select-none">
             <canvas ref={canvasRef} className="block" />
 
                 {!canvasReady && !canvasError && (
@@ -1235,6 +1240,7 @@ function SignPlacementModal({
                   <>
                     {/* Chữ ký */}
                     <Draggable
+                      scale={zoom}
                       nodeRef={sigNodeRef as RefObject<HTMLElement>}
                       position={{ x: sigState.x, y: sigState.y }}
                       onStop={(_, d) => setSigState((p) => ({ ...p, x: d.x, y: d.y }))}
@@ -1243,6 +1249,7 @@ function SignPlacementModal({
                     >
                       <div ref={sigNodeRef} className="absolute top-0 left-0 cursor-move" style={{ zIndex: 11 }}>
                         <Resizable
+                          scale={zoom}
                           size={{ width: sigState.w, height: sigState.h }}
                           onResizeStop={(_, __, ___, delta) =>
                             setSigState((p) => ({ ...p, w: p.w + delta.width, h: p.h + delta.height }))}
@@ -1321,6 +1328,7 @@ function SignPlacementModal({
 
                     {/* Tên người ký */}
                     <Draggable
+                      scale={zoom}
                       nodeRef={nameNodeRef as RefObject<HTMLElement>}
                       position={{ x: nameState.x, y: nameState.y }}
                       onStop={(_, d) => setNameState((p) => ({ ...p, x: d.x, y: d.y }))}
@@ -1329,6 +1337,7 @@ function SignPlacementModal({
                     >
                       <div ref={nameNodeRef} className="absolute top-0 left-0 cursor-move" style={{ zIndex: 11 }}>
                         <Resizable
+                          scale={zoom}
                           size={{ width: nameState.w, height: nameState.h }}
                           onResizeStop={(_, __, ___, delta) =>
                             setNameState((p) => ({ ...p, w: p.w + delta.width, h: p.h + delta.height }))}
@@ -1400,6 +1409,7 @@ function SignPlacementModal({
                     {/* Tiền tố ký thay (KT./TM./TL./TUQ.) — chỉ hiện khi đã chọn ở dưới */}
                     {signAs !== "none" && (
                       <Draggable
+                        scale={zoom}
                         nodeRef={prefixNodeRef as RefObject<HTMLElement>}
                         position={{ x: prefixState.x, y: prefixState.y }}
                         onStop={(_, d) => setPrefixState((p) => ({ ...p, x: d.x, y: d.y }))}
@@ -1408,6 +1418,7 @@ function SignPlacementModal({
                       >
                         <div ref={prefixNodeRef} className="absolute top-0 left-0 cursor-move" style={{ zIndex: 11 }}>
                           <Resizable
+                            scale={zoom}
                             size={{ width: prefixState.w, height: prefixState.h }}
                             onResizeStop={(_, __, ___, delta) =>
                               setPrefixState((p) => ({ ...p, w: p.w + delta.width, h: p.h + delta.height }))}
@@ -1429,6 +1440,7 @@ function SignPlacementModal({
                         vị trí đặt ở đây được server lưu lại và tái dùng cho mọi lượt ký sau */}
                     {allowQrPlacement && (
                       <Draggable
+                        scale={zoom}
                         nodeRef={qrNodeRef as RefObject<HTMLElement>}
                         position={{ x: qrState.x, y: qrState.y }}
                         onStop={(_, d) => setQrState((p) => ({ ...p, x: d.x, y: d.y }))}
@@ -1437,6 +1449,7 @@ function SignPlacementModal({
                       >
                         <div ref={qrNodeRef} className="absolute top-0 left-0 cursor-move" style={{ zIndex: 11 }}>
                           <Resizable
+                            scale={zoom}
                             size={{ width: qrState.w, height: qrState.h }}
                             onResizeStop={(_, __, ___, delta) =>
                               setQrState((p) => { const n = Math.min(p.w + delta.width, p.h + delta.height); return { ...p, w: n, h: n } })}
@@ -1466,6 +1479,7 @@ function SignPlacementModal({
                           onStop={(_, d) => setExtraSigBoxes((prev) => prev.map((b) => b.id === box.id ? { ...b, sigX: d.x, sigY: d.y } : b))}
                         >
                           <Resizable
+                            scale={zoom}
                             size={{ width: box.sigW, height: box.sigH }}
                             onResizeStop={(_, __, ___, delta) =>
                               setExtraSigBoxes((prev) => prev.map((b) => b.id === box.id ? { ...b, sigW: b.sigW + delta.width, sigH: b.sigH + delta.height } : b))}
@@ -1522,6 +1536,7 @@ function SignPlacementModal({
                           onStop={(_, d) => setExtraSigBoxes((prev) => prev.map((b) => b.id === box.id ? { ...b, nameX: d.x, nameY: d.y } : b))}
                         >
                           <Resizable
+                            scale={zoom}
                             size={{ width: box.nameW, height: box.nameH }}
                             onResizeStop={(_, __, ___, delta) =>
                               setExtraSigBoxes((prev) => prev.map((b) => b.id === box.id ? { ...b, nameW: b.nameW + delta.width, nameH: b.nameH + delta.height } : b))}
@@ -1559,6 +1574,7 @@ function SignPlacementModal({
                             onStop={(_, d) => setExtraSigBoxes((prev) => prev.map((b) => b.id === box.id ? { ...b, cvX: d.x, cvY: d.y } : b))}
                           >
                             <Resizable
+                              scale={zoom}
                               size={{ width: box.cvW, height: box.cvH }}
                               onResizeStop={(_, __, ___, delta) =>
                                 setExtraSigBoxes((prev) => prev.map((b) => b.id === box.id ? { ...b, cvW: b.cvW + delta.width, cvH: b.cvH + delta.height } : b))}
@@ -1642,6 +1658,7 @@ function SignPlacementModal({
                             zIndex={13}
                           >
                             <Resizable
+                              scale={zoom}
                               size={{ width: sigCan.w, height: sigCan.h }}
                               onResizeStop={(_, __, ___, delta) =>
                                 setLockedRect(idx, "sig", sigCan.x, sigCan.y, sigCan.w + delta.width, sigCan.h + delta.height)}
@@ -1671,6 +1688,7 @@ function SignPlacementModal({
                               zIndex={14}
                             >
                               <Resizable
+                                scale={zoom}
                                 size={{ width: nameCan.w, height: nameCan.h }}
                                 onResizeStop={(_, __, ___, delta) =>
                                   setLockedRect(idx, "name", nameCan.x, nameCan.y, nameCan.w + delta.width, nameCan.h + delta.height)}
@@ -1709,6 +1727,7 @@ function SignPlacementModal({
                               zIndex={15}
                             >
                               <Resizable
+                                scale={zoom}
                                 size={{ width: chucVuCan.w, height: chucVuCan.h }}
                                 onResizeStop={(_, __, ___, delta) =>
                                   setLockedRect(idx, "chuc_vu", chucVuCan.x, chucVuCan.y, chucVuCan.w + delta.width, chucVuCan.h + delta.height)}
@@ -1747,6 +1766,7 @@ function SignPlacementModal({
                                 zIndex={16}
                               >
                                 <Resizable
+                                  scale={zoom}
                                   size={{ width: preCan.w, height: preCan.h }}
                                   onResizeStop={(_, __, ___, delta) =>
                                     setLockedRect(idx, "prefix", preCan.x, preCan.y, preCan.w + delta.width, preCan.h + delta.height)}
@@ -1810,6 +1830,7 @@ function SignPlacementModal({
                                 zIndex={12}
                               >
                                 <Resizable
+                                  scale={zoom}
                                   size={{ width: textCan.w, height: textCan.h }}
                                   onResizeStop={(_, __, ___, delta) =>
                                     setNoteRect("text", textCan.x, textCan.y, textCan.w + delta.width, textCan.h + delta.height)}
@@ -1837,6 +1858,7 @@ function SignPlacementModal({
                                   zIndex={13}
                                 >
                                   <Resizable
+                                    scale={zoom}
                                     size={{ width: kyNhayCan.w, height: kyNhayCan.h }}
                                     onResizeStop={(_, __, ___, delta) =>
                                       setNoteRect("ky_nhay", kyNhayCan.x, kyNhayCan.y, kyNhayCan.w + delta.width, kyNhayCan.h + delta.height)}
@@ -1892,6 +1914,7 @@ function SignPlacementModal({
                               zIndex={12}
                             >
                               <Resizable
+                                scale={zoom}
                                 size={{ width: q.w, height: q.h }}
                                 onResizeStop={(_, __, ___, delta) =>
                                   { const n = Math.min(q.w + delta.width, q.h + delta.height); setQrRectFromCanvas(q.x, q.y, n, n) }}
@@ -1916,6 +1939,8 @@ function SignPlacementModal({
                   </>
                 )}
               </div>
+          </SignZoomFrame>
+          </SignZoomProvider>
           ) : (
             <div className="p-4 bg-sky-50 border border-sky-200 rounded-xl max-w-md mx-auto">
               <p className="text-sm font-bold text-sky-800 mb-2">File Office — tag sẽ được thay tự động</p>
@@ -1960,7 +1985,7 @@ export default function DocumentDetailPage() {
   // Modal ký duyệt (canvas PDF kéo-thả chữ ký hoặc info tag Office)
   const [signModal, setSignModal] = useState<"ky_buoc" | "phe_duyet" | null>(null)
   // Doc-UI GĐ3: tab mobile + màn hình rộng → biết khi nào được mount khung xem PDF
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const isDesktop = useIsDesktop()
   // Vá bảo mật 2026-09-20: bucket iso-documents sẽ private — `SignPlacementModal` tự
   // `pdfjs.getDocument({url})` trong trình duyệt nên nguồn PDF đưa vào modal PHẢI là Signed
@@ -2127,10 +2152,8 @@ export default function DocumentDetailPage() {
   // Office (DOCX/XLSX) không có khái niệm "vị trí" (dùng tag {{...}}) nên bỏ qua màn
   // này, gửi thẳng như cũ. Đây CHỈ là điều hướng UI — chưa đụng gì tới
   // api/documents/sign/route.ts hay logic đóng dấu PDF thật.
-  const handleGuiKy = async () => {
-    // 2026-12-06: văn bản CHỈ Lãnh đạo ký (0 bước) cũng phải qua màn cài đặt vị trí như mọi văn bản —
-    // người soạn thảo đặt khung, Lãnh đạo chỉ xê dịch trong khung (bỏ luồng ký tự do của GĐ7).
-    if (doc && docExt === "pdf" && docSourceUrl) {
+  const goToPlacementSetup = async () => {
+    if (!doc) return
       const result = await fetchSecureUrl(`/api/documents/${doc.id}/file-url`)
       if (!result.ok) {
         setActionError(result.error)
@@ -2144,6 +2167,46 @@ export default function DocumentDetailPage() {
         docId: doc.id,
       })
       router.push(`/dashboard/ky/mau-vi-tri?${qs.toString()}`)
+  }
+
+  // Văn bản PDF đã chốt vị trí cho ĐÚNG file gốc hiện tại (lần gửi trước) ⇒ gửi lại đi thẳng (nhớ như ISO, 2026-12-06).
+  // Thay file ⇒ placement_ky bị xoá ⇒ phải cài đặt lại. Bị trả về vì vị trí sai ⇒ nút phụ "Cài đặt lại vị trí".
+  const placementMau = ((doc?.placement_ky as Record<string, unknown> | null)?._mau ?? null) as { file_goc?: string } | null
+  const viTriDaChot = !!doc?.file_goc_url && placementMau?.file_goc === doc.file_goc_url
+
+  const handleGuiKy = async () => {
+    // 2026-12-06: văn bản CHỈ Lãnh đạo ký (0 bước) cũng phải qua màn cài đặt vị trí như mọi văn bản —
+    // người soạn thảo đặt khung, Lãnh đạo chỉ xê dịch trong khung (bỏ luồng ký tự do của GĐ7).
+    if (doc && docExt === "pdf" && docSourceUrl) {
+      if (!viTriDaChot) {
+        await goToPlacementSetup()
+        return
+      }
+      if (!factoryId) return
+      setActing(true)
+      setActionError(null)
+      try {
+        const token = await getAuthToken()
+        const res = await fetch("/api/documents/sign", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ docId: doc.id, factoryId, action: "gui_ky", giu_vi_tri: true }),
+        })
+        const json = (await res.json()) as { ok?: boolean; error?: string; code?: string }
+        if (res.status === 409 && json.code === "CAN_CAI_DAT_VI_TRI") {
+          setActing(false)
+          await goToPlacementSetup()
+          return
+        }
+        if (!res.ok || !json.ok) throw new Error(json.error || "Lỗi thực hiện")
+        setActionOk("Đã gửi ký theo vị trí đã cài đặt.")
+        setTimeout(() => setActionOk(null), 3000)
+        void loadDoc(factoryId)
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : "Lỗi không xác định")
+      } finally {
+        setActing(false)
+      }
       return
     }
     void doAction("gui_ky")
@@ -2508,7 +2571,7 @@ export default function DocumentDetailPage() {
     // đó). File Office đi thẳng (dùng tag {{…}}, không có màn vị trí).
     signPrimary = {
       key: "gui_ky",
-      label: docExt === "pdf" ? "Vào cài đặt vị trí" : (doc.so_buoc_tong || 0) === 0 ? "Gửi phê duyệt" : "Gửi ký",
+      label: docExt === "pdf" && !viTriDaChot ? "Vào cài đặt vị trí" : (doc.so_buoc_tong || 0) === 0 ? "Gửi phê duyệt" : "Gửi ký",
       icon: <Send size={16} />,
       onClick: () => void handleGuiKy(),
       loading: acting,
@@ -2533,6 +2596,9 @@ export default function DocumentDetailPage() {
   const signSecondary: SignAction[] = []
   if (canGuiKy) {
     signSecondary.push({ key: "edit", label: "Sửa thông tin", icon: <Pencil size={14} />, onClick: () => setEditModalOpen(true) })
+    if (docExt === "pdf" && viTriDaChot) {
+      signSecondary.push({ key: "reset_vi_tri", label: "Cài đặt lại vị trí", icon: <LayoutTemplate size={14} />, onClick: () => void goToPlacementSetup(), title: "Sửa vị trí ký (vd bị trả về vì đặt sai vị trí) rồi gửi lại" })
+    }
     signSecondary.push({
       key: "replace",
       label: replacingFile ? "Đang tải lên..." : "Thay file",

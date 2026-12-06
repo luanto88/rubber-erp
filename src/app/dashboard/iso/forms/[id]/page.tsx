@@ -86,6 +86,7 @@ import {
   SignRailThumb,
   SignWorkspaceShell,
 } from "@/app/dashboard/_components/doc-ui/sign-workspace-shell"
+import { SignZoomControls, SignZoomFrame, SignZoomProvider, useSignZoom, useSignZoomValue } from "@/app/dashboard/_components/doc-ui/sign-zoom"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type ProfileOption = { id: string; full_name: string | null; username: string | null }
@@ -147,7 +148,7 @@ function urlIsPdf(url: string | null): boolean {
 
 // ─── Từ chối (Return) Modal ────────────────────────────────────────────────────
 // Hộp lý do dùng chung: Enter gửi, Shift+Enter xuống dòng. Tên nút ISO thống nhất "Từ chối" (2026-12-06).
-function ReturnModal({ onConfirm, onClose }: { onConfirm: (lyDo: string) => void; onClose: () => void }) {
+function ReturnModal({ onConfirm, onClose, busy = false }: { onConfirm: (lyDo: string) => void; onClose: () => void; busy?: boolean }) {
   return (
     <ReasonConfirmDialog
       title="Từ chối hồ sơ"
@@ -155,7 +156,7 @@ function ReturnModal({ onConfirm, onClose }: { onConfirm: (lyDo: string) => void
       reasonLabel="Lý do từ chối"
       reasonPlaceholder="Nhập lý do..."
       confirmLabel="Từ chối"
-      busy={false}
+      busy={busy}
       onConfirm={(lyDo) => onConfirm(lyDo)}
       onCancel={onClose}
     />
@@ -359,8 +360,10 @@ function ExtraDraggableBox({
   children: React.ReactNode
 }) {
   const nodeRef = useRef<HTMLDivElement>(null)
+  const zoom = useSignZoomValue()
   return (
     <Draggable
+      scale={zoom}
       nodeRef={nodeRef as RefObject<HTMLElement>}
       position={position}
       onDrag={onDrag}
@@ -508,6 +511,10 @@ function SignPlacementModal({
   const [pdfPageH, setPdfPageH] = useState(841.89) // A4 default
   const [pdfScale, setPdfScale] = useState(1.5)
   const [canvasReady, setCanvasReady] = useState(false)
+  // Kích thước CSS canvas trang đang xem — cho phóng to / thu nhỏ (2026-12-06).
+  const [canvasCss, setCanvasCss] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
+  const signZoom = useSignZoom(canvasCss.w)
+  const zoom = signZoom.zoom
   const [canvasError, setCanvasError] = useState<string | null>(null)
 
   // Element states (canvas pixels) — tính toán kích thước vừa khít text (Auto-Fit Snug Box)
@@ -619,6 +626,7 @@ function SignPlacementModal({
     if (!canvas) return null
     // Bitmap nét theo DPR (sửa 2026-11-30, PDF mờ trên mobile); khung hiển thị giữ đúng px CSS.
     const { viewport } = prepareSharpCanvas(page, canvas, scale)
+    setCanvasCss(canvasCssSize(canvas))
 
     const ctx = canvas.getContext("2d")
     if (!ctx) return null
@@ -1538,18 +1546,10 @@ function SignPlacementModal({
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-1.5">
-          {onReturn && (
-            <button
-              type="button"
-              onClick={onReturn}
-              disabled={acting}
-              className="rounded-xl border border-rose-200 px-3 py-2.5 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-            >
-              Từ chối
-            </button>
-          )}
+        <div className="flex sm:justify-end">
           <SignFooterActions
+            onReturn={onReturn}
+            returnLabel="Từ chối"
             onCancel={onClose}
             onConfirm={handleConfirmClick}
             confirmLabel={acting ? "Đang xử lý..." : "Ký"}
@@ -1597,9 +1597,16 @@ function SignPlacementModal({
         </div>
       )}
 
-      <SignCanvasArea>
+      <SignCanvasArea
+        areaRef={signZoom.areaRef}
+        overlay={showCanvas && canvasReady ? (
+          <SignZoomControls zoom={zoom} onZoomIn={signZoom.zoomIn} onZoomOut={signZoom.zoomOut} onFit={signZoom.fit} />
+        ) : null}
+      >
           {showCanvas ? (
-            <div ref={containerRef} className="relative w-max shadow-2xl bg-white select-none mx-auto">
+            <SignZoomProvider zoom={zoom}>
+            <SignZoomFrame zoom={zoom} width={canvasCss.w || 893} height={canvasCss.h || 1263}>
+            <div ref={containerRef} className="relative w-max shadow-2xl bg-white select-none">
               <canvas ref={canvasRef} className="block" />
 
             {!canvasReady && !canvasError && (
@@ -1683,6 +1690,7 @@ function SignPlacementModal({
                               zIndex={12}
                             >
                               <Resizable
+                                scale={zoom}
                                 size={{ width: textCan.w, height: textCan.h }}
                                 onResizeStop={(_, __, ___, delta) =>
                                   setNoteRect("text", textCan.x, textCan.y, textCan.w + delta.width, textCan.h + delta.height)}
@@ -1708,6 +1716,7 @@ function SignPlacementModal({
                               zIndex={13}
                             >
                               <Resizable
+                                scale={zoom}
                                 size={{ width: kyNhayCan.w, height: kyNhayCan.h }}
                                 onResizeStop={(_, __, ___, delta) =>
                                   setNoteRect("ky_nhay", kyNhayCan.x, kyNhayCan.y, kyNhayCan.w + delta.width, kyNhayCan.h + delta.height)}
@@ -1736,6 +1745,7 @@ function SignPlacementModal({
                 {/* QR — only first step, page 1 */}
                 {currentPage === 1 && isFirstStep && (
                   <Draggable
+                    scale={zoom}
                     nodeRef={qrNodeRef as RefObject<HTMLElement>}
                     position={{ x: qrState.x, y: qrState.y }}
                     onStop={(_, d) => setQrState((p) => ({ ...p, x: d.x, y: d.y }))}
@@ -1748,6 +1758,7 @@ function SignPlacementModal({
                       style={{ zIndex: 12 }}
                     >
                       <Resizable
+                        scale={zoom}
                         size={{ width: qrState.w, height: qrState.h }}
                         onResizeStop={(_, __, ___, delta) =>
                           setQrState((p) => { const n = Math.min(p.w + delta.width, p.h + delta.height); return { ...p, w: n, h: n } })}
@@ -1774,6 +1785,7 @@ function SignPlacementModal({
                 {/* Signature — strictly locked to mainBoxPage */}
                 {currentPage === mainBoxPage && (
                   <Draggable
+                    scale={zoom}
                     nodeRef={sigNodeRef as RefObject<HTMLElement>}
                     position={{ x: sigState.x, y: sigState.y }}
                     onStop={(_, d) => setSigState((p) => ({ ...p, x: d.x, y: d.y }))}
@@ -1786,6 +1798,7 @@ function SignPlacementModal({
                       style={{ zIndex: 11 }}
                     >
                       <Resizable
+                        scale={zoom}
                         size={{ width: sigState.w, height: sigState.h }}
                         onResizeStop={(_, __, ___, delta) =>
                           setSigState((p) => ({ ...p, w: p.w + delta.width, h: p.h + delta.height }))}
@@ -1813,6 +1826,7 @@ function SignPlacementModal({
                 {/* Name — strictly locked to mainBoxPage */}
                 {currentPage === mainBoxPage && tmplAllowName && (
                   <Draggable
+                    scale={zoom}
                     nodeRef={nameNodeRef as RefObject<HTMLElement>}
                     position={{ x: nameState.x, y: nameState.y }}
                     onStop={(_, d) => setNameState((p) => ({ ...p, x: d.x, y: d.y }))}
@@ -1825,6 +1839,7 @@ function SignPlacementModal({
                       style={{ zIndex: 11 }}
                     >
                       <Resizable
+                        scale={zoom}
                         size={{ width: nameState.w, height: nameState.h }}
                         onResizeStop={(_, __, ___, delta) =>
                           setNameState((p) => ({ ...p, w: p.w + delta.width, h: p.h + delta.height }))}
@@ -1869,6 +1884,7 @@ function SignPlacementModal({
                     tắc riêng). Chỉ dựng khi mẫu CHO PHÉP và người ký đã khai chức vụ trong Nhân sự bảo trì. */}
                 {currentPage === mainBoxPage && tmplAllowChucVu && !!(currentChucVuText || userChucVu) && (
                   <Draggable
+                    scale={zoom}
                     nodeRef={cvNodeRef as RefObject<HTMLElement>}
                     position={{ x: cvState.x, y: cvState.y }}
                     onStop={(_, d) => setCvState((p) => ({ ...p, x: d.x, y: d.y }))}
@@ -1881,6 +1897,7 @@ function SignPlacementModal({
                       style={{ zIndex: 11 }}
                     >
                       <Resizable
+                        scale={zoom}
                         size={{ width: cvState.w, height: cvState.h }}
                         onResizeStop={(_, __, ___, delta) =>
                           setCvState((p) => ({ ...p, w: p.w + delta.width, h: p.h + delta.height }))}
@@ -1924,6 +1941,7 @@ function SignPlacementModal({
                 {/* Tiền tố ký thay (KT./TM./TL./TUQ.) — chỉ bước cuối Phê duyệt, chỉ hiện khi đã chọn */}
                 {currentPage === mainBoxPage && isFinalStep && signAs !== "none" && (
                   <Draggable
+                    scale={zoom}
                     nodeRef={prefixNodeRef as RefObject<HTMLElement>}
                     position={{ x: prefixState.x, y: prefixState.y }}
                     onStop={(_, d) => setPrefixState((p) => ({ ...p, x: d.x, y: d.y }))}
@@ -1932,6 +1950,7 @@ function SignPlacementModal({
                   >
                     <div ref={prefixNodeRef} className="absolute top-0 left-0 cursor-move" style={{ zIndex: 11 }}>
                       <Resizable
+                        scale={zoom}
                         size={{ width: prefixState.w, height: prefixState.h }}
                         onResizeStop={(_, __, ___, delta) =>
                           setPrefixState((p) => ({ ...p, w: p.w + delta.width, h: p.h + delta.height }))}
@@ -1982,6 +2001,7 @@ function SignPlacementModal({
                       zIndex={11}
                     >
                       <Resizable
+                        scale={zoom}
                         size={{ width: box.sigW, height: box.sigH }}
                         onResizeStop={(_, __, ___, delta) =>
                           setExtraSigBoxes((prev) => prev.map((b) => b.id === box.id ? { ...b, sigW: b.sigW + delta.width, sigH: b.sigH + delta.height } : b))}
@@ -2013,6 +2033,7 @@ function SignPlacementModal({
                         zIndex={11}
                       >
                         <Resizable
+                          scale={zoom}
                           size={{ width: box.nameW, height: box.nameH }}
                           onResizeStop={(_, __, ___, delta) =>
                             setExtraSigBoxes((prev) => prev.map((b) => b.id === box.id ? { ...b, nameW: b.nameW + delta.width, nameH: b.nameH + delta.height } : b))}
@@ -2061,6 +2082,7 @@ function SignPlacementModal({
                         zIndex={11}
                       >
                         <Resizable
+                          scale={zoom}
                           size={{ width: box.cvW, height: box.cvH }}
                           onResizeStop={(_, __, ___, delta) =>
                             setExtraSigBoxes((prev) => prev.map((b) => b.id === box.id ? { ...b, cvW: b.cvW + delta.width, cvH: b.cvH + delta.height } : b))}
@@ -2104,6 +2126,8 @@ function SignPlacementModal({
               </>
             )}
           </div>
+            </SignZoomFrame>
+            </SignZoomProvider>
         ) : autoConvertPdf ? (
           <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl max-w-md">
             <p className="text-sm font-bold text-amber-800 mb-2">File Office — ký theo tag, convert PDF khi phê duyệt</p>
@@ -2160,17 +2184,13 @@ export default function IsoFormInstancePage() {
   // chừng, hoặc mẫu do người khác vẽ từ hồ sơ khác của cùng biểu mẫu.
   // `null` = đang kiểm tra (chưa biết) → chưa chặn vội, tránh nháy nút.
   const [templateExists, setTemplateExists] = useState<boolean | null>(null)
-  const [templateConfirmed, setTemplateConfirmed] = useState<boolean>(false)
-
+  // Mẫu vị trí ký đã có (người tạo / người khác đã cài) ⇒ người ký bước 1 ký & gửi NGAY, không bắt xem lại mẫu
+  // (bỏ cờ "đã xác nhận" chỉ sống trong 1 lần mở trang — 2026-12-06).
   useEffect(() => {
-    if (searchParams?.get("confirmedSignTemplate") === "1") {
-      setTemplateExists(true)
-      setTemplateConfirmed(true)
-    }
+    if (searchParams?.get("confirmedSignTemplate") === "1") setTemplateExists(true)
   }, [searchParams])
   const [loading, setLoading] = useState(true)
   const [signatureUrl, setSignatureUrl] = useState<string | null>(null)
-  const [rightTab, setRightTab] = useState<"timeline" | "config">("timeline")
 
   const [instance, setInstance] = useState<IsoFormInstance | null>(null)
   const [template, setTemplate] = useState<Pick<IsoDocument, "id" | "ten_tai_lieu" | "ma_tai_lieu" | "loai_tai_lieu" | "phong_ban" | "lan_ban_hanh"> & { file_signed_pdf_url?: string | null; file_goc_url?: string | null; mo_ta_tim_kiem?: string | null } | null>(null)
@@ -2215,7 +2235,7 @@ export default function IsoFormInstancePage() {
   const [recalling, setRecalling] = useState(false)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
   // Doc-UI GĐ3: tab mobile + màn hình rộng → biết khi nào được mount khung xem PDF
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const isDesktop = useIsDesktop()
   const [signModal, setSignModal] = useState<{
     action: "soan_thao" | "xem_xet" | "phe_duyet" | "ky_buoc"
@@ -2312,8 +2332,6 @@ export default function IsoFormInstancePage() {
     setAutoConvertPdf(row.auto_convert_pdf)
     setGhiChu(row.ghi_chu ?? "")
 
-    const isDraftState = row.trang_thai === "draft" || row.trang_thai === "tra_ve" || ((row.buoc_hien_tai ?? 0) === 0 && !row.ky_soan_thao_at)
-    setRightTab(isDraftState ? "config" : "timeline")
 
     if ((row.so_buoc_tong ?? 0) > 0 && Array.isArray(row.thu_tu_ky_json) && row.thu_tu_ky_json.length > 0) {
       setSteps(row.thu_tu_ky_json as ThuTuKyStep[])
@@ -2866,8 +2884,8 @@ export default function IsoFormInstancePage() {
 
   const openSendModal = async () => {
     if (!instance || !factoryId) return
-    if (needsSignTemplate && templateExists === true && !templateConfirmed) {
-      setActionError("Vui lòng bấm 'Xem mẫu vị trí ký' để kiểm tra mẫu trước khi thực hiện ký & gửi hồ sơ.")
+    if (needsSignTemplate && templateExists === false) {
+      setActionError("Biểu mẫu chưa có mẫu vị trí ký — bấm 'Cài đặt vị trí ký' trước khi ký & gửi hồ sơ.")
       return
     }
     const reloaded = await persistApprovalConfig()
@@ -3268,15 +3286,13 @@ export default function IsoFormInstancePage() {
     : (cap_tl === "Cấp 1" ? "Ký & Gửi xem xét" : "Ký & Gửi phê duyệt")
   let signPrimary: SignAction | null = null
   if (canSignStep1 && (!needsSignTemplate || templateExists === true)) {
-    const needConfirm = needsSignTemplate && templateExists === true && !templateConfirmed
     signPrimary = {
       key: "send",
       label: sendLabel,
       icon: <Send size={16} />,
       onClick: () => void openSendModal(),
-      disabled: !instance.draft_file_url || needConfirm,
+      disabled: !instance.draft_file_url,
       loading: saving,
-      title: needConfirm ? "Vui lòng xem qua mẫu vị trí ký trước khi ký & gửi" : undefined,
     }
   } else if (isNStepRecord && canSignCurrentStep) {
     signPrimary = {
@@ -3297,16 +3313,7 @@ export default function IsoFormInstancePage() {
   if (canChangeSigner) {
     signSecondary.push({ key: "doi_nguoi_ky", label: "Đổi người ký", icon: <UserCheck size={14} />, onClick: () => setDoiNguoiKyOpen(true), title: "Thay đổi người ký nếu người ký hiện tại vắng mặt" })
   }
-  if (canManageDraft && instance.draft_file_url) {
-    // Trước GĐ3 nằm trên thẻ file (DetailFileCard) — thẻ đó đã thay bằng khung xem PDF nhúng
-    signSecondary.push({
-      key: "replace",
-      label: uploading ? "Đang tải lên..." : "Thay file",
-      icon: <Upload size={14} />,
-      onClick: () => fileInputRef.current?.click(),
-      loading: uploading,
-    })
-  }
+  // "Thay file" chuyển sang thẻ "Tệp hồ sơ" ở cột phải (2026-12-06) — hộp hành động chỉ còn thao tác ký.
   if (canRecall) {
     signSecondary.push({ key: "recall", label: "Thu hồi", icon: <Undo2 size={14} />, onClick: () => { setRecallReason(""); setRecallOpen(true) }, title: "Đưa hồ sơ đã gửi về bản nháp để sửa hoặc xoá" })
   }
@@ -3429,22 +3436,15 @@ export default function IsoFormInstancePage() {
                   onClick={() => setShowDistributeModal(true)}
                 />
               )}
-              {isEditable && canManageDraft && templateSignSetupUrl && (
+              {/* Header chỉ còn nút khi CHƯA có mẫu (bắt buộc); xem mẫu đã có nằm ở thẻ "Tệp hồ sơ" (2026-12-06). */}
+              {isEditable && canManageDraft && templateSignSetupUrl && mustSetupTemplate && (
                 <button
                   onClick={() => void goToTemplateSetup()}
                   disabled={!signStepsReady || saving}
-                  className={`inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border px-3 text-[13px] font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto ${
-                    mustSetupTemplate
-                      ? "border-brand-600 bg-brand-600 text-white shadow-md ring-2 ring-brand-200 animate-pulse"
-                      : !templateConfirmed
-                        ? "border-amber-300 bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
-                        : "border-slate-200 bg-white text-slate-700 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800"
-                  }`}
-                  title={signStepsReady
-                    ? (mustSetupTemplate ? "Cần cài đặt vị trí ký trước khi ký & gửi hồ sơ" : "Xem / kiểm tra vị trí chữ ký của biểu mẫu này")
-                    : "Chọn đủ người ký ở 'Cấu hình phê duyệt' trước khi cài đặt vị trí ký"}
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-brand-600 bg-brand-600 px-3 text-[13px] font-semibold text-white shadow-md ring-2 ring-brand-200 animate-pulse transition-all disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
+                  title={signStepsReady ? "Cần cài đặt vị trí ký trước khi ký & gửi hồ sơ" : "Chọn đủ người ký ở thẻ 'Người ký' trước khi cài đặt vị trí ký"}
                 >
-                  <LayoutTemplate size={15} /> {templateExists ? "Xem mẫu vị trí ký" : "Cài đặt vị trí ký"}
+                  <LayoutTemplate size={15} /> Cài đặt vị trí ký
                 </button>
               )}
               {/* Nút "Làm mới" đã bỏ: trang tự nạp lại sau mỗi thao tác ký/trả về/thu hồi */}
@@ -3477,7 +3477,7 @@ export default function IsoFormInstancePage() {
               <p className="text-xs text-sky-700 mt-0.5">
                 {signStepsReady
                   ? "Bấm \"Cài đặt vị trí ký\" để vẽ vị trí chữ ký một lần cho biểu mẫu — mọi hồ sơ lập sau của cùng biểu mẫu sẽ tự áp dụng."
-                  : "Chọn đủ người ký ở \"Cấu hình phê duyệt\", sau đó bấm \"Cài đặt vị trí ký\"."}
+                  : "Chọn đủ người ký ở thẻ \"Người ký\", sau đó bấm \"Cài đặt vị trí ký\"."}
               </p>
             </div>
           </div>
@@ -3533,35 +3533,6 @@ export default function IsoFormInstancePage() {
                   fileExt={viewerExt}
                   label={`${isEditable ? "Tệp hồ sơ" : isDone ? "Bản đã ký duyệt" : "Bản đang ký"} · ${viewerExt.toUpperCase()}`}
                 />
-                {!isDone && instance.draft_file_url && instance.draft_file_type !== "pdf" && (
-                <label
-                  className={`flex items-start gap-2.5 p-2 rounded-xl border border-slate-200 bg-white shadow-2xs transition-all ${
-                    canManageDraft ? "cursor-pointer hover:bg-slate-50 hover:border-brand-300" : "cursor-default opacity-80"
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={autoConvertPdf}
-                    disabled={!canManageDraft}
-                    onChange={async (e) => {
-                      if (!canManageDraft) return
-                      const val = e.target.checked
-                      setAutoConvertPdf(val)
-                      setInstance((prev) => prev ? { ...prev, auto_convert_pdf: val } : prev)
-                      await supabase.from("iso_form_instances").update({ auto_convert_pdf: val }).eq("id", instanceId)
-                    }}
-                    className="mt-0.5 rounded border-slate-300 text-brand-700 focus:ring-brand-500 disabled:cursor-default"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <span className="text-xs font-bold text-slate-700">Tự động chuyển sang PDF sau khi phê duyệt</span>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      {autoConvertPdf
-                        ? "Đang bật — hồ sơ DOCX/XLSX sẽ tự động chuyển sang file PDF hoàn chỉnh sau khi ký duyệt."
-                        : "Đang tắt — giữ nguyên định dạng file Office gốc sau khi ký duyệt."}
-                    </p>
-                  </div>
-                </label>
-                )}
               </>
             ) : canManageDraft && !uploading && !instance.draft_file_url ? (
               <div className="bg-white rounded-2xl border-2 border-dashed border-brand-300 hover:border-brand-500 p-6 shadow-sm flex flex-col items-center justify-center text-center transition-all">
@@ -3724,56 +3695,78 @@ export default function IsoFormInstancePage() {
               secondary={signSecondary}
               danger={signDanger}
             />
-            <div className="w-full flex flex-col bg-white rounded-[14px] border border-slate-200 shadow-sm overflow-hidden">
-              {/* Header đồng bộ */}
-              <div className="flex flex-col gap-2.5 px-4 py-3 bg-slate-50/80 border-b border-slate-100 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="w-8 h-8 rounded-full bg-brand-100 grid place-items-center text-brand-800 shrink-0">
-                    <ShieldCheck size={16} />
+            {/* Tệp hồ sơ — gom Thay file + mẫu vị trí ký + tuỳ chọn PDF (2026-12-06, trước nằm rời rạc 3 nơi). */}
+            {canManageDraft && instance.draft_file_url && (
+              <div className="w-full rounded-[14px] border border-slate-200 bg-white shadow-sm overflow-hidden">
+                <div className="flex items-center gap-2.5 px-4 py-3 bg-slate-50/80 border-b border-slate-100">
+                  <span className="w-8 h-8 rounded-full bg-sky-100 grid place-items-center text-sky-800 shrink-0">
+                    <FileText size={16} />
                   </span>
-                  <h2 className="text-sm font-extrabold text-slate-800">
-                    {canManageDraft && rightTab === "config"
-                      ? "Cấu hình phê duyệt"
-                      : "Tiến trình ký xác nhận & phê duyệt"}
-                  </h2>
+                  <h2 className="text-sm font-extrabold text-slate-800">Tệp hồ sơ</h2>
+                  <span className="ml-auto rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold uppercase text-slate-600">
+                    {viewerExt}
+                  </span>
                 </div>
-                {canManageDraft && (
-                  <div className="flex flex-row-reverse items-center justify-between gap-2 sm:flex-row sm:justify-end">
-                    {rightTab === "config" && (
+                <div className="space-y-3 p-4">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploading}
+                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold text-slate-700 hover:border-brand-300 hover:bg-brand-50 disabled:opacity-50"
+                    >
+                      {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                      {uploading ? "Đang tải lên..." : "Thay file"}
+                    </button>
+                    {needsSignTemplate && templateSignSetupUrl && (
                       <button
                         type="button"
-                        onClick={handleManualSaveConfig}
-                        disabled={saving}
-                        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1 bg-brand-700 hover:bg-brand-800 text-white text-xs font-bold rounded-lg shadow-2xs transition-colors disabled:opacity-50"
-                        title="Lưu cấu hình phê duyệt"
+                        onClick={() => void goToTemplateSetup()}
+                        disabled={!signStepsReady || saving}
+                        title={signStepsReady ? undefined : "Chọn đủ người ký ở thẻ \"Người ký\" trước"}
+                        className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border px-3 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
+                          mustSetupTemplate
+                            ? "border-brand-600 bg-brand-600 text-white shadow-md"
+                            : "border-slate-200 bg-white text-slate-700 hover:border-brand-300 hover:bg-brand-50"
+                        }`}
                       >
-                        {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
-                        Lưu cấu hình
+                        <LayoutTemplate size={14} /> {templateExists ? "Xem mẫu vị trí ký" : "Cài đặt vị trí ký"}
                       </button>
                     )}
-                    <div className="flex shrink-0 items-center gap-1 whitespace-nowrap bg-brand-100/70 p-0.5 rounded-lg text-xs font-bold">
-                      <button
-                        type="button"
-                        onClick={() => setRightTab("timeline")}
-                        className={`px-2 py-1 rounded-md transition-all ${rightTab === "timeline" ? "bg-white text-slate-800 shadow-2xs" : "text-brand-800 hover:text-brand-900"}`}
-                      >
-                        Tiến trình
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRightTab("config")}
-                        className={`px-2 py-1 rounded-md transition-all ${rightTab === "config" ? "bg-white text-slate-800 shadow-2xs" : "text-brand-800 hover:text-brand-900"}`}
-                      >
-                        Cấu hình
-                      </button>
-                    </div>
                   </div>
-                )}
+                  {instance.draft_file_type !== "pdf" && (
+                    <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 p-2.5 hover:bg-slate-50">
+                      <input
+                        type="checkbox"
+                        checked={autoConvertPdf}
+                        onChange={async (e) => {
+                          const val = e.target.checked
+                          setAutoConvertPdf(val)
+                          setInstance((prev) => prev ? { ...prev, auto_convert_pdf: val } : prev)
+                          await supabase.from("iso_form_instances").update({ auto_convert_pdf: val }).eq("id", instanceId)
+                        }}
+                        className="mt-0.5 rounded border-slate-300 text-brand-700 focus:ring-brand-500"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-bold text-slate-700">Tự chuyển sang PDF sau khi phê duyệt</span>
+                        <span className="block text-[11px] text-slate-500">Hồ sơ DOCX/XLSX ký theo tag, phê duyệt xong tạo bản PDF.</span>
+                      </span>
+                    </label>
+                  )}
+                </div>
               </div>
+            )}
 
-              {/* Body: Config tab khi soạn thảo */}
-              {canManageDraft && rightTab === "config" ? (
-                <div className="p-5 space-y-3">
+            {/* Người ký — chỉ khi đang lập / bị từ chối; nút Lưu ở cuối thẻ. */}
+            {canManageDraft && (
+              <div className="w-full rounded-[14px] border border-slate-200 bg-white shadow-sm overflow-hidden">
+                <div className="flex items-center gap-2.5 px-4 py-3 bg-slate-50/80 border-b border-slate-100">
+                  <span className="w-8 h-8 rounded-full bg-brand-100 grid place-items-center text-brand-800 shrink-0">
+                    <UserCheck size={16} />
+                  </span>
+                  <h2 className="text-sm font-extrabold text-slate-800">Người ký</h2>
+                </div>
+                <div className="p-4 space-y-3">
                   {/* Header with step count and add button */}
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-slate-600">
@@ -3887,40 +3880,6 @@ export default function IsoFormInstancePage() {
                     })}
                   </div>
 
-                  {/* Auto convert PDF */}
-                  <div className="flex items-center justify-between py-2">
-                    <div>
-                      <p className="text-xs font-bold text-slate-600">Tự convert sang PDF khi duyệt</p>
-                      <p className="text-[10px] text-slate-400 mt-0.5">
-                        {instance.draft_file_type === "pdf" ? "File PDF không cần convert" : "Dùng CloudConvert (DOCX/XLSX → PDF)"}
-                      </p>
-                    </div>
-                    <button
-                      onClick={async () => {
-                        if (instance.draft_file_type !== "pdf") {
-                          const val = !autoConvertPdf
-                          setAutoConvertPdf(val)
-                          setInstance((prev) => prev ? { ...prev, auto_convert_pdf: val } : prev)
-                          await supabase.from("iso_form_instances").update({ auto_convert_pdf: val }).eq("id", instanceId)
-                        }
-                      }}
-                      disabled={instance.draft_file_type === "pdf"}
-                      title={instance.draft_file_type === "pdf" ? "File PDF tự động bật" : undefined}
-                      className={
-                        "w-10 h-5.5 rounded-full transition-colors relative " +
-                        (autoConvertPdf ? "bg-brand-500" : "bg-slate-300") +
-                        (instance.draft_file_type === "pdf" ? " opacity-60 cursor-not-allowed" : "")
-                      }
-                    >
-                      <span
-                        className={
-                          "absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform " +
-                          (autoConvertPdf ? "translate-x-5" : "translate-x-0.5")
-                        }
-                      />
-                    </button>
-                  </div>
-
                   {/* Ghi chú */}
                   <div>
                     <label className="text-xs font-bold text-slate-600 block mb-1.5">Ghi chú</label>
@@ -3932,14 +3891,30 @@ export default function IsoFormInstancePage() {
                     />
                   </div>
 
-                  {/* Ghi chú chân trang */}
-                  <div className="pt-2 text-right border-t border-slate-100">
+                  <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-[11px] text-slate-400">Tự động lưu khi ký &amp; gửi</p>
+                    <button
+                      type="button"
+                      onClick={handleManualSaveConfig}
+                      disabled={saving}
+                      className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-brand-700 px-4 text-[13px] font-bold text-white shadow-2xs hover:bg-brand-800 disabled:opacity-50 sm:w-auto"
+                    >
+                      {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                      Lưu cấu hình
+                    </button>
                   </div>
                 </div>
-              ) : (
-                /* Body: Timeline Stepper theo đúng ảnh 1 */
-                <div className="flex-1 flex flex-col justify-between">
+              </div>
+            )}
+
+            {/* Tiến trình ký — luôn hiện. */}
+            <div className="w-full flex flex-col bg-white rounded-[14px] border border-slate-200 shadow-sm overflow-hidden">
+              <div className="flex items-center gap-2.5 px-4 py-3 bg-slate-50/80 border-b border-slate-100">
+                <span className="w-8 h-8 rounded-full bg-brand-100 grid place-items-center text-brand-800 shrink-0">
+                  <ShieldCheck size={16} />
+                </span>
+                <h2 className="text-sm font-extrabold text-slate-800">Tiến trình ký</h2>
+              </div>
                   <div className="p-4 pb-2">
                     <TimelineSteps steps={timelineItems} formatTime={fmtDateTime} />
                   </div>
@@ -3995,11 +3970,9 @@ export default function IsoFormInstancePage() {
                     </div>
                   )}
 
-                  <div className="mt-auto border-t border-slate-100 bg-slate-50/60 px-4 py-3">
-                    <TimelineProgress done={timelineDone} total={timelineTotal} />
-                  </div>
-                </div>
-              )}
+              <div className="mt-auto border-t border-slate-100 bg-slate-50/60 px-4 py-3">
+                <TimelineProgress done={timelineDone} total={timelineTotal} />
+              </div>
             </div>
           </>}
         />
@@ -4089,6 +4062,7 @@ export default function IsoFormInstancePage() {
       {/* Return Modal */}
       {showReturnModal && (
         <ReturnModal
+          busy={saving}
           onConfirm={handleReturn}
           onClose={() => setShowReturnModal(false)}
         />

@@ -540,6 +540,9 @@ Vi du:
   20261245 ĐÃ CHẠY; Văn bản bỏ qua QR; chuẩn màn ký đọc trước–PIN sau, Trả về/Từ chối trong màn ký, mobile 1 hàng) đã push
   `e7b68b5`, desktop PASS, mobile đang test production. Kế tiếp GĐ4 (F11/F12 tách + ký số) → GĐ5 (phiếu hệ thống trong Thực hiện
   hồ sơ ISO): `.claude/plans/ban-giao-ky-so-gd4-gd5-2026-12-06.md` mục "Prompt mở đầu phiên sau".
+  2026-12-06 (sau): sửa màn ký mobile (tab mặc định Tài liệu, 3 nút đều, phóng to, bàn phím, Thực hiện ISO không bắt xem mẫu lại,
+  Văn bản nhớ vị trí) + GĐ4 (F11/F12 ký số Người lập → Giám đốc, F09/F01/F02 dấu bảo chứng) ĐÃ CODE, CHƯA commit — chạy
+  `20261246_product_report_signing.sql` TRƯỚC deploy rồi test tay: `.claude/plans/ban-giao-ky-so-mobile-gd4-2026-12-06.md`.
 
 ## Nhật ký các phiên cũ
 

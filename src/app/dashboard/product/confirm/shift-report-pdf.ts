@@ -14,6 +14,13 @@ import autoTable from "jspdf-autotable";
 import { PDF_FONT_NAME, ensurePdfFont, safeName } from "@/lib/pdf-qr-shared";
 import { formatDateDisplay } from "@/lib/date-utils";
 import { drawApprovalStampPdf, type ApprovalStamp } from "@/lib/pdf-approval-stamp";
+import { EQUIPMENT_QR_DEFAULT_ORIGIN } from "@/lib/equipment-qr";
+
+/** Trang chi tiết ngày Thành phẩm — đích của dấu bảo chứng F09. */
+export function buildProductDayUrl(ngay: string) {
+  const origin = (process.env.NEXT_PUBLIC_APP_URL || EQUIPMENT_QR_DEFAULT_ORIGIN).replace(/\/+$/, "");
+  return `${origin}/dashboard/product/day/${ngay}`;
+}
 import { nguonShortCode } from "@/lib/lot-source";
 import { shortBocLabel } from "@/lib/sk-boc-ledger";
 import type { ShiftReportCaSection, ShiftReportData } from "@/app/dashboard/product/confirm/actions";
@@ -424,7 +431,9 @@ export async function buildShiftReportPdf(data: ShiftReportData, approval?: Appr
     if (endY > stampY - 6) doc.addPage();
     doc.setPage(doc.getNumberOfPages());
     doc.setFont(PDF_FONT_NAME, "normal");
-    drawApprovalStampPdf(doc, approval, PAGE_LEFT + CONTENT_WIDTH, stampY);
+    // Dấu xác nhận BẢO CHỨNG (2026-12-06): F09 không ký số — dấu này là xác nhận nhập kho; bấm vào mở trang ngày.
+    const box = drawApprovalStampPdf(doc, approval, PAGE_LEFT + CONTENT_WIDTH, stampY, "Phiếu được xác nhận nhập kho bởi");
+    doc.link(box.x, box.y, box.w, box.h, { url: buildProductDayUrl(data.ngay) });
   }
 
   renderFooter(doc);

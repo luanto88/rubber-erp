@@ -968,3 +968,26 @@ Mất mạng không chặn. Chi tiết: rule 31 mục "Sửa sau test A2".
   ngăn đích (% trước → sau) → lý do bắt buộc, tick "Chuyển luôn nháp", tick "Đóng dự kiến ngăn nguồn" → kết quả + In lại tem) ·
   "Lịch sử dự đoán" (FilterBar: ngày, ngăn, CSR, loại đợt; `enterprise-table` + dòng xổ lô × ngăn từng kiện; "Tải thêm" 50 đợt/lần;
   khối "Ngăn đã đóng dự kiến" thu gọn + tìm, "Mở lại" chỉ admin; ngăn vừa mở lại không tick sẵn "đóng dự kiến").
+
+## 4.31. GĐ4 ký số F11 / F12 + dấu bảo chứng F09 (2026-12-06, chờ chạy migration 20261246 + test tay)
+Người dùng chốt: CHỈ F11, F12 ký số 2 bước Người lập (10, ký) → Giám đốc (20, phê duyệt); F09 KHÔNG ký — dấu duyệt trên bản
+cứng là dấu XÁC NHẬN BẢO CHỨNG "✓ Phiếu được xác nhận nhập kho bởi {người phê duyệt ca cuối} dd/mm/yyyy hh:mm:ss", bấm vào
+mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": người xác nhận, người lưu, SHA-256). Bản cứng cũ bất biến.
+- Sổ cấu hình phiếu hệ thống `src/lib/system-report-sign/registry.ts` (vai trò ký / thứ tự / nhãn) + helper vẽ khối ký cuối phiếu
+  `pdf-block.ts` (`drawSignatureBlock` chia N cột, `rememberSignBoxes` / `signBoxesOf` gắn toạ độ vào doc). Thêm biểu mẫu mới =
+  1 mục registry + 1 lần gọi helper. Vị trí khác chuẩn: để sau (mau_vi_tri khoá `system:<loai>`).
+- F11 (`lot-report-pdf.ts` `renderLotReport`) / F12 (`daily-report-pdf.ts`, phép thử 1 trang tính cả khối ký) có khối ký.
+  Bản cứng F11/F12 tạo sau GĐ4 lưu `product_shift_report_snapshots.sign_boxes`; bản cũ NULL ⇒ không ký (admin hủy phê duyệt
+  1 ca rồi phê duyệt lại để tạo bản mới).
+- Migration `20261246_product_report_signing.sql` (chạy tay TRƯỚC deploy): cột `sign_boxes` + bảng nối
+  `product_report_sign_requests` (snapshot ↔ yeu_cau_ky, trang_thai cho_ky|tra_ve|da_ky|huy, 1 dòng hiệu lực / bản cứng).
+- Lõi bản cứng tách `confirm/report-snapshots-core.ts` (KHÔNG "use server": computeDayLocks, loadCurrentSnapshots) — dùng chung
+  server action + route ký.
+- Route `api/product/report-sign` (GET trạng thái ngày), `/approvers`, `/submit` (quyền `product.report_daily`; PDF = bản cứng tải
+  từ bucket, khung ký = sign_boxes; maHoSo `F11-ddmmyy`, trùng thì `/2`), `/cancel-day` (admin; gọi sau `product_unlock_shift`
+  ở ShiftLockModal ⇒ huỷ yêu cầu đang chạy, yêu cầu đã ký giữ nguyên). Đồng bộ `syncProductReportFromSigning` ở sign-field /
+  return-request / cancel-request. modun `product`, loai `product_f11|product_f12` (labels, file-url quyền `product.view`, notify
+  tóm tắt, `ky/[id]` nút Đóng → trang ngày, chuông `getProductTasks`).
+- Trang ngày: tab F09 | F11 | F12 | Danh sách lô; tab F11/F12 nhúng file ký (nếu có) hoặc bản cứng; thẻ "Ký số" + Gửi ký /
+  Mở màn ký / Xem file ký (`ProductReportSignDialog`). Thanh `DailyReportPreviewBar`: F11 và F12 mỗi phiếu Xem · Tải · Ảnh riêng,
+  nút "Tải bản gộp", link "Ký số F11 / F12 ở trang ngày".

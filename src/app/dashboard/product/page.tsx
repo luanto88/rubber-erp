@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import { authFetch } from "@/lib/auth-fetch";
 import {
   DailyReportPreviewBar,
   ShiftReportPreviewBar,
@@ -7266,6 +7267,16 @@ function ShiftLockModal({
         p_reason: unlockReason.trim(),
       });
       if (rpcError) throw rpcError;
+      // Bản cứng của ngày hết hiệu lực ⇒ huỷ yêu cầu ký F11/F12 đang chạy (GĐ4, 2026-12-06). Lỗi không chặn mở khoá.
+      try {
+        await authFetch("/api/product/report-sign/cancel-day", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ngay: date, lyDo: unlockReason.trim() }),
+        });
+      } catch {
+        /* bỏ qua — trang ngày vẫn chặn ký bản cứng không còn hiện hành */
+      }
       setUnlockCa(null);
       setUnlockReason("");
       onChanged();

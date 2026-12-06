@@ -8,6 +8,8 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { PDF_FONT_NAME, ensurePdfFont, safeName } from "@/lib/pdf-qr-shared";
 import type { ShiftReportData } from "@/app/dashboard/product/confirm/actions";
+import { SIGNATURE_BLOCK_H, drawSignatureBlock, rememberSignBoxes } from "@/lib/system-report-sign/pdf-block";
+import { SYSTEM_REPORTS, type SnapshotSignBoxes } from "@/lib/system-report-sign/registry";
 
 const COMPANY_LINE = "NHÀ MÁY CHẾ BIẾN PHƯỚC HÒA KAMPONG THOM";
 const TITLE = "BÁO CÁO LÔ SẢN XUẤT";
@@ -108,7 +110,7 @@ export async function buildLotReportPdf(data: ShiftReportData): Promise<jsPDF> {
 // Vẽ F11 lên doc đã nạp font (trang hiện tại = trang 1). Tách riêng để file gộp F11 + F12
 // (daily-report-pdf.ts) vẽ lại đúng nội dung này rồi mới thêm trang ngang của F12. Footer được vẽ
 // ngay tại đây — PHẢI trước khi thêm trang F12, vì renderFooter lặp qua mọi trang đang có.
-export function renderLotReport(doc: jsPDF, data: ShiftReportData): void {
+export function renderLotReport(doc: jsPDF, data: ShiftReportData): SnapshotSignBoxes {
   const pageW = doc.internal.pageSize.getWidth();
 
   doc.setTextColor(15, 23, 42);
@@ -232,7 +234,22 @@ export function renderLotReport(doc: jsPDF, data: ShiftReportData): void {
     },
   });
 
+  // Khối ký Người lập → Giám đốc (GĐ4 ký số, 2026-12-06) — cuối mục 2, sang trang nếu không đủ chỗ.
+  const pageH = doc.internal.pageSize.getHeight();
+  let signY = ((doc as PdfWithTable).lastAutoTable?.finalY ?? y + 20) + 6;
+  if (signY + SIGNATURE_BLOCK_H > pageH - FOOTER_RESERVE) {
+    doc.addPage("a4", "portrait");
+    signY = 20;
+  }
+  const signBoxes = drawSignatureBlock(doc, SYSTEM_REPORTS.product_f11.roles, {
+    y: signY,
+    left: PAGE_LEFT,
+    width: pageW - PAGE_LEFT * 2,
+  });
+  rememberSignBoxes(doc, signBoxes);
+
   renderFooter(doc);
+  return signBoxes;
 }
 
 export function buildLotReportFileName(data: ShiftReportData): string {

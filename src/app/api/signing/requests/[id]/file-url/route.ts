@@ -24,6 +24,7 @@ const MODULE_VIEW_PERMISSION: Record<string, string> = {
   purchase: "purchase.view_all",
   norms: "norms.view",
   inventory_report: "inventory.daily_report",
+  product: "product.view",
 }
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

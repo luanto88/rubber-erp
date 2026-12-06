@@ -113,7 +113,7 @@ export default function ProductLotDetailPage() {
   const [palletComps, setPalletComps] = useState<PalletComponentsConfig>(DEFAULT_PALLET_COMPONENTS)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const [docTab, setDocTab] = useState<"file" | "tx" | "export" | "staff">("file")
   // C2b Truy vết: nhân sự các ca đã làm ra lô (phiếu điểm danh ca) — tải sau khi có lô.
   const [shiftStaff, setShiftStaff] = useState<LotShiftStaffResult | null>(null)

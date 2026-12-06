@@ -7,21 +7,33 @@ import { formatFactoryDateTimeVN } from "@/lib/date-utils"
 
 export type ApprovalStamp = { ten: string; luc: string }
 
+/** Nhãn mặc định. F09 dùng "Phiếu được xác nhận nhập kho bởi", F01/F02 "Phiếu đã được duyệt bởi" (2026-12-06). */
+export const APPROVAL_STAMP_DEFAULT_LABEL = "Phiếu được duyệt bởi"
+
+/** Khung bao của dấu (đơn vị của nơi vẽ) — để đặt link "bảo chứng" đè lên dấu. */
+export type ApprovalStampBox = { x: number; y: number; w: number; h: number }
+
 // Đồng bộ màu với TICK_COLOR / DATE_TEXT_COLOR của src/lib/signing/stamp-pdf.ts (rgb 0.06,0.6,0.35 / 0.45 xám).
 const TICK_RGB: [number, number, number] = [15, 153, 89]
 const TEXT_RGB: [number, number, number] = [115, 115, 115]
 const TICK_HEX = "#0f9959"
 const TEXT_HEX = "#737373"
 
-export function approvalStampText(stamp: ApprovalStamp): string {
+export function approvalStampText(stamp: ApprovalStamp, label: string = APPROVAL_STAMP_DEFAULT_LABEL): string {
   const d = new Date(stamp.luc)
   const when = Number.isNaN(d.getTime()) ? "" : formatFactoryDateTimeVN(d)
-  return `Phiếu được duyệt bởi ${stamp.ten} ${when}`.trim()
+  return `${label} ${stamp.ten} ${when}`.trim()
 }
 
 /** jsPDF (mm). Canh phải tại `rightX`, tâm dòng tại `centerY`. Font hiện hành phải có dấu tiếng Việt. */
-export function drawApprovalStampPdf(doc: jsPDF, stamp: ApprovalStamp, rightX: number, centerY: number) {
-  const text = approvalStampText(stamp)
+export function drawApprovalStampPdf(
+  doc: jsPDF,
+  stamp: ApprovalStamp,
+  rightX: number,
+  centerY: number,
+  label?: string,
+): ApprovalStampBox {
+  const text = approvalStampText(stamp, label)
   doc.setFontSize(8.5)
   const textW = doc.getTextWidth(text)
   const tick = 3.4
@@ -37,6 +49,7 @@ export function drawApprovalStampPdf(doc: jsPDF, stamp: ApprovalStamp, rightX: n
   doc.text(text, startX + tick + gap, centerY + 1.1)
   doc.setTextColor(0, 0, 0)
   doc.setDrawColor(0, 0, 0)
+  return { x: startX, y: centerY - tick / 2 - 0.6, w: rightX - startX, h: tick + 1.2 }
 }
 
 /** Canvas 2D (px CSS). Canh phải tại `rightX`, tâm dòng tại `centerY`. */
@@ -46,8 +59,9 @@ export function drawApprovalStampCanvas(
   rightX: number,
   centerY: number,
   fontFamily: string,
-) {
-  const text = approvalStampText(stamp)
+  label?: string,
+): ApprovalStampBox {
+  const text = approvalStampText(stamp, label)
   ctx.save()
   ctx.font = `12px ${fontFamily}`
   ctx.textBaseline = "middle"
@@ -68,4 +82,5 @@ export function drawApprovalStampCanvas(
   ctx.fillStyle = TEXT_HEX
   ctx.fillText(text, startX + tick + gap, centerY)
   ctx.restore()
+  return { x: startX, y: centerY - tick / 2 - 2, w: rightX - startX, h: tick + 4 }
 }

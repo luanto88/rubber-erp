@@ -66,7 +66,7 @@ export default function OutputDayDetailPage() {
   const [records, setRecords] = useState<ProductionRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [mobileTab, setMobileTab] = useState<"doc" | "info">("info")
+  const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const [docTab, setDocTab] = useState<"file" | "content">("file")
   const [toast, setToast] = useState<string | null>(null)
   const [origin, setOrigin] = useState("")

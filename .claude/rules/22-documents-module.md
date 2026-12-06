@@ -1252,3 +1252,8 @@ Báo cáo định mức "Ký nhiều bước qua Văn bản nội bộ" tạo v�
 - Văn bản CHỈ Lãnh đạo ký (`so_buoc_tong = 0`) nay cũng bắt buộc qua màn cài đặt vị trí (bỏ nhánh `leaderOnly` ở
   `handleGuiKy` + route `gui_ky` — thay quy tắc GĐ7 2026-11-30). Nút "Vào cài đặt vị trí" cho mọi văn bản PDF. Văn bản đang
   luân chuyển với `placement_ky = {}` vẫn ký kiểu kéo-thả cũ.
+
+## Nhớ vị trí ký (2026-12-06, chờ test tay)
+`gui_ky` ghi `placement_ky._mau.file_goc`. Lần gửi sau (vd sau Trả về) cùng file gốc ⇒ nút "Gửi ký" gửi thẳng với
+`giu_vi_tri: true`; route trả 409 `CAN_CAI_DAT_VI_TRI` khi file hoặc phiên bản mẫu đã đổi ⇒ client chuyển màn cài đặt. Nút phụ
+"Cài đặt lại vị trí" luôn có khi Nháp / Bị trả về (vị trí sai). Văn bản chốt trước bản này (không có file_goc) ⇒ như cũ.

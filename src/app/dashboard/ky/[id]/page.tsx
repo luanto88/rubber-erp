@@ -92,6 +92,12 @@ function distinctRoleLabelsOf(fields: TruongKy[], nguoiKyId: string, fallback: s
   return unique.length ? unique : [fallback]
 }
 
+/** Hồ sơ ký Thành phẩm (F11/F12) mã "F11-061226" ⇒ trang ngày /dashboard/product/day/2026-12-06. */
+function productDayFromMaHoSo(ma: string | null): string {
+  const m = /^F1[12]-(\d{2})(\d{2})(\d{2})/.exec(ma || "")
+  return m ? `/dashboard/product/day/20${m[3]}-${m[2]}-${m[1]}` : "/dashboard/product"
+}
+
 function fmtDateTime(iso: string | null): string {
   if (!iso) return ""
   const d = new Date(iso)
@@ -748,7 +754,9 @@ export default function SignScreenPage() {
                 ? (banGhiId ? `/dashboard/norms/report/${banGhiId}` : "/dashboard/norms?tab=reports")
                 : yeuCau.modun === "inventory_report"
                   ? (banGhiId ? `/dashboard/inventory/daily-reports/${banGhiId}` : "/dashboard/inventory/daily-reports")
-                  : "/dashboard"
+                  : yeuCau.modun === "product"
+                    ? productDayFromMaHoSo(yeuCau.ma_ho_so)
+                    : "/dashboard"
     router.push(returnUrl)
   }
 
@@ -995,25 +1003,26 @@ export default function SignScreenPage() {
                   : <>Có <b className="text-slate-800">{mySignaturePositions.length}</b> khung cần ký — không cần đọc hết tài liệu.</>}
           </div>
           {myNguoiKy && !iAlreadySigned && myTurn && (
-            <div className="flex w-full items-center gap-1.5 sm:w-auto sm:gap-2.5">
-              {canReturn && (
-                <button
-                  onClick={openReturn}
-                  className="rounded-xl border border-rose-300 bg-white px-3 py-2 text-[13px] font-bold text-rose-600 hover:bg-rose-50 sm:px-4"
-                >
-                  Trả về
-                </button>
-              )}
+            <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:gap-2.5">
+              {/* 3 ô đều nhau trên mobile (rule 29 mục I): Trả về · Khung tiếp · Ký */}
+              <button
+                onClick={openReturn}
+                disabled={!canReturn}
+                title={canReturn ? undefined : "Chưa có người ký trước để trả về"}
+                className="rounded-xl border border-rose-300 bg-white px-3 py-2.5 text-[13px] font-bold text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 sm:px-4"
+              >
+                Trả về
+              </button>
               <button
                 onClick={onPreviewNext}
                 disabled={!myFields.length}
-                className="min-w-0 flex-1 truncate rounded-xl border border-slate-300 bg-white px-3 py-2 text-[13px] font-bold text-slate-700 hover:bg-slate-50 sm:flex-none sm:px-4"
+                className="min-w-0 truncate rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-[13px] font-bold text-slate-700 hover:bg-slate-50 sm:px-4"
               >
                 {previewPage === -1 ? (<><span className="sm:hidden">Khung của tôi</span><span className="hidden sm:inline">Xem khung của tôi</span></>) : "Khung tiếp"}
               </button>
               <button
                 onClick={openConfirm}
-                className="shrink-0 rounded-xl bg-[#2f5d52] px-4 py-2 text-[13px] font-bold text-white hover:bg-[#1c3a32]"
+                className="rounded-xl bg-[#2f5d52] px-4 py-2.5 text-[13px] font-bold text-white hover:bg-[#1c3a32]"
               >
                 Ký
               </button>

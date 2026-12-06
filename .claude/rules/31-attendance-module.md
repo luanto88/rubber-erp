@@ -582,3 +582,7 @@ Việc riêng từng dây chuyền: tự thêm việc cho tổ ở Cài đặt (
   mở không kiểm chéo (bước gửi của tổ đó sẽ chặn). So theo `staff_id` dòng (không theo người thay).
 - "Xoá hết việc" (banner gợi ý) chỉ xoá dòng người đăng nhập sửa được (`canEditHere`), giữ dòng đã gửi / người khác giao;
   câu xác nhận nêu số người + số dòng giữ (`xacNhanXoaHet2`), không có gì xoá ⇒ `khongCoViecDeXoa`.
+
+## Dấu bảo chứng F01/F02 (2026-12-06)
+Bản cứng TKSX mới: dấu "✓ Phiếu đã được duyệt bởi {Tên} dd/mm/yyyy hh:mm:ss" (tick xanh) là dấu xác nhận bảo chứng — KHÔNG ký số;
+có link annotation trỏ `/dashboard/attendance/sheet/<id>`. `pdf-approval-stamp.ts` nhận `label` + trả khung bao. Bản cứng cũ bất biến.
