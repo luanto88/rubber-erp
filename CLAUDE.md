@@ -536,6 +536,11 @@ Vi du:
   test; mã TEST_CODE*), sao lưu `../rubber-erp-backups/cleanup-test-2026-12-06-*.json`. Bàn giao:
   `.claude/plans/ban-giao-diem-danh-hanh-chinh-va-nguon-chi-2026-12-05.md` mục "Prompt phiên sau (2026-12-06)".
 
+- Ký số ISO / Văn bản (2026-12-06): GĐ1–GĐ3 (cài đặt vị trí cả bộ, QR bắt buộc, xác nhận vị trí theo tài liệu — migration
+  20261245 ĐÃ CHẠY; Văn bản bỏ qua QR; chuẩn màn ký đọc trước–PIN sau, Trả về/Từ chối trong màn ký, mobile 1 hàng) đã push
+  `e7b68b5`, desktop PASS, mobile đang test production. Kế tiếp GĐ4 (F11/F12 tách + ký số) → GĐ5 (phiếu hệ thống trong Thực hiện
+  hồ sơ ISO): `.claude/plans/ban-giao-ky-so-gd4-gd5-2026-12-06.md` mục "Prompt mở đầu phiên sau".
+
 ## Nhật ký các phiên cũ
 
 Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguyên văn sang
