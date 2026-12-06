@@ -567,3 +567,18 @@ chép từ file này (save ← 20261223, submit ← 20261229, open ← 20261222 
 - `from=product`: link mang `&dc=`; ca ưu tiên `ca` URL → Ca/Tổ mặc định hồ sơ → phân công; banner "Lưu tạm & quay lại quét" |
   "Gửi chấm công & quay lại quét".
 - Thêm / xoá dòng làm phiếu đổi trống ↔ có người ⇒ trigger `trg_attendance_sheet_lines_recompute` tính lại phiếu ngày.
+
+## Tổ dùng chung 2 dây chuyền — chống trùng giữa 2 phiếu + "Xoá hết việc" (2026-12-05, chờ test tay, không migration)
+Người dùng chốt (thay đề xuất "hanh_chinh_xong" trong bàn giao): mỗi dây chuyền là 1 phiếu TKSX riêng, điểm danh ở đâu in ở
+đó (VD VSTP: QR Mủ nước điểm danh Nho, Sên ⇒ TKSXMN; ca C QR Mủ tạp điểm danh Thọ, RyTa ⇒ TKSXMT). Dây chuyền chưa điểm danh
+tổ ⇒ vẫn cảnh báo thiếu; không làm ⇒ Báo nghỉ. Ca sau cùng dây chuyền không bắt buộc quét lại (phiếu tổ 1 / ngày / dây chuyền).
+Việc riêng từng dây chuyền: tự thêm việc cho tổ ở Cài đặt (không có trường dây chuyền cho việc của tổ).
+- Tổ dùng chung = `isSharedTo` (loai `to`, `day_chuyen` NULL: TVS, CD, XLNT, XE_CK). Màn điểm danh nạp dòng CÙNG tổ ở phiếu
+  ngày dây chuyền kia (`loadCrossLines`, bỏ phiếu `nghi`) ⇒ `CrossLine` (`shift.ts`, có `crossDayChuyen`, `crossMaPhieu`).
+- Chặn cùng người trùng giờ (tổ ghi giờ) / trùng ca (tổ phân ca) theo `lineConflicts`: tấm chọn việc (khoá Xong, câu
+  `trungDayChuyenKhac`), sơ đồ (phiếu đang mở), bước Gửi (blockText + đọc lại ngay trước khi gửi trong `confirmSubmit`),
+  "Gửi tất cả" (phiếu trùng không gửi, ghi lý do). Thẻ người có nhãn vàng "Đã ĐD <dây chuyền> <giờ/ca>".
+- Chỉ kiểm ở trình duyệt (server không kiểm chéo) — 2 máy lưu cùng giây có thể lọt; ghi dòng sơ đồ vào Ca/Tổ KHÁC phiếu đang
+  mở không kiểm chéo (bước gửi của tổ đó sẽ chặn). So theo `staff_id` dòng (không theo người thay).
+- "Xoá hết việc" (banner gợi ý) chỉ xoá dòng người đăng nhập sửa được (`canEditHere`), giữ dòng đã gửi / người khác giao;
+  câu xác nhận nêu số người + số dòng giữ (`xacNhanXoaHet2`), không có gì xoá ⇒ `khongCoViecDeXoa`.

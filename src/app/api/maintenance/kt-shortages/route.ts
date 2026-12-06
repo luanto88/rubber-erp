@@ -23,8 +23,9 @@ export async function GET(req: NextRequest) {
         items: s.items
           .filter((it) => it.shortage > 0)
           .map((it) => ({
-            itemId: it.itemId, kind: it.kind, name: it.name, unit: it.unit, shortage: it.shortage,
-            pendingRequested: it.pendingRequested, pendingRequests: it.pendingRequests.map((r) => ({ so: r.so, nam: r.nam, qty: r.qty })),
+            itemId: it.itemId, kind: it.kind, nguonChi: it.nguonChi, name: it.name, unit: it.unit, shortage: it.shortage,
+            pendingRequested: it.pendingRequested,
+            pendingRequests: it.pendingRequests.map((r) => ({ so: r.so, nam: r.nam, qty: r.qty, nguonChi: r.nguonChi })),
           })),
       }))
     return NextResponse.json({ records })

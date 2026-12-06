@@ -70,6 +70,35 @@ export type EquipmentStatsEvent = {
   material_names: string[]
   /** Chỉ có khi được xem giá. */
   costs?: { loai_tien: string; amount: number }[]
+  /** 20261243 — phần chi phí do phòng ban khác chi trả (đã quy về loại tiền của dòng). Chỉ có khi được xem giá. */
+  dept_costs?: { nguon_chi: string; loai_tien: string; amount: number }[]
+}
+
+/** 20261243 — chi phí các biên bản theo loại tiền, tách nguồn chi: "$395 (NMCB $50 · PHK $345)".
+ *  Không có phần phòng ban khác ⇒ chỉ tổng như cũ. */
+export function costTextWithSplit(
+  events: Pick<EquipmentStatsEvent, "costs" | "dept_costs">[],
+  fmt: (amount: number, cur: string) => string,
+): string[] {
+  const total = new Map<string, number>()
+  const dept = new Map<string, Map<string, number>>()
+  for (const e of events) {
+    for (const c of e.costs || []) total.set(c.loai_tien, (total.get(c.loai_tien) || 0) + c.amount)
+    for (const d of e.dept_costs || []) {
+      const mp = dept.get(d.loai_tien) || new Map<string, number>()
+      mp.set(d.nguon_chi, (mp.get(d.nguon_chi) || 0) + d.amount)
+      dept.set(d.loai_tien, mp)
+    }
+  }
+  return [...total.entries()]
+    .filter(([, v]) => v > 0)
+    .map(([cur, v]) => {
+      const mp = dept.get(cur)
+      if (!mp?.size) return fmt(v, cur)
+      const deptSum = [...mp.values()].reduce((a, b) => a + b, 0)
+      const parts = [`NMCB ${fmt(Math.max(0, v - deptSum), cur)}`, ...[...mp.entries()].map(([ng, a]) => `${ng} ${fmt(a, cur)}`)]
+      return `${fmt(v, cur)} (${parts.join(" · ")})`
+    })
 }
 
 export type EquipmentStatsMaterialOption = { key: string; name: string; times: number }

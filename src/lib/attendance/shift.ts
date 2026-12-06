@@ -755,6 +755,41 @@ export function lineConflicts(
   })
 }
 
+/**
+ * 2026-12-05 — Tổ dùng chung 2 dây chuyền (loai 'to', day_chuyen NULL: VSTP, Cơ điện, XLNT, Đội xe): mỗi dây chuyền có
+ * phiếu TKSX riêng (điểm danh ở đâu in ở đó). Dòng của CÙNG tổ ở phiếu ngày dây chuyền KIA (cùng ngày) — chỉ để chặn
+ * cùng người trùng giờ / trùng ca giữa 2 phiếu (kiểm ở trình duyệt, server không kiểm chéo).
+ */
+export type CrossLine = SheetLineDraft & { crossDayChuyen: string; crossMaPhieu: string }
+
+export function isSharedTo(u: Pick<AttendanceUnit, "loai" | "day_chuyen"> | null | undefined): boolean {
+  return !!u && u.loai === "to" && !u.day_chuyen
+}
+
+export function isCrossLine(l: SheetLineDraft): l is CrossLine {
+  return typeof (l as Partial<CrossLine>).crossDayChuyen === "string"
+}
+
+/** Dây chuyền còn lại (2 dây chuyền). */
+export function otherDayChuyen(dc: string): string {
+  return dc === "Mủ nước" ? "Mủ tạp" : "Mủ nước"
+}
+
+/** Dòng (của người đăng nhập sẽ gửi) trùng dòng ở dây chuyền kia ⇒ [dòng, dòng chéo]. */
+export function crossLineConflicts(
+  mine: SheetLineDraft[],
+  cross: CrossLine[],
+  opts: { phanCa: boolean; khung: boolean },
+): { line: SheetLineDraft; hit: CrossLine }[] {
+  if (cross.length === 0) return []
+  const out: { line: SheetLineDraft; hit: CrossLine }[] = []
+  for (const l of mine) {
+    const hit = lineConflicts(l, cross, opts)[0] as CrossLine | undefined
+    if (hit) out.push({ line: l, hit })
+  }
+  return out
+}
+
 /** A4b — 2 khoảng giờ làm (HH:MM, qua đêm khi kết thúc ≤ bắt đầu) có chồng nhau không. Thiếu giờ ⇒ coi như không chồng. */
 export function workHoursOverlap(a: { gio_bd: string; gio_kt: string }, b: { gio_bd: string; gio_kt: string }): boolean {
   const toMin = (t: string) => {

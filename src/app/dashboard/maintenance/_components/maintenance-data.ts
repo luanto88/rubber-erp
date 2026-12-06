@@ -129,6 +129,8 @@ export type MaintenanceMaterial = {
   loai_tien: string | null
   thanh_tien: number | null
   sort_order: number
+  /** 20261243 — phòng ban chi trả; NMCB = Nhà máy (cột có DEFAULT 'NMCB'). */
+  nguon_chi?: string | null
 }
 
 export type MaintenanceRecordLine = {

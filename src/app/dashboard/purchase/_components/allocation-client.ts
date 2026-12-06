@@ -47,8 +47,8 @@ export async function allocatePurchaseLine(lineId: string, recordId: string, soL
 }
 
 /** Dòng đề nghị đã duyệt, lập riêng, cùng vật tư, còn SL chưa phân bổ — để gắn vào biên bản. */
-export async function fetchAllocationCandidates(recordId: string, itemId: string) {
-  const qs = new URLSearchParams({ recordId, itemId })
+export async function fetchAllocationCandidates(recordId: string, itemId: string, nguonChi?: string | null) {
+  const qs = new URLSearchParams({ recordId, itemId, nguon: nguonChi || "NMCB" })
   return readJson<{ candidates: AllocationCandidate[] }>(await authFetch(`/api/purchase/allocation-candidates?${qs}`))
 }
 

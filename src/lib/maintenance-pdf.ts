@@ -15,6 +15,15 @@ export type MaterialRow = {
   don_gia: number | null
   loai_tien: string | null
   thanh_tien: number | null
+  /** 20261243 — phòng ban chi trả (NMCB = Nhà máy). */
+  nguon_chi?: string | null
+}
+
+/** Nhãn nguồn vật tư trên PDF: Kho / Mua ngoài / Gia công ngoài (+ "· PHK chi trả" khi phòng ban khác chi trả). */
+function materialSourceLabel(m: MaterialRow): string {
+  const base = m.nguon === "trong_kho" ? "Kho" : m.nguon === "gia_cong" ? "Gia công ngoài" : "Mua ngoài"
+  const ng = (m.nguon_chi || "NMCB").trim().toUpperCase()
+  return m.nguon !== "trong_kho" && ng !== "NMCB" ? `${base} · ${ng} chi trả` : base
 }
 
 export type LineData = {
@@ -76,6 +85,8 @@ export type HistoryRow = {
   chi_phi_dk: number
   loai_tien: string
   cong_tho: number
+  /** 20261243 — tách giá trị theo nguồn chi (loại tiền của dòng). */
+  tach?: { nguon: string; amount: number }[]
   nguoi_thuc_hien: string[]
   nv_phu_trach: string | null
   phu_trach_bao_tri: string | null
@@ -118,6 +129,8 @@ export type VehicleHistoryRow = {
   chi_phi_dk: number
   loai_tien: string
   cong_tho: number
+  /** 20261243 — tách giá trị theo nguồn chi (loại tiền của dòng). */
+  tach?: { nguon: string; amount: number }[]
   nguoi_thuc_hien: string[]
   nv_phu_trach: string | null
 }
@@ -131,6 +144,8 @@ export type BaoCaoKyRow = {
   gia_tri: number
   loai_tien: string
   hang_muc: string
+  /** 20261243 — tách giá trị theo nguồn chi (cùng loại tiền của dòng) khi có phòng ban khác chi trả. */
+  tach?: { nguon: string; amount: number }[]
 }
 
 export type BaoCaoKySection = { bo_phan: string; rows: BaoCaoKyRow[] }
@@ -626,7 +641,7 @@ function drawMaterialsTable(doc: jsPDF, startY: number, materials: MaterialRow[]
     String(m.so_luong),
     m.don_gia ? pdfMoney(m.don_gia, m.loai_tien || "USD") : "—",
     m.thanh_tien ? pdfMoney(m.thanh_tien, m.loai_tien || "USD") : "—",
-    m.nguon === "trong_kho" ? "Kho" : "Mua ngoài",
+    materialSourceLabel(m),
   ])
   autoTable(doc, {
     startY,
@@ -1397,7 +1412,7 @@ function buildF06Rows(line: LineData): { rows: F06Row[]; grandTotal: number } {
       dvt: mat.dvt || "",
       so_luong: mat.so_luong,
       thanh_tien: mat.thanh_tien ? pdfMoney(mat.thanh_tien, mat.loai_tien || "USD") : "",
-      ghi_chu: mat.nguon === "ben_ngoai" ? "Mua ngoài" : mat.nguon === "gia_cong" ? "Gia công ngoài" : "Kho",
+      ghi_chu: materialSourceLabel(mat),
     })
   }
   rows.push({
@@ -1696,12 +1711,18 @@ export async function buildMaintenanceSuaChuaNhoXePdfForSigning(
   return finalizeSigningResult(doc, boxes)
 }
 
+/** 20261243 — "Giá trị" + dòng tách nguồn chi "(NMCB 180 · PHK 500)" (ẩn khi không xem được giá). */
+function moneyWithSplit(text: string, tach: { nguon: string; amount: number }[] | undefined, cur: string): string {
+  if (!tach?.length || text === "—") return text
+  return `${text}\n(${tach.map((t) => `${t.nguon} ${pdfMoney(t.amount, cur)}`).join(" · ")})`
+}
+
 // ─── F01: Lý lịch máy móc / thiết bị ───────────────────────────────────────
 
 function drawHistoryTable(doc: jsPDF, startY: number, rows: HistoryRow[]): number {
   const head = ["STT", "Thời gian", "Nội dung sửa chữa, thay thế phụ tùng", "Giá trị", "Người thực hiện", "Người theo dõi"]
   const body = rows.map((r, i) => {
-    const value = r.chi_phi_dk > 0 ? pdfMoney(r.chi_phi_dk, r.loai_tien) : r.cong_tho > 0 ? pdfMoney(r.cong_tho, r.loai_tien) : "—"
+    const value = moneyWithSplit(r.chi_phi_dk > 0 ? pdfMoney(r.chi_phi_dk, r.loai_tien) : r.cong_tho > 0 ? pdfMoney(r.cong_tho, r.loai_tien) : "—", r.tach, r.loai_tien)
     const noiDungParts = [r.noi_dung || r.hang_muc || "—"]
     if (r.cac_khac_phuc) noiDungParts.push(r.cac_khac_phuc)
     if (r.ma_bb) noiDungParts.push(`BB: ${r.ma_bb}`)
@@ -1798,7 +1819,7 @@ function drawVehicleHistoryTable(doc: jsPDF, startY: number, rows: VehicleHistor
       fmtDateVN(r.ngay),
       r.km_dong_ho != null ? r.km_dong_ho.toLocaleString() : "—",
       noiDungParts.join("\n"),
-      r.chi_phi_dk > 0 ? pdfMoney(r.chi_phi_dk, r.loai_tien) : "—",
+      moneyWithSplit(r.chi_phi_dk > 0 ? pdfMoney(r.chi_phi_dk, r.loai_tien) : "—", r.tach, r.loai_tien),
       r.nguoi_thuc_hien.join(", ") || "—",
       r.nv_phu_trach || "—",
     ]
@@ -1928,7 +1949,11 @@ function drawF07(
     r.km_dong_ho ?? "—",
     fmtDateVN(r.ngay),
     r.noi_dung,
-    pdfMoney(r.gia_tri, r.loai_tien),
+    (() => {
+      const total = pdfMoney(r.gia_tri, r.loai_tien)
+      if (!r.tach?.length || total === "—") return total
+      return `${total}\n(${r.tach.map((t) => `${t.nguon} ${pdfMoney(t.amount, r.loai_tien)}`).join(" · ")})`
+    })(),
     r.hang_muc,
   ])
   if (body.length === 0) body.push(["", "", "", "", "", "Không có dữ liệu bảo trì", "", ""])

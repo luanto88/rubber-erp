@@ -1,5 +1,6 @@
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
+import { isFactoryFunding, normalizeNguonChi } from "@/lib/purchase/types"
 
 // GĐ2g — Vật tư mua ngoài ("ben_ngoai") của biên bản Bảo trì đi qua kho:
 // lập Đề nghị mua → nhập kho → ký biên bản → xuất kho (issueMaintenanceStock).
@@ -34,6 +35,9 @@ export type KtItemStatus = {
   /** "vat_tu" = vật tư mua ngoài qua kho; "dich_vu" = gia công ngoài (không kho) — onHand/available =
    *  SL đã "Xác nhận hoàn thành" trên các dòng đề nghị gắn biên bản. */
   kind: "vat_tu" | "dich_vu"
+  /** 20261243 — phòng ban chi trả. NMCB = Nhà máy (qua kho / xác nhận gia công). Khác: KHÔNG qua kho —
+   *  onHand/available = SL các dòng phiếu cùng nguồn đã Hoàn tất; "đang đề nghị" = phiếu cùng nguồn đang Nháp. */
+  nguonChi: string
   /** Kho tính tồn / xuất của vật tư này (xem resolveExternalWarehouses). */
   warehouseId: string | null
   warehouseCode: string | null
@@ -47,7 +51,7 @@ export type KtItemStatus = {
   shortage: number
   pendingRequested: number
   /** Phiếu đề nghị (gốc, còn hiệu lực) đang chờ nhập kho / chờ xác nhận gia công cho vật tư này + SL còn chờ. */
-  pendingRequests: { id: string; so: number; nam: number; qty: number }[]
+  pendingRequests: { id: string; so: number; nam: number; qty: number; nguonChi?: string }[]
   /** Phân bổ từ dòng đề nghị đã duyệt (lập riêng) cho biên bản này. */
   allocations: KtItemAllocation[]
   /** Đơn giá + loại tiền lấy từ dòng vật tư biên bản (gợi ý khi lập đề nghị). */
@@ -57,7 +61,7 @@ export type KtItemStatus = {
 
 export type KtItemAllocation = { id: string; lineId: string; requestId: string; so: number; nam: number; qty: number }
 
-export type KtLinkedRequest ={ id: string; so: number; nam: number; trangThai: string; loai: string }
+export type KtLinkedRequest = { id: string; so: number; nam: number; trangThai: string; loai: string; nguonChi?: string }
 
 export type KtRecordStatus = {
   recordId: string
@@ -75,6 +79,8 @@ export type KtRecordStatus = {
   draftRequest: KtLinkedRequest | null
   /** Phiếu gốc lập từ biên bản này đang BỊ TRẢ VỀ — người đề nghị tự sửa SL trên phiếu, không tạo/đồng bộ. */
   returnedRequest: KtLinkedRequest | null
+  /** 20261243 — phiếu NHÁP lập từ biên bản theo từng nguồn chi phòng ban (≠ NMCB). */
+  draftByNguon: Record<string, KtLinkedRequest>
 }
 
 type RecordRow = { id: string; ma_bb: string | null; bo_phan: string | null; trang_thai: string | null; created_at: string }
@@ -87,8 +93,9 @@ type MatRow = {
   so_luong: number | null
   don_gia: number | null
   loai_tien: string | null
+  nguon_chi: string | null
 }
-type LinkedLine = { id: string; request_id: string; item_id: string | null; maintenance_record_id: string }
+type LinkedLine = { id: string; request_id: string; item_id: string | null; maintenance_record_id: string; so_luong: number | null }
 /** Phân bổ dòng đề nghị (không thuộc biên bản nào) cho 1 biên bản theo SL — bảng purchase_line_record_allocations. */
 export type LineAllocation = {
   id: string
@@ -98,7 +105,7 @@ export type LineAllocation = {
   so_luong: number
   created_at: string
 }
-type RequestRow = { id: string; so: number; nam: number; trang_thai: string; loai: string; maintenance_record_id: string | null }
+type RequestRow = { id: string; so: number; nam: number; trang_thai: string; loai: string; maintenance_record_id: string | null; nguon_chi: string | null }
 type WarehouseInfo = { id: string; code: string; name: string }
 
 const CHUNK = 200
@@ -111,7 +118,7 @@ async function loadLinkedLines(factoryId: string, recordIds: string[]): Promise<
     const rows = await fetchAllPaginated<LinkedLine>((from, to) =>
       sb
         .from("purchase_request_lines")
-        .select("id, request_id, item_id, maintenance_record_id")
+        .select("id, request_id, item_id, maintenance_record_id, so_luong")
         .eq("factory_id", factoryId)
         .in("maintenance_record_id", recordIds.slice(i, i + CHUNK))
         .order("id")
@@ -480,7 +487,7 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
     const rows = await fetchAllPaginated<MatRow>((from, to) =>
       sb
         .from("maintenance_materials")
-        .select("record_id, nguon, inventory_item_id, ten_vat_tu, dvt, so_luong, don_gia, loai_tien")
+        .select("record_id, nguon, inventory_item_id, ten_vat_tu, dvt, so_luong, don_gia, loai_tien, nguon_chi")
         .eq("factory_id", factoryId)
         .in("record_id", scopeIds.slice(i, i + CHUNK))
         .in("nguon", ["ben_ngoai", "gia_cong", "trong_kho"])
@@ -491,6 +498,13 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
     materials.push(...rows)
   }
   const extRecordIds = new Set(materials.filter((m) => m.nguon !== "trong_kho").map((m) => m.record_id))
+  // 20261243 — mua ngoài / gia công do PHÒNG BAN KHÁC chi trả: không qua kho, không giữ hàng ⇒ tách khỏi `materials`.
+  const deptMaterials = materials.filter((m) => m.nguon !== "trong_kho" && !isFactoryFunding(m.nguon_chi))
+  if (deptMaterials.length) {
+    const keep = materials.filter((m) => !deptMaterials.includes(m))
+    materials.length = 0
+    materials.push(...keep)
+  }
   const target = recordId
     ? records.filter((r) => r.id === recordId)
     : active.filter((r) => extRecordIds.has(r.id))
@@ -550,7 +564,19 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
     const [, wh, item] = dk.split(":")
     groupKeys.add(`${wh}:${item}`)
   }
-  const extItemIds = Array.from(new Set([...extNeed.keys(), ...serviceNeed.keys()].map((k) => k.split(":")[1])))
+  // Nhu cầu nguồn phòng ban: `${rec}:${item}:${nguon}` → SL + loại (mua ngoài ⇒ vat_tu, gia công ⇒ dich_vu).
+  const deptNeed = new Map<string, { qty: number; kind: "vat_tu" | "dich_vu"; mat: MatRow }>()
+  for (const m of deptMaterials) {
+    const qty = Number(m.so_luong) || 0
+    if (qty <= 0) continue
+    const key = `${m.record_id}:${m.inventory_item_id}:${normalizeNguonChi(m.nguon_chi)}`
+    const cur = deptNeed.get(key)
+    if (cur) cur.qty += qty
+    else deptNeed.set(key, { qty, kind: m.nguon === "gia_cong" ? "dich_vu" : "vat_tu", mat: m })
+  }
+  const extItemIds = Array.from(
+    new Set([...extNeed.keys(), ...serviceNeed.keys(), ...Array.from(deptNeed.keys())].map((k) => k.split(":")[1])),
+  )
   const allItemIds = Array.from(new Set([...extItemIds, ...Array.from(groupKeys).map((g) => g.split(":")[1])]))
   const usedWhIds = Array.from(new Set(Array.from(groupKeys).map((g) => g.split(":")[0])))
   const onHand = new Map<string, number>() // `${wh}:${item}`
@@ -619,17 +645,22 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
   for (let i = 0; i < allReqIds.length; i += CHUNK) {
     const { data, error } = await sb
       .from("purchase_requests")
-      .select("id, so, nam, trang_thai, loai, maintenance_record_id")
+      .select("id, so, nam, trang_thai, loai, maintenance_record_id, nguon_chi")
       .eq("factory_id", factoryId)
       .in("id", allReqIds.slice(i, i + CHUNK))
     if (error) throw new Error(error.message)
     for (const r of (data || []) as RequestRow[]) requests.set(r.id, r)
   }
-  const rootLines = linkedLines.filter((l) => requests.get(l.request_id)?.loai === "goc")
+  const isDeptReq = (id: string) => !isFactoryFunding(requests.get(id)?.nguon_chi)
+  // Dòng / phân bổ của phiếu PHÒNG BAN tính riêng (deptDone / deptPending) — không lẫn vào kho / gia công Nhà máy.
+  const deptLines = linkedLines.filter((l) => requests.get(l.request_id)?.loai === "goc" && isDeptReq(l.request_id))
+  const deptAllocs = allocs.filter((a) => isDeptReq(a.request_id))
+  const factoryAllocs = allocs.filter((a) => !isDeptReq(a.request_id))
+  const rootLines = linkedLines.filter((l) => requests.get(l.request_id)?.loai === "goc" && !isDeptReq(l.request_id))
   const activeReqIds = Array.from(new Set(rootLines.map((l) => l.request_id))).filter((id) =>
     PURCHASE_ACTIVE_FOR_KT.includes(requests.get(id)?.trang_thai || ""),
   )
-  const allocReqIds = Array.from(new Set(allocs.map((a) => a.request_id))).filter((id) => !activeReqIds.includes(id))
+  const allocReqIds = Array.from(new Set(factoryAllocs.map((a) => a.request_id))).filter((id) => !activeReqIds.includes(id))
   const effective = await loadEffectiveByLine([...activeReqIds, ...allocReqIds])
   const pendingByKey = new Map<string, number>() // `${rec}:${item hiệu lực}`
   const pendingReqByKey = new Map<string, Map<string, number>>() // key → request_id → SL còn chờ
@@ -669,8 +700,8 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
   }
   // 8b. Phân bổ dòng đề nghị cho biên bản: gia công rót phần đã hoàn thành, vật tư rót phần đã nhập
   //     (đã tính trong loadLinkedReceipts → earmark). Phần chưa có ⇒ "đang đề nghị".
-  if (allocs.length) {
-    const allocLineIds = Array.from(new Set(allocs.map((a) => a.line_id)))
+  if (factoryAllocs.length) {
+    const allocLineIds = Array.from(new Set(factoryAllocs.map((a) => a.line_id)))
     const doneByLine = new Map<string, { qty: number; at: string }[]>()
     for (let i = 0; i < allocLineIds.length; i += CHUNK) {
       const { data, error } = await sb
@@ -685,7 +716,7 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
       }
     }
     const byLine = new Map<string, LineAllocation[]>()
-    for (const a of allocs) {
+    for (const a of factoryAllocs) {
       const list = byLine.get(a.line_id) || []
       list.push(a)
       byLine.set(a.line_id, list)
@@ -712,10 +743,43 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
     }
   }
 
+  // 8c. Nguồn phòng ban: Hoàn tất ⇒ đã có; Nháp ⇒ đang đề nghị (phân bổ chỉ từ phiếu đã Hoàn tất).
+  const deptDone = new Map<string, number>()
+  const deptPending = new Map<string, number>()
+  const deptPendingReq = new Map<string, Map<string, number>>()
+  for (const l of deptLines) {
+    const r = requests.get(l.request_id)
+    if (!r || !l.item_id) continue
+    const key = `${l.maintenance_record_id}:${l.item_id}:${normalizeNguonChi(r.nguon_chi)}`
+    const qty = Number(l.so_luong) || 0
+    if (r.trang_thai === "hoan_tat") deptDone.set(key, (deptDone.get(key) || 0) + qty)
+    else if (r.trang_thai === "nhap") {
+      deptPending.set(key, (deptPending.get(key) || 0) + qty)
+      const m = deptPendingReq.get(key) || new Map<string, number>()
+      m.set(r.id, (m.get(r.id) || 0) + qty)
+      deptPendingReq.set(key, m)
+    }
+  }
+  if (deptAllocs.length) {
+    const lineItem = new Map<string, string | null>()
+    const ids = Array.from(new Set(deptAllocs.map((a) => a.line_id)))
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const { data } = await sb.from("purchase_request_lines").select("id, item_id").in("id", ids.slice(i, i + CHUNK))
+      for (const x of (data || []) as { id: string; item_id: string | null }[]) lineItem.set(x.id, x.item_id)
+    }
+    for (const a of deptAllocs) {
+      const r = requests.get(a.request_id)
+      const item = lineItem.get(a.line_id)
+      if (!r || !item || r.trang_thai !== "hoan_tat") continue
+      const key = `${a.maintenance_record_id}:${item}:${normalizeNguonChi(r.nguon_chi)}`
+      deptDone.set(key, (deptDone.get(key) || 0) + a.so_luong)
+    }
+  }
+
   const linkedByRecord = new Map<string, Map<string, KtLinkedRequest>>()
   const addLinked = (rec: string, r: RequestRow) => {
     const m = linkedByRecord.get(rec) || new Map<string, KtLinkedRequest>()
-    m.set(r.id, { id: r.id, so: r.so, nam: r.nam, trangThai: r.trang_thai, loai: r.loai })
+    m.set(r.id, { id: r.id, so: r.so, nam: r.nam, trangThai: r.trang_thai, loai: r.loai, nguonChi: normalizeNguonChi(r.nguon_chi) })
     linkedByRecord.set(rec, m)
   }
   for (const l of linkedLines) {
@@ -729,7 +793,7 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
   }
 
   const allocsByKey = new Map<string, KtItemAllocation[]>()
-  for (const a of allocs) {
+  for (const a of factoryAllocs) {
     const effs = effective.get(a.line_id) || []
     const matched = effs.find((e) => e.itemId && (serviceNeed.has(`${a.maintenance_record_id}:${e.itemId}`) || extNeed.has(`${a.maintenance_record_id}:${e.itemId}`))) || effs[0]
     const itemId = matched?.itemId
@@ -757,7 +821,7 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
       const mat = firstMat.get(key)
       const completed = completedByKey.get(key) || 0
       items.push({
-        itemId, kind: "dich_vu", warehouseId: null, warehouseCode: null, ...info(itemId, mat),
+        itemId, kind: "dich_vu", nguonChi: "NMCB", warehouseId: null, warehouseCode: null, ...info(itemId, mat),
         need: qty, onHand: completed, reservedByOthers: 0, available: completed,
         shortage: Math.max(0, qty - completed),
         pendingRequested: pendingByKey.get(key) || 0,
@@ -785,7 +849,7 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
         reserved = Math.max(0, (allocTotal.get(`${whId}:${itemId}`) || 0) - alloc)
       }
       items.push({
-        itemId, kind: "vat_tu", warehouseId: whId, warehouseCode: whId ? whInfo.get(whId)?.code || null : null,
+        itemId, kind: "vat_tu", nguonChi: "NMCB", warehouseId: whId, warehouseCode: whId ? whInfo.get(whId)?.code || null : null,
         ...info(itemId, mat),
         need: qty, onHand: stock, reservedByOthers: reserved, available,
         shortage: Math.max(0, qty - available),
@@ -795,9 +859,32 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
         donGia: Number(mat?.don_gia) || 0, loaiTien: mat?.loai_tien || "USD",
       })
     }
+    for (const [key, d] of deptNeed) {
+      const [r, itemId, nguon] = key.split(":")
+      if (r !== rec.id) continue
+      const got = deptDone.get(key) || 0
+      items.push({
+        itemId, kind: d.kind, nguonChi: nguon, warehouseId: null, warehouseCode: null, ...info(itemId, d.mat),
+        need: d.qty, onHand: got, reservedByOthers: 0, available: got,
+        shortage: Math.max(0, d.qty - got),
+        pendingRequested: deptPending.get(key) || 0,
+        pendingRequests: Array.from(deptPendingReq.get(key)?.entries() || []).map(([id, qty]) => ({
+          id, so: requests.get(id)?.so || 0, nam: requests.get(id)?.nam || 0, qty, nguonChi: nguon,
+        })),
+        allocations: [],
+        donGia: Number(d.mat.don_gia) || 0, loaiTien: d.mat.loai_tien || "USD",
+      })
+    }
     const totalShortage = done ? 0 : items.reduce((s, it) => s + it.shortage, 0)
     const linked = Array.from(linkedByRecord.get(rec.id)?.values() || [])
-    const own = linked.filter((r) => requests.get(r.id)?.maintenance_record_id === rec.id && r.loai === "goc")
+    const ownAll = linked.filter((r) => requests.get(r.id)?.maintenance_record_id === rec.id && r.loai === "goc")
+    const own = ownAll.filter((r) => !isDeptReq(r.id))
+    const draftByNguon: Record<string, KtLinkedRequest> = {}
+    for (const r of ownAll) {
+      if (!isDeptReq(r.id) || r.trangThai !== "nhap") continue
+      const k = normalizeNguonChi(requests.get(r.id)?.nguon_chi)
+      if (!draftByNguon[k]) draftByNguon[k] = r
+    }
     result.push({
       recordId: rec.id,
       maBb: rec.ma_bb,
@@ -810,6 +897,7 @@ async function computeKtCore(factoryId: string, recordId?: string, reservedOut?:
       linkedRequests: linked,
       draftRequest: own.find((r) => r.trangThai === "nhap") || null,
       returnedRequest: own.find((r) => r.trangThai === "tra_ve") || null,
+      draftByNguon,
     })
   }
   return result

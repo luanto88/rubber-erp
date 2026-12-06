@@ -155,6 +155,8 @@ export function maintenanceFingerprintPayload(record: Row, lines: Row[], materia
           so_luong: toNum(m.so_luong),
           don_gia: toNum(m.don_gia),
           loai_tien: toStr(m.loai_tien),
+          // 20261243 — chỉ thêm khi khác NMCB ⇒ dấu vân tay các yêu cầu ký cũ (không có cột) không đổi.
+          ...(toStr(m.nguon_chi) && toStr(m.nguon_chi) !== "NMCB" ? { nguon_chi: toStr(m.nguon_chi) } : {}),
         }))
         .filter((m) => m.ten_vat_tu || m.inventory_item_id || m.so_luong !== 0)
         .sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b)))

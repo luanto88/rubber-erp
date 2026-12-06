@@ -56,6 +56,11 @@ import {
   suggestFromPrevious,
   isLineMine,
   lineConflicts,
+  crossLineConflicts,
+  isCrossLine,
+  isSharedTo,
+  otherDayChuyen,
+  type CrossLine,
   splitVisibleLines,
   type AttendanceSection,
   QR_ALL_UNITS,
@@ -208,6 +213,8 @@ export default function AttendanceShiftPage() {
   const [lines, setLines] = useState<SheetLineDraft[]>([])
   /** L1 — phiếu TỔ: dòng người khác chấm cho ca khác (ẩn khỏi màn, chỉ dùng kiểm trùng + sơ đồ; server giữ nguyên). */
   const [hiddenLines, setHiddenLines] = useState<SheetLineDraft[]>([])
+  /** 2026-12-05 — dòng tổ dùng chung ở phiếu dây chuyền kia (theo mã tổ) — chống trùng người trùng giờ giữa 2 phiếu. */
+  const [crossLinesByUnit, setCrossLinesByUnit] = useState<Map<string, CrossLine[]>>(new Map())
   const hiddenLinesRef = useRef<SheetLineDraft[]>([])
   const [positions, setPositions] = useState<SectionPositions>({})
   const positionsRef = useRef<SectionPositions>({})
@@ -718,14 +725,48 @@ export default function AttendanceShiftPage() {
   const stuckFullLabel = stuckOthers.map((x) => `${x.name} (${x.count})`).join(", ")
   const stuckTotalCount = stuckOthers.reduce((s, x) => s + x.count, 0)
   /** L3 — câu báo trùng của dòng `l` với dòng `o` (người khác đã chấm). */
-  const conflictText = (o: SheetLineDraft) =>
-    phanCa
-      ? T("trungCaPhanCong", { ca: caPhanCongLabel(o.ca_phan_cong, unitByCode, T("caNgay")), ten: ownerName(o.lap_boi) })
-      : T("trungGioPhanCong", { ten: ownerName(o.lap_boi), gio: workHoursLabel(o.gio_bd, o.gio_kt) })
-  /** L3 — dòng vừa đổi trùng phần người khác đã chấm ⇒ câu báo; không trùng ⇒ null. */
+  const conflictText = (o: SheetLineDraft, pc: boolean = phanCa) => {
+    const when = pc ? caPhanCongLabel(o.ca_phan_cong, unitByCode, T("caNgay")) : workHoursLabel(o.gio_bd, o.gio_kt)
+    if (isCrossLine(o)) {
+      return T("trungDayChuyenKhac", {
+        nguoi: staffById.get(o.staff_id)?.ten || "?",
+        gio: when,
+        dc: dcLabel(o.crossDayChuyen),
+        ma: o.crossMaPhieu,
+        ten: ownerName(o.lap_boi),
+      })
+    }
+    return pc ? T("trungCaPhanCong", { ca: when, ten: ownerName(o.lap_boi) }) : T("trungGioPhanCong", { ten: ownerName(o.lap_boi), gio: when })
+  }
+  /** Câu chặn gửi khi dòng sắp gửi của tổ dùng chung `unitCode` trùng người trùng giờ / ca ở phiếu dây chuyền kia. */
+  const crossBlockText = (unitCode: string, toSend: SheetLineDraft[], map: Map<string, CrossLine[]>): string | null => {
+    const u = unitByCode.get(unitCode)
+    if (!u || !isSharedTo(u)) return null
+    const pc = !!u.phan_ca
+    const hits = crossLineConflicts(
+      toSend.filter((l) => l.diem_danh === "vang" || l.cong_viec_ids.length > 0),
+      map.get(unitCode) || [],
+      { phanCa: pc, khung: !!u.khung_mac_dinh },
+    )
+    return hits.length > 0 ? T("trungDayChuyenKhacGui", { ds: hits.map((h) => conflictText(h.hit, pc)).join("; ") }) : null
+  }
+  /** Dòng của Ca/Tổ đang mở ở phiếu dây chuyền kia (chỉ tổ dùng chung). */
+  const crossLines = useMemo(() => (isSharedTo(currentUnit) ? crossLinesByUnit.get(ca) || [] : []), [currentUnit, crossLinesByUnit, ca])
+  /** Nhãn thẻ người: đã có phân công ở phiếu dây chuyền kia (tổ dùng chung). */
+  const crossLabelOf = (staffId: string): string => {
+    const own = crossLines.filter((l) => l.staff_id === staffId && (l.diem_danh === "vang" || l.cong_viec_ids.length > 0))
+    if (own.length === 0) return ""
+    const when = own
+      .map((l) => (phanCa ? caPhanCongLabel(l.ca_phan_cong, unitByCode, T("caNgay")) : l.diem_danh === "vang" ? T("vang") : workHoursLabel(l.gio_bd, l.gio_kt)))
+      .filter(Boolean)
+      .join(", ")
+    return T("daDdDayChuyenKhac", { dc: dcLabel(own[0].crossDayChuyen), gio: when })
+  }
+  /** L3 — dòng vừa đổi trùng phần người khác đã chấm (cả phiếu dây chuyền kia) ⇒ câu báo; không trùng ⇒ null. */
   const conflictOf = (changed: SheetLineDraft[], others: SheetLineDraft[]): string | null => {
+    const pool = [...others, ...crossLines]
     for (const l of changed) {
-      const hit = lineConflicts(l, others, { phanCa, khung: !!khungMode })[0]
+      const hit = lineConflicts(l, pool, { phanCa, khung: !!khungMode })[0]
       if (hit) return conflictText(hit)
     }
     return null
@@ -835,17 +876,27 @@ export default function AttendanceShiftPage() {
     setSheetFor(null)
   }
 
+  /** 2026-12-05 — chỉ xoá dòng người đăng nhập sửa được; giữ dòng đã gửi / người khác giao. */
   const clearAllJobs = () => {
-    if (!window.confirm(T("xacNhanXoaHet"))) return
-    // Giữ dòng vắng tự động của người mặc định đã bị thay ở vị trí phụ trách.
-    let next: SheetLineDraft[] = []
+    const cur = linesRef.current
+    const keep = cur.filter((l) => !canEditHere(l))
+    const removable = cur.filter((l) => canEditHere(l))
+    const people = new Set(removable.map((l) => l.staff_id)).size
+    if (removable.length === 0) {
+      setNotice(T("khongCoViecDeXoa"))
+      return
+    }
+    if (!window.confirm(T("xacNhanXoaHet2", { n: people, donVi: unitLabel(ca), m: keep.length }))) return
+    // Giữ dòng vắng tự động của người mặc định đã bị thay ở vị trí phụ trách (người đó chưa có dòng giữ lại).
+    let next: SheetLineDraft[] = keep
     for (const k of POSITION_KEYS) {
       const slot = positionsRef.current[k]
-      if (slot?.staff_id && slot.goc_staff_id && slot.staff_id !== slot.goc_staff_id) {
+      if (slot?.staff_id && slot.goc_staff_id && slot.staff_id !== slot.goc_staff_id && !keep.some((l) => l.staff_id === slot.goc_staff_id)) {
         next = applyPositionChange(next, { staff_id: null, goc_staff_id: slot.goc_staff_id }, slot.staff_id)
       }
     }
     setLines(next)
+    linesRef.current = next
     setSuggestedFrom(null)
     markChanged()
   }
@@ -917,6 +968,16 @@ export default function AttendanceShiftPage() {
     setSubmitting(true)
     setError(null)
     try {
+      // 2026-12-05 — đọc lại phiếu dây chuyền kia ngay trước khi gửi (tổ dùng chung): trùng người trùng giờ ⇒ không gửi.
+      if (isSharedTo(currentUnit)) {
+        const fresh = await loadCrossLines()
+        setCrossLinesByUnit(fresh)
+        const block = crossBlockText(ca, updated.filter((l) => !isToSection || canEditHere(l)), fresh)
+        if (block) {
+          setError(block)
+          return
+        }
+      }
       const byId = new Map(updated.map((l) => [l.id, l]))
       const cur = new Set(linesRef.current.map((l) => l.id))
       const merged = [...linesRef.current.map((l) => byId.get(l.id) || l), ...updated.filter((u) => !cur.has(u.id))]
@@ -970,6 +1031,8 @@ export default function AttendanceShiftPage() {
         bySec.set(l.section_id, arr)
       }
       const order = (c: string | null) => units.findIndex((u) => u.code === c)
+      const crossFresh = await loadCrossLines()
+      setCrossLinesByUnit(crossFresh)
       const items: SendAllItem[] = list
         .sort((a, b) => order(a.ca) - order(b.ca))
         .map((s) => {
@@ -999,12 +1062,15 @@ export default function AttendanceShiftPage() {
           const missingReason = fixedMine.find((l) => l.diem_danh === "vang" && l.vang_loai === "khong_phep" && !l.ly_do_id && !l.ly_do.trim())
           const missingKhung = linesMissingHours(fixedMine, unit?.khung_mac_dinh)
           const missingXe = linesMissingVehicle(fixedMine, jobById)
+          const crossBlock = crossBlockText(s.ca || "", fixedMine.filter((l) => !l.gui_luc || s.trang_thai === "tra_ve"), crossFresh)
           const all = [...fixed, ...auto]
           const coIds = new Set([...all.filter((l) => l.diem_danh === "co").map((l) => l.staff_id), ...holders])
           return {
             ...base,
-            send: !missingReason && missingKhung.length === 0 && missingXe.length === 0,
-            note: missingReason
+            send: !missingReason && missingKhung.length === 0 && missingXe.length === 0 && !crossBlock,
+            note: crossBlock
+              ? crossBlock
+              : missingReason
               ? T("thieuLyDo", { ten: staffById.get(missingReason.staff_id)?.ten || "?" })
               : missingKhung.length > 0
                 ? T("chuaCoGioLam", { ten: missingKhung.map((l) => workerNameOf(l)).join(", ") })
@@ -1314,6 +1380,58 @@ export default function AttendanceShiftPage() {
   useEffect(() => {
     void loadDaySections().catch(() => undefined)
   }, [loadDaySections, section?.id, section?.trang_thai, savedVersion])
+
+  /** 2026-12-05 — dòng của các tổ dùng chung ở phiếu ngày dây chuyền KIA (cùng ngày), theo mã tổ. */
+  const loadCrossLines = useCallback(async (): Promise<Map<string, CrossLine[]>> => {
+    const out = new Map<string, CrossLine[]>()
+    if (!factoryId) return out
+    const shared = units.filter((u) => u.is_active && isSharedTo(u)).map((u) => u.code)
+    if (shared.length === 0) return out
+    const otherDc = otherDayChuyen(dayChuyen)
+    const { data: sh, error: shErr } = await supabase
+      .from("attendance_daily_sheets")
+      .select("id, ma_phieu")
+      .eq("factory_id", factoryId)
+      .eq("ngay", ngay)
+      .eq("day_chuyen", otherDc)
+      .maybeSingle()
+    if (shErr) throw shErr
+    if (!sh) return out
+    const { data: secs, error: secErr } = await supabase
+      .from("attendance_sheet_sections")
+      .select("id, ca, trang_thai")
+      .eq("sheet_id", sh.id)
+      .eq("loai", "ca_san_xuat")
+      .in("ca", shared)
+    if (secErr) throw secErr
+    const live = ((secs || []) as { id: string; ca: string | null; trang_thai: string }[]).filter((s) => s.trang_thai !== "nghi")
+    if (live.length === 0) return out
+    const caOf = new Map(live.map((s) => [s.id, s.ca || ""]))
+    const { data: ln, error: lnErr } = await supabase
+      .from("attendance_sheet_lines")
+      .select(LINE_SELECT)
+      .in("section_id", live.map((s) => s.id))
+      .range(0, 9999)
+    if (lnErr) throw lnErr
+    for (const r of (ln || []) as DbLine[]) {
+      const code = caOf.get(r.section_id) || ""
+      const arr = out.get(code) || []
+      arr.push({ ...dbLineToDraft(r), crossDayChuyen: otherDc, crossMaPhieu: (sh.ma_phieu as string) || "" })
+      out.set(code, arr)
+    }
+    return out
+  }, [factoryId, units, dayChuyen, ngay])
+  useEffect(() => {
+    let alive = true
+    void loadCrossLines()
+      .then((m) => {
+        if (alive) setCrossLinesByUnit(m)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [loadCrossLines, section?.id, section?.trang_thai, savedVersion])
 
   const activeQrPoint = qrPointId && qrPointId !== QR_ALL_UNITS ? qrPoints.find((x) => x.id === qrPointId) || null : null
   const qrProgressCodes = useMemo(() => {
@@ -2416,6 +2534,7 @@ export default function AttendanceShiftPage() {
                       chuaGiaoLabel={T("chuaGiao")}
                       roleLabel={roleLabel}
                       caLabel={caLabel}
+                      crossLabel={crossLabelOf(id)}
                       missingCa={
                         phanCa
                           ? own.some((l) => !l.ca_phan_cong && (!l.gui_luc || section.trang_thai === "tra_ve") && (l.diem_danh === "vang" || l.cong_viec_ids.length > 0))
@@ -2537,6 +2656,8 @@ export default function AttendanceShiftPage() {
           caOptions={phanCa ? phanCaOptions : undefined}
           personLines={linesByStaff.get(sheetPerson.id) || []}
           hiddenPersonLines={hiddenLines.filter((l) => l.staff_id === sheetPerson.id)}
+          crossPersonLines={crossLines.filter((l) => l.staff_id === sheetPerson.id)}
+          crossConflictText={(hit) => conflictText(hit)}
           defaultCa={defaultPhanCa}
           canEditLine={canEditHere}
           canCreateCa={canCreateCa}
@@ -2706,6 +2827,9 @@ export default function AttendanceShiftPage() {
               )
               if (miss.length > 0) return T("chuaChonCaCho", { ten: miss.map(workerNameOf).join(", ") })
             }
+            // 2026-12-05 — tổ dùng chung: trùng người trùng giờ / ca với phiếu dây chuyền kia.
+            const cross = crossBlockText(ca, myLines.filter((l) => !l.gui_luc || section?.trang_thai === "tra_ve"), crossLinesByUnit)
+            if (cross) return cross
             // GĐ3 — việc có loại xe phải có xe (server attendance_submit_section cũng chặn, 20261229).
             const noXe = linesMissingVehicle(myLines, jobById)
             return noXe.length > 0 ? T("chuaCoXe", { ten: noXe.map((l) => `${workerNameOf(l)} (${vehicleJobNames(l, jobById)})`).join(", ") }) : undefined

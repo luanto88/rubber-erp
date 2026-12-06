@@ -25,6 +25,8 @@ export type PurchaseReportInput = {
   ngayLap: string
   /** Dòng lọc phụ: "Bộ phận: …", "Loại phiếu: …" (chỉ khi đang lọc). */
   extraFilters: string[]
+  /** 20261243 — đang xem nhiều nguồn chi ⇒ thêm cột "Nguồn chi" + dòng tổng theo nguồn. */
+  showNguon?: boolean
 }
 
 function boldAt(doc: jsPDF, s: string, x: number, y: number, size: number, align: "left" | "center" | "right" = "left") {
@@ -91,16 +93,19 @@ export async function buildPurchaseReportPdf(input: PurchaseReportInput): Promis
   }
 
   // ── Bảng 14 cột ───────────────────────────────────────────────────────
+  const sn = !!input.showNguon
+  const off = sn ? 1 : 0
   const head: RowInput[] = [[
-    "STT", "Số đề nghị", "Ngày lập", "Ngày duyệt", "Loại phiếu", "Bộ phận", "Vật tư", "ĐVT", "SL",
+    "STT", "Số đề nghị", "Ngày lập", "Ngày duyệt", "Loại phiếu", ...(sn ? ["Nguồn chi"] : []), "Bộ phận", "Vật tư", "ĐVT", "SL",
     "Đơn giá", "Thành tiền", "Đã mua", "Số biên bản", "Ghi chú",
   ]]
   const body: RowInput[] = input.rows.map((r, i) => [
     String(i + 1),
-    `${String(r.so).padStart(2, "0")}/ĐNMVT${r.lapBu ? "\n(Lập bù)" : ""}`,
+    `${String(r.so).padStart(2, "0")}/ĐNMVT${r.nguonChi && r.nguonChi !== "NMCB" ? `-${r.nguonChi}` : ""}${r.lapBu ? "\n(Lập bù)" : ""}`,
     fmtStatsDate(r.ngay),
     fmtStatsDate(r.ngayDuyet),
     PURCHASE_REQUEST_KIND_LABEL[r.kind],
+    ...(sn ? [r.nguonChi] : []),
     r.boPhan || "",
     r.itemCode ? `${r.itemName}\n${r.itemCode}` : r.itemName,
     r.unit || "",
@@ -114,22 +119,33 @@ export async function buildPurchaseReportPdf(input: PurchaseReportInput): Promis
   const totalStart = body.length
   for (const t of input.summary.totalsByCurrency) {
     body.push([
-      { content: `Tổng (${t.loaiTien})`, colSpan: 10, styles: { halign: "right" } },
+      { content: `Tổng (${t.loaiTien})`, colSpan: 10 + off, styles: { halign: "right" } },
       `${formatMoney(t.thanhTien, t.loaiTien)} ${t.loaiTien}`,
       { content: `Thực chi: ${formatMoney(t.thucChi, t.loaiTien)} ${t.loaiTien}`, colSpan: 3 },
     ])
   }
+  if (sn) {
+    for (const n of input.summary.byNguon) {
+      body.push([
+        { content: `Tổng nguồn ${n.nguonChi} (quy USD)`, colSpan: 10 + off, styles: { halign: "right" } },
+        `${formatMoney(n.usd, "USD")} USD`,
+        { content: `Thực chi ${formatMoney(n.thucChiUsd, "USD")} USD · ${n.requests} phiếu`, colSpan: 3 },
+      ])
+    }
+  }
   body.push([
-    { content: "Tổng quy đổi (USD)", colSpan: 10, styles: { halign: "right" } },
+    { content: "Tổng quy đổi (USD)", colSpan: 10 + off, styles: { halign: "right" } },
     `${formatMoney(input.summary.totalUsd, "USD")} USD`,
     { content: ratesNote(input.rates), colSpan: 3 },
   ])
   // Bề rộng theo tỷ lệ cột của mẫu giấy, tổng = W − 2M = 277 mm.
-  const widths = [9, 21, 16, 16, 16, 17, 46, 11, 13, 22, 25, 14, 25, 26]
+  const widths = sn
+    ? [9, 23, 15, 15, 15, 13, 15, 40, 10, 12, 21, 24, 13, 24, 28]
+    : [9, 21, 16, 16, 16, 17, 46, 11, 13, 22, 25, 14, 25, 26]
   const colStyles: Record<number, { halign?: "left" | "right" | "center"; cellWidth?: number }> = {}
   widths.forEach((w, i) => { colStyles[i] = { cellWidth: w } })
-  ;[0, 2, 3, 7].forEach((i) => { colStyles[i].halign = "center" })
-  ;[8, 9, 10, 11].forEach((i) => { colStyles[i].halign = "right" })
+  ;[0, 2, 3, 7 + off].forEach((i) => { colStyles[i].halign = "center" })
+  ;[8 + off, 9 + off, 10 + off, 11 + off].forEach((i) => { colStyles[i].halign = "right" })
 
   autoTable(doc, {
     startY: iy + 1,

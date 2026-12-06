@@ -528,6 +528,14 @@ Vi du:
   điều chỉnh phiếu đã ký: admin / phiếu Đóng / tăng SL / đổi mã sau nhập kho bằng cặp phiếu điều chỉnh tồn, lập phiếu lùi ngày) ĐÃ CODE,
   CHƯA commit — chạy `20261237_purchase_stats_and_adjust_item.sql` TRƯỚC deploy rồi test tay (rule 28 + 14 mục "Đợt 2 GĐ3").
 
+- 2026-12-05/06: Chấm công tổ dùng chung 2 dây chuyền (chặn trùng giờ / ca giữa TKSXMT–TKSXMN, "Xoá hết việc" chỉ dòng của mình,
+  rule 31 mục cuối) + Nguồn chi theo phòng ban Bảo trì ↔ Đề nghị mua (rule 14 + 28 "Nguồn chi", 1 nút lập mọi phiếu theo nguồn,
+  PDF "Gia công ngoài · PHK chi trả", tách nguồn ở thống kê chu kỳ thiết bị): test localhost PASS, ĐÃ push main 2026-12-06.
+  Migration 20261243 ĐÃ CHẠY. CHƯA chạy `20261244_fix_lpad_so_truncation.sql` (số phiếu ≥ 100 bị cắt "177" → "17", rule 28 mục
+  cuối). Đã dọn dữ liệu test (phiếu 138, 139, 176–178, 181, 182, 01-PHK; biên bản DX-061226/001–003, DX-181126/002; 8 phiếu kho
+  test; mã TEST_CODE*), sao lưu `../rubber-erp-backups/cleanup-test-2026-12-06-*.json`. Bàn giao:
+  `.claude/plans/ban-giao-diem-danh-hanh-chinh-va-nguon-chi-2026-12-05.md` mục "Prompt phiên sau (2026-12-06)".
+
 ## Nhật ký các phiên cũ
 
 Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguyên văn sang

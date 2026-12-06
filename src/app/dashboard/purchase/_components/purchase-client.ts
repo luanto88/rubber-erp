@@ -7,10 +7,10 @@ import { jsPdfBoxToPt } from "@/lib/signing/coords"
 import type { SigningFieldInput } from "@/lib/signing/requests"
 import {
   PURCHASE_SIGN_ORDER,
-  formatSoPhieuFull,
+  formatSoPhieuFull, fundingNoteText,
   type PurchaseAdjustmentSummary, type PurchaseApprover, type PurchaseInsightSnapshot, type PurchaseEffectiveLine, type PurchaseLineRow,
   type PurchaseReceiptRow, type PurchaseRequestRow, type PurchaseServiceCompletionRow, type PurchaseSigner, type PurchaseSignRole, type PurchaseMaintenanceSource,
-  type PurchaseRequestKind,
+  type PurchaseRequestKind, type PurchaseFundingNote,
 } from "@/lib/purchase/types"
 
 export type ApproversResponse = {
@@ -44,6 +44,8 @@ export type PurchaseDetail = {
   parent: { id: string; so: number; nam: number } | null
   /** GĐ2g: phiếu lập từ biên bản bảo trì. */
   maintenanceSource: PurchaseMaintenanceSource | null
+  /** 20261243 — phiếu NMCB lập từ biên bản: phần phòng ban khác chi trả (ghi chú dưới bảng). */
+  fundingNotes?: PurchaseFundingNote[]
   /** GĐ3: id biên bản → mã biên bản của các dòng gắn biên bản. */
   lineRecords?: Record<string, string | null>
   /** Phân bổ dòng (lập riêng) cho biên bản bảo trì. */
@@ -64,6 +66,10 @@ export type PurchaseDetail = {
     canReceive: boolean; canAdjust: boolean; canClose: boolean; canEditImages: boolean
     canCompleteService?: boolean
     canEditActualPrice?: boolean
+    /** 20261243 — phiếu phòng ban chi trả (không ký, không PDF): Hoàn tất / Mở lại. */
+    isDeptFunded?: boolean
+    canComplete?: boolean
+    canReopen?: boolean
   }
 }
 
@@ -249,6 +255,7 @@ function buildPurchasePdfInput(
     giamDocChucVu: chucVuOf(approvers.giamDoc, req.giam_doc_user_id),
     keToanChucVu: chucVuOf(approvers.keToan, req.ke_toan_user_id),
     ghiChu: req.loai === "dieu_chinh" ? null : req.ghi_chu,
+    fundingNotes: req.loai === "dieu_chinh" ? [] : (detail.fundingNotes || []).map(fundingNoteText),
     adjustment: req.loai === "dieu_chinh"
       ? {
           parentSoPhieu: detail.parent ? formatSoPhieuFull(detail.parent.so, detail.parent.nam) : "—",

@@ -26,6 +26,8 @@ export async function GET(req: NextRequest) {
       from: normalizeIsoDate(sp.get("from")),
       to: normalizeIsoDate(sp.get("to")),
       boPhan: list("bo_phan").filter(isBoPhan),
+      // 20261243 — ?nguon=NMCB,PHK; không truyền ⇒ mặc định NMCB (người dùng chốt); truyền rỗng ⇒ mọi nguồn.
+      nguon: sp.has("nguon") ? list("nguon").map((v) => v.toUpperCase()) : ["NMCB"],
       kinds: list("kind").filter(isPurchaseRequestKind),
       statuses: sp.has("status") ? statusRaw : STATS_DEFAULT_STATUSES,
     })

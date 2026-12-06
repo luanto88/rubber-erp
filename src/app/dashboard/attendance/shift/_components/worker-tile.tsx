@@ -21,6 +21,7 @@ export function WorkerTile({
   chuaGiaoLabel,
   roleLabel,
   caLabel,
+  crossLabel,
   missingCa,
   locked,
   disabled,
@@ -41,6 +42,8 @@ export function WorkerTile({
   roleLabel?: string
   /** Giờ làm (tổ ghi giờ) hoặc ca (A4 tổ phân ca: "Ca A + Ca B" / "Cả ngày"); "" = không hiện. */
   caLabel?: string
+  /** 2026-12-05 — tổ dùng chung: đã điểm danh ở phiếu dây chuyền kia ("Đã ĐD Mủ nước 07:30–17:00"); "" = không hiện. */
+  crossLabel?: string
   /** A2 — tổ có việc mà chưa chọn ca ⇒ chấm cam (sẽ bị chặn khi gửi). */
   missingCa?: boolean
   /** A4 — có phân công đã gửi (khoá việc / ca) ⇒ ổ khoá nhỏ góc trái. */
@@ -111,6 +114,9 @@ export function WorkerTile({
       )}
       {caLabel ? (
         <span className="line-clamp-2 max-w-full break-words rounded-md bg-sky-50 px-1 text-[10px] font-bold leading-[13px] text-sky-700">{caLabel}</span>
+      ) : null}
+      {crossLabel ? (
+        <span className="line-clamp-2 max-w-full break-words rounded-md bg-amber-50 px-1 text-[10px] font-bold leading-[13px] text-amber-700">{crossLabel}</span>
       ) : null}
       {locked ? (
         <span className="absolute left-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-slate-600 text-white ring-2 ring-white" aria-hidden>

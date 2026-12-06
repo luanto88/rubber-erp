@@ -18,6 +18,8 @@ export type PurchaseStatsRow = {
   trangThai: PurchaseStatus
   kind: PurchaseRequestKind
   boPhan: string | null
+  /** 20261243 — phòng ban chi trả; NMCB = Nhà máy. */
+  nguonChi: string
   lineId: string
   itemId: string | null
   itemCode: string | null
@@ -63,6 +65,7 @@ export type StatsBucket = { key: string; label: string; usd: number; requests: n
 export type BoPhanStat = { boPhan: string; vatTuUsd: number; giaCongUsd: number; totalUsd: number; requests: number; pct: number }
 export type KindStat = { kind: PurchaseRequestKind; label: string; usd: number; requests: number }
 export type StatusStat = { status: PurchaseStatus; label: string; usd: number; requests: number }
+export type NguonStat = { nguonChi: string; usd: number; thucChiUsd: number; requests: number }
 export type TopItem = { key: string; name: string; code: string | null; unit: string | null; usd: number; requests: number; qty: number }
 
 export type PurchaseStatsSummary = {
@@ -77,6 +80,8 @@ export type PurchaseStatsSummary = {
   progressPct: number
   topBoPhan: BoPhanStat | null
   byBoPhan: BoPhanStat[]
+  /** 20261243 — tổng theo nguồn chi (NMCB đầu tiên). */
+  byNguon: NguonStat[]
   timeStep: TimeStep
   byTime: StatsBucket[]
   byKind: KindStat[]
@@ -139,6 +144,7 @@ export function buildPurchaseStatsSummary(
   const timeMap = new Map<string, { label: string; usd: number; reqSet: Set<string>; lines: number }>()
   const itemMap = new Map<string, TopItem & { reqSet: Set<string> }>()
   const curMap = new Map<string, { thanhTien: number; thucChi: number }>()
+  const nguonMap = new Map<string, { usd: number; thucChiUsd: number; reqSet: Set<string> }>()
 
   for (const r of rows) {
     requestIds.add(r.requestId)
@@ -182,6 +188,12 @@ export function buildPurchaseStatsSummary(
     it.reqSet.add(r.requestId)
     itemMap.set(ik, it)
 
+    const ng = nguonMap.get(r.nguonChi) || { usd: 0, thucChiUsd: 0, reqSet: new Set<string>() }
+    ng.usd += u
+    ng.thucChiUsd += usd(r.thucChi, r.loaiTien, rates)
+    ng.reqSet.add(r.requestId)
+    nguonMap.set(r.nguonChi, ng)
+
     const c = curMap.get(r.loaiTien) || { thanhTien: 0, thucChi: 0 }
     c.thanhTien += r.thanhTien
     c.thucChi += r.thucChi
@@ -204,6 +216,9 @@ export function buildPurchaseStatsSummary(
     progressPct: totalUsd > 0 ? Math.min(100, (boughtValueUsd / totalUsd) * 100) : 0,
     topBoPhan: byBoPhan[0] || null,
     byBoPhan,
+    byNguon: [...nguonMap.entries()]
+      .sort((a, b) => (a[0] === "NMCB" ? -1 : b[0] === "NMCB" ? 1 : a[0].localeCompare(b[0])))
+      .map(([nguonChi, v]) => ({ nguonChi, usd: v.usd, thucChiUsd: v.thucChiUsd, requests: v.reqSet.size })),
     timeStep,
     byTime: [...timeMap.entries()]
       .sort((a, b) => a[0].localeCompare(b[0]))

@@ -284,6 +284,11 @@
     { "key": "daGuiPhanCuaBan", "nhom": "Giữ chỗ (A4b)", "vi": "Đã gửi phần của bạn", "km": "បានផ្ញើផ្នែករបស់អ្នកហើយ", "nguon": "may_dich" },
     { "key": "daGuiChoNguoiKhac", "nhom": "Giữ chỗ (A4b)", "vi": "Đã gửi phần của bạn · chờ {ten} gửi ({n})", "km": "បានផ្ញើផ្នែករបស់អ្នកហើយ · រង់ចាំ {ten} ផ្ញើ ({n})", "nguon": "may_dich" },
     { "key": "dangGuiThem", "nhom": "Giữ chỗ (A4b)", "vi": "Đang gửi thêm {n} người · đã gửi trước đó {sent} người.", "km": "កំពុងផ្ញើបន្ថែម {n} នាក់ · បានផ្ញើមុននេះ {sent} នាក់។", "nguon": "may_dich" },
-    { "key": "khongConDongChuaGui", "nhom": "Giữ chỗ (A4b)", "vi": "Phần của bạn đã gửi — giao thêm việc mới để gửi tiếp.", "km": "ផ្នែករបស់អ្នកបានផ្ញើហើយ — ចាត់ការងារថ្មីដើម្បីផ្ញើបន្ត។", "nguon": "may_dich" }
+    { "key": "khongConDongChuaGui", "nhom": "Giữ chỗ (A4b)", "vi": "Phần của bạn đã gửi — giao thêm việc mới để gửi tiếp.", "km": "ផ្នែករបស់អ្នកបានផ្ញើហើយ — ចាត់ការងារថ្មីដើម្បីផ្ញើបន្ត។", "nguon": "may_dich" },
+    { "key": "trungDayChuyenKhac", "nhom": "Tổ dùng chung", "vi": "{nguoi} đã điểm danh {gio} tại {dc} ({ma}, {ten} giao) — trùng người trùng giờ, chọn giờ / ca khác.", "km": "{nguoi} បានស្រង់វត្តមាន {gio} នៅ {dc} ({ma}, {ten} បានចាត់) — ជាន់មនុស្ស ជាន់ម៉ោង សូមជ្រើសម៉ោង / វេនផ្សេង។", "nguon": "may_dich" },
+    { "key": "trungDayChuyenKhacGui", "nhom": "Tổ dùng chung", "vi": "Chưa gửi được — trùng với phiếu dây chuyền kia: {ds}", "km": "មិនទាន់ផ្ញើបាន — ជាន់ជាមួយសន្លឹកខ្សែផលិតម្ខាងទៀត៖ {ds}", "nguon": "may_dich" },
+    { "key": "daDdDayChuyenKhac", "nhom": "Tổ dùng chung", "vi": "Đã ĐD {dc} {gio}", "km": "បានស្រង់ {dc} {gio}", "nguon": "may_dich" },
+    { "key": "xacNhanXoaHet2", "nhom": "Lưới", "vi": "Xoá việc của {n} người do bạn giao trong {donVi}? Giữ nguyên {m} dòng đã gửi / người khác giao.", "km": "លុបការងាររបស់ {n} នាក់ដែលអ្នកបានចាត់ក្នុង {donVi}? រក្សាទុក {m} ជួរដែលបានផ្ញើ / អ្នកផ្សេងចាត់។", "nguon": "may_dich" },
+    { "key": "khongCoViecDeXoa", "nhom": "Lưới", "vi": "Không có việc nào bạn được xoá (các dòng đã gửi hoặc do người khác giao).", "km": "គ្មានការងារដែលអ្នកអាចលុបបានទេ (ជួរបានផ្ញើ ឬអ្នកផ្សេងចាត់)។", "nguon": "may_dich" }
   ]
 }

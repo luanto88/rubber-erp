@@ -23,6 +23,8 @@ export type PurchaseStatsFilters = {
   from: string | null
   to: string | null
   boPhan: string[]
+  /** 20261243 — nguồn chi; rỗng = mọi nguồn. */
+  nguon: string[]
   kinds: PurchaseRequestKind[]
   statuses: PurchaseStatus[]
 }
@@ -30,7 +32,7 @@ export type PurchaseStatsFilters = {
 type ReqRow = {
   id: string; so: number; nam: number; ngay: string; trang_thai: PurchaseStatus; bo_phan: string | null
   loai_tien: string; ngay_duyet: string | null; yeu_cau_ky_id: string | null; maintenance_record_id: string | null
-  ghi_chu: string | null; created_at: string
+  ghi_chu: string | null; created_at: string; nguon_chi: string | null
 }
 
 function chunks<T>(arr: T[], n: number): T[][] {
@@ -49,7 +51,7 @@ export async function loadPurchaseStats(f: PurchaseStatsFilters): Promise<Purcha
   const reqs = await fetchAllPaginated<ReqRow>((from, to) => {
     let q = sb
       .from("purchase_requests")
-      .select("id, so, nam, ngay, trang_thai, bo_phan, loai_tien, ngay_duyet, yeu_cau_ky_id, maintenance_record_id, ghi_chu, created_at")
+      .select("id, so, nam, ngay, trang_thai, bo_phan, loai_tien, ngay_duyet, yeu_cau_ky_id, maintenance_record_id, ghi_chu, created_at, nguon_chi")
       .eq("factory_id", f.factoryId)
       .eq("loai", "goc")
       .order("ngay", { ascending: true })
@@ -60,6 +62,7 @@ export async function loadPurchaseStats(f: PurchaseStatsFilters): Promise<Purcha
     if (f.to) q = q.lte("ngay", f.to)
     if (f.statuses.length) q = q.in("trang_thai", f.statuses)
     if (f.boPhan.length) q = q.in("bo_phan", f.boPhan)
+    if (f.nguon.length) q = q.in("nguon_chi", f.nguon)
     if (f.scope === "mine") {
       const u = f.userId
       q = q.or(`nguoi_de_nghi_id.eq.${u},giam_doc_user_id.eq.${u},ke_toan_user_id.eq.${u},created_by.eq.${u},lap_boi_id.eq.${u}`)
@@ -172,7 +175,10 @@ export async function loadPurchaseStats(f: PurchaseStatsFilters): Promise<Purcha
     const eff = effByReq.get(r.id) || []
     const kind = purchaseRequestKind(eff.map((e) => e.item_id), serviceIds)
     if (f.kinds.length && !f.kinds.includes(kind)) continue
-    const soPhieu = formatSoPhieuFull(r.so, r.nam)
+    const nguonChi = r.nguon_chi || "NMCB"
+    const soPhieu = formatSoPhieuFull(r.so, r.nam, nguonChi)
+    // Phiếu phòng ban chi trả (không nhập kho): Hoàn tất ⇒ coi như đã mua đủ, thực chi = thành tiền.
+    const deptDone = nguonChi !== "NMCB" && r.trang_thai === "hoan_tat"
     const ngayDuyet = approvalDate(r)
     const lapBu = isPurchaseBackdated(r)
     for (const e of eff) {
@@ -193,6 +199,7 @@ export async function loadPurchaseStats(f: PurchaseStatsFilters): Promise<Purcha
         trangThai: r.trang_thai,
         kind,
         boPhan: r.bo_phan,
+        nguonChi,
         lineId: e.effective_line_id || `${e.root_line_id}:${e.item_id || ""}`,
         itemId: e.item_id,
         itemCode: e.item_code,
@@ -203,8 +210,8 @@ export async function loadPurchaseStats(f: PurchaseStatsFilters): Promise<Purcha
         donGia,
         thanhTien: Math.round(soLuong * donGia * 100) / 100,
         loaiTien: r.loai_tien || "USD",
-        daMua: Number(e.received) || 0,
-        thucChi: Math.round(Math.max(0, thucChiByKey.get(`${e.root_line_id}:${e.item_id || ""}`) ?? thucChiByKey.get(`${e.root_line_id}:`) ?? 0) * 100) / 100,
+        daMua: deptDone ? soLuong : Number(e.received) || 0,
+        thucChi: deptDone ? Math.round(soLuong * donGia * 100) / 100 : Math.round(Math.max(0, thucChiByKey.get(`${e.root_line_id}:${e.item_id || ""}`) ?? thucChiByKey.get(`${e.root_line_id}:`) ?? 0) * 100) / 100,
         bienBan: [...recIds].map((id) => ({ id, ma: maBb.get(id) || "(chưa có mã)" })),
         ghiChu: root?.ghi_chu || null,
         lapBu,

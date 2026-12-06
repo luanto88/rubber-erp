@@ -5,8 +5,9 @@ import Link from "next/link"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import {
   AlertTriangle, Ban, BarChart3, Bell, CalendarClock, Download, FileCheck2, FilePen, History, ImagePlus, Images, Info, Loader2, Lock, PackageCheck,
-  Pencil, PenTool, Printer, Send, ShoppingCart, Workflow,
+  Pencil, PenTool, Printer, RotateCcw, Send, ShoppingCart, Workflow, CheckCircle2,
 } from "lucide-react"
+import { ReasonConfirmDialog } from "@/app/dashboard/_components/reason-confirm-dialog"
 import { getActiveFactoryId, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { authFetch } from "@/lib/auth-fetch"
 import { buildStorageDownloadUrl, safeDownloadFileName } from "@/lib/storage-download"
@@ -25,7 +26,7 @@ import { SignActionBox, type SignAction } from "@/app/dashboard/_components/doc-
 import { TimelineProgress, TimelineSteps, type TimelineStepItem } from "@/app/dashboard/_components/doc-ui/timeline-steps"
 import { useIsDesktop } from "@/app/dashboard/_components/doc-ui/use-is-desktop"
 import {
-  formatMoney, formatQty, formatSoPhieuFull, isPurchaseActive, PURCHASE_SIGN_ORDER,
+  formatMoney, formatQty, formatSoPhieuFull, fundingNoteText, isPurchaseActive, PURCHASE_SIGN_ORDER,
   insightWarnings, purchaseUrgency, PURCHASE_REQUEST_KIND_LABEL, type PurchaseSignRole,
 } from "@/lib/purchase/types"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
@@ -45,6 +46,8 @@ import { AdjustModal, ClosePurchaseModal, CompleteServiceModal, PurchaseFulfillm
 type FulfillStep = "receive" | "service"
 
 const LOG_LABEL: Record<string, string> = {
+  hoan_tat_phong_ban: "Hoàn tất (phòng ban chi trả)",
+  mo_lai_phong_ban: "Mở lại về Nháp",
   tao: "Tạo phiếu",
   gui_ky: "Gửi ký duyệt",
   gui_lai: "Gửi ký lại sau khi sửa",
@@ -99,6 +102,8 @@ function PurchaseDetailInner() {
   const [redirectNotice, setRedirectNotice] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(searchParams.get("submitError"))
   const [cancelOpen, setCancelOpen] = useState(false)
+  // 20261243 — phiếu phòng ban chi trả: hộp xác nhận Hoàn tất / Mở lại.
+  const [deptAction, setDeptAction] = useState<"complete" | "reopen" | null>(null)
   // Panel chọn Giám đốc / Kế toán khi gửi ký (phiếu thiếu người ký hoặc đang nhận xử lý).
   const [approverOpen, setApproverOpen] = useState(false)
   const [approverError, setApproverError] = useState<string | null>(null)
@@ -354,7 +359,8 @@ function PurchaseDetailInner() {
   }
 
   const req = detail.request
-  const soPhieu = formatSoPhieuFull(req.so, req.nam)
+  const soPhieu = formatSoPhieuFull(req.so, req.nam, req.nguon_chi)
+  const isDept = !!detail.perms.isDeptFunded
   const signerByThuTu = new Map(detail.signers.map((s) => [s.thuTu, s]))
   const pending = detail.signers.filter((s) => s.trangThai !== "da_ky").sort((a, b) => a.thuTu - b.thuTu)
   const myTurn = req.trang_thai === "cho_ky" && !!pending[0] && pending.filter((s) => s.thuTu === pending[0].thuTu).some((s) => s.userId === user?.id)
@@ -405,7 +411,8 @@ function PurchaseDetailInner() {
   const lapBoiTen = lapBoiId ? detail.names[lapBoiId] || "" : ""
   const hasSignedFile = !!(detail.fileHienTai && req.yeu_cau_ky_id)
   // Bản PDF: Luôn cho phép hiển thị bản xem trước PDF qua buildPurchaseDraftPdfBytes khi chưa có file ký (Rule 29)
-  const hasDraft = !hasSignedFile && detail.lines.length > 0 && !!factoryId
+  // Phiếu phòng ban chi trả không dựng PDF (người dùng chốt 2026-12-05) — chỉ hiển thị dòng.
+  const hasDraft = !isDept && !hasSignedFile && detail.lines.length > 0 && !!factoryId
   const effectiveDocTab: "file" | "content" = hasSignedFile || hasDraft ? docTab : "content"
   const anyModalOpen = receiveOpen || serviceOpen || adjustOpen || closeOpen || cancelOpen || approverOpen || !!imageEdit
   const viewerActive = (isDesktop || mobileTab === "doc") && !anyModalOpen
@@ -428,8 +435,38 @@ function PurchaseDetailInner() {
     }
   }
 
+  const runDeptAction = async (action: "complete" | "reopen", lyDo: string) => {
+    setBusy(true)
+    setActionError(null)
+    try {
+      await readJson(await authFetch(`/api/purchase/requests/${id}/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, lyDo }),
+      }))
+      setDeptAction(null)
+      await load()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Không thực hiện được")
+      setDeptAction(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const bannersNode = (
     <>
+      {isDept && (
+        <div className="rounded-xl bg-violet-50 border border-violet-200 px-4 py-3 text-sm text-violet-900">
+          <b>Phiếu do {req.nguon_chi} chi trả</b> — không ký số, không nhập kho, không có bản PDF. Lập xong bấm “Hoàn tất”; phiếu
+          hoàn tất được dùng cho biên bản bảo trì gắn kèm và đưa vào thống kê theo nguồn chi.
+        </div>
+      )}
+      {!!detail.fundingNotes?.length && (
+        <div className="rounded-xl bg-violet-50 border border-violet-200 px-4 py-3 text-sm text-violet-900 space-y-1">
+          {detail.fundingNotes.map((n) => <p key={n.nguonChi}>{fundingNoteText(n)}</p>)}
+        </div>
+      )}
       {detail.maintenanceSource && (
         <div className="rounded-xl bg-orange-50 border border-orange-200 px-4 py-3 text-sm text-orange-900">
           <b>Lập từ biên bản bảo trì</b>{" "}
@@ -706,6 +743,12 @@ function PurchaseDetailInner() {
   if (!myTurn && canOpenSignScreen && req.trang_thai === "cho_ky" && req.yeu_cau_ky_id && !isApproved) {
     actions.push({ key: "kyscreen", label: "Mở màn ký", icon: <PenTool size={16} />, onClick: () => router.push(`/dashboard/ky/${req.yeu_cau_ky_id}`) })
   }
+  if (detail.perms.canComplete) {
+    actions.unshift({ key: "complete", label: "Hoàn tất phiếu", icon: <CheckCircle2 size={16} />, onClick: () => setDeptAction("complete"), loading: busy, disabled: busy })
+  }
+  if (detail.perms.canReopen) {
+    actions.push({ key: "reopen", label: "Mở lại về Nháp", icon: <RotateCcw size={16} />, onClick: () => setDeptAction("reopen") })
+  }
   if (detail.perms.canEdit && !isApproved) {
     actions.push({ key: "edit", label: detail.perms.canTakeOver ? "Nhận xử lý" : "Sửa phiếu", icon: <Pencil size={16} />, onClick: () => setEditing(true) })
   }
@@ -753,18 +796,21 @@ function PurchaseDetailInner() {
       {(primary || secondary.length > 0 || danger.length > 0) && (
         <SignActionBox title="Hành động" primary={primary} secondary={secondary} danger={danger} />
       )}
-      <InspectorCard title="Tiến trình ký" icon={Workflow}>
-        <TimelineSteps steps={timeline} formatTime={(iso) => fmtDateTime(iso)} />
-        <div className="mt-3">
-          <TimelineProgress done={doneCount} total={timeline.length} />
-        </div>
-      </InspectorCard>
+      {!isDept && (
+        <InspectorCard title="Tiến trình ký" icon={Workflow}>
+          <TimelineSteps steps={timeline} formatTime={(iso) => fmtDateTime(iso)} />
+          <div className="mt-3">
+            <TimelineProgress done={doneCount} total={timeline.length} />
+          </div>
+        </InspectorCard>
+      )}
       <InspectorCard title="Thông tin phiếu" icon={Info}>
         <MetaList>
           <MetaRow label="Ngày lập" value={fmtDate(req.ngay)} />
           {lapBoiTen && lapBoiTen !== nguoiDeNghiTen && <MetaRow label="Người lập" value={lapBoiTen} />}
           <MetaRow label="Người đề nghị" value={nguoiDeNghiTen || "—"} />
           <MetaRow label="Bộ phận" value={req.bo_phan || "—"} />
+          <MetaRow label="Nguồn chi" value={isDept ? `${req.nguon_chi} chi trả` : "NMCB (Nhà máy)"} />
           <MetaRow label="Số vật tư" value={detail.lines.length} />
           <MetaRow label="Tổng tiền" value={`${formatMoney(req.tong_tien, req.loai_tien)} ${req.loai_tien}`} />
           {req.ngay_can_hang && <MetaRow label="Cần hàng sớm nhất" value={fmtDate(req.ngay_can_hang)} />}
@@ -849,6 +895,7 @@ function PurchaseDetailInner() {
                 <span className={headerChip}>{detail.lines.length} dòng vật tư</span>
                 <span className={headerChip}>Tổng: {formatMoney(req.tong_tien, req.loai_tien)} {req.loai_tien}</span>
                 {req.bo_phan && <span className={headerChip}>Bộ phận: {req.bo_phan}</span>}
+                {isDept && <StatusBadge tone="accent" label={`${req.nguon_chi} chi trả`} size="xs" />}
                 {nguoiDeNghiTen && <span className={headerChip}>Đề nghị: {nguoiDeNghiTen}</span>}
               </>
             }
@@ -863,7 +910,7 @@ function PurchaseDetailInner() {
                       href={buildStorageDownloadUrl(detail.fileHienTai as string, fileName)}
                     />
                   </>
-                ) : (
+                ) : isDept ? null : (
                   <HeaderButton icon={<Printer size={15} />} label="In bản chưa ký" onClick={handlePrintDraft} />
                 )}
                 {detail.perms.canEdit && (
@@ -964,6 +1011,26 @@ function PurchaseDetailInner() {
         />
       )}
       {signingReturn.dialog}
+      {deptAction && (
+        <ReasonConfirmDialog
+          title={deptAction === "complete" ? `Hoàn tất phiếu ${soPhieu}` : `Mở lại phiếu ${soPhieu}`}
+          points={
+            deptAction === "complete"
+              ? [
+                  `Phiếu do ${req.nguon_chi} chi trả — không ký số, không nhập kho.`,
+                  "Hoàn tất xong phiếu khoá sửa; biên bản bảo trì gắn kèm tính phần này là đã có.",
+                ]
+              : ["Phiếu về Nháp để sửa; biên bản gắn kèm sẽ tính lại phần thiếu.", "Không mở lại được khi biên bản đã gửi ký theo phiếu này."]
+          }
+          showReason={deptAction === "reopen"}
+          requireReason={deptAction === "reopen"}
+          reasonLabel="Lý do mở lại"
+          confirmLabel={deptAction === "complete" ? "Hoàn tất" : "Mở lại"}
+          busy={busy}
+          onConfirm={(r) => void runDeptAction(deptAction, r)}
+          onCancel={() => setDeptAction(null)}
+        />
+      )}
       {cancelOpen && (
         <ModalShell
           title={`Huỷ phiếu ${soPhieu}`}

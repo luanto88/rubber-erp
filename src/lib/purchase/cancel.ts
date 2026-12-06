@@ -40,10 +40,12 @@ export type PurchaseCancelTarget = {
   loai: string | null
   parent_request_id: string | null
   maintenance_record_id: string | null
+  /** 20261243 — phòng ban chi trả; NMCB = Nhà máy. */
+  nguon_chi?: string | null
 }
 
 export const PURCHASE_CANCEL_SELECT =
-  "id, factory_id, nam, so, nguoi_de_nghi_id, giam_doc_user_id, ke_toan_user_id, trang_thai, yeu_cau_ky_id, loai, parent_request_id, maintenance_record_id"
+  "id, factory_id, nam, so, nguoi_de_nghi_id, giam_doc_user_id, ke_toan_user_id, trang_thai, yeu_cau_ky_id, loai, parent_request_id, maintenance_record_id, nguon_chi"
 
 /** Kiểm quyền + trạng thái. Trả `null` = được huỷ; ngược lại là lỗi (thông báo + mã HTTP). */
 export async function checkPurchaseCancel(
@@ -52,7 +54,9 @@ export async function checkPurchaseCancel(
 ): Promise<{ message: string; status: number } | null> {
   const status = request.trang_thai
   if (status === "huy") return { message: "Phiếu đã huỷ", status: 409 }
-  if (status === "hoan_tat") return { message: "Phiếu đã hoàn tất, không huỷ được", status: 409 }
+  // 20261243 — phiếu phòng ban chi trả (không ký, không nhập kho) đã Hoàn tất: chỉ admin huỷ.
+  const deptFunded = !!request.nguon_chi && request.nguon_chi !== "NMCB"
+  if (status === "hoan_tat" && !(deptFunded && actor.isAdmin)) return { message: "Phiếu đã hoàn tất, không huỷ được", status: 409 }
   if (status === "dang_mua" || status === "dong") {
     return { message: "Phiếu đã nhập kho một phần — dùng \"Đóng phiếu\" thay vì huỷ", status: 409 }
   }
@@ -229,7 +233,8 @@ export async function cancelPurchaseRequest(params: {
   // GĐ4: phiếu huỷ không còn là nguồn giá ⇒ biên bản gắn dòng quay về phiếu khác / giá tham chiếu.
   await syncMaintenanceExtPricesForRequest(actor.factoryId, request.id)
 
-  if (params.notify !== false && status !== "nhap") {
+  // Phiếu phòng ban chi trả (≠ NMCB) không gửi thông báo (người dùng chốt 2026-12-05).
+  if (params.notify !== false && status !== "nhap" && (!request.nguon_chi || request.nguon_chi === "NMCB")) {
     scheduleModuleBroadcast({
       modun: "purchase",
       factoryId: actor.factoryId,

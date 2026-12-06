@@ -60,7 +60,7 @@ import { DEFAULT_REPAIR_THRESHOLD_USD, formatRepairThreshold, getRepairThreshold
 import type { KtRecordStatus } from "@/lib/maintenance-kt"
 import type { RecordLinkedPurchase } from "@/lib/maintenance-record-close"
 import { describeKtShortage } from "@/lib/maintenance-kt-message"
-import { PURCHASE_STATUS_LABEL, type PurchaseStatus } from "@/lib/purchase/types"
+import { PURCHASE_STATUS_LABEL, formatSoPhieu, type PurchaseStatus } from "@/lib/purchase/types"
 import type { MaintenanceSigningStatus } from "../_components/maintenance-sign-types"
 import { SignStatusBadge } from "@/app/dashboard/_components/sign-status-badge"
 import { computeMyTurn } from "@/app/dashboard/_components/signing-my-turn"
@@ -125,6 +125,8 @@ type DraftMaterial = {
   so_luong: string
   don_gia: string
   loai_tien: string
+  /** 20261243 — phòng ban chi trả (departments.code); NMCB = Nhà máy. Chỉ có nghĩa với Mua ngoài / Gia công ngoài. */
+  nguon_chi: string
 }
 
 type DraftLine = {
@@ -169,7 +171,7 @@ function sanitizeFilename(name: string) {
 }
 
 function emptyMaterial(): DraftMaterial {
-  return { id: crypto.randomUUID(), nguon: "ben_ngoai", inventory_item_id: "", ten_vat_tu: "", dvt: "", so_luong: "", don_gia: "", loai_tien: "USD" }
+  return { id: crypto.randomUUID(), nguon: "ben_ngoai", inventory_item_id: "", ten_vat_tu: "", dvt: "", so_luong: "", don_gia: "", loai_tien: "USD", nguon_chi: "NMCB" }
 }
 
 // "Chi phí ước tính" cấp thiết bị/dòng tự tổng hợp từ danh sách vật tư của đúng dòng đó — quy đổi
@@ -367,6 +369,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
       materials: l.materials.map((m) => ({
         nguon: m.nguon, inventory_item_id: m.inventory_item_id, ten_vat_tu: m.ten_vat_tu,
         dvt: m.dvt, so_luong: m.so_luong, don_gia: m.don_gia, loai_tien: m.loai_tien,
+        nguon_chi: m.nguon === "trong_kho" ? "NMCB" : m.nguon_chi || "NMCB",
       })),
     })),
   })
@@ -686,6 +689,25 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
     return map
   }, [lines])
 
+  /** 20261243 — phần chi phí vật tư / gia công do phòng ban khác chi trả, theo (nguồn, loại tiền của dòng vật tư). */
+  const deptCostLines = useMemo(() => {
+    const map = new Map<string, { nguon: string; cur: string; amount: number }>()
+    for (const line of lines) {
+      for (const m of line.materials) {
+        const ng = m.nguon === "trong_kho" ? "NMCB" : m.nguon_chi || "NMCB"
+        if (ng === "NMCB") continue
+        const amount = (parseFloat(m.so_luong) || 0) * (parseFloat(m.don_gia) || 0)
+        if (amount <= 0) continue
+        const cur = m.loai_tien || "USD"
+        const k = `${ng}:${cur}`
+        const cur0 = map.get(k) || { nguon: ng, cur, amount: 0 }
+        cur0.amount += amount
+        map.set(k, cur0)
+      }
+    }
+    return Array.from(map.values())
+  }, [lines])
+
   const totalCongTho = useMemo(() => {
     return lines.reduce((sum, l) => sum + (parseFloat(l.cong_tho) || 0), 0)
   }, [lines])
@@ -882,9 +904,27 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
 
   // GĐ2g — vật tư mua ngoài đi qua kho tạm KT: trạng thái thiếu/đủ + phiếu đề nghị mua liên kết.
   const [ktStatus, setKtStatus] = useState<KtRecordStatus | null>(null)
+  // 20261243 — danh mục phòng ban (nguồn chi). Lỗi tải ⇒ chỉ còn NMCB (luồng cũ).
+  const [departments, setDepartments] = useState<{ code: string; name: string }[]>([])
+  useEffect(() => {
+    void supabase
+      .from("departments")
+      .select("code, name, sort_order")
+      .eq("is_active", true)
+      .order("sort_order")
+      .then(({ data }) => setDepartments(((data || []) as { code: string; name: string }[]).map((d) => ({ code: d.code, name: d.name }))))
+  }, [])
+  /** Lựa chọn nguồn chi: NMCB đầu tiên, rồi các phòng ban; giữ giá trị cũ không còn trong danh mục. */
+  const fundingOptions = (current?: string | null) => {
+    const list = [{ code: "NMCB", name: "Nhà máy" }, ...departments.filter((d) => d.code !== "NMCB")]
+    if (current && !list.some((d) => d.code === current)) list.push({ code: current, name: current })
+    return list
+  }
   // Gắn phiếu đề nghị đã duyệt (lập riêng) cho biên bản theo SL.
-  const [allocModal, setAllocModal] = useState<{ itemId: string; name: string; unit: string | null; kind: "vat_tu" | "dich_vu"; suggest: number } | null>(null)
+  const [allocModal, setAllocModal] = useState<{ itemId: string; name: string; unit: string | null; kind: "vat_tu" | "dich_vu"; suggest: number; nguonChi: string } | null>(null)
   const [ktDrafting, setKtDrafting] = useState(false)
+  // 20261243 — 1 nút lập mọi phiếu cần (Nhà máy + từng phòng ban chi trả): kết quả nhiều phiếu hiện tại chỗ.
+  const [ktDraftResults, setKtDraftResults] = useState<{ nguonChi: string; id: string }[] | null>(null)
   // Số dòng đề nghị đã duyệt (lập riêng) còn SL có thể gắn — theo vật tư đang thiếu. Chưa biết / 0 ⇒ ẩn nút
   // "Dùng đề nghị có sẵn" (trước đây nút luôn hiện, bấm vào mới báo không có phiếu nào).
   const [allocCandidateCount, setAllocCandidateCount] = useState<Record<string, number>>({})
@@ -893,7 +933,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
     if (ktStatus.trangThai === "da_duyet" || ktStatus.trangThai === "huy") return ""
     return ktStatus.items
       .filter((it) => it.shortage > 0 && !(it.allocations || []).length)
-      .map((it) => it.itemId)
+      .map((it) => `${it.itemId}|${it.nguonChi || "NMCB"}`)
       .sort()
       .join(",")
   }, [ktStatus, effectiveId, effectiveIsNew])
@@ -902,12 +942,13 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
     let alive = true
     void (async () => {
       const next: Record<string, number> = {}
-      for (const itemId of allocCheckKey.split(",")) {
+      for (const key of allocCheckKey.split(",")) {
+        const [itemId, nguon] = key.split("|")
         try {
-          const { candidates } = await fetchAllocationCandidates(effectiveId, itemId)
-          next[itemId] = candidates.filter((c) => c.free > 0 || c.mine > 0).length
+          const { candidates } = await fetchAllocationCandidates(effectiveId, itemId, nguon)
+          next[key] = candidates.filter((c) => c.free > 0 || c.mine > 0).length
         } catch {
-          next[itemId] = 0
+          next[key] = 0
         }
       }
       if (alive) setAllocCandidateCount(next)
@@ -1016,6 +1057,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
         so_luong: String(m.so_luong || 0),
         don_gia: String(m.don_gia || ""),
         loai_tien: m.loai_tien || "USD",
+        nguon_chi: (m as { nguon_chi?: string | null }).nguon_chi || "NMCB",
       })
       matsMap.set(m.line_id, arr)
     }
@@ -1176,16 +1218,39 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [extPrices, extPriceLive, lines, hangMuc])
 
-  const handleCreatePurchaseDraft = async () => {
+  // Lập / cập nhật phiếu đề nghị cho mọi nguồn chi đang thiếu (Nhà máy + từng phòng ban), tuần tự.
+  // 1 phiếu ⇒ mở thẳng phiếu đó; nhiều phiếu ⇒ ở lại biên bản, liệt kê các phiếu vừa lập.
+  const handleCreatePurchaseDrafts = async (sources: string[]) => {
+    if (!sources.length) return
     setKtDrafting(true)
     setSaveError(null)
+    setKtDraftResults(null)
+    const done: { nguonChi: string; id: string }[] = []
     try {
-      const res = await authFetch(`/api/maintenance/records/${effectiveId}/purchase-draft`, { method: "POST" })
-      const json = (await res.json()) as { id?: string; existed?: boolean; error?: string }
-      if (!res.ok || !json.id) { setSaveError(json.error || "Không lập được đề nghị mua"); return }
-      router.push(`/dashboard/purchase/${json.id}`)
+      for (const nguonChi of sources) {
+        const res = await authFetch(`/api/maintenance/records/${effectiveId}/purchase-draft`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nguonChi }),
+        })
+        const json = (await res.json()) as { id?: string; existed?: boolean; error?: string }
+        if (!res.ok || !json.id) {
+          setSaveError(`${nguonChi === "NMCB" ? "Phiếu Nhà máy" : `Phiếu ${nguonChi} chi trả`}: ${json.error || "Không lập được đề nghị mua"}`)
+          break
+        }
+        done.push({ nguonChi, id: json.id })
+      }
+      if (done.length === 1 && done.length === sources.length) {
+        router.push(`/dashboard/purchase/${done[0].id}`)
+        return
+      }
+      if (done.length) {
+        setKtDraftResults(done)
+        void loadKtStatus(effectiveId)
+      }
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : "Không lập được đề nghị mua")
+      if (done.length) { setKtDraftResults(done); void loadKtStatus(effectiveId) }
     } finally {
       setKtDrafting(false)
     }
@@ -1666,6 +1731,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
               so_luong: parseFloat(m.so_luong) || 0,
               don_gia: parseFloat(m.don_gia) || null,
               loai_tien: m.loai_tien || null,
+              nguon_chi: m.nguon === "trong_kho" ? "NMCB" : m.nguon_chi || "NMCB",
             }))
 
           if (matPayloads.length > 0) {
@@ -2858,7 +2924,10 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
                           <label className="text-xs font-bold text-slate-500 block mb-1">Nguồn</label>
                           <select
                             value={mat.nguon}
-                            onChange={(e) => updateMaterial(line.id, mat.id, { nguon: e.target.value as MaterialNguon, inventory_item_id: "", ten_vat_tu: "" })}
+                            onChange={(e) => {
+                              const nguon = e.target.value as MaterialNguon
+                              updateMaterial(line.id, mat.id, { nguon, inventory_item_id: "", ten_vat_tu: "", ...(nguon === "trong_kho" ? { nguon_chi: "NMCB" } : {}) })
+                            }}
                             disabled={isReadOnly}
                             className="w-full px-1.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-mod-600 disabled:bg-white"
                           >
@@ -2867,6 +2936,25 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
                             <option value="gia_cong">Gia công ngoài</option>
                           </select>
                         </div>
+                        {mat.nguon !== "trong_kho" && (
+                          <div className="w-[104px]">
+                            <label className="text-xs font-bold text-slate-500 block mb-1" title="Phòng ban chi trả. NMCB = Nhà máy (đề nghị ký số + kho tạm); phòng ban khác: phiếu riêng không ký, không qua kho.">
+                              Nguồn chi
+                            </label>
+                            <select
+                              value={mat.nguon_chi || "NMCB"}
+                              onChange={(e) => updateMaterial(line.id, mat.id, { nguon_chi: e.target.value })}
+                              disabled={isReadOnly}
+                              className={`w-full px-1.5 py-1.5 border rounded-lg text-xs outline-none focus:border-mod-600 disabled:bg-white ${
+                                (mat.nguon_chi || "NMCB") !== "NMCB" ? "border-violet-400 bg-violet-50 font-bold text-violet-700" : "border-slate-300"
+                              }`}
+                            >
+                              {fundingOptions(mat.nguon_chi).map((d) => (
+                                <option key={d.code} value={d.code}>{d.code === "NMCB" ? "NMCB (Nhà máy)" : d.code}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                         <div className="w-[180px]">
                           <label className="text-xs font-bold text-slate-500 block mb-1">Nhóm</label>
                           <select
@@ -3102,13 +3190,18 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
     </div>
   )
 
-  const pendingSoText = (reqs: { so: number }[] | undefined) =>
-    reqs && reqs.length ? ` (phiếu ${reqs.map((r) => `${String(r.so).padStart(2, "0")}/ĐNMVT`).join(", ")})` : ""
+  const pendingSoText = (reqs: { so: number; nguonChi?: string }[] | undefined) =>
+    reqs && reqs.length ? ` (phiếu ${reqs.map((r) => formatSoPhieu(r.so, r.nguonChi)).join(", ")})` : ""
 
   const renderKtPanel = (st: KtRecordStatus) => {
     // Bước 2: mỗi vật tư mua ngoài có kho riêng (kho nhập gần nhất → kho chính → KT).
-    const goods = st.items.filter((it) => it.kind !== "dich_vu")
-    const services = st.items.filter((it) => it.kind === "dich_vu")
+    // 20261243 — dòng do phòng ban khác chi trả không qua kho: hiện riêng, lập phiếu theo từng nguồn.
+    const isDeptItem = (it: KtRecordStatus["items"][number]) => !!it.nguonChi && it.nguonChi !== "NMCB"
+    const goods = st.items.filter((it) => it.kind !== "dich_vu" && !isDeptItem(it))
+    const services = st.items.filter((it) => it.kind === "dich_vu" && !isDeptItem(it))
+    const deptItems = st.items.filter(isDeptItem)
+    const deptSources = Array.from(new Set(deptItems.map((it) => it.nguonChi)))
+    const factoryNeedsRequest = [...goods, ...services].some((it) => it.shortage > it.pendingRequested)
     const goodsShort = goods.some((it) => it.shortage > 0)
     const servicesShort = services.some((it) => it.shortage > 0)
     const codes = Array.from(new Set(goods.map((it) => it.warehouseCode).filter((c): c is string => !!c)))
@@ -3120,11 +3213,11 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
     // người có quyền mua hàng, hoặc admin.
     const myNames = [user?.full_name, user?.username].filter((v): v is string => !!v)
     const isInCharge = [record?.nv_phu_trach, record?.phu_trach_bao_tri].some((n) => !!n && myNames.includes(n))
-    const canDraft = !done && st.needsRequest &&
-      (isAdmin || isCreator || isInCharge || hasPermission(user, "purchase.create"))
+    const canDraftAny = !done && (isAdmin || isCreator || isInCharge || hasPermission(user, "purchase.create"))
+    const canDraft = canDraftAny && st.needsRequest && factoryNeedsRequest
     // Có nháp gốc ⇒ nút cập nhật chính nháp đó (route chỉ tăng SL / thêm dòng). Chỉ có phiếu bị trả về ⇒
     // không có nút, người đề nghị tự sửa SL trên phiếu.
-    const draftNo = st.draftRequest ? `${String(st.draftRequest.so).padStart(2, "0")}/ĐNMVT` : null
+    const draftNo = st.draftRequest ? formatSoPhieu(st.draftRequest.so) : null
     const returnedOnly = !st.draftRequest && !!st.returnedRequest
     // Gắn phiếu đề nghị ĐÃ DUYỆT lập riêng (dự trữ kho / gia công chung) cho biên bản — người tạo, NV phụ
     // trách, admin (route kiểm lại quyền + RPC kiểm biên bản chưa gửi ký).
@@ -3132,20 +3225,21 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
     const renderAllocLine = (it: KtRecordStatus["items"][number]) => {
       const allocs = it.allocations || []
       // Chưa gắn gì ⇒ chỉ hiện nút khi đã kiểm có phiếu dùng được (allocCandidateCount > 0).
-      const showAllocBtn = canAllocate && (allocs.length > 0 || (it.shortage > 0 && (allocCandidateCount[it.itemId] || 0) > 0))
+      const showAllocBtn =
+        canAllocate && (allocs.length > 0 || (it.shortage > 0 && (allocCandidateCount[`${it.itemId}|${it.nguonChi || "NMCB"}`] || 0) > 0))
       if (!allocs.length && !showAllocBtn) return null
       return (
         <div className="basis-full flex flex-wrap items-center gap-1.5 pl-2 text-[11px]">
           {allocs.map((a) => (
             <Link key={a.id} href={`/dashboard/purchase/${a.requestId}`} className="rounded-full border border-teal-200 bg-white px-2 py-0.5 font-semibold text-teal-700 hover:bg-teal-50">
-              Theo đề nghị {String(a.so).padStart(2, "0")}/ĐNMVT · {a.qty}
+              Theo đề nghị {formatSoPhieu(a.so, it.nguonChi)} · {a.qty}
             </Link>
           ))}
           {showAllocBtn && (
             <button
               type="button"
               onClick={() => setAllocModal({
-                itemId: it.itemId, name: it.name, unit: it.unit, kind: it.kind,
+                itemId: it.itemId, name: it.name, unit: it.unit, kind: it.kind, nguonChi: it.nguonChi || "NMCB",
                 suggest: Math.max(0, it.shortage - it.pendingRequested) || it.shortage,
               })}
               className="inline-flex items-center gap-1 rounded-md border border-teal-300 bg-white px-2 py-0.5 font-bold text-teal-700 hover:bg-teal-50"
@@ -3169,8 +3263,22 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
           </p>
         )}
         <div className="space-y-1">
-          {st.items.map((it) => it.kind === "dich_vu" ? (
-            <div key={it.itemId} className="flex flex-wrap items-center justify-between gap-x-2 text-xs">
+          {st.items.map((it) => isDeptItem(it) ? (
+            <div key={`${it.itemId}:${it.nguonChi}`} className="flex flex-wrap items-center justify-between gap-x-2 text-xs">
+              <span className="font-semibold text-slate-700 truncate">
+                {it.name}
+                <span className="ml-1 rounded bg-violet-100 px-1 text-[10px] font-bold text-violet-700">{it.nguonChi} chi trả</span>
+                {it.kind === "dich_vu" && <span className="ml-1 rounded bg-slate-100 px-1 text-[10px] font-bold text-slate-600">Gia công</span>}
+              </span>
+              <span className="text-slate-500">
+                cần {it.need} · phiếu đã hoàn tất {it.available}{it.unit ? ` ${it.unit}` : ""}
+                {it.pendingRequested > 0 && <> · phiếu nháp {it.pendingRequested}{pendingSoText(it.pendingRequests)}</>}
+                {!done && it.shortage > 0 && <b className="text-red-600"> · còn {it.shortage}</b>}
+              </span>
+              {renderAllocLine(it)}
+            </div>
+          ) : it.kind === "dich_vu" ? (
+            <div key={`${it.itemId}:NMCB`} className="flex flex-wrap items-center justify-between gap-x-2 text-xs">
               <span className="font-semibold text-slate-700 truncate">
                 {it.name}
                 <span className="ml-1 rounded bg-violet-100 px-1 text-[10px] font-bold text-violet-700">Gia công</span>
@@ -3183,7 +3291,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
               {renderAllocLine(it)}
             </div>
           ) : (
-            <div key={it.itemId} className="flex flex-wrap items-center justify-between gap-x-2 text-xs">
+            <div key={`${it.itemId}:NMCB`} className="flex flex-wrap items-center justify-between gap-x-2 text-xs">
               <span className="font-semibold text-slate-700 truncate">
                 {it.name}
                 {it.warehouseCode && <span className="ml-1 font-mono text-[10px] text-slate-400">Kho {it.warehouseCode}</span>}
@@ -3212,7 +3320,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
           <div className="mt-2 flex flex-wrap gap-1.5">
             {st.linkedRequests.map((r) => (
               <Link key={r.id} href={`/dashboard/purchase/${r.id}`} className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[11px] font-bold text-teal-700 hover:bg-teal-50">
-                {String(r.so).padStart(2, "0")}/ĐNMVT ({r.nam}) · {PURCHASE_STATUS_LABEL[r.trangThai as PurchaseStatus] || r.trangThai}
+                {formatSoPhieu(r.so, r.nguonChi)} ({r.nam}) · {PURCHASE_STATUS_LABEL[r.trangThai as PurchaseStatus] || r.trangThai}
               </Link>
             ))}
           </div>
@@ -3222,16 +3330,69 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
             Phiếu đề nghị đang bị trả về — người đề nghị sửa số lượng trên phiếu rồi gửi ký lại.
           </p>
         )}
-        {canDraft && !returnedOnly && (
-          <button
-            onClick={handleCreatePurchaseDraft}
-            disabled={ktDrafting}
-            className="mt-2 flex items-center gap-1.5 px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-lg disabled:opacity-60"
-          >
-            {ktDrafting ? <Loader2 size={12} className="animate-spin" /> : <ShoppingCart size={12} />}
-            {draftNo ? `Cập nhật đề nghị nháp ${draftNo}` : "Lập đề nghị mua"}
-          </button>
-        )}
+        {(() => {
+          // 20261243 — MỘT nút: lập / cập nhật mọi phiếu cần (Nhà máy + từng phòng ban chi trả).
+          const factorySrc = canDraft && !returnedOnly ? ["NMCB"] : []
+          const deptSrc = canDraftAny
+            ? deptSources.filter((ng) => deptItems.some((it) => it.nguonChi === ng && it.shortage > it.pendingRequested))
+            : []
+          const sources = [...factorySrc, ...deptSrc]
+          const deptDraftsOnly = canDraftAny
+            ? deptSources.filter((ng) => !deptSrc.includes(ng) && st.draftByNguon?.[ng]).map((ng) => ({ ng, d: st.draftByNguon![ng]! }))
+            : []
+          const parts = [
+            ...(factorySrc.length ? [draftNo ? `cập nhật ${draftNo}` : "Nhà máy (NMCB)"] : []),
+            ...deptSrc.map((ng) => (st.draftByNguon?.[ng] ? `cập nhật ${formatSoPhieu(st.draftByNguon[ng]!.so, ng)}` : `${ng} chi trả`)),
+          ]
+          const label = !sources.length
+            ? ""
+            : sources.length === 1
+              ? factorySrc.length
+                ? (draftNo ? `Cập nhật đề nghị nháp ${draftNo}` : "Lập đề nghị mua")
+                : (st.draftByNguon?.[deptSrc[0]] ? `Cập nhật phiếu nháp ${formatSoPhieu(st.draftByNguon[deptSrc[0]]!.so, deptSrc[0])}` : `Lập đề nghị (${deptSrc[0]} chi trả)`)
+              : `Lập đề nghị mua (${sources.length} phiếu)`
+          return (
+            <>
+              {sources.length > 0 && (
+                <div className="mt-2">
+                  <button
+                    onClick={() => void handleCreatePurchaseDrafts(sources)}
+                    disabled={ktDrafting}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-lg disabled:opacity-60"
+                  >
+                    {ktDrafting ? <Loader2 size={12} className="animate-spin" /> : <ShoppingCart size={12} />}
+                    {ktDrafting ? "Đang lập phiếu..." : label}
+                  </button>
+                  {sources.length > 1 && (
+                    <p className="mt-1 text-[11px] text-slate-500">Hệ thống tách theo nguồn chi: {parts.join(" + ")}.</p>
+                  )}
+                </div>
+              )}
+              {deptDraftsOnly.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {deptDraftsOnly.map(({ ng, d }) => (
+                    <Link key={ng} href={`/dashboard/purchase/${d.id}`} className="px-2 py-0.5 rounded-full bg-white border border-violet-200 text-[11px] font-bold text-violet-700 hover:bg-violet-50">
+                      Phiếu nháp {formatSoPhieu(d.so, ng)} — bấm Hoàn tất
+                    </Link>
+                  ))}
+                </div>
+              )}
+              {ktDraftResults && ktDraftResults.length > 0 && (
+                <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] text-emerald-800">
+                  Đã lập / cập nhật {ktDraftResults.length} phiếu:{" "}
+                  {ktDraftResults.map((r, i) => (
+                    <span key={r.id}>
+                      {i > 0 && " · "}
+                      <Link href={`/dashboard/purchase/${r.id}`} className="font-bold underline">
+                        {r.nguonChi === "NMCB" ? "Phiếu Nhà máy" : `Phiếu ${r.nguonChi} chi trả`}
+                      </Link>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </>
+          )
+        })()}
       </div>
     )
   }
@@ -3420,6 +3581,14 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
           ) : (
             <p className="text-xs text-slate-400 italic">0.00</p>
           )}
+          {deptCostLines.map((d) => (
+            <div key={`${d.nguon}:${d.cur}`} className="flex items-center justify-between text-violet-700">
+              <span className="text-xs font-medium">Trong đó {d.nguon} chi trả:</span>
+              <span className="text-xs font-bold font-mono">
+                {currencySymbol(d.cur)} {d.amount.toLocaleString(undefined, { maximumFractionDigits: 2 })} {d.cur}
+              </span>
+            </div>
+          ))}
         </div>
         )}
 
@@ -4029,6 +4198,15 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
               ) : (
                 <MetaRow label="Chi phí dự kiến" value="0" mono />
               )}
+              {canSeeCost &&
+                deptCostLines.map((d) => (
+                  <MetaRow
+                    key={`${d.nguon}:${d.cur}`}
+                    label={`Trong đó ${d.nguon} chi trả (${d.cur})`}
+                    value={`${currencySymbol(d.cur)} ${d.amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+                    mono
+                  />
+                ))}
               {canSeeCost && <MetaRow label="Công thợ" value={totalCongTho.toLocaleString()} mono />}
               <MetaRow label="Vật tư" value={`${totalMaterialsCount} dòng (${totalMaterialsQty.toLocaleString()} SL)`} />
             </MetaList>
@@ -4344,6 +4522,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
           unit={allocModal.unit}
           kind={allocModal.kind}
           suggest={allocModal.suggest}
+          nguonChi={allocModal.nguonChi}
           onClose={() => setAllocModal(null)}
           onDone={() => void loadKtStatus(effectiveId)}
         />

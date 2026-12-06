@@ -3,7 +3,8 @@ import { supabaseAdmin } from "@/app/api/account/_lib/security"
 import { resolveIsoActor, isoActorHasPermission, isoAuthErrorStatus } from "@/app/api/iso/_lib/iso-actor"
 import { computeKtStatuses } from "@/lib/maintenance-kt"
 import { resolveExtPrices, syncMaintenanceExtPricesSafe } from "@/lib/maintenance-ext-price"
-import { insertPurchaseLog, isRecordTeamMember } from "@/lib/purchase/server"
+import { insertPurchaseLog, isRecordTeamMember, isValidNguonChi } from "@/lib/purchase/server"
+import { formatSoPhieu, isFactoryFunding, normalizeNguonChi } from "@/lib/purchase/types"
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { isBoPhan } from "@/lib/bo-phan"
 
@@ -39,6 +40,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const actor = await resolveIsoActor(req)
     const { id } = await params
     const factoryId = actor.factoryId
+    // 20261243 — nguồn chi của phiếu cần lập (body { nguonChi }); trống = NMCB (Nhà máy, luồng cũ).
+    const reqBody = (await req.json().catch(() => ({}))) as { nguonChi?: string | null }
+    const nguonChi = normalizeNguonChi(reqBody.nguonChi)
+    const factoryFunded = isFactoryFunding(nguonChi)
+    if (!factoryFunded && !(await isValidNguonChi(nguonChi))) {
+      return NextResponse.json({ error: `Nguồn chi "${nguonChi}" không có trong danh mục phòng ban` }, { status: 400 })
+    }
 
     const { data: rec } = await supabaseAdmin
       .from("maintenance_records")
@@ -70,6 +78,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       .select("id, so, loai, trang_thai, loai_tien")
       .eq("factory_id", factoryId)
       .eq("maintenance_record_id", id)
+      .eq("nguon_chi", nguonChi)
       .in("trang_thai", ["nhap", "tra_ve"])
       .order("created_at")
     const openRows = (openReqs || []) as { id: string; so: number; loai: string; trang_thai: string; loai_tien: string | null }[]
@@ -86,6 +95,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       .select("inventory_item_id, ten_vat_tu, nguon, dvt, so_luong, don_gia, loai_tien")
       .eq("record_id", id)
       .in("nguon", ["ben_ngoai", "gia_cong"])
+      .eq("nguon_chi", nguonChi)
     const extRows = (extMats || []) as {
       inventory_item_id: string | null
       ten_vat_tu: string | null
@@ -129,7 +139,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // áp cho cả vật tư qua kho lẫn dịch vụ gia công (dịch vụ: thiếu = cần − đã xác nhận hoàn thành).
     const [status] = await computeKtStatuses(factoryId, id)
     const rawNeeds = (status?.items || [])
-      .filter((it) => it.kind === "vat_tu" || knownItems.has(it.itemId))
+      .filter((it) => it.nguonChi === nguonChi && (it.kind === "vat_tu" || knownItems.has(it.itemId)))
       .map((it) => ({ ...it, qty: Math.max(0, it.shortage - it.pendingRequested) }))
       .filter((it) => it.qty > 0)
     // Giá (GĐ4): cùng quy tắc với biên bản — đề nghị gần nhất gắn biên bản → lần mua gần nhất → danh mục;
@@ -147,7 +157,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // nháp = cộng thêm đúng phần này. Nháp đã đủ/dư thì chỉ mở lại (không bao giờ giảm SL, không xoá dòng).
     if (!needs.length && draft) return NextResponse.json({ id: draft.id, existed: true, updated: false })
     if (!needs.length) {
-      return NextResponse.json({ error: "Kho đã đủ và dịch vụ gia công đã có đề nghị — không cần lập thêm" }, { status: 409 })
+      return NextResponse.json(
+        {
+          error: factoryFunded
+            ? "Kho đã đủ và dịch vụ gia công đã có đề nghị — không cần lập thêm"
+            : `Phần ${nguonChi} chi trả đã có phiếu đủ số lượng — không cần lập thêm`,
+        },
+        { status: 409 },
+      )
     }
 
     // Mục đích: tên thiết bị của dòng biên bản chứa vật tư.
@@ -156,6 +173,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       .select("inventory_item_id, maintenance_record_lines(ten_tb)")
       .eq("record_id", id)
       .in("nguon", ["ben_ngoai", "gia_cong"])
+      .eq("nguon_chi", nguonChi)
     const tenTbByItem = new Map<string, string>()
     for (const m of (mats || []) as MatWithLine[]) {
       const l = Array.isArray(m.maintenance_record_lines) ? m.maintenance_record_lines[0] : m.maintenance_record_lines
@@ -244,7 +262,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ id: draft.id, existed: true, updated: true })
     }
 
-    const { data: so, error: soErr } = await supabaseAdmin.rpc("get_next_purchase_so", { p_factory_id: factoryId, p_nam: nam })
+    const { data: so, error: soErr } = await supabaseAdmin.rpc("get_next_purchase_so_nguon", { p_factory_id: factoryId, p_nam: nam, p_nguon: nguonChi })
     if (soErr || !so) return NextResponse.json({ error: soErr?.message || "Không cấp được số phiếu" }, { status: 500 })
     const { data: created, error: insErr } = await supabaseAdmin
       .from("purchase_requests")
@@ -257,7 +275,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         nguoi_de_nghi_ten: myName,
         loai_tien: loaiTien,
         tong_tien: lineRows.reduce((s, l) => s + l.thanh_tien, 0),
-        ghi_chu: `Vật tư mua ngoài cho biên bản bảo trì ${rec.ma_bb || ""}`,
+        ghi_chu: factoryFunded
+          ? `Vật tư mua ngoài cho biên bản bảo trì ${rec.ma_bb || ""}`
+          : `Phần ${nguonChi} chi trả cho biên bản bảo trì ${rec.ma_bb || ""}`,
+        nguon_chi: nguonChi,
         bo_phan: isBoPhan(rec.bo_phan) ? rec.bo_phan : null,
         ngay_can_hang: today,
         trang_thai: "nhap",
@@ -281,7 +302,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     await insertPurchaseLog({
       requestId, factoryId, userId: actor.userId, hanhDong: "tao_tu_bao_tri",
-      noiDung: `Lập từ biên bản ${rec.ma_bb || ""} — số ${so}/${nam}`,
+      noiDung: `Lập từ biên bản ${rec.ma_bb || ""} — số ${formatSoPhieu(Number(so), nguonChi)} (${nam})`,
     })
     await syncMaintenanceExtPricesSafe(factoryId, [id])
     return NextResponse.json({ id: requestId, existed: false })

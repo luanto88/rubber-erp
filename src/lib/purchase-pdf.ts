@@ -63,6 +63,8 @@ export type PurchasePdfInput = {
   giamDocChucVu: string | null
   keToanChucVu: string | null
   ghiChu: string | null
+  /** 20261243 — phần biên bản do phòng ban khác chi trả: in thành ghi chú dưới bảng (không phải dòng vật tư). */
+  fundingNotes?: string[]
   lines: PurchasePdfLine[]
   qrUrl: string
 }
@@ -274,6 +276,14 @@ export async function buildPurchasePdfForSigning(input: PurchasePdfInput): Promi
 
   const lastTable = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
   y = (lastTable?.finalY ?? y) + 4
+
+  for (const note of input.fundingNotes || []) {
+    doc.setFontSize(7.5)
+    const lines = doc.splitTextToSize(note, CONTENT_W) as string[]
+    if (y + lines.length * 3.2 > PAGE_H - MARGIN) { doc.addPage(); y = MARGIN + 4 }
+    doc.text(lines, MARGIN, y)
+    y += lines.length * 3.2 + 1
+  }
 
   if (input.ghiChu?.trim()) {
     doc.setFontSize(7.5)

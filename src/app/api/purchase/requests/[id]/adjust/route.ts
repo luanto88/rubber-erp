@@ -35,12 +35,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const { data: parent } = await supabaseAdmin
       .from("purchase_requests")
-      .select("id, factory_id, so, nam, loai, nguoi_de_nghi_id, nguoi_de_nghi_ten, giam_doc_user_id, ke_toan_user_id, trang_thai, loai_tien, bo_phan")
+      .select("id, factory_id, so, nam, loai, nguoi_de_nghi_id, nguoi_de_nghi_ten, giam_doc_user_id, ke_toan_user_id, trang_thai, loai_tien, bo_phan, nguon_chi")
       .eq("id", id)
       .eq("factory_id", actor.factoryId)
       .maybeSingle()
     if (!parent) return NextResponse.json({ error: "Không tìm thấy phiếu" }, { status: 404 })
     if (parent.loai !== "goc") return NextResponse.json({ error: "Chỉ điều chỉnh được phiếu đề nghị gốc" }, { status: 400 })
+    if (parent.nguon_chi && parent.nguon_chi !== "NMCB") {
+      return NextResponse.json({ error: "Phiếu phòng ban chi trả không có phiếu điều chỉnh — admin mở lại về Nháp để sửa" }, { status: 409 })
+    }
     if (parent.nguoi_de_nghi_id !== actor.userId && !actor.isAdmin) {
       return NextResponse.json({ error: "Chỉ người đề nghị hoặc admin được lập phiếu điều chỉnh" }, { status: 403 })
     }

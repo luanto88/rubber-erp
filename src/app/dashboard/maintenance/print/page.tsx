@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { AlertTriangle, CheckCircle2, ChevronLeft, Download } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { authBlockReason, hasPermission, hydrateActiveSession, signOutEverywhere, type SessionUser } from "@/lib/auth"
-import { setCurrencyRates, getCurrencyRates } from "@/lib/currency"
+import { setCurrencyRates, getCurrencyRates, convertCurrency } from "@/lib/currency"
 import { BO_PHAN_LIST, canSeeMaintenanceCostGlobal, canSeeMaintenanceRecordCost } from "../_components/maintenance-data"
 import {
   downloadMaintenanceSuCoNhoPdf,
@@ -29,6 +29,39 @@ import {
 } from "@/lib/maintenance-pdf"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
+
+/** 20261243 — tách giá trị dòng thiết bị theo nguồn chi (vật tư / gia công do phòng ban khác chi trả). */
+async function loadFundingSplit(lines: { id: string; chi_phi_dk: number | null; cong_tho: number | null; loai_tien: string | null }[]) {
+  const out = new Map<string, { nguon: string; amount: number }[]>()
+  const ids = lines.map((l) => l.id)
+  const byLine = new Map(lines.map((l) => [l.id, l]))
+  const dept = new Map<string, Map<string, number>>()
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await supabase
+      .from("maintenance_materials")
+      .select("line_id, nguon, nguon_chi, so_luong, don_gia, loai_tien")
+      .in("line_id", ids.slice(i, i + 200))
+      .neq("nguon_chi", "NMCB")
+    for (const m of (data || []) as { line_id: string; nguon: string; nguon_chi: string | null; so_luong: number | null; don_gia: number | null; loai_tien: string | null }[]) {
+      if (m.nguon === "trong_kho" || !m.nguon_chi) continue
+      const amt = (Number(m.so_luong) || 0) * (Number(m.don_gia) || 0)
+      if (amt <= 0) continue
+      const mp = dept.get(m.line_id) || new Map<string, number>()
+      mp.set(m.nguon_chi, (mp.get(m.nguon_chi) || 0) + convertCurrency(amt, m.loai_tien || "USD", byLine.get(m.line_id)?.loai_tien || "USD"))
+      dept.set(m.line_id, mp)
+    }
+  }
+  for (const [lineId, mp] of dept) {
+    const l = byLine.get(lineId)
+    const total = (Number(l?.chi_phi_dk) || 0) + (Number(l?.cong_tho) || 0)
+    const sum = [...mp.values()].reduce((a, b) => a + b, 0)
+    out.set(lineId, [
+      { nguon: "NMCB", amount: Math.max(0, Math.round((total - sum) * 100) / 100) },
+      ...[...mp.entries()].map(([nguon, amount]) => ({ nguon, amount: Math.round(amount * 100) / 100 })),
+    ])
+  }
+  return out
+}
 
 type PrintType = "su_co" | "de_nghi" | "ly_lich" | "su_co_nho" | "bao_duong" | "bao_duong_xe" | "sua_chua_nho_xe" | "ly_lich_xe" | "bao_cao_ky"
 
@@ -161,6 +194,7 @@ export default function MaintenancePrintPage() {
 
             if (recList.length === 0) return []
             const recMap = new Map(recList.map((r) => [r.id, r]))
+            const split = await loadFundingSplit(linesData.filter((d) => recMap.has(d.record_id)))
             const mapped: HistoryRow[] = linesData
               .filter((d) => recMap.has(d.record_id))
               .map((d) => {
@@ -169,6 +203,7 @@ export default function MaintenancePrintPage() {
                   ngay: rec.ngay, ma_bb: rec.ma_bb, hang_muc: rec.hang_muc,
                   ten_tb: d.ten_tb, ma_tb: d.ma_tb, noi_dung: d.noi_dung, cac_khac_phuc: d.cac_khac_phuc,
                   chi_phi_dk: d.chi_phi_dk || 0, loai_tien: d.loai_tien || "USD", cong_tho: d.cong_tho || 0,
+                  tach: split.get(d.id),
                   nguoi_thuc_hien: rec.nguoi_thuc_hien || [], nv_phu_trach: rec.nv_phu_trach, phu_trach_bao_tri: rec.phu_trach_bao_tri,
                 }
               })
@@ -284,6 +319,7 @@ export default function MaintenancePrintPage() {
 
               if (recList.length === 0) return []
               const recMap = new Map(recList.map((r) => [r.id, r]))
+              const split = await loadFundingSplit(linesData.filter((d) => recMap.has(d.record_id)))
               return linesData
                 .filter((d) => recMap.has(d.record_id))
                 .map((d) => {
@@ -293,6 +329,7 @@ export default function MaintenancePrintPage() {
                     km_dong_ho: d.km_dong_ho,
                     ten_tb: d.ten_tb, ma_tb: d.ma_tb, noi_dung: d.noi_dung, cac_khac_phuc: d.cac_khac_phuc,
                     chi_phi_dk: d.chi_phi_dk || 0, loai_tien: d.loai_tien || "USD", cong_tho: d.cong_tho || 0,
+                    tach: split.get(d.id),
                     nguoi_thuc_hien: rec.nguoi_thuc_hien || [], nv_phu_trach: rec.nv_phu_trach,
                   }
                 }).sort((a, b) => a.ngay.localeCompare(b.ngay))
@@ -357,13 +394,13 @@ export default function MaintenancePrintPage() {
             ? (
                 await supabase
                   .from("maintenance_record_lines")
-                  .select("record_id, asset_id, dispatch_vehicle_id, ma_tb, noi_dung, cac_khac_phuc, chi_phi_dk, cong_tho, loai_tien, km_dong_ho")
+                  .select("id, record_id, asset_id, dispatch_vehicle_id, ma_tb, noi_dung, cac_khac_phuc, chi_phi_dk, cong_tho, loai_tien, km_dong_ho")
                   .in("record_id", recIds)
               ).data
             : []
 
           const linesList = (rawLines || []) as {
-            record_id: string; asset_id: string | null; dispatch_vehicle_id: string | null
+            id: string; record_id: string; asset_id: string | null; dispatch_vehicle_id: string | null
             ma_tb: string; noi_dung: string | null; cac_khac_phuc: string | null
             chi_phi_dk: number; cong_tho: number; loai_tien: string; km_dong_ho: number | null
           }[]
@@ -373,6 +410,28 @@ export default function MaintenancePrintPage() {
             (!!l.asset_id && assetIdList.includes(l.asset_id)) ||
             (!!l.dispatch_vehicle_id && vehicleIdList.includes(l.dispatch_vehicle_id))
           )
+
+          // 20261243 — phần vật tư / gia công do phòng ban khác chi trả, quy về loại tiền của dòng thiết bị.
+          const deptByLine = new Map<string, Map<string, number>>()
+          {
+            const lineIds = filteredLines.map((l) => l.id)
+            const curOf = new Map(filteredLines.map((l) => [l.id, l.loai_tien || "USD"]))
+            for (let i = 0; i < lineIds.length; i += 200) {
+              const { data: mats } = await supabase
+                .from("maintenance_materials")
+                .select("line_id, nguon, nguon_chi, so_luong, don_gia, loai_tien")
+                .in("line_id", lineIds.slice(i, i + 200))
+                .neq("nguon_chi", "NMCB")
+              for (const m of (mats || []) as { line_id: string; nguon: string; nguon_chi: string | null; so_luong: number | null; don_gia: number | null; loai_tien: string | null }[]) {
+                if (m.nguon === "trong_kho" || !m.nguon_chi) continue
+                const amt = (Number(m.so_luong) || 0) * (Number(m.don_gia) || 0)
+                if (amt <= 0) continue
+                const mp = deptByLine.get(m.line_id) || new Map<string, number>()
+                mp.set(m.nguon_chi, (mp.get(m.nguon_chi) || 0) + convertCurrency(amt, m.loai_tien || "USD", curOf.get(m.line_id) || "USD"))
+                deptByLine.set(m.line_id, mp)
+              }
+            }
+          }
 
           const mergeNoidung = (common: string | null | undefined, own: string | null | undefined): string =>
             [common, own].filter(Boolean).join("\n")
@@ -396,6 +455,16 @@ export default function MaintenancePrintPage() {
               gia_tri: (l.chi_phi_dk || 0) + (l.cong_tho || 0),
               loai_tien: l.loai_tien || "USD",
               hang_muc: rec.hang_muc,
+              tach: (() => {
+                const mp = deptByLine.get(l.id)
+                if (!mp?.size) return undefined
+                const total = (l.chi_phi_dk || 0) + (l.cong_tho || 0)
+                const dept = [...mp.values()].reduce((a, b) => a + b, 0)
+                return [
+                  { nguon: "NMCB", amount: Math.max(0, Math.round((total - dept) * 100) / 100) },
+                  ...[...mp.entries()].map(([nguon, amount]) => ({ nguon, amount: Math.round(amount * 100) / 100 })),
+                ]
+              })(),
             }
             const arr = sections.get(rec.bo_phan) || []
             arr.push(row)

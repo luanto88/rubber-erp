@@ -1709,3 +1709,14 @@ Lọc ở client (`isMyMaintenanceRecord`, `maintenance-data.ts`); RLS không đ
 rồi `inventory_items(code, name)` riêng (không FK). Lọc `matchesSearchQuery` (không dấu, mọi từ phải khớp) trên mã BB / bộ phận /
 hạng mục, vật tư (mã + tên), nội dung (dòng + chung), thiết bị / xe / tài xế, nhân sự. Dòng xổ `MaintenanceLinesDetail` có prop
 `materials` (hiện "Vật tư: mã tên (SL ĐVT) — nguồn"). Phạm vi "Của tôi | Tất cả" giữ nguyên.
+
+## Nguồn chi từng dòng vật tư (2026-12-05, chờ chạy migration 20261243 + test tay)
+Ô "Nguồn chi" (phòng ban, mặc định NMCB) trên dòng Mua ngoài / Gia công ngoài; ai sửa được biên bản thì chọn; vào dấu vân tay dữ liệu
+(chỉ khi ≠ NMCB ⇒ yêu cầu cũ không đổi hash). `computeKtStatuses`: dòng nguồn ≠ NMCB KHÔNG qua kho — `KtItemStatus.nguonChi`,
+có = SL dòng phiếu cùng nguồn Hoàn tất (+ phân bổ), đang đề nghị = phiếu Nháp; `draftByNguon`. Gửi ký biên bản cần phiếu phòng ban Hoàn tất
+đủ SL (`describeKtShortage` nhóm "Phần phòng ban chi trả"). Xuất kho khi ký bỏ dòng ≠ NMCB. Khung vật tư: MỘT nút "Lập đề nghị mua (N phiếu)" lập / cập nhật
+mọi phiếu cần theo từng nguồn (`purchase-draft` body `{nguonChi}`, gọi tuần tự; 1 phiếu ⇒ mở thẳng, nhiều ⇒ liệt kê link tại chỗ). Thẻ chi phí: "Trong đó PHK chi trả". Lớn/Nhỏ theo TỔNG. F07 + F01/F02: giá trị kèm
+"(NMCB … · PHK …)". Chưa làm: tách nguồn ở thống kê chu kỳ thiết bị (`/tb`, Lý lịch → Thống kê).
+- Thống kê chu kỳ thiết bị (2026-12-06): `loadEquipmentStats` trả `EquipmentStatsEvent.dept_costs` (phần vật tư / gia công phòng ban
+  khác chi trả, quy về loại tiền của dòng theo tỷ giá nhà máy); `costTextWithSplit` (`src/lib/equipment-stats.ts`) in
+  "$395 (NMCB $50 · PHK $345)" ở bảng chu kỳ (`/tb`, Lý lịch → Thống kê) và bảng tóm tắt nhiều thiết bị. Chỉ khi xem được giá.

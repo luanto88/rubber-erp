@@ -84,15 +84,46 @@ export const PURCHASE_MODUN = "purchase"
 /** Ngưỡng cảnh báo lệch đơn giá so với giá gợi ý. */
 export const PRICE_DEVIATION_LIMIT_PCT = 10
 
-/** "01/ĐNMVT" — số quay về 01 mỗi năm. */
-export function formatSoPhieu(so: number | null | undefined): string {
-  if (!so || so <= 0) return "—/ĐNMVT"
-  return `${String(so).padStart(2, "0")}/ĐNMVT`
+// ── Nguồn chi (2026-12-05, migration 20261243) ──
+// Mã phòng ban (departments.code) chi trả. NMCB = Nhà máy: luồng cũ (ký số, nhập kho tạm). Phòng ban khác (PHK, KHXD…):
+// phiếu riêng KHÔNG ký số, KHÔNG PDF, KHÔNG nhập kho, Nháp → Hoàn tất; số phiếu dãy riêng "NN/ĐNMVT-PHK".
+export const NGUON_CHI_NHA_MAY = "NMCB"
+
+export function normalizeNguonChi(v: unknown): string {
+  const s = typeof v === "string" ? v.trim().toUpperCase() : ""
+  return s || NGUON_CHI_NHA_MAY
+}
+
+/** true = Nhà máy chi trả (luồng ký số + kho). */
+export function isFactoryFunding(nguon: string | null | undefined): boolean {
+  return normalizeNguonChi(nguon) === NGUON_CHI_NHA_MAY
+}
+
+/** 20261243 — phần vật tư / gia công của biên bản do phòng ban khác chi trả (in ghi chú dưới bảng phiếu NMCB). */
+export type PurchaseFundingNote = {
+  nguonChi: string
+  items: { name: string; qty: number; unit: string | null; amount: number; loaiTien: string }[]
+  phieu: string[]
+}
+
+/** Câu ghi chú: "Phần PHK chi trả: Turbo 1 bộ (300 USD), Phe cài 1 (200 USD) — phiếu 01/ĐNMVT-PHK". */
+export function fundingNoteText(n: PurchaseFundingNote): string {
+  const items = n.items
+    .map((it) => `${it.name} ${it.qty}${it.unit ? ` ${it.unit}` : ""}${it.amount > 0 ? ` (${formatMoney(it.amount, it.loaiTien)} ${it.loaiTien})` : ""}`)
+    .join(", ")
+  return `Phần ${n.nguonChi} chi trả: ${items}${n.phieu.length ? ` — phiếu ${n.phieu.join(", ")}` : " — chưa lập phiếu"}`
+}
+
+/** "01/ĐNMVT" (Nhà máy) / "01/ĐNMVT-PHK" (phòng ban chi trả) — số quay về 01 mỗi năm, dãy riêng mỗi nguồn. */
+export function formatSoPhieu(so: number | null | undefined, nguon?: string | null): string {
+  const suffix = isFactoryFunding(nguon) ? "" : `-${normalizeNguonChi(nguon)}`
+  if (!so || so <= 0) return `—/ĐNMVT${suffix}`
+  return `${String(so).padStart(2, "0")}/ĐNMVT${suffix}`
 }
 
 /** Nhãn đầy đủ kèm năm (số trùng giữa các năm là bình thường). */
-export function formatSoPhieuFull(so: number | null | undefined, nam: number | null | undefined): string {
-  return nam ? `${formatSoPhieu(so)} (${nam})` : formatSoPhieu(so)
+export function formatSoPhieuFull(so: number | null | undefined, nam: number | null | undefined, nguon?: string | null): string {
+  return nam ? `${formatSoPhieu(so, nguon)} (${nam})` : formatSoPhieu(so, nguon)
 }
 
 /** % lệch của `price` so với `suggested`; null nếu không có giá gợi ý hợp lệ. */
@@ -201,6 +232,8 @@ export type PurchaseRequestRow = {
   /** GĐ2g: phiếu lập từ biên bản bảo trì (vật tư mua ngoài) — nhập cứng vào Kho tạm KT. */
   maintenance_record_id?: string | null
   lap_boi_id?: string | null
+  /** 20261243 — mã phòng ban chi trả; NMCB = Nhà máy (mặc định). */
+  nguon_chi?: string | null
 }
 
 /** Thông tin biên bản bảo trì nguồn của phiếu (GĐ2g). */

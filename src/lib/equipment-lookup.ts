@@ -24,6 +24,7 @@ import {
   type EquipmentStatsResponse,
 } from "@/lib/equipment-stats"
 import { getFactoryTodayISO } from "@/lib/date-utils"
+import { buildUsdRates, convertWithRates } from "@/lib/currency"
 
 const CHUNK = 200
 /** Biên bản hiện cho người đã đăng nhập — bỏ "huy" và "tu_choi" (dữ liệu cũ). */
@@ -597,12 +598,15 @@ export async function loadEquipmentStats(
   const usedLines = lines.filter((l) => recordById.has(l.record_id))
 
   // Vật tư của các dòng → khoá nhóm như tab Vật tư (mã vật tư kho, không có thì tên chuẩn hoá).
-  const mats: { line_id: string; inventory_item_id: string | null; ten_vat_tu: string }[] = []
+  const mats: {
+    line_id: string; inventory_item_id: string | null; ten_vat_tu: string
+    nguon: string | null; nguon_chi: string | null; so_luong: number | null; don_gia: number | null; loai_tien: string | null
+  }[] = []
   const lineIds = usedLines.map((l) => l.id)
   for (let i = 0; i < lineIds.length; i += CHUNK) {
     const { data, error } = await admin
       .from("maintenance_materials")
-      .select("line_id, inventory_item_id, ten_vat_tu")
+      .select("*")
       .eq("factory_id", target.factoryId)
       .in("line_id", lineIds.slice(i, i + CHUNK))
     if (error) throw new Error(error.message)
@@ -642,6 +646,19 @@ export async function loadEquipmentStats(
     matsByLine.set(m.line_id, list)
   }
 
+  const matsRawByLine = new Map<string, typeof mats>()
+  for (const m of mats) {
+    const list = matsRawByLine.get(m.line_id) || []
+    list.push(m)
+    matsRawByLine.set(m.line_id, list)
+  }
+  let rates: Record<string, number> = buildUsdRates({})
+  if (opts.canSeeCost && mats.some((m) => (m.nguon_chi || "NMCB") !== "NMCB")) {
+    const { data: fac } = await admin.from("factories").select("*").eq("id", target.factoryId).maybeSingle()
+    const row = (fac || {}) as Record<string, unknown>
+    rates = buildUsdRates({ vnd: Number(row.ty_gia_usd_vnd) || null, khr: Number(row.ty_gia_usd_khr) || null })
+  }
+
   const linesByRecord = new Map<string, StatsLineRow[]>()
   for (const l of usedLines) {
     const list = linesByRecord.get(l.record_id) || []
@@ -665,6 +682,22 @@ export async function loadEquipmentStats(
       material_names: [...new Set(lm.map((m) => m.name).filter(Boolean))],
     }
     if (opts.canSeeCost) {
+      // 20261243 — phần vật tư / gia công do phòng ban khác chi trả, quy về loại tiền của dòng thiết bị.
+      const dept = new Map<string, { nguon_chi: string; loai_tien: string; amount: number }>()
+      for (const l of ls) {
+        const cur = l.loai_tien || "USD"
+        for (const m of matsRawByLine.get(l.id) || []) {
+          const ng = (m.nguon_chi || "NMCB").trim().toUpperCase()
+          if (m.nguon === "trong_kho" || ng === "NMCB") continue
+          const amt = (Number(m.so_luong) || 0) * (Number(m.don_gia) || 0)
+          if (amt <= 0) continue
+          const k = `${ng}|${cur}`
+          const cell = dept.get(k) || { nguon_chi: ng, loai_tien: cur, amount: 0 }
+          cell.amount += convertWithRates(amt, m.loai_tien || "USD", cur, rates)
+          dept.set(k, cell)
+        }
+      }
+      if (dept.size) ev.dept_costs = [...dept.values()].map((d) => ({ ...d, amount: Math.round(d.amount * 100) / 100 }))
       const costs = new Map<string, number>()
       for (const l of ls) {
         const amount = Number(l.chi_phi_dk ?? 0) + Number(l.cong_tho ?? 0)

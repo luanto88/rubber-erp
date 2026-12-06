@@ -49,6 +49,8 @@ export function JobSheet({
   caOptions,
   personLines,
   hiddenPersonLines,
+  crossPersonLines,
+  crossConflictText,
   defaultCa,
   canEditLine,
   canCreateCa,
@@ -83,6 +85,10 @@ export function JobSheet({
   personLines?: SheetLineDraft[]
   /** L1 — dòng của người này do người khác chấm cho ca khác (đang ẩn) — chỉ để kiểm trùng. */
   hiddenPersonLines?: SheetLineDraft[]
+  /** 2026-12-05 — tổ dùng chung: dòng của người này ở phiếu dây chuyền kia — chặn trùng giờ / ca giữa 2 phiếu. */
+  crossPersonLines?: SheetLineDraft[]
+  /** Câu báo khi trùng dòng ở dây chuyền kia. */
+  crossConflictText?: (hit: SheetLineDraft) => string
   /** A4 — ca mặc định khi giao mới (ca của trực ca đang đăng nhập). */
   defaultCa?: string
   /** A4b — người đăng nhập sửa được dòng này không (giữ chỗ theo người giao). Không truyền = sửa được. */
@@ -334,7 +340,8 @@ export function JobSheet({
   const needCa = phanCa && selCas.length === 0 && (hasContent(drafts[""]) || hasContent(drafts[curCa]))
   /** L3 — phân công đang soạn (sẽ gửi lên khi bấm Xong) trùng phân công khác của cùng người ⇒ câu báo; không ⇒ null. */
   const conflictMsg = (() => {
-    const pool = [...(hiddenPersonLines || []), ...others]
+    const cross = new Set(crossPersonLines || [])
+    const pool = [...(hiddenPersonLines || []), ...others, ...(crossPersonLines || [])]
     if (pool.length === 0) return null
     for (const k of Object.keys(drafts)) {
       const d = drafts[k]
@@ -344,6 +351,7 @@ export function JobSheet({
       if (!f) continue
       const hit = lineConflicts(phanCa ? { ...f, ca_phan_cong: k } : f, pool, { phanCa, khung: isKhung })[0]
       if (!hit) continue
+      if (cross.has(hit) && crossConflictText) return crossConflictText(hit)
       const ten = ownerName?.(hit.lap_boi) || "?"
       return phanCa
         ? T("trungCaPhanCong", { ca: caOptions!.find((o) => o.code === hit.ca_phan_cong)?.label || hit.ca_phan_cong, ten })

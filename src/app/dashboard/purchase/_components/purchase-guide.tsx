@@ -124,6 +124,17 @@ export function PurchaseGuide() {
         </ul>
       </InspectorCard>
 
+      <InspectorCard title="Nguồn chi: Nhà máy (NMCB) hay phòng ban khác chi trả" icon={BadgeDollarSign}>
+        <ul className="list-disc space-y-1.5 pl-5">
+          <li>Mỗi dòng <b>Mua ngoài / Gia công ngoài</b> trên biên bản có ô <b>Nguồn chi</b> (mặc định <b>NMCB</b> = Nhà máy). Chọn phòng ban khác (vd <b>PHK</b>) khi phòng ban đó chi trả. Khoá khi biên bản đã gửi ký.</li>
+          <li>Phần NMCB đi như cũ: đề nghị <b>ký số</b> → nhập kho → ký biên bản tự xuất kho.</li>
+          <li>Phần phòng ban khác: nút <b>“Lập phiếu PHK chi trả”</b> tạo phiếu số riêng <b>NN/ĐNMVT-PHK</b> — <b>không ký số, không PDF, không nhập kho</b>; lập xong bấm <b>“Hoàn tất”</b>. Biên bản chỉ gửi ký được khi phiếu phòng ban đã Hoàn tất đủ số lượng.</li>
+          <li>Phiếu NMCB lập từ biên bản chỉ liệt kê dòng NMCB; phần phòng ban chi trả in thành <b>ghi chú dưới bảng</b>.</li>
+          <li>Lớn / Nhỏ tính theo <b>tổng</b> mọi nguồn; báo cáo F07 / lý lịch ghi tổng kèm dòng tách “(NMCB … · PHK …)”.</li>
+          <li>Danh sách + Thống kê lọc <b>Nguồn chi</b> (mặc định NMCB). Admin huỷ / mở lại về Nháp phiếu phòng ban đã Hoàn tất (mở lại bị chặn khi biên bản đã gửi ký).</li>
+        </ul>
+      </InspectorCard>
+
       <InspectorCard title="Ký duyệt & theo dõi" icon={FileSignature}>
         <ul className="list-disc space-y-1.5 pl-5">
           <li>Thứ tự cứng: Người đề nghị → Giám đốc → Kế toán. Tab <b>“Chờ tôi xử lý”</b> gom phiếu tới lượt bạn ký hoặc ghi nhận mua.</li>

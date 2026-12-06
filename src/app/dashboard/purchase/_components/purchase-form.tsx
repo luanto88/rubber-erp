@@ -76,7 +76,7 @@ type Suggestion = { value: number; source: "lan_mua_truoc" | "cung_nhom" | "danh
 type ShortRecord = {
   recordId: string
   maBb: string | null
-  items: { itemId: string; shortage: number; pendingRequested: number }[]
+  items: { itemId: string; shortage: number; pendingRequested: number; nguonChi?: string }[]
 }
 
 let keySeq = 0
@@ -327,6 +327,10 @@ export function PurchaseForm({
   const [keToanId, setKeToanId] = useState<string>(existing?.request.ke_toan_user_id || "")
   const [ghiChu, setGhiChu] = useState(existing?.request.ghi_chu || "")
   const [boPhan, setBoPhan] = useState<string>(existing?.request.bo_phan || "")
+  // 20261243 — nguồn chi (phòng ban chi trả). NMCB = Nhà máy (ký số). Phiếu đã có số khoá nguồn (dãy số riêng).
+  const [nguonChi, setNguonChi] = useState<string>(existing?.request.nguon_chi || "NMCB")
+  const [departments, setDepartments] = useState<{ code: string; name: string }[]>([])
+  const deptFunded = nguonChi !== "NMCB"
   // Ngày lập phiếu — lập bù / lùi ngày (tối đa 60 ngày, admin không giới hạn; phiếu đã có số khoá năm).
   const [ngayLap, setNgayLap] = useState<string>(existing?.request.ngay || getFactoryTodayISO())
   const [isAdmin, setIsAdmin] = useState(false)
@@ -366,7 +370,9 @@ export function PurchaseForm({
     const ids = new Set<string>()
     if (existing?.request.maintenance_record_id) ids.add(existing.request.maintenance_record_id)
     if (l.maintenance_record_id) ids.add(l.maintenance_record_id)
-    for (const r of shortRecords) if (r.items.some((it) => it.itemId === l.item_id && it.shortage > 0)) ids.add(r.recordId)
+    for (const r of shortRecords) {
+      if (r.items.some((it) => it.itemId === l.item_id && it.shortage > 0 && (it.nguonChi || "NMCB") === nguonChi)) ids.add(r.recordId)
+    }
     return [...ids]
   }
   const [saving, setSaving] = useState<"" | "save" | "submit">("")
@@ -402,6 +408,12 @@ export function PurchaseForm({
           fetchApprovers(),
         ])
         if (!alive) return
+        void supabase
+          .from("departments")
+          .select("code, name, sort_order")
+          .eq("is_active", true)
+          .order("sort_order")
+          .then(({ data }) => { if (alive) setDepartments(((data || []) as { code: string; name: string }[]).map((d) => ({ code: d.code, name: d.name }))) })
         setCurrencyRates({ vnd: fac?.ty_gia_usd_vnd as number | null, khr: fac?.ty_gia_usd_khr as number | null })
         setItems(all)
         setCategories((cats || []) as CategoryOpt[])
@@ -492,10 +504,13 @@ export function PurchaseForm({
     setError(null)
     const errs: string[] = []
     if (!boPhan) errs.push("Chưa chọn Bộ phận")
-    if (!giamDocId) errs.push("Chưa chọn Giám đốc nhà máy")
-    if (!keToanId) errs.push("Chưa chọn Kế toán")
-    if (giamDocId && giamDocId === keToanId) errs.push("Giám đốc và Kế toán phải là 2 người khác nhau")
-    if ([giamDocId, keToanId].includes(userId)) errs.push("Người đề nghị không được đồng thời là người ký duyệt")
+    // Phiếu phòng ban chi trả không ký số ⇒ không cần Giám đốc / Kế toán.
+    if (!deptFunded) {
+      if (!giamDocId) errs.push("Chưa chọn Giám đốc nhà máy")
+      if (!keToanId) errs.push("Chưa chọn Kế toán")
+      if (giamDocId && giamDocId === keToanId) errs.push("Giám đốc và Kế toán phải là 2 người khác nhau")
+      if ([giamDocId, keToanId].includes(userId)) errs.push("Người đề nghị không được đồng thời là người ký duyệt")
+    }
     if (!ngayLap) errs.push("Chưa chọn ngày lập phiếu")
     else {
       if (ngayLap > today) errs.push("Ngày lập phiếu không được sau hôm nay")
@@ -544,10 +559,23 @@ export function PurchaseForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: existing?.request.id || null,
-          loaiTien, giamDocUserId: giamDocId, keToanUserId: keToanId, ghiChu, boPhan, ngay: ngayLap, lines: payloadLines,
+          loaiTien, giamDocUserId: deptFunded ? null : giamDocId, keToanUserId: deptFunded ? null : keToanId,
+          ghiChu, boPhan, ngay: ngayLap, nguonChi, lines: payloadLines,
         }),
       })
       const json = await readJson<{ id: string }>(res)
+      if (deptFunded) {
+        // Phiếu phòng ban: "Lưu & hoàn tất" = lưu rồi chốt Hoàn tất (không ký số).
+        if (submitAfter) {
+          await readJson(await authFetch(`/api/purchase/requests/${json.id}/complete`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "complete" }),
+          }))
+        }
+        await onSaved(json.id, false)
+        return
+      }
       await onSaved(json.id, submitAfter)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không lưu được phiếu")
@@ -570,7 +598,11 @@ export function PurchaseForm({
     <div className="space-y-4">
       {/* Người ký */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
-        <h3 className="text-sm font-extrabold text-slate-700 mb-3">Người ký duyệt (thứ tự: Người đề nghị → Giám đốc → Kế toán)</h3>
+        <h3 className="text-sm font-extrabold text-slate-700 mb-3">
+          {deptFunded
+            ? `Phiếu do ${nguonChi} chi trả — không ký số, không nhập kho (Nháp → Hoàn tất)`
+            : "Người ký duyệt (thứ tự: Người đề nghị → Giám đốc → Kế toán)"}
+        </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-3">
           <div>
             <label className={labelCls}>Ngày lập phiếu *</label>
@@ -593,6 +625,23 @@ export function PurchaseForm({
             </select>
           </div>
           <div>
+            <label className={labelCls}>Nguồn chi *</label>
+            <select
+              className={`${inputCls} ${deptFunded ? "border-violet-400 bg-violet-50 font-bold text-violet-700" : ""}`}
+              value={nguonChi}
+              disabled={!!existing?.request.id}
+              title={existing?.request.id ? "Phiếu đã có số — không đổi nguồn chi (mỗi nguồn 1 dãy số riêng)" : "Phòng ban chi trả"}
+              onChange={(e) => setNguonChi(e.target.value)}
+            >
+              <option value="NMCB">NMCB (Nhà máy)</option>
+              {departments.filter((d) => d.code !== "NMCB").map((d) => (
+                <option key={d.code} value={d.code}>{d.code} — {d.name}</option>
+              ))}
+              {nguonChi !== "NMCB" && !departments.some((d) => d.code === nguonChi) && <option value={nguonChi}>{nguonChi}</option>}
+            </select>
+          </div>
+          {!deptFunded && (<>
+          <div>
             <label className={labelCls}>Giám đốc nhà máy *</label>
             <select className={inputCls} value={giamDocId} onChange={(e) => setGiamDocId(e.target.value)}>
               <option value="">— Chọn —</option>
@@ -612,6 +661,7 @@ export function PurchaseForm({
             </select>
             {approvers?.keToanFallback && <p className="text-[11px] text-amber-600 mt-1">Không tìm thấy nhân viên thuộc NMCB — đang hiện toàn nhà máy.</p>}
           </div>
+          </>)}
           <div>
             <label className={labelCls}>Loại tiền</label>
             <select className={inputCls} value={loaiTien} onChange={(e) => setLoaiTien(e.target.value)}>
@@ -888,7 +938,7 @@ export function PurchaseForm({
           {saving === "save" ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Lưu nháp
         </button>
         <button type="button" disabled={!!saving} onClick={() => handleSave(true)} className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md disabled:opacity-60">
-          {saving === "submit" ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />} Lưu & gửi ký
+          {saving === "submit" ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />} {deptFunded ? "Lưu & hoàn tất" : "Lưu & gửi ký"}
         </button>
       </div>
 

@@ -60,6 +60,12 @@ export async function findPendingAdjustment(parentId: string): Promise<{ id: str
   return (data as { id: string; so: number; nam: number } | null) || null
 }
 
+/** 20261243 — mã nguồn chi hợp lệ: mã phòng ban đang dùng (departments, dùng chung toàn hệ thống). */
+export async function isValidNguonChi(code: string): Promise<boolean> {
+  const { data } = await getSupabaseAdmin().from("departments").select("code").eq("code", code).eq("is_active", true).maybeSingle()
+  return !!data
+}
+
 export async function insertPurchaseLog(params: {
   requestId: string
   factoryId: string

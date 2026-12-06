@@ -20,7 +20,7 @@ if (!fac) throw new Error("Không thấy nhà máy " + factoryCode)
 const { loadPurchaseStats } = await import("../src/lib/purchase/stats-server.ts")
 const { buildPurchaseStatsSummary } = await import("../src/lib/purchase/stats.ts")
 const STATUSES = ["da_duyet", "dang_mua", "hoan_tat", "dong"]
-const res = await loadPurchaseStats({ factoryId: fac.id, userId: "00000000-0000-0000-0000-000000000000", scope: "all", from, to, boPhan: [], kinds: [], statuses: STATUSES })
+const res = await loadPurchaseStats({ factoryId: fac.id, userId: "00000000-0000-0000-0000-000000000000", scope: "all", from, to, boPhan: [], nguon: [], kinds: [], statuses: STATUSES })
 const sum = buildPurchaseStatsSummary(res.rows, res.rates, { from, to })
 
 // ── Tính tay (độc lập) ──

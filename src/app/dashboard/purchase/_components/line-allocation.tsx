@@ -19,8 +19,8 @@ import {
 function fmt(n: number) {
   return Number(n || 0).toLocaleString("vi-VN", { maximumFractionDigits: 3 })
 }
-function soPhieu(so: number, nam: number) {
-  return `${String(so).padStart(2, "0")}/ĐNMVT (${nam})`
+function soPhieu(so: number, nam: number, nguon?: string | null) {
+  return `${String(so).padStart(2, "0")}/ĐNMVT${nguon && nguon !== "NMCB" ? `-${nguon}` : ""} (${nam})`
 }
 
 // ── Phía phiếu đề nghị ───────────────────────────────────────────────────────
@@ -262,6 +262,8 @@ export function RecordAllocateModal(props: {
   kind: "vat_tu" | "dich_vu"
   /** Phần biên bản còn thiếu chưa có nguồn — gợi ý SL. */
   suggest: number
+  /** 20261243 — nguồn chi của dòng biên bản; chỉ hiện phiếu cùng nguồn. */
+  nguonChi?: string
   onClose: () => void
   onDone: () => void
 }) {
@@ -274,7 +276,7 @@ export function RecordAllocateModal(props: {
   const reload = async () => {
     setLoading(true)
     try {
-      const { candidates } = await fetchAllocationCandidates(props.recordId, props.itemId)
+      const { candidates } = await fetchAllocationCandidates(props.recordId, props.itemId, props.nguonChi)
       setRows(candidates)
       setQtyByLine(
         Object.fromEntries(
@@ -290,7 +292,7 @@ export function RecordAllocateModal(props: {
   useEffect(() => {
     void reload()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.recordId, props.itemId])
+  }, [props.recordId, props.itemId, props.nguonChi])
 
   const apply = async (c: AllocationCandidate, qty: number) => {
     setBusyLine(c.lineId)

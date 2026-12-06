@@ -51,7 +51,7 @@ export async function buildPurchaseReportXlsx(input: PurchaseReportInput): Promi
   }
   r++
 
-  const headers = ["STT", "Số đề nghị", "Ngày lập", "Ngày duyệt", "Loại phiếu", "Bộ phận", "Vật tư", "ĐVT", "SL", "Đơn giá", "Thành tiền", "Đã mua", "Số biên bản", "Ghi chú", "Loại tiền"]
+  const headers = ["STT", "Số đề nghị", "Ngày lập", "Ngày duyệt", "Loại phiếu", "Bộ phận", "Vật tư", "ĐVT", "SL", "Đơn giá", "Thành tiền", "Đã mua", "Số biên bản", "Ghi chú", "Loại tiền", ...(input.showNguon ? ["Nguồn chi"] : [])]
   const headRow = ws.getRow(r)
   headRow.values = headers
   headRow.height = 30
@@ -66,7 +66,7 @@ export async function buildPurchaseReportXlsx(input: PurchaseReportInput): Promi
     const x = ws.getRow(firstData + i)
     x.values = [
       i + 1,
-      `${String(row.so).padStart(2, "0")}/ĐNMVT (${row.nam})${row.lapBu ? " — Lập bù" : ""}`,
+      `${String(row.so).padStart(2, "0")}/ĐNMVT${row.nguonChi && row.nguonChi !== "NMCB" ? `-${row.nguonChi}` : ""} (${row.nam})${row.lapBu ? " — Lập bù" : ""}`,
       fmtStatsDate(row.ngay),
       fmtStatsDate(row.ngayDuyet),
       PURCHASE_REQUEST_KIND_LABEL[row.kind],
@@ -80,6 +80,7 @@ export async function buildPurchaseReportXlsx(input: PurchaseReportInput): Promi
       row.bienBan.map((b) => b.ma).join(", "),
       row.ghiChu || "",
       row.loaiTien,
+      ...(input.showNguon ? [row.nguonChi] : []),
     ]
     x.eachCell({ includeEmpty: true }, (c, col) => {
       c.font = font
@@ -128,6 +129,7 @@ export async function buildPurchaseReportXlsx(input: PurchaseReportInput): Promi
   }
   const widths = [6, 22, 12, 12, 13, 13, 40, 8, 10, 14, 16, 10, 20, 24, 9]
   widths.forEach((w, i) => { ws.getColumn(i + 1).width = w })
+  if (input.showNguon) ws.getColumn(16).width = 12
   ws.views = [{ state: "frozen", ySplit: firstData - 1 }]
 
   // ── Sheet 2 ───────────────────────────────────────────────────────────
@@ -160,6 +162,10 @@ export async function buildPurchaseReportXlsx(input: PurchaseReportInput): Promi
   y += 2
   section("Theo bộ phận (USD)", ["Bộ phận", "Mua vật tư", "Gia công", "Tổng", "Tỷ trọng %", "Số phiếu"],
     sm.byBoPhan.map((b) => [b.boPhan, round2(b.vatTuUsd), round2(b.giaCongUsd), round2(b.totalUsd), round2(b.pct), b.requests]))
+  if (input.showNguon) {
+    section("Theo nguồn chi (USD)", ["Nguồn chi", "Tổng", "Thực chi", "Số phiếu"],
+      sm.byNguon.map((n) => [n.nguonChi === "NMCB" ? "NMCB (Nhà máy)" : `${n.nguonChi} chi trả`, round2(n.usd), round2(n.thucChiUsd), n.requests]))
+  }
   section("Theo loại phiếu (USD)", ["Loại phiếu", "Tổng", "Số phiếu"], sm.byKind.map((k) => [k.label, round2(k.usd), k.requests]))
   section(`Theo thời gian (${sm.timeStep === "day" ? "ngày" : sm.timeStep === "week" ? "tuần" : "tháng"}, USD)`, ["Kỳ", "Chi phí", "Số phiếu", "Số dòng"],
     sm.byTime.map((t) => [t.label, round2(t.usd), t.requests, t.lines]))

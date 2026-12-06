@@ -474,3 +474,27 @@ Migration `20261237_purchase_stats_and_adjust_item.sql` (**chạy tay TRƯỚC d
 - Modal "Sửa giá" lệch > 10% ⇒ nút "Lập phiếu điều chỉnh với giá …" mở AdjustModal điền sẵn dòng + giá.
 - Kho vật tư: hộp "Hủy phiếu" (danh sách + trang chi tiết phiếu) với phiếu NHẬP gắn đề nghị ⇒ khối vàng liệt kê vật tư thiếu tồn
   để huỷ + chứng từ đã dùng (`PurchaseImportUsageNote`, API `GET /api/purchase/import-usage`). DB vẫn tự chặn âm tồn.
+
+## Nguồn chi theo phòng ban (2026-12-05, chờ chạy migration 20261243 + test tay)
+Người dùng chốt (bàn giao `.claude/plans/ban-giao-diem-danh-hanh-chinh-va-nguon-chi-2026-12-05.md` Phần B). Migration
+`20261243_purchase_funding_source.sql` (**chạy tay TRƯỚC deploy**; mọi `CREATE OR REPLACE purchase_recompute_request /
+purchase_allocate_line` về sau chép từ file này):
+- `purchase_requests.nguon_chi` / `maintenance_materials.nguon_chi` = mã phòng ban (`departments.code`), DEFAULT 'NMCB' (dữ liệu cũ).
+  NMCB = Nhà máy: luồng cũ. Phòng ban khác = phiếu **không ký số, không PDF (chỉ hiển thị dòng), không nhập kho, không thông báo**,
+  trạng thái Nháp → Hoàn tất (`POST /api/purchase/requests/[id]/complete` `{action: complete | reopen, lyDo}`; reopen chỉ admin, chặn
+  khi biên bản gắn phiếu đã gửi ký). Admin huỷ được phiếu phòng ban Hoàn tất. Không có phiếu điều chỉnh / ghi nhận mua / sửa giá thực tế.
+- Số phiếu dãy riêng theo (nhà máy, nguồn, năm): `get_next_purchase_so_nguon`; hiển thị `formatSoPhieu(so, nguon)` = "01/ĐNMVT-PHK".
+  Unique (factory, nguon_chi, nam, so). `purchase_recompute_request` bỏ qua phiếu phòng ban.
+- Form: ô "Nguồn chi" (khoá khi phiếu đã có số); phiếu phòng ban ẩn Giám đốc / Kế toán, nút "Lưu & hoàn tất". Danh sách + Thống kê lọc
+  nguồn (mặc định NMCB, `?nguon=`); nhiều nguồn ⇒ cột "Nguồn chi" + tổng theo nguồn (màn hình, PDF, Excel sheet tổng hợp). Thống kê: phiếu
+  phòng ban Hoàn tất ⇒ đã mua = SL, thực chi = thành tiền.
+- Phiếu NMCB lập từ biên bản: API chi tiết trả `fundingNotes`; PDF + banner in "Phần PHK chi trả: … — phiếu 01/ĐNMVT-PHK" dưới bảng.
+- Phân bổ "Dùng đề nghị có sẵn": cùng nguồn (RPC + `allocation-candidates?nguon=`). Giá tham chiếu dùng chung (phiếu phòng ban Hoàn tất
+  nằm trong INSIGHT_APPROVED).
+
+## Số phiếu ≥ 100 bị cắt trong chuỗi RPC (2026-12-06, chờ chạy migration 20261244)
+`lpad(so::text, 2, '0')` của Postgres CẮT chuỗi dài hơn 2 ký tự (177 → "17") ⇒ ghi chú phiếu kho "Đổi mã theo phiếu điều chỉnh
+17/ĐNMVT", nhật ký, câu báo lỗi ghi sai số. Migration `20261244_fix_lpad_so_truncation.sql` vá TẠI CHỖ mọi hàm public có mẫu này
+(pg_get_functiondef + regexp ⇒ `lpad(x, greatest(2, length(x)), '0')`) và sửa ghi chú 2 phiếu kho của phiếu 170. Mọi
+`CREATE OR REPLACE` chép từ file cũ (20261008, 20261124, 20261125, 20261129, 20261237, 20261240) PHẢI sửa lpad như trên.
+Phía client dùng `padStart` (không cắt) — không ảnh hưởng.

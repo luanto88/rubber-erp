@@ -30,11 +30,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const { data: request } = await supabaseAdmin
       .from("purchase_requests")
-      .select("id, factory_id, nam, so, nguoi_de_nghi_id, giam_doc_user_id, ke_toan_user_id, trang_thai, yeu_cau_ky_id")
+      .select("id, factory_id, nam, so, nguoi_de_nghi_id, giam_doc_user_id, ke_toan_user_id, trang_thai, yeu_cau_ky_id, nguon_chi")
       .eq("id", id)
       .eq("factory_id", actor.factoryId)
       .maybeSingle()
     if (!request) return NextResponse.json({ error: "Không tìm thấy phiếu" }, { status: 404 })
+    if (request.nguon_chi && request.nguon_chi !== "NMCB") {
+      return NextResponse.json({ error: `Phiếu do ${request.nguon_chi} chi trả không ký số — bấm "Hoàn tất"` }, { status: 409 })
+    }
     if (request.nguoi_de_nghi_id !== actor.userId) {
       return NextResponse.json({ error: "Chỉ người đề nghị được gửi ký" }, { status: 403 })
     }

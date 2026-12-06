@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import dynamic from "next/dynamic"
 import { createPortal } from "react-dom"
 import Link from "next/link"
+import { supabase } from "@/lib/supabase"
 import { useRouter, useSearchParams } from "next/navigation"
 import { AlertTriangle, BarChart3, Bell, ClipboardList, Clock, PackageCheck, PenTool, Plus, QrCode, Search, ShoppingCart, X } from "lucide-react"
 import { GiaCongIcon } from "./_components/gia-cong-icon"
@@ -124,6 +125,21 @@ function PurchaseListInner() {
   const [search, setSearch] = useState("")
   const [boPhanFilter, setBoPhanFilter] = useState<string[]>([])
   const [kindFilter, setKindFilter] = useState<string[]>([])
+  // 20261243 — nguồn chi (phòng ban chi trả), mặc định NMCB (người dùng chốt). Rỗng = mọi nguồn.
+  const [nguonFilter, setNguonFilter] = useState<string[]>(["NMCB"])
+  const [nguonOptions, setNguonOptions] = useState<string[]>(["NMCB"])
+  useEffect(() => {
+    void supabase
+      .from("departments")
+      .select("code, sort_order")
+      .eq("is_active", true)
+      .order("sort_order")
+      .then(({ data }) => {
+        const codes = ((data || []) as { code: string }[]).map((d) => d.code).filter((c) => c !== "NMCB")
+        setNguonOptions(["NMCB", ...codes])
+      })
+  }, [])
+  const nguonFilterActive = !(nguonFilter.length === 1 && nguonFilter[0] === "NMCB")
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [toast, setToast] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
@@ -168,6 +184,7 @@ function PurchaseListInner() {
       if (from) qs.set("from", from)
       if (to) qs.set("to", to)
       if (boPhanFilter.length) qs.set("bo_phan", boPhanFilter.join(","))
+      if (nguonFilter.length) qs.set("nguon", nguonFilter.join(","))
       const json = await readJson<{ rows: ListRow[]; canAll: boolean }>(await authFetch(`/api/purchase/requests?${qs}`))
       setRows(json.rows)
       setCanAll(json.canAll)
@@ -176,7 +193,7 @@ function PurchaseListInner() {
     } finally {
       setLoading(false)
     }
-  }, [tab, gcSub, from, to, boPhanFilter, kindFilter])
+  }, [tab, gcSub, from, to, boPhanFilter, kindFilter, nguonFilter])
 
   useEffect(() => {
     if (user) void load()
@@ -192,7 +209,7 @@ function PurchaseListInner() {
     if (!q) return rows
     return rows.filter((r) =>
       normalizeName(
-        `${formatSoPhieuFull(r.so, r.nam)} ${r.nguoi_de_nghi_ten || ""} ${r.ghi_chu || ""} ${(r.lines || [])
+        `${formatSoPhieuFull(r.so, r.nam, r.nguon_chi)} ${r.nguoi_de_nghi_ten || ""} ${r.ghi_chu || ""} ${(r.lines || [])
           .map((l) => `${l.current_item_code || ""} ${l.item_code || ""} ${l.item_name}`)
           .join(" ")}`,
       ).includes(q),
@@ -316,7 +333,7 @@ function PurchaseListInner() {
         <StatCard icon={AlertTriangle} label="Cần hàng gấp / quá hạn" value={stats.gap} valueTone={stats.gap > 0 ? "danger" : "default"} />
       </StatGrid>
 
-      <FilterBar layout="grid" activeCount={[search, to].filter(Boolean).length + (boPhanFilter.length ? 1 : 0) + (kindFilter.length ? 1 : 0)}>
+      <FilterBar layout="grid" activeCount={[search, to].filter(Boolean).length + (boPhanFilter.length ? 1 : 0) + (kindFilter.length ? 1 : 0) + (nguonFilterActive ? 1 : 0)}>
         <div className="flex h-10 w-full items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 focus-within:border-mod-600 sm:col-span-2 lg:col-span-2 xl:col-span-2">
           <Search size={15} className="shrink-0 text-slate-400" />
           <input
@@ -353,6 +370,17 @@ function PurchaseListInner() {
             selected={boPhanFilter}
             onChange={setBoPhanFilter}
             searchPlaceholder="Tìm bộ phận..."
+            fullWidth
+          />
+        </div>
+        <div className="h-10 w-full sm:col-span-1 lg:col-span-1 xl:col-span-1">
+          <FilterMultiSelect
+            placeholder="Mọi nguồn chi"
+            options={nguonOptions}
+            labels={{ NMCB: "NMCB (Nhà máy)" }}
+            selected={nguonFilter}
+            onChange={setNguonFilter}
+            searchPlaceholder="Tìm phòng ban..."
             fullWidth
           />
         </div>
@@ -423,7 +451,7 @@ function PurchaseListInner() {
               <tbody>
                 {filtered.map((r) => {
                   const lines = r.lines || []
-                  const soPhieu = formatSoPhieuFull(r.so, r.nam)
+                  const soPhieu = formatSoPhieuFull(r.so, r.nam, r.nguon_chi)
                   const baseName = purchaseDownloadBaseName(r.loai, r.so, r.nam)
                   const stillSigning = r.trang_thai === "cho_ky" || r.trang_thai === "tra_ve"
                   const openDetail = () => router.push(`/dashboard/purchase/${r.id}`)
@@ -536,6 +564,9 @@ function PurchaseListInner() {
                           {soPhieu}
                         </button>
                         {r.loai === "dieu_chinh" && <StatusBadge tone="info" label="Điều chỉnh" size="xs" className="ml-1.5" />}
+                        {r.nguon_chi && r.nguon_chi !== "NMCB" && (
+                          <StatusBadge tone="accent" label={`${r.nguon_chi} chi trả`} size="xs" className="ml-1.5" />
+                        )}
                         {/* Phiếu thuần vật tư không gắn badge (Q3) — danh sách đỡ rối. */}
                         {r.requestKind && r.requestKind !== "vat_tu" && (
                           <StatusBadge tone="accent" label={PURCHASE_REQUEST_KIND_LABEL[r.requestKind]} size="xs" className="ml-1.5" />

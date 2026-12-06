@@ -26,6 +26,8 @@ export async function GET(req: NextRequest) {
     }
     const recordId = req.nextUrl.searchParams.get("recordId") || ""
     const itemId = req.nextUrl.searchParams.get("itemId") || ""
+    // 20261243 — chỉ phiếu CÙNG nguồn chi với dòng biên bản (RPC purchase_allocate_line cũng chặn khác nguồn).
+    const nguon = (req.nextUrl.searchParams.get("nguon") || "NMCB").trim().toUpperCase() || "NMCB"
     if (!itemId) return NextResponse.json({ error: "Thiếu vật tư" }, { status: 400 })
 
     const { data, error } = await supabaseAdmin
@@ -35,6 +37,7 @@ export async function GET(req: NextRequest) {
       .eq("item_id", itemId)
       .is("maintenance_record_id", null)
       .eq("purchase_requests.loai", "goc")
+      .eq("purchase_requests.nguon_chi", nguon)
       .in("purchase_requests.trang_thai", OK_STATES)
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })
     const lines = (data || []) as unknown as LineRow[]

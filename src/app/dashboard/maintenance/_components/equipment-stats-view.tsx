@@ -8,6 +8,7 @@ import { authFetch } from "@/lib/auth-fetch"
 import { currencySymbol } from "@/lib/currency"
 import {
   computeStats,
+  costTextWithSplit,
   formatTons,
   kindHasHours,
   type EquipmentStatsResponse,
@@ -412,10 +413,7 @@ export function EquipmentStatsView({
                         {data.canSeeCost &&
                           c.to.events.some((e) => e.costs && e.costs.length > 0) && (
                             <span className="block text-[11px] text-slate-500">
-                              {c.to.events
-                                .flatMap((e) => e.costs || [])
-                                .map((x) => `${fmtNum(x.amount, 2)} ${currencySymbol(x.loai_tien)}`)
-                                .join(" + ")}
+                              {costTextWithSplit(c.to.events, (a, cur) => `${fmtNum(a, 2)} ${currencySymbol(cur)}`).join(" + ")}
                             </span>
                           )}
                       </td>

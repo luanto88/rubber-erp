@@ -10,6 +10,7 @@ import {
 } from "recharts"
 import { BarChart3, Building2, Coins, FileDown, FileSpreadsheet, Loader2, PackageCheck, Search, X } from "lucide-react"
 import { authFetch } from "@/lib/auth-fetch"
+import { supabase } from "@/lib/supabase"
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { matchesSearchQuery } from "@/lib/text-normalize"
 import { BO_PHAN_LIST } from "@/lib/bo-phan"
@@ -80,6 +81,18 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
   const [to, setTo] = useState(today)
   const [boPhan, setBoPhan] = useState<string[]>([])
   const [kinds, setKinds] = useState<string[]>([])
+  // 20261243 — nguồn chi (phòng ban chi trả), mặc định NMCB; rỗng = mọi nguồn.
+  const [nguon, setNguon] = useState<string[]>(["NMCB"])
+  const [nguonOptions, setNguonOptions] = useState<string[]>(["NMCB"])
+  useEffect(() => {
+    void supabase
+      .from("departments")
+      .select("code, sort_order")
+      .eq("is_active", true)
+      .order("sort_order")
+      .then(({ data }) => setNguonOptions(["NMCB", ...((data || []) as { code: string }[]).map((d) => d.code).filter((c) => c !== "NMCB")]))
+  }, [])
+  const nguonDefault = nguon.length === 1 && nguon[0] === "NMCB"
   const [statuses, setStatuses] = useState<string[]>([...STATS_DEFAULT_STATUSES])
   const [search, setSearch] = useState("")
   const [topMode, setTopMode] = useState<"cost" | "freq">("cost")
@@ -97,6 +110,7 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
       if (to) qs.set("to", to)
       if (boPhan.length) qs.set("bo_phan", boPhan.join(","))
       if (kinds.length) qs.set("kind", kinds.join(","))
+      qs.set("nguon", nguon.join(","))
       qs.set("status", statuses.join(","))
       setData(await readJson<PurchaseStatsResponse>(await authFetch(`/api/purchase/stats?${qs}`)))
     } catch (err) {
@@ -104,7 +118,7 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
     } finally {
       setLoading(false)
     }
-  }, [from, to, boPhan, kinds, statuses])
+  }, [from, to, boPhan, kinds, statuses, nguon])
 
   useEffect(() => { void load() }, [load])
 
@@ -117,9 +131,9 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
 
   const defaultStatuses = statuses.length === STATS_DEFAULT_STATUSES.length && STATS_DEFAULT_STATUSES.every((s) => statuses.includes(s))
   const monthStart = `${today.slice(0, 7)}-01`
-  const activeCount = (boPhan.length ? 1 : 0) + (kinds.length ? 1 : 0) + (search ? 1 : 0) + (defaultStatuses ? 0 : 1) + (from !== monthStart || to !== today ? 1 : 0)
+  const activeCount = (boPhan.length ? 1 : 0) + (kinds.length ? 1 : 0) + (search ? 1 : 0) + (defaultStatuses ? 0 : 1) + (from !== monthStart || to !== today ? 1 : 0) + (nguonDefault ? 0 : 1)
   const clearFilters = () => {
-    setFrom(monthStart); setTo(today); setBoPhan([]); setKinds([]); setSearch(""); setStatuses([...STATS_DEFAULT_STATUSES])
+    setFrom(monthStart); setTo(today); setBoPhan([]); setKinds([]); setSearch(""); setStatuses([...STATS_DEFAULT_STATUSES]); setNguon(["NMCB"])
   }
 
   const toggleBoPhan = (bp: string) => {
@@ -127,6 +141,8 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
     setBoPhan((prev) => (prev.length === 1 && prev[0] === bp ? [] : [bp]))
   }
 
+  /** Đang xem nhiều nguồn chi ⇒ hiện cột "Nguồn chi" + tổng theo nguồn. */
+  const multiNguon = nguon.length !== 1 || summary.byNguon.length > 1
   const exportInput = () => ({
     rows,
     summary,
@@ -135,7 +151,9 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
     to: to || null,
     nguoiLap: userName,
     ngayLap: today,
+    showNguon: multiNguon,
     extraFilters: [
+      `Nguồn chi: ${nguon.length ? nguon.join(", ") : "Tất cả"}`,
       ...(boPhan.length ? [`Bộ phận: ${boPhan.join(", ")}`] : []),
       ...(kinds.length ? [`Loại phiếu: ${kinds.map((k) => PURCHASE_REQUEST_KIND_LABEL[k as PurchaseRequestKind]).join(", ")}`] : []),
       ...(!defaultStatuses ? [`Trạng thái: ${statuses.map((s) => STATS_STATUS_LABEL[s as keyof typeof STATS_STATUS_LABEL]).join(", ")}`] : []),
@@ -168,7 +186,7 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
 
   return (
     <div className="space-y-4">
-      <FilterBar layout="grid" activeCount={activeCount} gridCols="lg:grid-cols-4 xl:grid-cols-8">
+      <FilterBar layout="grid" activeCount={activeCount} gridCols="lg:grid-cols-4 xl:grid-cols-9">
         <div className="flex h-10 w-full items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 focus-within:border-mod-600 sm:col-span-2">
           <Search size={15} className="shrink-0 text-slate-400" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Số phiếu, vật tư, mã VT, biên bản..." className="w-full min-w-0 bg-transparent text-sm outline-none" />
@@ -180,12 +198,15 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
           <FilterMultiSelect placeholder="Tất cả bộ phận" options={[...BO_PHAN_LIST]} selected={boPhan} onChange={setBoPhan} searchPlaceholder="Tìm bộ phận..." fullWidth />
         </div>
         <div className="h-10 w-full">
+          <FilterMultiSelect placeholder="Mọi nguồn chi" options={nguonOptions} labels={{ NMCB: "NMCB (Nhà máy)" }} selected={nguon} onChange={setNguon} searchPlaceholder="Tìm phòng ban..." fullWidth />
+        </div>
+        <div className="h-10 w-full">
           <FilterMultiSelect placeholder="Tất cả loại phiếu" options={[...PURCHASE_REQUEST_KINDS]} labels={PURCHASE_REQUEST_KIND_LABEL} selected={kinds} onChange={setKinds} searchPlaceholder="Tìm loại..." fullWidth />
         </div>
         <div className="h-10 w-full">
           <FilterMultiSelect placeholder="Mọi trạng thái" options={[...STATS_STATUS_OPTIONS]} labels={STATS_STATUS_LABEL} selected={statuses} onChange={setStatuses} searchPlaceholder="Tìm trạng thái..." fullWidth />
         </div>
-        <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-4 xl:col-span-8 xl:justify-end">
+        <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-4 xl:col-span-9 xl:justify-end">
           <button type="button" onClick={clearFilters} disabled={activeCount === 0} className={`${btn} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}>
             <X size={14} /> Xóa lọc
           </button>
@@ -221,6 +242,15 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
             <StatCard icon={Building2} label="Bộ phận chi phí cao nhất" value={summary.topBoPhan?.boPhan || "—"}
               sub={summary.topBoPhan ? `${usd(summary.topBoPhan.totalUsd)} · ${summary.topBoPhan.pct.toFixed(1)}%` : undefined} />
           </StatGrid>
+          {multiNguon && summary.byNguon.length > 0 && (
+            <div className="flex flex-wrap gap-2 text-xs">
+              {summary.byNguon.map((n) => (
+                <span key={n.nguonChi} className={`rounded-full border px-2.5 py-1 font-semibold ${n.nguonChi === "NMCB" ? "border-slate-200 bg-white text-slate-700" : "border-violet-200 bg-violet-50 text-violet-700"}`}>
+                  {n.nguonChi === "NMCB" ? "NMCB (Nhà máy)" : `${n.nguonChi} chi trả`}: {usd(n.usd)} · {n.requests} phiếu
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <ChartCard title="Chi phí theo bộ phận (USD)" sub="Bấm thanh để lọc nhanh bộ phận đó">
@@ -321,7 +351,7 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
             <table className="enterprise-table dense min-w-[1280px]">
               <thead>
                 <tr>
-                  <th>STT</th><th>Số đề nghị</th><th>Ngày lập</th><th>Ngày duyệt</th><th>Loại phiếu</th><th>Bộ phận</th>
+                  <th>STT</th><th>Số đề nghị</th><th>Ngày lập</th><th>Ngày duyệt</th><th>Loại phiếu</th>{multiNguon && <th>Nguồn chi</th>}<th>Bộ phận</th>
                   <th>Vật tư</th><th>ĐVT</th><th className="text-right">SL</th><th className="text-right">Đơn giá</th>
                   <th className="text-right">Thành tiền</th><th className="text-right">Đã mua</th><th>Số biên bản</th><th>Ghi chú</th>
                 </tr>
@@ -337,6 +367,7 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
                     <td className="whitespace-nowrap">{fmtStatsDate(r.ngay)}</td>
                     <td className="whitespace-nowrap">{fmtStatsDate(r.ngayDuyet) || "—"}</td>
                     <td className="whitespace-nowrap">{PURCHASE_REQUEST_KIND_LABEL[r.kind]}</td>
+                    {multiNguon && <td className="whitespace-nowrap">{r.nguonChi}</td>}
                     <td className="whitespace-nowrap">{r.boPhan || "—"}</td>
                     <td>
                       <div className="font-semibold text-slate-800">{r.itemName}</div>
@@ -357,13 +388,20 @@ export function PurchaseStatsView({ userName }: { userName: string }) {
                 ))}
                 {summary.totalsByCurrency.map((t) => (
                   <tr key={t.loaiTien} className="bg-slate-50 font-bold">
-                    <td colSpan={10} className="text-right">Tổng ({t.loaiTien})</td>
+                    <td colSpan={multiNguon ? 11 : 10} className="text-right">Tổng ({t.loaiTien})</td>
                     <td className="whitespace-nowrap text-right tabular-nums">{formatMoney(t.thanhTien, t.loaiTien)} {t.loaiTien}</td>
                     <td colSpan={3} className="text-xs font-semibold text-slate-600">Thực chi: {formatMoney(t.thucChi, t.loaiTien)} {t.loaiTien}</td>
                   </tr>
                 ))}
+                {multiNguon && summary.byNguon.map((n) => (
+                  <tr key={`ng-${n.nguonChi}`} className="bg-violet-50/50 font-semibold">
+                    <td colSpan={11} className="text-right">Tổng nguồn {n.nguonChi} (quy USD)</td>
+                    <td className="whitespace-nowrap text-right tabular-nums">{formatMoney(n.usd, "USD")} USD</td>
+                    <td colSpan={3} className="text-xs font-normal text-slate-500">Thực chi {formatMoney(n.thucChiUsd, "USD")} USD · {n.requests} phiếu</td>
+                  </tr>
+                ))}
                 <tr className="bg-slate-50 font-bold">
-                  <td colSpan={10} className="text-right">Tổng quy đổi (USD)</td>
+                  <td colSpan={multiNguon ? 11 : 10} className="text-right">Tổng quy đổi (USD)</td>
                   <td className="whitespace-nowrap text-right tabular-nums">{formatMoney(summary.totalUsd, "USD")} USD</td>
                   <td colSpan={3} className="text-xs font-normal text-slate-500">{ratesNote(rates)}</td>
                 </tr>

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, ChevronRight } from "lucide-react"
 import { authFetch } from "@/lib/auth-fetch"
 import { currencySymbol } from "@/lib/currency"
-import { computeStats, formatTons, type EquipmentStatsResponse } from "@/lib/equipment-stats"
+import { computeStats, costTextWithSplit, formatTons, type EquipmentStatsResponse } from "@/lib/equipment-stats"
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
 
@@ -114,17 +114,10 @@ export function EquipmentStatsSummary({
         kind: data.kind, daily: [], today: data.today, since, until, withOutput: false,
       })
       // Chi phí sửa chữa trong kỳ (chỉ khi được xem giá) — cộng theo từng loại tiền.
-      const byCur = new Map<string, number>()
-      if (data.canSeeCost) {
-        for (const occ of repair.occasions) {
-          for (const e of occ.events) {
-            for (const c of e.costs || []) byCur.set(c.loai_tien, (byCur.get(c.loai_tien) || 0) + c.amount)
-          }
-        }
-      }
-      const costs = [...byCur.entries()]
-        .filter(([, v]) => v > 0)
-        .map(([cur, v]) => `${currencySymbol(cur)}${fmtNum(v, 2)}`)
+      // 20261243 — tách nguồn chi: "$395 (NMCB $50 · PHK $345)".
+      const costs = data.canSeeCost
+        ? costTextWithSplit(repair.occasions.flatMap((o) => o.events), (v, cur) => `${currencySymbol(cur)}${fmtNum(v, 2)}`)
+        : []
       return { t, entry, data, repair, maint, costs }
     })
   }, [list, loaded, period, rangeFrom, rangeTo])

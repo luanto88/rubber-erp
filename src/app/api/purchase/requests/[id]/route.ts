@@ -4,7 +4,7 @@ import { supabaseAdmin } from "@/app/api/account/_lib/security"
 import { resolveIsoActor, isoActorHasPermission, isoAuthErrorStatus } from "@/app/api/iso/_lib/iso-actor"
 import { isMaintenanceRecordTeam, isPurchaseParticipant, loadEffectiveLines, loadRequestAllocations, loadPurchaseLines, loadPurchaseSigners, syncPurchaseFromSigning } from "@/lib/purchase/server"
 import {
-  isPurchaseBuying, isPurchaseEditable, purchaseRequestKind, remainingQty,
+  formatSoPhieu, isFactoryFunding, isPurchaseBuying, isPurchaseEditable, normalizeNguonChi, purchaseRequestKind, remainingQty,
   type PurchaseAdjustmentSummary, type PurchaseEffectiveLine, type PurchaseReceiptRow, type PurchaseServiceCompletionRow, type PurchaseRequestRow, type PurchaseStatus, type PurchaseMaintenanceSource,
 } from "@/lib/purchase/types"
 
@@ -199,6 +199,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       for (const r of (data || []) as { id: string; ma_bb: string | null }[]) lineRecords[r.id] = r.ma_bb
     }
 
+    // 20261243 — phiếu NMCB lập từ biên bản: phần vật tư / gia công do PHÒNG BAN KHÁC chi trả (in ghi chú dưới bảng).
+    const factoryFunded = isFactoryFunding(request.nguon_chi)
+    const fundingNotes = factoryFunded && linkedRecordId ? await loadOtherFundingNotes(actor.factoryId, linkedRecordId) : []
+
     // Phân bổ dòng (lập riêng) cho biên bản bảo trì — chỉ phiếu gốc đã duyệt trở đi.
     const allocations =
       !isAdjustment && ["da_duyet", "dang_mua", "hoan_tat", "dong"].includes(status)
@@ -207,6 +211,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     return NextResponse.json({
       maintenanceSource,
+      fundingNotes,
       lineRecords,
       allocations,
       request,
@@ -232,29 +237,35 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         // Sửa / gửi ký cần quyền purchase.create — người tạo biên bản lập nháp hộ (chỉ có quyền bảo
         // trì) đứng tên người đề nghị nhưng không được tự gửi phiếu đi ký.
         canEdit: ((isOwner && hasCreatePerm) || teamActsAsOwner || canTakeOver) && isPurchaseEditable(status) && !isAdjustment,
+        // 20261243 — phiếu phòng ban chi trả (không ký): "Hoàn tất" khi Nháp; admin "Mở lại" về Nháp.
+        isDeptFunded: !factoryFunded,
+        canComplete: !factoryFunded && status === "nhap" && (((isOwner || teamActsAsOwner) && hasCreatePerm) || actor.isAdmin),
+        canReopen: !factoryFunded && status === "hoan_tat" && actor.isAdmin,
         // Người ngoài nhóm phụ trách biên bản: phải bấm "Nhận xử lý" (Lưu) trước, rồi mới gửi ký.
         canTakeOver: canTakeOver && !isOwner,
-        canSubmit: ((isOwner && hasCreatePerm) || teamActsAsOwner) && isPurchaseEditable(status),
+        canSubmit: factoryFunded && ((isOwner && hasCreatePerm) || teamActsAsOwner) && isPurchaseEditable(status),
         // Nhóm phụ trách biên bản gửi ký phiếu người khác đang đứng tên ⇒ qua panel chọn người ký, ở đó
         // người gửi thành người đề nghị (ký bước 1, ghi nhận mua).
-        claimOnSubmit: teamActsAsOwner,
+        claimOnSubmit: factoryFunded && teamActsAsOwner,
         // Người đề nghị hiện tại không có quyền mua hàng → chờ người có quyền "Nhận xử lý".
-        needsBuyer: isOwner && !hasCreatePerm && isPurchaseEditable(status) && !isAdjustment,
+        needsBuyer: factoryFunded && isOwner && !hasCreatePerm && isPurchaseEditable(status) && !isAdjustment,
         isRecordTeam,
         // Huỷ: người đề nghị khi Nháp / Bị trả về / Chờ ký nhưng CHƯA ai ký bước 1; nhóm phụ trách biên bản
         // khi Nháp/Bị trả về (chưa ai ký); ADMIN mọi trạng thái chưa huỷ/hoàn tất/đang mua/đóng.
         canCancel:
           ((isOwner || teamActsAsOwner) && (status === "nhap" || (status === "tra_ve" && !anySigned))) ||
           (isOwner && status === "cho_ky" && !anySigned) ||
-          (actor.isAdmin && status !== "huy" && status !== "hoan_tat" && status !== "dang_mua" && status !== "dong"),
+          (actor.isAdmin && status !== "huy" && status !== "hoan_tat" && status !== "dang_mua" && status !== "dong") ||
+          // Phiếu phòng ban chi trả đã Hoàn tất: chỉ admin huỷ.
+          (!factoryFunded && actor.isAdmin && status === "hoan_tat"),
         // Ghi nhận mua / nhập kho: CHỈ người đề nghị + admin (GĐ2f — bỏ quyền inventory.create).
         canReceive: buying && hasRemaining && (isOwner || actor.isAdmin),
         // "Xác nhận hoàn thành" dịch vụ gia công: cùng quy tắc với Ghi nhận mua.
         canCompleteService: buying && hasServiceRemaining && (isOwner || actor.isAdmin),
         // Đợt 2 GĐ3: điều chỉnh mã / SL / giá cho phiếu Đã duyệt / Đang mua / Hoàn tất / Đóng — người đề nghị hoặc admin.
-        canAdjust: !isAdjustment && ["da_duyet", "dang_mua", "hoan_tat", "dong"].includes(status) && effectiveLines.length > 0 && (isOwner || actor.isAdmin) && !pendingAdjustmentId,
+        canAdjust: factoryFunded && !isAdjustment && ["da_duyet", "dang_mua", "hoan_tat", "dong"].includes(status) && effectiveLines.length > 0 && (isOwner || actor.isAdmin) && !pendingAdjustmentId,
         // Sửa giá thực tế (≤ 10%) từng lần nhập / gia công, huỷ xác nhận gia công: người đề nghị + admin.
-        canEditActualPrice: !isAdjustment && status !== "huy" && (isOwner || actor.isAdmin),
+        canEditActualPrice: factoryFunded && !isAdjustment && status !== "huy" && (isOwner || actor.isAdmin),
         canClose: !isAdjustment && status === "dang_mua" && (isOwner || actor.isAdmin) && !pendingAdjustmentId,
         // Ảnh theo dòng: người đề nghị + admin, kể cả sau khi ký (ảnh không in lên PDF), trừ phiếu đã huỷ.
         canEditImages: (isOwner || actor.isAdmin) && status !== "huy",
@@ -276,4 +287,54 @@ async function loadServiceItemIds(itemIds: (string | null | undefined)[]): Promi
   const { data, error } = await supabaseAdmin.from("inventory_items").select("id").in("id", uniq).eq("la_dich_vu", true)
   if (error) return new Set()
   return new Set(((data || []) as { id: string }[]).map((r) => r.id))
+}
+
+/**
+ * 20261243 — phần vật tư / gia công của biên bản do PHÒNG BAN KHÁC Nhà máy chi trả, gom theo nguồn: tên + SL + thành
+ * tiền (theo biên bản) + số các phiếu phòng ban (cùng nguồn, chưa huỷ) có dòng gắn biên bản.
+ */
+async function loadOtherFundingNotes(factoryId: string, recordId: string) {
+  const { data: mats, error } = await supabaseAdmin
+    .from("maintenance_materials")
+    .select("nguon_chi, ten_vat_tu, dvt, so_luong, thanh_tien, don_gia, loai_tien")
+    .eq("factory_id", factoryId)
+    .eq("record_id", recordId)
+    .in("nguon", ["ben_ngoai", "gia_cong"])
+  if (error) return []
+  const rows = ((mats || []) as {
+    nguon_chi: string | null; ten_vat_tu: string | null; dvt: string | null; so_luong: number | null
+    thanh_tien: number | null; don_gia: number | null; loai_tien: string | null
+  }[]).filter((m) => !isFactoryFunding(m.nguon_chi))
+  if (!rows.length) return []
+  const { data: lines } = await supabaseAdmin
+    .from("purchase_request_lines")
+    .select("request_id")
+    .eq("factory_id", factoryId)
+    .eq("maintenance_record_id", recordId)
+  const reqIds = [...new Set(((lines || []) as { request_id: string }[]).map((l) => l.request_id))]
+  const reqs = reqIds.length
+    ? (((await supabaseAdmin.from("purchase_requests").select("id, so, nam, nguon_chi, trang_thai").in("id", reqIds)).data || []) as {
+        id: string; so: number; nam: number; nguon_chi: string | null; trang_thai: string
+      }[])
+    : []
+  const by = new Map<string, { nguonChi: string; items: { name: string; qty: number; unit: string | null; amount: number; loaiTien: string }[]; phieu: string[] }>()
+  for (const m of rows) {
+    const k = normalizeNguonChi(m.nguon_chi)
+    const g = by.get(k) || { nguonChi: k, items: [], phieu: [] }
+    const qty = Number(m.so_luong) || 0
+    g.items.push({
+      name: (m.ten_vat_tu || "").trim() || "—",
+      qty,
+      unit: m.dvt,
+      amount: Number(m.thanh_tien) || qty * (Number(m.don_gia) || 0),
+      loaiTien: m.loai_tien || "USD",
+    })
+    by.set(k, g)
+  }
+  for (const r of reqs) {
+    const k = normalizeNguonChi(r.nguon_chi)
+    const g = by.get(k)
+    if (g && r.trang_thai !== "huy") g.phieu.push(formatSoPhieu(r.so, k))
+  }
+  return [...by.values()]
 }

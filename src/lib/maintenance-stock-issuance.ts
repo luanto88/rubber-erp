@@ -73,14 +73,19 @@ async function buildIssuePlan(factoryId: string, recordId: string): Promise<Issu
 
   const { data: materials, error: matErr } = await supabase
     .from("maintenance_materials")
-    .select("id, inventory_item_id, nguon, so_luong, ten_vat_tu")
+    .select("*")
     .eq("record_id", recordId)
   if (matErr) throw new Error(`Không tải được vật tư biên bản: ${matErr.message}`)
 
   // GĐ2g + Bước 2: vật tư "Bên ngoài" (mua ngoài) xuất từ kho phiếu Đề nghị mua liên kết biên bản đã
   // nhập hàng về (resolveExternalWarehouses: kho nhập gần nhất → kho mặc định). "Trong kho" theo kho chính.
   const inStockMats = ((materials || []) as MaterialRow[]).filter(
-    (m) => (m.nguon === "trong_kho" || m.nguon === "ben_ngoai") && !!m.inventory_item_id && Number(m.so_luong) > 0,
+    (m) =>
+      (m.nguon === "trong_kho" ||
+        // 20261243 — mua ngoài do phòng ban khác chi trả không qua kho ⇒ không xuất.
+        (m.nguon === "ben_ngoai" && (!(m as { nguon_chi?: string | null }).nguon_chi || (m as { nguon_chi?: string | null }).nguon_chi === "NMCB"))) &&
+      !!m.inventory_item_id &&
+      Number(m.so_luong) > 0,
   )
   if (inStockMats.length === 0) return plan
   const extPairs = inStockMats
