@@ -991,3 +991,21 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 - Trang ngày: tab F09 | F11 | F12 | Danh sách lô; tab F11/F12 nhúng file ký (nếu có) hoặc bản cứng; thẻ "Ký số" + Gửi ký /
   Mở màn ký / Xem file ký (`ProductReportSignDialog`). Thanh `DailyReportPreviewBar`: F11 và F12 mỗi phiếu Xem · Tải · Ảnh riêng,
   nút "Tải bản gộp", link "Ký số F11 / F12 ở trang ngày".
+- Sau test (2026-12-06, chờ chạy migration 20261247): dòng ngày Thành phẩm có chip "F11 / F12 chờ ký · đã ký · trả về · chưa gửi ký"
+  (đã phê duyệt đủ ca) → trang ngày `?tab=F11|F12`; con mắt "Xem / ký báo cáo ngày"; hộp Phê duyệt ca + thanh xem trước có nút ký.
+  Dấu bảo chứng F09 bản cứng mới trỏ trang xác thực CÔNG KHAI `/xac-thuc-ban-cung/<verify_token>` (API
+  `/api/public/snapshot-verify/[token]`: người xác nhận, thời điểm, SHA-256, còn hiện hành, nút so khớp file). `verify_token` sinh
+  ở trình duyệt trước khi dựng PDF, lưu ở `product_shift_report_snapshots.verify_token`.
+
+## 4.32. Trang ngày — xem đủ F09 / F11 / F12 + lập Báo cáo ngày tại tab (2026-12-07, chờ test tay, không migration)
+- F09: ngày đã phê duyệt đủ ca có bản cứng ⇒ ai có `product.view` xem / tải / chia sẻ được (trước chỉ quyền tạo TP / quét / phê
+  duyệt ca). Chưa có bản cứng ⇒ quy tắc cũ (`REPORT_SHIFT_PERMISSIONS` dựng sống, khoá đủ ca thì tự lưu bản cứng).
+- Tab F11 / F12 chưa có bản cứng: người có `product.report_daily` thấy BẢN XEM TRƯỚC (`buildDailyPreviewBytes`, dầu DO = gợi ý xuất
+  kho DO750K, không lưu); ngày đã phê duyệt đủ ca ⇒ ô dầu DO (`DailyReportInputForm`) + "Tạo phiếu" ngay trong tab ⇒
+  `buildDailyReport(draft, inputs, { openTab: false })` lưu bản cứng F11/F12/F11_F12 ⇒ tab chuyển bản cứng, có "Gửi ký". Không có
+  quyền ⇒ câu hướng dẫn. Bản cứng F11/F12 lưu xong tự sang Thực hiện hồ sơ ISO (rule 20 mục GĐ5).
+- Link dấu bảo chứng luôn trỏ domain production (bản cứng ở localhost vẫn ghi DB production) — test localhost mở tay
+  `http://localhost:3000/xac-thuc-ban-cung/<mã>`; 404 trên production nghĩa là trang chưa deploy.
+- Sau test GĐ5 (2026-12-07, chờ test tay): "Tải PDF" / "Chia sẻ ảnh" (thẻ hành động + header) theo TAB đang xem — F09 như cũ,
+  F11 / F12 = file ký hiện tại → bản cứng → bản xem trước (chỉ người có `product.report_daily`) (`resolveTabPdf`); tab "Danh sách
+  lô" không có 2 nút. Nhãn nút ghi rõ phiếu ("Tải PDF F11").

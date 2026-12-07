@@ -1602,6 +1602,36 @@ export default function ProductPage() {
     }
   }, []);
 
+  // Trạng thái ký số F11 / F12 theo ngày (GĐ4) — chip ở dòng ngày, bấm mở trang ngày đúng tab (sửa sau test 2026-12-06:
+  // trước đây không ai tìm ra trang ngày để ký). Bảng chưa có (chưa chạy migration 20261246) ⇒ rỗng.
+  const [signByDate, setSignByDate] = useState<Record<string, { F11?: string; F12?: string }>>({});
+  useEffect(() => {
+    if (!factoryId) return;
+    let cancelled = false;
+    void (async () => {
+      let q = supabase
+        .from("product_report_sign_requests")
+        .select("ngay_sx, loai, trang_thai, gui_ky_luc")
+        .eq("factory_id", factoryId)
+        .neq("trang_thai", "huy")
+        .order("gui_ky_luc", { ascending: false })
+        .limit(1000);
+      if (filterFrom) q = q.gte("ngay_sx", filterFrom);
+      if (filterTo) q = q.lte("ngay_sx", filterTo);
+      const { data, error } = await q;
+      if (cancelled || error) return;
+      const map: Record<string, { F11?: string; F12?: string }> = {};
+      for (const r of (data || []) as Array<{ ngay_sx: string; loai: "F11" | "F12"; trang_thai: string }>) {
+        const cur = (map[r.ngay_sx] ||= {});
+        if (!cur[r.loai]) cur[r.loai] = r.trang_thai;
+      }
+      setSignByDate(map);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [factoryId, filterFrom, filterTo]);
+
   // Tải lại riêng bảng khóa ca sản xuất — dùng sau khi Khóa/Mở khóa trong ShiftLockModal,
   // tránh gọi lại loadData() nặng (query toàn bộ lots + lot_transactions).
   const refreshShiftLocks = useCallback(async () => {
@@ -5511,6 +5541,30 @@ export default function ProductPage() {
                                   size="xs"
                                 />
                               )}
+                              {hasDate && allCaLocked &&
+                                (["F11", "F12"] as const).map((k) => {
+                                  const st = signByDate[date]?.[k];
+                                  const label = st === "da_ky" ? "đã ký" : st === "tra_ve" ? "trả về" : st === "cho_ky" ? "chờ ký" : "chưa gửi ký";
+                                  const cls =
+                                    st === "da_ky"
+                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                      : st === "tra_ve"
+                                        ? "border-rose-200 bg-rose-50 text-rose-700"
+                                        : st === "cho_ky"
+                                          ? "border-amber-200 bg-amber-50 text-amber-700"
+                                          : "border-slate-200 bg-white text-slate-600";
+                                  return (
+                                    <Link
+                                      key={k}
+                                      href={`/dashboard/product/day/${date}?tab=${k}`}
+                                      onClick={(e) => e.stopPropagation()}
+                                      title={`Mở trang ngày để xem / gửi ký ${k}`}
+                                      className={`rounded-md border px-1.5 py-0.5 text-[11px] font-bold hover:underline ${cls}`}
+                                    >
+                                      {k} {label}
+                                    </Link>
+                                  );
+                                })}
                             </>
                           }
                           actions={
@@ -5542,7 +5596,7 @@ export default function ProductPage() {
                                 {hasDate && (
                                   <RowAction
                                     kind="view"
-                                    label="Xem Phiếu thành phẩm của ngày (tất cả lô)"
+                                    label="Xem / ký báo cáo ngày (F09 · F11 · F12)"
                                     href={`/dashboard/product/day/${date}`}
                                   />
                                 )}
@@ -7376,9 +7430,17 @@ function ShiftLockModal({
         })}
         {dayState?.fullyLocked && (
           <div className="p-3 border border-emerald-200 bg-emerald-50 rounded-xl space-y-2">
-            <p className="text-xs font-bold text-emerald-800">
-              Ngày đã phê duyệt đủ tất cả các ca — bản cứng PDF
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-emerald-800">
+                Ngày đã phê duyệt đủ tất cả các ca — bản cứng PDF
+              </p>
+              <Link
+                href={`/dashboard/product/day/${date}?tab=F11`}
+                className="inline-flex h-7 items-center rounded-lg bg-brand-700 px-2.5 text-xs font-bold text-white hover:bg-brand-800"
+              >
+                Mở trang ngày để ký F11 / F12
+              </Link>
+            </div>
             {dayState.unavailable ? (
               <p className="text-xs text-amber-700 font-semibold">
                 Chưa bật lưu bản cứng (migration 20261003 chưa chạy).

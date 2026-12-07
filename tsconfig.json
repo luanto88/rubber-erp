@@ -30,5 +30,19 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules"]
+  "exclude": [
+    "node_modules",
+    ".claude",
+    ".next/cache",
+    ".next/static",
+    ".next/server",
+    ".next/dev/cache",
+    ".next/dev/build",
+    ".next/dev/static",
+    ".next/dev/server",
+    "du_an_moi",
+    "previews",
+    "ui-prototypes",
+    "cung_cap_dl"
+  ]
 }

@@ -50,7 +50,20 @@ export function authEmailsForUsername(username: string) {
   return primaryEmail === legacyEmail ? [primaryEmail] : [primaryEmail, legacyEmail]
 }
 
+type HydrateResult =
+  | { session: null; user: null }
+  | { session: Session; user: SessionUser }
+let sessionInFlight: Promise<Session | null> | null = null
+let hydrateInFlight: Promise<HydrateResult> | null = null
+let recentHydration: { result: HydrateResult; at: number } | null = null
+const HYDRATE_COALESCE_MS = 5_000
+
+export function invalidateHydrationCache() {
+  recentHydration = null
+}
+
 export function clearLegacySession() {
+  recentHydration = null
   // try/catch: trình duyệt trong ứng dụng (Telegram...) có thể chặn localStorage — xem supabase.ts.
   try {
     localStorage.removeItem("erp_user")
@@ -66,6 +79,7 @@ export function clearLegacySession() {
 }
 
 export function clearSupabaseBrowserSession() {
+  recentHydration = null
   if (typeof window === "undefined") return
 
   const clearStore = (store: Storage) => {
@@ -119,9 +133,19 @@ export async function getAuthSession() {
   // Telegram/email (trình duyệt trong app = tiến trình mới mang phiên cũ) ⇒ màn "Kết nối đang chậm…" treo mãi,
   // F5 mới vào được /login. Bọc timeout: hết giờ ⇒ lỗi có chữ "session" ⇒ layout coi là lỗi phiên, thử lại 1 lần
   // rồi chuyển về /login?next= (điều hướng tạo ngữ cảnh mới ⇒ khoá bị nhả; /login tự đưa về trang đích nếu phiên còn).
-  const { data, error } = await withTimeout(supabase.auth.getSession(), AUTH_OP_TIMEOUT_MS, "getSession()")
-  if (error) throw error
-  return data.session
+  // Gom các lời gọi getSession() đồng thời (DashboardLayout, IsoLayout, IsoShell, authFetch, React Strict Mode)
+  // vào cùng 1 Promise duy nhất để tránh tranh chấp Web Locks API (`navigator.locks`) gây kẹt 5-8s ở dev.
+  if (!sessionInFlight) {
+    sessionInFlight = withTimeout(supabase.auth.getSession(), AUTH_OP_TIMEOUT_MS, "getSession()")
+      .then(({ data, error }) => {
+        if (error) throw error
+        return data.session
+      })
+      .finally(() => {
+        sessionInFlight = null
+      })
+  }
+  return sessionInFlight
 }
 
 function isSessionExpiringSoon(session: Session | null) {
@@ -259,34 +283,7 @@ export async function fetchProfileByAuthId(authUserId: string) {
   return data as Profile
 }
 
-export async function fetchPermissionCodesForUser(userId: string) {
-  const [directResult, profileResult] = await Promise.all([
-    supabase
-      .from("user_permissions")
-      .select("permission_code")
-      .eq("user_id", userId)
-      .eq("granted", true),
-    supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", userId)
-      .single(),
-  ])
-
-  if (directResult.error) throw directResult.error
-  if (profileResult.error) throw profileResult.error
-
-  const codes = new Set<string>()
-
-  for (const row of directResult.data || []) {
-    if (row.permission_code) codes.add(row.permission_code)
-  }
-
-  if (codes.size > 0) {
-    return [...codes].sort()
-  }
-
-  const role = profileResult.data.role as AppRole
+async function fetchRolePermissionCodes(role: AppRole): Promise<string[]> {
   const rolePermissionResult = await supabase
     .from("role_permissions")
     .select("permission_code")
@@ -294,6 +291,7 @@ export async function fetchPermissionCodesForUser(userId: string) {
 
   if (rolePermissionResult.error) throw rolePermissionResult.error
 
+  const codes = new Set<string>()
   const rolePermissions = Array.isArray(rolePermissionResult.data)
     ? rolePermissionResult.data
     : []
@@ -310,17 +308,67 @@ export async function fetchPermissionCodesForUser(userId: string) {
   return [...codes].sort()
 }
 
+export async function fetchPermissionCodesForUser(userId: string, knownRole?: AppRole) {
+  const [directResult, profileResult] = await Promise.all([
+    supabase
+      .from("user_permissions")
+      .select("permission_code")
+      .eq("user_id", userId)
+      .eq("granted", true),
+    knownRole
+      ? Promise.resolve({ data: { role: knownRole }, error: null })
+      : supabase
+          .from("profiles")
+          .select("role")
+          .eq("id", userId)
+          .single(),
+  ])
+
+  if (directResult.error) throw directResult.error
+  if (profileResult.error) throw profileResult.error
+
+  const codes = new Set<string>()
+
+  for (const row of directResult.data || []) {
+    if (row.permission_code) codes.add(row.permission_code)
+  }
+
+  if (codes.size > 0) {
+    return [...codes].sort()
+  }
+
+  return fetchRolePermissionCodes(profileResult.data.role as AppRole)
+}
+
 export async function buildSessionUser(authUser: AuthUser) {
-  const profile = await fetchProfileByAuthId(authUser.id)
-  const permissions = await fetchPermissionCodesForUser(authUser.id)
+  // Chạy song song profile + user_permissions thay vì tuần tự và bỏ query profiles trùng lần 2.
+  const [profile, directResult] = await Promise.all([
+    fetchProfileByAuthId(authUser.id),
+    supabase
+      .from("user_permissions")
+      .select("permission_code")
+      .eq("user_id", authUser.id)
+      .eq("granted", true),
+  ])
+  if (directResult.error) throw directResult.error
+
+  const codes = new Set<string>()
+  for (const row of directResult.data || []) {
+    if (row.permission_code) codes.add(row.permission_code)
+  }
+  if (codes.size > 0) {
+    return { ...profile, permissions: [...codes].sort() }
+  }
+
+  const permissions = await fetchRolePermissionCodes(profile.role)
   return { ...profile, permissions }
 }
 
-export async function hydrateActiveSession() {
+async function runHydrateActiveSession(): Promise<HydrateResult> {
   const session = await getFreshAuthSession()
   if (!session?.user) {
     clearLegacySession()
-    return { session: null, user: null as SessionUser | null }
+    return { session: null, user: null }
   }
 
   const user = await buildSessionUser(session.user)
@@ -331,7 +379,30 @@ export async function hydrateActiveSession() {
   }
 
   persistLegacySession(user)
-  return { session, user }
+  const result: HydrateResult = { session, user }
+  recentHydration = { result, at: Date.now() }
+  return result
+}
+
+export async function hydrateActiveSession(): Promise<HydrateResult> {
+  // Tái dùng kết quả vừa hydrate trong 5s gần nhất (ví dụ DashboardLayout vừa xong thì
+  // IsoLayout / InventoryLayout gọi tiếp ngay sau đó) để tránh lặp 3-4 query DB thừa.
+  if (
+    recentHydration &&
+    Date.now() - recentHydration.at < HYDRATE_COALESCE_MS &&
+    recentHydration.result.session?.user &&
+    recentHydration.result.user?.status === "active" &&
+    !isSessionExpiringSoon(recentHydration.result.session)
+  ) {
+    return recentHydration.result
+  }
+
+  if (!hydrateInFlight) {
+    hydrateInFlight = runHydrateActiveSession().finally(() => {
+      hydrateInFlight = null
+    })
+  }
+  return hydrateInFlight
 }
 
 export async function getActiveFactoryId() {
@@ -356,6 +427,7 @@ export async function getActiveFactoryId() {
 }
 
 export async function signInWithUsername(username: string, password: string) {
+  recentHydration = null
   let lastError: Error | null = null
 
   for (const authEmail of authEmailsForUsername(username)) {

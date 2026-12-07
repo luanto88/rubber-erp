@@ -1,4 +1,6 @@
-@import "tailwindcss";
+/* Giới hạn Tailwind v4 chỉ quét trong `src/` — tránh quét hàng nghìn file ngoài app
+   (.claude/worktrees, cung_cap_dl, previews, du_an_moi, ui-prototypes...) làm chậm HMR/dev. */
+@import "tailwindcss" source("..");
 
 /* ─── Design tokens: Pastel Rừng Cao Su ──────────────────────────────────────
    Bổ sung thêm cho palette Tailwind mặc định (không xoá/đổi màu nào có sẵn).

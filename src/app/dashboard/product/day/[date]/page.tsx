@@ -10,12 +10,18 @@ import { formatStorageDate } from "@/lib/storage-detail"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { normalizeLotStatus } from "@/app/dashboard/product/shared"
 import {
+  buildDailyPreviewBytes,
+  buildDailyReport,
+  loadDailyReportDraft,
   loadReportLockState,
   loadReportSnapshotBytes,
   resolveShiftReport,
   shiftBundleBytes,
+  type DailyReportDraft,
   type ShiftReportBundle,
 } from "@/app/dashboard/product/confirm/report-bundle"
+import { DailyReportInputForm } from "@/app/dashboard/product/confirm/daily-report-input-form"
+import type { DailyReportInputs } from "@/app/dashboard/product/confirm/daily-report-pdf"
 import { downloadShiftReportPdfDoc, shareShiftReportImage } from "@/app/dashboard/product/confirm/shift-report-pdf"
 import type { DayLockState } from "@/app/dashboard/product/confirm/report-snapshots"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
@@ -30,7 +36,7 @@ import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 import { authFetch } from "@/lib/auth-fetch"
-import { openSecureFile } from "@/app/dashboard/_components/secure-file-open"
+import { fetchSecureUrl, openSecureFile } from "@/app/dashboard/_components/secure-file-open"
 import { ProductReportSignDialog } from "@/app/dashboard/product/_components/report-sign-dialog"
 
 type SignKind = "F11" | "F12"
@@ -102,12 +108,24 @@ export default function ProductDayDetailPage() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const [docTab, setDocTab] = useState<"file" | "F11" | "F12" | "lots">("file")
+  // ?tab=F11 | F12 | lots (chip ký ở danh sách Thành phẩm, thanh xem trước Báo cáo ngày) — đọc 1 lần.
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab")?.toUpperCase()
+    if (t === "F11" || t === "F12") setDocTab(t)
+    else if (t === "LOTS") setDocTab("lots")
+  }, [])
   const [bundle, setBundle] = useState<ShiftReportBundle | null>(null)
   const [bundleEmpty, setBundleEmpty] = useState(false)
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null)
   // Bundle dùng lại cho Tải PDF / Chia sẻ, không dựng lại lần 2.
   const bundleRef = useRef<ShiftReportBundle | null>(null)
+  // Dữ liệu Báo cáo ngày (F11 + F12) cho bản xem trước / lập tại tab — tải 1 lần, dùng chung 2 tab (2026-12-07).
+  const draftPromiseRef = useRef<Promise<DailyReportDraft> | null>(null)
+  const [draft, setDraft] = useState<DailyReportDraft | null>(null)
+  const [draftError, setDraftError] = useState<string | null>(null)
+  const [creatingDaily, setCreatingDaily] = useState(false)
+  const [draftVersion, setDraftVersion] = useState(0)
 
   const showToast = useCallback((msg: string, ok = true) => {
     setToast({ msg, ok })
@@ -232,9 +250,81 @@ export default function ProductDayDetailPage() {
     return shiftBundleBytes(b)
   }, [factoryId, date])
 
+  // Bản cứng F09 hiện hành (ngày đã phê duyệt đủ ca) — ai có product.view cũng xem / tải được (2026-12-07).
+  const f09Saved = lockState?.fullyLocked ? lockState.current?.F09 || null : null
+  const f09SavedId = f09Saved?.id || null
+  const loadF09SnapshotBytes = useCallback(async () => {
+    if (!factoryId || !f09SavedId) throw new Error("Chưa có bản cứng.")
+    return loadReportSnapshotBytes(factoryId, f09SavedId)
+  }, [factoryId, f09SavedId])
+
+  const getDailyDraft = useCallback(async (): Promise<DailyReportDraft> => {
+    if (!factoryId) throw new Error("Chưa xác định nhà máy.")
+    if (!draftPromiseRef.current) {
+      draftPromiseRef.current = loadDailyReportDraft(factoryId, date)
+        .then((d) => {
+          setDraft(d)
+          setDraftError(null)
+          return d
+        })
+        .catch((err) => {
+          draftPromiseRef.current = null
+          setDraftError(err instanceof Error ? err.message : "Không tải được dữ liệu Báo cáo ngày.")
+          throw err
+        })
+    }
+    return draftPromiseRef.current
+  }, [factoryId, date])
+
+  const loadDailyPreview = useCallback(
+    async (kind: "F11" | "F12") => {
+      const d = await getDailyDraft()
+      if (d.shift.sections.length === 0) throw new Error("Ngày này chưa có dữ liệu thành phẩm.")
+      return buildDailyPreviewBytes(d, kind)
+    },
+    [getDailyDraft],
+  )
+
+  // Ô nhập dầu DO cần dữ liệu ngay cả khi khung xem PDF chưa hoạt động (mobile tab "Ký duyệt").
+  useEffect(() => {
+    const hasSnapshot = !!(lockState?.fullyLocked && lockState.current?.F11_F12)
+    if ((docTab === "F11" || docTab === "F12") && canReportDaily && factoryId && !hasSnapshot) {
+      void getDailyDraft().catch(() => {})
+    }
+  }, [docTab, canReportDaily, factoryId, getDailyDraft, draftVersion, lockState])
+
+  const handleCreateDaily = async (inputs: DailyReportInputs) => {
+    if (!factoryId) return
+    setCreatingDaily(true)
+    try {
+      const d = await getDailyDraft()
+      const result = await buildDailyReport(d, inputs, { openTab: false })
+      if (result.warning) showToast(result.warning, false)
+      else showToast("Đã lập Báo cáo ngày và lưu bản cứng F11 / F12.")
+      draftPromiseRef.current = null
+      setDraft(null)
+      setDraftVersion((v) => v + 1)
+      const lock = await loadReportLockState(factoryId, date)
+      setLockState(lock)
+      void loadSigning()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không lập được Báo cáo ngày.", false)
+    } finally {
+      setCreatingDaily(false)
+    }
+  }
+
   const ensureBundle = async (): Promise<ShiftReportBundle | null> => {
     if (bundleRef.current) return bundleRef.current
     if (!factoryId) return null
+    if (!canReport) {
+      // Người chỉ có quyền xem: chỉ bản cứng đã lưu.
+      if (!f09Saved) return null
+      const bytes = await loadReportSnapshotBytes(factoryId, f09Saved.id)
+      const b: ShiftReportBundle = { doc: new Blob([bytes.slice()], { type: "application/pdf" }), fileName: f09Saved.fileName }
+      bundleRef.current = b
+      return b
+    }
     const b = await resolveShiftReport(factoryId, date)
     bundleRef.current = b
     setBundle(b)
@@ -242,11 +332,34 @@ export default function ProductDayDetailPage() {
     return b
   }
 
+  // Sửa sau test GĐ5: Tải PDF / Chia sẻ ảnh theo TAB đang xem (F09 / F11 / F12), cùng nguồn với khung xem:
+  // file ký hiện tại → bản cứng → bản xem trước (người có "báo cáo ngày").
+  const resolveTabPdf = async (tab: typeof docTab): Promise<ShiftReportBundle | null> => {
+    if (tab === "file") return ensureBundle()
+    if (tab !== "F11" && tab !== "F12" || !factoryId) return null
+    const it = signItems.find((i) => i.kind === tab) || null
+    const fileName = `${it?.maTaiLieu || tab} ngày ${ngayLabel.replace(/\//g, "-")}`
+    if (it?.request?.file_hien_tai) {
+      const r = await fetchSecureUrl(`/api/signing/requests/${it.request.yeu_cau_ky_id}/file-url`)
+      if (!r.ok) throw new Error(r.error)
+      const res = await fetch(r.url)
+      if (!res.ok) throw new Error(`Không tải được file ký (HTTP ${res.status}).`)
+      return { doc: new Blob([await res.arrayBuffer()], { type: "application/pdf" }), fileName }
+    }
+    if (it?.snapshotId) {
+      const bytes = await loadReportSnapshotBytes(factoryId, it.snapshotId)
+      return { doc: new Blob([bytes.slice()], { type: "application/pdf" }), fileName }
+    }
+    if (!canReportDaily) return null
+    const bytes = await loadDailyPreview(tab)
+    return { doc: new Blob([bytes.slice()], { type: "application/pdf" }), fileName: `${fileName} (bản xem trước)` }
+  }
+
   const handleDownload = async () => {
     setBusy(true)
     try {
-      const b = await ensureBundle()
-      if (!b) { showToast("Ngày này chưa có dữ liệu thành phẩm.", false); return }
+      const b = await resolveTabPdf(docTab)
+      if (!b) { showToast("Chưa có phiếu để tải ở tab này.", false); return }
       downloadShiftReportPdfDoc(b.doc, b.fileName)
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Không tải được phiếu.", false)
@@ -258,8 +371,8 @@ export default function ProductDayDetailPage() {
   const handleShare = async () => {
     setBusy(true)
     try {
-      const b = await ensureBundle()
-      if (!b) { showToast("Ngày này chưa có dữ liệu thành phẩm.", false); return }
+      const b = await resolveTabPdf(docTab)
+      if (!b) { showToast("Chưa có phiếu để chia sẻ ở tab này.", false); return }
       await shareShiftReportImage(b.doc, b.fileName)
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Không chia sẻ được phiếu.", false)
@@ -291,9 +404,18 @@ export default function ProductDayDetailPage() {
       : <StatusBadge tone="draft" label="Chưa phê duyệt ca" size="md" />
 
   const secondary: SignAction[] = []
-  if (canReport) {
-    secondary.push({ key: "download", label: "Tải PDF", icon: <Download size={16} />, onClick: () => void handleDownload(), disabled: busy })
-    secondary.push({ key: "share", label: "Chia sẻ ảnh", icon: <Share2 size={16} />, onClick: () => void handleShare(), disabled: busy })
+  const canDownloadF09 = canReport || !!f09Saved
+  const tabDocItem = docTab === "F11" || docTab === "F12" ? signItems.find((i) => i.kind === docTab) || null : null
+  // Tab "Danh sách lô" không phải phiếu ⇒ không có Tải PDF / Chia sẻ ảnh.
+  const canTabPdf = docTab === "file"
+    ? canDownloadF09
+    : docTab === "F11" || docTab === "F12"
+      ? !!tabDocItem?.request?.file_hien_tai || !!tabDocItem?.snapshotId || canReportDaily
+      : false
+  const tabPdfName = docTab === "file" ? "F09" : docTab === "F11" || docTab === "F12" ? docTab : ""
+  if (canTabPdf) {
+    secondary.push({ key: "download", label: `Tải PDF ${tabPdfName}`, icon: <Download size={16} />, onClick: () => void handleDownload(), disabled: busy })
+    secondary.push({ key: "share", label: `Chia sẻ ảnh ${tabPdfName}`, icon: <Share2 size={16} />, onClick: () => void handleShare(), disabled: busy })
   }
   secondary.push({ key: "back", label: "Về danh sách", icon: <ListChecks size={16} />, onClick: () => window.location.assign("/dashboard/product") })
 
@@ -338,11 +460,47 @@ export default function ProductDayDetailPage() {
         />
       )
     }
+    // Chưa có bản cứng: người có quyền "báo cáo ngày" xem BẢN XEM TRƯỚC; ngày đã phê duyệt đủ ca ⇒ lập luôn tại đây.
+    if (!canReportDaily) {
+      return (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Chưa lập Báo cáo ngày (F11 / F12) cho ngày này — người có quyền &quot;báo cáo ngày&quot; lập tại đây sau khi ngày đã phê duyệt đủ các ca.
+        </div>
+      )
+    }
+    const canCreateHere = !!lockState?.fullyLocked && !lockState.unavailable && !lockState.current?.F11_F12
     return (
-      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-        {lockState?.fullyLocked
-          ? "Chưa lập Báo cáo ngày cho ngày này — vào danh sách Thành phẩm, bấm \"Báo cáo ngày\" ở dòng ngày để lập (lần lập đầu sau khi phê duyệt đủ ca sẽ lưu bản cứng)."
-          : "F11 / F12 chỉ ký số được sau khi ngày đã phê duyệt đủ các ca và đã lập Báo cáo ngày (bản cứng)."}
+      <div className="space-y-3">
+        {canCreateHere ? (
+          draft ? (
+            <DailyReportInputForm
+              key={`daily-form-${draftVersion}`}
+              data={draft.daily}
+              submitting={creatingDaily}
+              onSubmit={(inputs) => void handleCreateDaily(inputs)}
+              notice="Ngày đã phê duyệt đủ các ca: bấm Tạo phiếu sẽ lưu BẢN CỨNG F11 + F12 (không sửa lại được — muốn sửa, admin hủy phê duyệt 1 ca rồi phê duyệt lại). Sau đó gửi ký số ngay tại tab này."
+            />
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+              {draftError ? `Không tải được dữ liệu Báo cáo ngày: ${draftError}` : "Đang tải dữ liệu Báo cáo ngày..."}
+            </div>
+          )
+        ) : (
+          <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs font-semibold text-sky-800">
+            {lockState?.fullyLocked
+              ? "Bản xem trước — chưa lưu bản cứng."
+              : "Bản xem trước — ngày chưa phê duyệt đủ các ca nên chưa lập / ký số được. Dầu DO lấy theo gợi ý xuất kho DO750K trong ngày."}
+          </div>
+        )}
+        <DocViewer
+          key={`${k}-preview-${draftVersion}`}
+          active={(isDesktop || mobileTab === "doc") && !signDialog}
+          loadBytes={() => loadDailyPreview(k)}
+          sourceKey={`${k}-preview-${date}-${draftVersion}`}
+          kind="pdf"
+          fileExt="pdf"
+          label={`${it?.maTaiLieu || k} · bản xem trước (chưa lưu)`}
+        />
       </div>
     )
   }
@@ -451,7 +609,7 @@ export default function ProductDayDetailPage() {
                 <span className={chip}>{totalBanh.toLocaleString("vi-VN")} bành · {fmtKg(totalKg)}</span>
               </>
             }
-            actions={canReport ? <HeaderButton icon={<Download size={15} />} label="Tải PDF" onClick={() => void handleDownload()} /> : undefined}
+            actions={canTabPdf ? <HeaderButton icon={<Download size={15} />} label={`Tải PDF ${tabPdfName}`} onClick={() => void handleDownload()} /> : undefined}
           />
         }
         document={
@@ -478,9 +636,20 @@ export default function ProductDayDetailPage() {
                   fileExt="pdf"
                   label={`Phiếu thành phẩm ngày ${ngayLabel}`}
                 />
+              ) : f09Saved ? (
+                <DocViewer
+                  key={`day-snap-${f09Saved.id}`}
+                  active={isDesktop || mobileTab === "doc"}
+                  loadBytes={loadF09SnapshotBytes}
+                  sourceKey={`day-snap-${f09Saved.id}`}
+                  kind="pdf"
+                  fileExt="pdf"
+                  label={`Phiếu thành phẩm ngày ${ngayLabel} · bản cứng`}
+                />
               ) : (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                  Xem Phiếu thành phẩm cần quyền tạo thành phẩm, xác nhận sản xuất hoặc phê duyệt ca. Xem danh sách lô ở tab bên cạnh.
+                  Ngày này chưa phê duyệt đủ ca nên chưa có bản cứng Phiếu thành phẩm. Bản đang lập chỉ người có quyền tạo thành phẩm,
+                  xác nhận sản xuất hoặc phê duyệt ca xem được. Xem danh sách lô ở tab bên cạnh.
                 </div>
               )
             ) : docTab === "F11" || docTab === "F12" ? reportViewer(docTab) : lotsTable}

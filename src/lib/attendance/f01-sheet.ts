@@ -5,7 +5,7 @@
 
 import QRCode from "qrcode"
 import { EQUIPMENT_QR_DEFAULT_ORIGIN } from "@/lib/equipment-qr"
-import { drawApprovalStampCanvas } from "@/lib/pdf-approval-stamp"
+import { buildSnapshotVerifyUrl, drawApprovalStampCanvas } from "@/lib/pdf-approval-stamp"
 import { at } from "./i18n"
 import { F01_DOC_CODE, F01_TITLE_PRODUCTS, type F01JobGroup, type F01JobRow, type F01Model } from "./f01-model"
 
@@ -311,7 +311,7 @@ function drawHeading(p: Painter, text: string) {
   })
 }
 
-export async function buildF01PdfBytes(model: F01Model): Promise<Uint8Array> {
+export async function buildF01PdfBytes(model: F01Model, verifyToken?: string | null): Promise<Uint8Array> {
   if (typeof document === "undefined") throw new Error("Chỉ dựng được phiếu trên trình duyệt")
   await ensureKhmerFont()
   const { default: JsPDF } = await import("jspdf")
@@ -425,7 +425,8 @@ export async function buildF01PdfBytes(model: F01Model): Promise<Uint8Array> {
     const k = 210 / PAGE_W
     doc.setPage(stampLink.page)
     doc.link(stampLink.box.x * k, stampLink.box.y * k, stampLink.box.w * k, stampLink.box.h * k, {
-      url: buildAttendanceSheetUrl(model.sheetId),
+      // Có mã xác thực ⇒ trang xác thực CÔNG KHAI; không có ⇒ trang chi tiết phiếu (như trước).
+      url: verifyToken ? buildSnapshotVerifyUrl(verifyToken) : buildAttendanceSheetUrl(model.sheetId),
     })
   }
   doc.setProperties({ title: `${model.form} ${model.maPhieu}` })

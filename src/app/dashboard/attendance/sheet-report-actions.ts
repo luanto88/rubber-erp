@@ -11,6 +11,7 @@ import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { loadGradeConfigServer } from "@/lib/product-grade-server"
 import { dayChuyenForCsr } from "@/lib/product-lot-config"
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access"
+import { registerGeneratedRecord } from "@/lib/iso/generated-records"
 import {
   f01FormOf,
   pushPerson,
@@ -317,6 +318,7 @@ export async function finalizeSheetSnapshot(
   sheetId: string,
   path: string,
   fileName: string,
+  verifyToken?: string | null,
 ): Promise<SheetSnapshotInfo> {
   const { userId, ap } = await assertCanCreateSnapshot(accessToken, factoryId, sheetId)
   if (!path.startsWith(`${factoryId}/${sheetId}/`) || !path.endsWith(".pdf") || path.includes("..")) {
@@ -328,23 +330,48 @@ export async function finalizeSheetSnapshot(
   const bytes = Buffer.from(await blob.arrayBuffer())
   if (bytes.length === 0 || bytes.subarray(0, 4).toString("latin1") !== "%PDF") throw new Error("File tải lên không phải PDF.")
   const sha256 = createHash("sha256").update(bytes).digest("hex")
-  const { data: row, error } = await sb
-    .from(SNAP_TABLE)
-    .insert({
-      factory_id: factoryId,
-      sheet_id: sheetId,
-      approval_key: ap.approvalKey,
-      storage_path: path,
-      file_name: (fileName || "phieu-diem-danh.pdf").slice(0, 200),
-      sha256,
-      size_bytes: bytes.length,
-      duyet_ten: ap.approval?.ten || null,
-      duyet_luc: ap.approval?.luc || null,
-      created_by: userId,
-    })
-    .select("id, file_name, created_at, duyet_ten, duyet_luc")
-    .single()
+  const payload: Record<string, unknown> = {
+    factory_id: factoryId,
+    sheet_id: sheetId,
+    approval_key: ap.approvalKey,
+    storage_path: path,
+    file_name: (fileName || "phieu-diem-danh.pdf").slice(0, 200),
+    sha256,
+    size_bytes: bytes.length,
+    duyet_ten: ap.approval?.ten || null,
+    duyet_luc: ap.approval?.luc || null,
+    created_by: userId,
+  }
+  // Mã xác thực công khai in trên link dấu bảo chứng (migration 20261247). Cột chưa có ⇒ ghi như cũ.
+  const validToken = verifyToken && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(verifyToken) ? verifyToken : null
+  const cols = "id, file_name, created_at, duyet_ten, duyet_luc"
+  let { data: row, error } = await sb.from(SNAP_TABLE).insert(validToken ? { ...payload, verify_token: validToken } : payload).select(cols).single()
+  if (error && validToken && (error.code === "42703" || /verify_token/.test(error.message || ""))) {
+    ;({ data: row, error } = await sb.from(SNAP_TABLE).insert(payload).select(cols).single())
+  }
   if (error || !row) throw new Error(error?.message || "Không ghi được bản cứng.")
+  // GĐ5: đẩy sang Thực hiện hồ sơ ISO (phiếu hệ thống TKSXMT / TKSXMN). Lỗi chỉ log, không chặn.
+  const { data: sheet } = await sb.from("attendance_daily_sheets").select("ngay, day_chuyen").eq("id", sheetId).maybeSingle()
+  if (sheet?.ngay) {
+    await registerGeneratedRecord({
+      factoryId,
+      modun: "attendance",
+      loai: f01FormOf(sheet.day_chuyen as string),
+      ngay: sheet.ngay as string,
+      dayChuyen: (sheet.day_chuyen as string) || null,
+      nguonTable: SNAP_TABLE,
+      nguonId: row.id,
+      bucket: SNAP_BUCKET,
+      path,
+      fileName: row.file_name,
+      sha256,
+      verifyToken: validToken,
+      nguoiLapId: userId,
+      trangThai: "da_phe_duyet",
+      pheDuyetTen: row.duyet_ten,
+      pheDuyetLuc: row.duyet_luc,
+    })
+  }
   return { id: row.id, fileName: row.file_name, createdAt: row.created_at, duyetTen: row.duyet_ten, duyetLuc: row.duyet_luc }
 }
 

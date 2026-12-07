@@ -27,6 +27,7 @@ import {
   type ReportSnapshotKind,
 } from "@/app/dashboard/product/confirm/report-snapshots-core";
 import type { SnapshotSignBoxes } from "@/lib/system-report-sign/registry";
+import { registerGeneratedRecord } from "@/lib/iso/generated-records";
 
 // Phải dùng `export type { ... } from "..."` (có mệnh đề `from`) trong file `"use server"`,
 // nếu viết `export type { ReportSnapshotKind };` không có `from` thì Next.js/SWC server-actions
@@ -188,6 +189,7 @@ export async function finalizeReportSnapshot(
   fileName: string,
   inputs?: Record<string, unknown> | null,
   signBoxes?: SnapshotSignBoxes | null,
+  verifyToken?: string | null,
 ): Promise<ReportSnapshotInfo> {
   const { userId, lockIds } = await assertCanCreate(accessToken, factoryId, ngay, loai);
   const prefix = `${factoryId}/${ngay}/${loai}-`;
@@ -218,11 +220,45 @@ export async function finalizeReportSnapshot(
   };
   // Khung ký chỉ lưu cho F11 / F12 (phiếu ký số). Cột chưa có (migration 20261246 chưa chạy) ⇒ ghi như cũ.
   const withBoxes = (loai === "F11" || loai === "F12") && signBoxes ? { ...payload, sign_boxes: signBoxes } : payload;
-  let { data: row, error } = await supabase.from(TABLE).insert(withBoxes).select("id, loai, file_name, inputs, created_at").single();
+  // Mã xác thực công khai của dấu bảo chứng F09 (migration 20261247) — mã đã in trong link trên PDF.
+  const validToken = verifyToken && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(verifyToken) ? verifyToken : null;
+  const withToken = validToken ? { ...withBoxes, verify_token: validToken } : withBoxes;
+  let { data: row, error } = await supabase.from(TABLE).insert(withToken).select("id, loai, file_name, inputs, created_at").single();
+  if (error && withToken !== withBoxes && (error.code === "42703" || /verify_token/.test(error.message || ""))) {
+    ({ data: row, error } = await supabase.from(TABLE).insert(withBoxes).select("id, loai, file_name, inputs, created_at").single());
+  }
   if (error && withBoxes !== payload && (error.code === "42703" || /sign_boxes/.test(error.message || ""))) {
     ({ data: row, error } = await supabase.from(TABLE).insert(payload).select("id, loai, file_name, inputs, created_at").single());
   }
   if (error || !row) throw new Error(error?.message || "Không ghi được bản cứng.");
+
+  // GĐ5: đẩy sang Thực hiện hồ sơ ISO (phiếu hệ thống). F11_F12 (bản gộp) không đăng ký. Lỗi chỉ log.
+  if (loai === "F09" || loai === "F11" || loai === "F12") {
+    let pheDuyetTen: string | null = null;
+    let pheDuyetLuc: string | null = null;
+    if (loai === "F09") {
+      const locks = await computeDayLocks(factoryId, ngay).catch(() => null);
+      if (locks?.lastLockBy) pheDuyetTen = (await resolveNames([locks.lastLockBy])).get(locks.lastLockBy) || null;
+      pheDuyetLuc = locks?.lastLockAt || null;
+    }
+    await registerGeneratedRecord({
+      factoryId,
+      modun: "product",
+      loai,
+      ngay,
+      nguonTable: TABLE,
+      nguonId: row.id,
+      bucket: BUCKET,
+      path,
+      fileName: row.file_name,
+      sha256,
+      verifyToken: validToken,
+      nguoiLapId: userId,
+      trangThai: loai === "F09" ? "da_phe_duyet" : "chua_gui_ky",
+      pheDuyetTen,
+      pheDuyetLuc,
+    });
+  }
 
   const names = await resolveNames([userId]);
   return {

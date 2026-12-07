@@ -586,3 +586,6 @@ Việc riêng từng dây chuyền: tự thêm việc cho tổ ở Cài đặt (
 ## Dấu bảo chứng F01/F02 (2026-12-06)
 Bản cứng TKSX mới: dấu "✓ Phiếu đã được duyệt bởi {Tên} dd/mm/yyyy hh:mm:ss" (tick xanh) là dấu xác nhận bảo chứng — KHÔNG ký số;
 có link annotation trỏ `/dashboard/attendance/sheet/<id>`. `pdf-approval-stamp.ts` nhận `label` + trả khung bao. Bản cứng cũ bất biến.
+- (Sau test 2026-12-06) Dấu bảo chứng F01/F02 bản cứng mới trỏ `/xac-thuc-ban-cung/<verify_token>` (`attendance_sheet_snapshots.verify_token`,
+  migration 20261247) thay trang chi tiết phiếu.
+- (GĐ5, 2026-12-07) Bản cứng F01/F02 lưu xong tự đăng ký sang Thực hiện hồ sơ ISO ("Phiếu hệ thống", Đã phê duyệt) — rule 20 mục GĐ5.

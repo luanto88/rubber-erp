@@ -485,12 +485,13 @@ export async function POST(
         .select("full_name, username, role")
         .eq("id", userId)
         .single()
-      const isAdmin = profile?.role === "admin"
       const signerId = stepSignerUserId(currentStep)
       const isCreator = instance.nguoi_tao === userId
       const isStepSigner = signerId ? signerId === userId : isCreator
 
-      if (!isAdmin && !isStepSigner && (buocHienTai > 0 || !isCreator)) {
+      // Chữ ký là của cá nhân (sửa 2026-12-06): CHỈ đúng người được chỉ định ký bước này — admin / người tạo
+      // không ký thay được. Bước chưa chọn người ký (dữ liệu cũ) ⇒ người tạo.
+      if (!isStepSigner) {
         return NextResponse.json({ error: "Bạn không phải người được chỉ định ký bước này" }, { status: 403 })
       }
 
@@ -624,6 +625,21 @@ export async function POST(
       const draftUrl = instance.draft_file_url as string | null
       if (!draftUrl) {
         return NextResponse.json({ error: "Hồ sơ chưa có file gốc" }, { status: 400 })
+      }
+      // Bước đầu của hồ sơ PDF: phải đã cài đặt vị trí ký cho ĐÚNG file hiện tại (migration 20261247; chưa chạy migration
+      // ⇒ không có cột ⇒ bỏ qua kiểm này).
+      if (buocHienTai === 0 && draftExt === "pdf" && "vi_tri_ky_xac_nhan_at" in instance) {
+        const ok = !!instance.vi_tri_ky_xac_nhan_at && instance.vi_tri_ky_file_goc === draftUrl
+        if (!ok) {
+          return NextResponse.json({ error: "Hồ sơ chưa cài đặt vị trí ký cho file hiện tại. Bấm \"Cài đặt vị trí ký\" rồi ký lại." }, { status: 409 })
+        }
+      }
+      // Bước đầu của hồ sơ PDF bắt buộc có vị trí QR hợp lệ — không đóng dấu file thiếu QR (lỗi 2026-12-06).
+      if (buocHienTai === 0 && draftExt === "pdf") {
+        const qw = Number(effectivePlacement.qrWidth)
+        if (typeof effectivePlacement.qrX !== "number" || typeof effectivePlacement.qrY !== "number" || !(qw >= 10)) {
+          return NextResponse.json({ error: "Thiếu vị trí mã QR hợp lệ. Mở lại màn ký, kéo mã QR vào trong trang rồi ký lại." }, { status: 400 })
+        }
       }
 
       const originFromReq = req.headers.get("origin") || (req.headers.get("host") ? `${req.headers.get("x-forwarded-proto") || "https"}://${req.headers.get("host")}` : "")
@@ -986,15 +1002,14 @@ export async function POST(
       .select("full_name, username, role")
       .eq("id", userId)
       .single()
-    const isAdmin = profile?.role === "admin"
 
-    if (action === "soan_thao" && !isAdmin && instance.nguoi_tao !== userId) {
+    if (action === "soan_thao" && instance.nguoi_tao !== userId) {
       return NextResponse.json({ error: "Bạn không phải người tạo hồ sơ này" }, { status: 403 })
     }
-    if (action === "xem_xet" && !isAdmin && instance.xem_xet_user_id !== userId) {
+    if (action === "xem_xet" && instance.xem_xet_user_id !== userId) {
       return NextResponse.json({ error: "Bạn không phải người xem xét hồ sơ này" }, { status: 403 })
     }
-    if (action === "phe_duyet" && !isAdmin && instance.phe_duyet_user_id !== userId) {
+    if (action === "phe_duyet" && instance.phe_duyet_user_id !== userId) {
       return NextResponse.json({ error: "Bạn không phải người phê duyệt hồ sơ này" }, { status: 403 })
     }
 

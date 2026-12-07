@@ -4,6 +4,13 @@
 
 import type jsPDF from "jspdf"
 import { formatFactoryDateTimeVN } from "@/lib/date-utils"
+import { EQUIPMENT_QR_DEFAULT_ORIGIN } from "@/lib/equipment-qr"
+
+/** Trang xác thực CÔNG KHAI của bản cứng có dấu bảo chứng (F09, F01/F02) — mã lưu ở cột `verify_token` (migration 20261247). */
+export function buildSnapshotVerifyUrl(verifyToken: string): string {
+  const origin = (process.env.NEXT_PUBLIC_APP_URL || EQUIPMENT_QR_DEFAULT_ORIGIN).replace(/\/+$/, "")
+  return `${origin}/xac-thuc-ban-cung/${verifyToken}`
+}
 
 export type ApprovalStamp = { ten: string; luc: string }
 

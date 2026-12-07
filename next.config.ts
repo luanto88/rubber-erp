@@ -11,6 +11,10 @@ const nextConfig: NextConfig = {
     root: path.resolve(__dirname),
   },
   experimental: {
+    // Tắt persistent filesystem cache của Turbopack ở dev để tránh thư mục `.next/dev/cache`
+    // phình lên hàng trăm nghìn file .sst/.meta (đã từng lên 9.8 GB / 410k file) gây treo
+    // compaction ~43s và nghẽn Windows Defender trên localhost. Không ảnh hưởng production build.
+    turbopackFileSystemCacheForDev: false,
     optimizePackageImports: [
       "lucide-react",
       "recharts",

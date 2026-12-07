@@ -132,3 +132,4 @@ TRƯỚC mọi `return` sớm của trang. Trang chi tiết mới có ký số �
   `SignZoomControls` −/%/+/vừa màn hình). Mọi `<Draggable>`/`<Resizable>` trong trang phải `scale={zoom}`; handler tự viết lấy
   clientX thì chia zoom. Đã áp Văn bản, Thực hiện ISO, ISO hàng loạt. `ky/[id]` chưa (trang đã vừa bề ngang).
 - `ReasonConfirmDialog` theo dõi `visualViewport` ⇒ bàn phím không che ô lý do.
+- (Sau test 2026-12-06) KHÔNG hiện thanh − % + ở màn ký — chỉ tự vừa bề ngang, chụm 2 ngón, Ctrl+lăn (`SignZoomControls` không dùng).

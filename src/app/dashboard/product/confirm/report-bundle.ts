@@ -113,6 +113,7 @@ async function saveReportSnapshot(
   doc: PdfSource,
   fileName: string,
   inputs?: Record<string, unknown> | null,
+  verifyToken?: string | null,
 ): Promise<ReportSnapshotInfo> {
   // Khung ký F11/F12 do builder gắn kèm doc (pdf-block.ts) — lưu cùng bản cứng để gửi ký số sau này.
   const signBoxes = loai === "F11" || loai === "F12" ? signBoxesOf(doc) : null;
@@ -122,7 +123,7 @@ async function saveReportSnapshot(
     .from(SNAPSHOT_BUCKET)
     .uploadToSignedUrl(path, uploadToken, pdfSourceToBlob(doc), { contentType: "application/pdf" });
   if (error) throw new Error(error.message);
-  return finalizeReportSnapshot(await getAccessToken(), factoryId, ngay, loai, path, fileName, inputs ?? null, signBoxes);
+  return finalizeReportSnapshot(await getAccessToken(), factoryId, ngay, loai, path, fileName, inputs ?? null, signBoxes, verifyToken ?? null);
 }
 
 async function fetchSnapshotBlob(factoryId: string, snapshotId: string): Promise<Blob> {
@@ -191,14 +192,16 @@ export async function resolveShiftReport(factoryId: string, ngay: string): Promi
   const willSnapshot = !!lockState?.fullyLocked && !lockState.unavailable;
   const approval =
     willSnapshot && lockState?.lastLockAt ? { ten: lockState.lastLockName || "—", luc: lockState.lastLockAt } : null;
-  const live = await buildLiveShift(factoryId, ngay, approval);
+  // Mã xác thực công khai in vào link dấu bảo chứng — sinh TRƯỚC khi dựng PDF, lưu cùng bản cứng.
+  const verifyToken = willSnapshot ? crypto.randomUUID() : null;
+  const live = await buildLiveShift(factoryId, ngay, approval, verifyToken);
   if (!live) return null;
   if (!lockState?.fullyLocked) return live;
   if (lockState.unavailable) {
     return { ...live, warning: "Ngày đã khóa đủ ca nhưng chưa bật lưu bản cứng (chưa chạy migration 20261003)." };
   }
   try {
-    const info = await saveReportSnapshot(factoryId, ngay, "F09", live.doc, live.fileName);
+    const info = await saveReportSnapshot(factoryId, ngay, "F09", live.doc, live.fileName, null, verifyToken);
     return { ...live, hint: `Đã lưu bản cứng (ngày đã khóa đủ ca) — ${formatStamp(info)}.` };
   } catch (err) {
     return { ...live, warning: `Chưa lưu được bản cứng: ${errorText(err)}. Mở lại phiếu để thử lại.` };
@@ -214,10 +217,11 @@ async function buildLiveShift(
   factoryId: string,
   ngay: string,
   approval?: { ten: string; luc: string } | null,
+  verifyToken?: string | null,
 ): Promise<ShiftReportBundle | null> {
   const shift = await loadShiftReport(factoryId, ngay);
   if (shift.sections.length === 0) return null;
-  const doc = await buildShiftReportPdf(shift, approval);
+  const doc = await buildShiftReportPdf(shift, approval, verifyToken);
   return { doc, fileName: buildShiftReportFileName(shift) };
 }
 
@@ -285,14 +289,27 @@ export async function prepareDailyReport(factoryId: string, ngay: string): Promi
   return { kind: "draft", draft: { factoryId, shift, daily, lockState, notice } };
 }
 
+/**
+ * Bản XEM TRƯỚC F11 hoặc F12 (trang ngày, khi chưa có bản cứng — 2026-12-07): dầu DO theo gợi ý xuất kho DO750K,
+ * không lưu, không mở tab. Bytes cho `DocViewer loadBytes`.
+ */
+export async function buildDailyPreviewBytes(draft: DailyReportDraft, kind: "F11" | "F12"): Promise<Uint8Array> {
+  const doc =
+    kind === "F11"
+      ? await buildLotReportPdf(draft.shift)
+      : await buildDailyReportPdf(draft.daily, { doLit: draft.daily.doSuggestToday || 0, doGhiChu: "" });
+  return new Uint8Array(await pdfSourceToBlob(doc).arrayBuffer());
+}
+
 export async function buildDailyReport(
   draft: DailyReportDraft,
   inputs: DailyReportInputs,
+  opts?: { openTab?: boolean },
 ): Promise<DailyReportBundle> {
   const lotDoc = await buildLotReportPdf(draft.shift);
   const dailyDoc = await buildDailyReportPdf(draft.daily, inputs);
   const lotBundleDoc = await buildLotAndDailyReportPdf(draft.shift, draft.daily, inputs);
-  openShiftReportPdfInNewTab(lotBundleDoc);
+  if (opts?.openTab !== false) openShiftReportPdfInNewTab(lotBundleDoc);
   const bundle: DailyReportBundle = {
     lotDoc,
     lotFileName: buildLotReportFileName(draft.shift),

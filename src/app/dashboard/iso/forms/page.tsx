@@ -6,7 +6,7 @@ import {
   Search, Plus, FolderOpen, AlertTriangle,
   FileText, Loader2, Sparkles, RefreshCw, ClipboardList,
   Eye, Pencil, Trash2, Download, BadgeCheck, Share2,
-  ClipboardCheck, Clock, CheckCircle2, RotateCcw,
+  ClipboardCheck, Clock, CheckCircle2, RotateCcw, X,
 } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { getActiveFactoryId, getFreshAuthSession } from "@/lib/auth"
@@ -35,6 +35,42 @@ import {
 } from "../_components/iso-types"
 import { FormStatusBadge } from "../_components/form-status-badge"
 import { SegmentedTabs } from "../../_components/doc-ui/segmented-tabs"
+import { FilterBar } from "../../_components/filter-bar"
+import { FilterMultiSelect } from "../../_components/filter-multi-select"
+import { StatusBadge } from "../../_components/doc-ui/status-badge"
+import { fetchSecureUrl } from "../../_components/secure-file-open"
+import {
+  GENERATED_SOURCE_LABEL,
+  GENERATED_STATUS_LABEL,
+  GENERATED_STATUS_TONE,
+  formatIsoDayVN,
+  generatedFileBaseName,
+  type GeneratedRecordStatus,
+  type GeneratedRecordView,
+} from "@/lib/iso/generated-record-types"
+
+// ─── GĐ5: danh sách gộp hồ sơ upload tay + phiếu hệ thống ──────────────────────
+type TemplateMeta = { ma: string | null; pb: string | null }
+type ListItem =
+  | { kind: "upload"; key: string; date: string; ma: string | null; pb: string | null; status: IsoFormInstanceStatus; inst: IsoFormInstance }
+  | { kind: "system"; key: string; date: string; ma: string | null; pb: string | null; status: IsoFormInstanceStatus | "het_hieu_luc"; row: GeneratedRecordView }
+
+// Trạng thái phiếu hệ thống quy về tab trạng thái của Thực hiện hồ sơ.
+const SYSTEM_TO_FORM_STATUS: Record<GeneratedRecordStatus, IsoFormInstanceStatus | "het_hieu_luc"> = {
+  chua_gui_ky: "draft",
+  cho_ky: "cho_phe_duyet",
+  tra_ve: "tra_ve",
+  da_phe_duyet: "da_phe_duyet",
+  het_hieu_luc: "het_hieu_luc",
+}
+
+/** Ngày (YYYY-MM-DD) của 1 mốc thời gian theo giờ nhà máy. */
+function factoryDayOf(ts: string | null | undefined): string {
+  if (!ts) return ""
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return ""
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(d)
+}
 
 // ─── Clone dialog ────────────────────────────────────────────────────────────
 function CloneDialog({
@@ -404,6 +440,24 @@ export default function IsoFormsPage() {
 
   const searchInputRef = useRef<HTMLInputElement>(null)
 
+  // GĐ5: phiếu hệ thống + bộ lọc chung + tải ZIP
+  const [sysRows, setSysRows] = useState<GeneratedRecordView[]>([])
+  const [sysError, setSysError] = useState<string | null>(null)
+  const [templateMeta, setTemplateMeta] = useState<Record<string, TemplateMeta>>({})
+  const [filterSource, setFilterSource] = useState<"all" | "upload" | "system">("all")
+  const [filterPb, setFilterPb] = useState<string[]>([])
+  const [filterMa, setFilterMa] = useState<string[]>([])
+  const [fromDate, setFromDate] = useState("")
+  const [toDate, setToDate] = useState("")
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
+  const [zipping, setZipping] = useState<string | null>(null)
+  // Sửa sau test GĐ5: ô tick chỉ hiện khi người dùng bấm "Tải ZIP" (chế độ chọn).
+  const [selectMode, setSelectMode] = useState(false)
+  // Phòng ban của người xem + phòng đang lãnh đạo (do API phiếu hệ thống tính ở máy chủ — 1 nguồn sự thật).
+  const [viewer, setViewer] = useState<{ deptCode: string | null; leaderDeptCode: string | null } | null>(null)
+  const [viewerReady, setViewerReady] = useState(false)
+  const pbDefaultAppliedRef = useRef(false)
+
   // Bootstrap
   useEffect(() => {
     const bootstrap = async () => {
@@ -428,7 +482,7 @@ export default function IsoFormsPage() {
     void bootstrap()
   }, [])
 
-  const loadInstances = useCallback(async (fid: string, uid: string | null, seeAll: boolean) => {
+  const loadInstances = useCallback(async (fid: string, uid: string | null, seeAll: boolean, leaderDept: string | null) => {
     setInstLoading(true)
     try {
       const baseQuery = () => supabase
@@ -447,17 +501,44 @@ export default function IsoFormsPage() {
       // thu_tu_ky_json (dùng .contains để supabase-js tự mã hoá JSON, không nhét vào chuỗi .or()).
       // RLS SELECT vẫn mở toàn nhà máy — đây chỉ là chặn ở giao diện.
       if (!uid) { setInstances([]); return }
-      const [byColumns, bySteps] = await Promise.all([
+      const [byColumns, bySteps, shares, leaderTemplates] = await Promise.all([
         baseQuery().or(`nguoi_tao.eq.${uid},xem_xet_user_id.eq.${uid},phe_duyet_user_id.eq.${uid}`),
         // ⚠️ Phải truyền CHUỖI JSON: truyền mảng object thì supabase-js mã hoá thành cú pháp
         // mảng Postgres `{...}` → PostgREST lỗi 22P02 và trả data = null âm thầm.
         baseQuery().contains("thu_tu_ky_json", JSON.stringify([{ user_id: uid }])),
+        // Sửa sau test GĐ5: hồ sơ được chia sẻ (phân phối) cho tôi.
+        supabase
+          .from("iso_distribution_recipients")
+          .select("iso_form_instance_id")
+          .eq("factory_id", fid)
+          .eq("recipient_user_id", uid)
+          .not("iso_form_instance_id", "is", null),
+        // Lãnh đạo phòng ban: biểu mẫu của phòng mình ⇒ mọi hồ sơ lập từ các biểu mẫu đó.
+        leaderDept
+          ? supabase.from("iso_documents").select("id").eq("factory_id", fid).eq("phong_ban", leaderDept)
+          : Promise.resolve({ data: [] as { id: string }[], error: null }),
       ])
       if (byColumns.error) console.error("[iso/forms] lọc theo cột lỗi:", byColumns.error.message)
       if (bySteps.error) console.error("[iso/forms] lọc theo bước ký lỗi:", bySteps.error.message)
+      if (shares.error) console.error("[iso/forms] hồ sơ được chia sẻ lỗi:", shares.error.message)
+      if (leaderTemplates.error) console.error("[iso/forms] biểu mẫu phòng ban lỗi:", leaderTemplates.error.message)
       const merged = new Map<string, IsoFormInstance>()
       for (const row of [...(byColumns.data ?? []), ...(bySteps.data ?? [])] as IsoFormInstance[]) {
         if (isFormInstanceRelated(row, uid)) merged.set(row.id, row)
+      }
+      const sharedIds = [...new Set(((shares.data ?? []) as { iso_form_instance_id: string | null }[])
+        .map((r) => r.iso_form_instance_id).filter((v): v is string => !!v))]
+      const templateIds = ((leaderTemplates.data ?? []) as { id: string }[]).map((r) => r.id)
+      const extraChunks: Promise<{ data: unknown[] | null; error: { message: string } | null }>[] = []
+      for (let i = 0; i < sharedIds.length; i += 200) {
+        extraChunks.push(Promise.resolve(baseQuery().in("id", sharedIds.slice(i, i + 200))))
+      }
+      for (let i = 0; i < templateIds.length; i += 200) {
+        extraChunks.push(Promise.resolve(baseQuery().in("template_doc_id", templateIds.slice(i, i + 200))))
+      }
+      for (const res of await Promise.all(extraChunks)) {
+        if (res.error) { console.error("[iso/forms] tải hồ sơ chia sẻ / phòng ban lỗi:", res.error.message); continue }
+        for (const row of (res.data ?? []) as IsoFormInstance[]) merged.set(row.id, row)
       }
       setInstances(
         [...merged.values()]
@@ -469,15 +550,175 @@ export default function IsoFormsPage() {
     }
   }, [])
 
+  const leaderDeptCode = viewer?.leaderDeptCode ?? null
   useEffect(() => {
-    if (factoryId) void loadInstances(factoryId, userId, seeAllForms)
-  }, [factoryId, userId, seeAllForms, loadInstances])
+    // Không xem tất cả ⇒ chờ biết phòng đang lãnh đạo (API phiếu hệ thống) rồi mới tải.
+    if (factoryId && (seeAllForms || viewerReady)) void loadInstances(factoryId, userId, seeAllForms, leaderDeptCode)
+  }, [factoryId, userId, seeAllForms, viewerReady, leaderDeptCode, loadInstances])
+
+  // GĐ5: phiếu hệ thống (F09/F11/F12/F01/F02) — phạm vi xem do máy chủ kiểm.
+  const loadSystem = useCallback(async () => {
+    setSysError(null)
+    try {
+      const qs = new URLSearchParams()
+      if (fromDate) qs.set("from", fromDate)
+      if (toDate) qs.set("to", toDate)
+      const res = await authFetch(`/api/iso/generated-records?${qs.toString()}`)
+      const json = (await res.json()) as {
+        rows?: GeneratedRecordView[]
+        error?: string
+        viewer?: { deptCode: string | null; leaderDeptCode: string | null }
+      }
+      if (json.viewer) setViewer({ deptCode: json.viewer.deptCode ?? null, leaderDeptCode: json.viewer.leaderDeptCode ?? null })
+      if (!res.ok) throw new Error(json.error || "Không tải được phiếu hệ thống.")
+      setSysRows(json.rows || [])
+    } catch (err) {
+      setSysRows([])
+      setSysError(err instanceof Error ? err.message : "Không tải được phiếu hệ thống.")
+    } finally {
+      setViewerReady(true)
+    }
+  }, [fromDate, toDate])
+
+  useEffect(() => {
+    if (factoryId) void loadSystem()
+  }, [factoryId, loadSystem])
+
+  // Mã + phòng ban của biểu mẫu gốc của hồ sơ upload tay (để lọc chung với phiếu hệ thống).
+  useEffect(() => {
+    const ids = [...new Set(instances.map((i) => i.template_doc_id).filter((v): v is string => !!v))].filter((id) => !templateMeta[id])
+    if (!ids.length) return
+    let alive = true
+    void (async () => {
+      const next: Record<string, TemplateMeta> = {}
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data } = await supabase.from("iso_documents").select("id, ma_tai_lieu, phong_ban").in("id", ids.slice(i, i + 200))
+        for (const d of (data ?? []) as { id: string; ma_tai_lieu: string | null; phong_ban: string | null }[]) {
+          next[d.id] = { ma: d.ma_tai_lieu, pb: d.phong_ban }
+        }
+      }
+      if (alive) setTemplateMeta((prev) => ({ ...prev, ...next }))
+    })()
+    return () => {
+      alive = false
+    }
+  }, [instances, templateMeta])
+
+  const allItems = useMemo<ListItem[]>(() => {
+    const ups: ListItem[] = instances.map((inst) => {
+      const meta = inst.template_doc_id ? templateMeta[inst.template_doc_id] : undefined
+      return {
+        kind: "upload",
+        key: `u:${inst.id}`,
+        date: factoryDayOf(inst.created_at),
+        ma: meta?.ma ?? null,
+        pb: meta?.pb ?? null,
+        status: inst.trang_thai,
+        inst,
+      }
+    })
+    const sys: ListItem[] = sysRows.map((row) => ({
+      kind: "system",
+      key: `s:${row.id}`,
+      date: row.ngay,
+      ma: row.ma_tai_lieu,
+      pb: row.phong_ban,
+      status: SYSTEM_TO_FORM_STATUS[row.trang_thai],
+      row,
+    }))
+    return [...ups, ...sys].sort((a, b) => b.date.localeCompare(a.date))
+  }, [instances, sysRows, templateMeta])
+
+  // Lọc chung (trừ tab trạng thái — tab đếm trên tập này).
+  const scopedItems = useMemo(
+    () =>
+      allItems.filter((it) => {
+        if (filterSource === "upload" && it.kind !== "upload") return false
+        if (filterSource === "system" && it.kind !== "system") return false
+        if (filterPb.length && !(it.pb && filterPb.includes(it.pb))) return false
+        if (filterMa.length && !(it.ma && filterMa.includes(it.ma))) return false
+        if (fromDate && it.date && it.date < fromDate) return false
+        if (toDate && it.date && it.date > toDate) return false
+        return true
+      }),
+    [allItems, filterSource, filterPb, filterMa, fromDate, toDate],
+  )
+  const pbOptions = useMemo(
+    () => [...new Set([...allItems.map((i) => i.pb), viewer?.deptCode].filter((v): v is string => !!v))].sort(),
+    [allItems, viewer],
+  )
+  // Bộ lọc Phòng ban mặc định = phòng ban của người đăng nhập (đặt 1 lần; "Xóa lọc" bỏ được).
+  useEffect(() => {
+    if (pbDefaultAppliedRef.current || !viewer) return
+    pbDefaultAppliedRef.current = true
+    if (viewer.deptCode) setFilterPb([viewer.deptCode])
+  }, [viewer])
+  // Đổi bộ lọc / tab trạng thái ⇒ bỏ chọn (tránh tải nhầm phiếu đã khuất).
+  useEffect(() => {
+    setSelectedKeys(new Set())
+  }, [filterSource, filterPb, filterMa, fromDate, toDate, filterStatus])
+  const maOptions = useMemo(() => [...new Set(allItems.map((i) => i.ma).filter((v): v is string => !!v))].sort(), [allItems])
+  const activeFilterCount = (filterSource !== "all" ? 1 : 0) + (filterPb.length ? 1 : 0) + (filterMa.length ? 1 : 0) + (fromDate ? 1 : 0) + (toDate ? 1 : 0)
+
+  const toggleSelect = (key: string) =>
+    setSelectedKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+
+  // Tải nhiều phiếu thành 1 file ZIP (đánh giá ISO lấy nhanh theo bộ lọc).
+  const handleZip = async (items: ListItem[]) => {
+    if (!items.length) return
+    setZipping(`0/${items.length}`)
+    try {
+      const { default: JSZip } = await import("jszip")
+      const zip = new JSZip()
+      const used = new Set<string>()
+      const errors: string[] = []
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i]
+        setZipping(`${i + 1}/${items.length}`)
+        const endpoint = it.kind === "system"
+          ? `/api/iso/generated-records/${it.row.id}/file-url?download=1`
+          : `/api/iso/forms/${it.inst.id}/file-url?download=1`
+        const r = await fetchSecureUrl(endpoint)
+        const label = it.kind === "system" ? generatedFileBaseName(it.row) : (it.inst.tieu_de || "Ho so")
+        if (!r.ok) { errors.push(`${label}: ${r.error}`); continue }
+        try {
+          const res = await fetch(r.url)
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const ext = (new URL(r.url, window.location.origin).pathname.match(/\.([a-z0-9]{2,5})$/i)?.[1] || "pdf").toLowerCase()
+          let name = `${label.replace(/[\\/:*?"<>|]+/g, "-").trim()}.${ext}`
+          let n = 2
+          while (used.has(name)) name = `${label} (${n++}).${ext}`
+          used.add(name)
+          zip.file(name, await res.blob())
+        } catch (err) {
+          errors.push(`${label}: ${err instanceof Error ? err.message : "lỗi tải"}`)
+        }
+      }
+      if (used.size === 0) { window.alert(`Không tải được phiếu nào.\n${errors.join("\n")}`); return }
+      const blob = await zip.generateAsync({ type: "blob" })
+      const a = document.createElement("a")
+      a.href = URL.createObjectURL(blob)
+      a.download = `Ho so ISO ${new Date().toISOString().slice(0, 10)}.zip`
+      a.click()
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
+      if (errors.length) window.alert(`Đã tải ${used.size} phiếu. Lỗi ${errors.length} phiếu:\n${errors.join("\n")}`)
+      setSelectMode(false)
+      setSelectedKeys(new Set())
+    } finally {
+      setZipping(null)
+    }
+  }
 
   const handleDeleteInst = async (instId: string) => {
     if (!factoryId || !userId) return
     await supabase.from("iso_form_instances").delete().eq("id", instId)
     setDelConfirm(null)
-    void loadInstances(factoryId, userId, seeAllForms)
+    void loadInstances(factoryId, userId, seeAllForms, leaderDeptCode)
   }
 
   const handleSearch = async () => {
@@ -531,16 +772,17 @@ export default function IsoFormsPage() {
   }
 
   const statCounts = useMemo(() => {
-    const total = instances.length
-    const inProgress = instances.filter((i) => i.trang_thai === "draft" || i.trang_thai === "cho_xem_xet" || i.trang_thai === "cho_phe_duyet").length
-    const completed = instances.filter((i) => i.trang_thai === "da_phe_duyet").length
-    const returned = instances.filter((i) => i.trang_thai === "tra_ve").length
+    const total = scopedItems.length
+    const inProgress = scopedItems.filter((i) => i.status === "draft" || i.status === "cho_xem_xet" || i.status === "cho_phe_duyet").length
+    const completed = scopedItems.filter((i) => i.status === "da_phe_duyet").length
+    const returned = scopedItems.filter((i) => i.status === "tra_ve").length
     return { total, inProgress, completed, returned }
-  }, [instances])
+  }, [scopedItems])
 
-  const filteredInstances = filterStatus === "all"
-    ? instances
-    : instances.filter((i) => i.trang_thai === filterStatus)
+  const filteredItems = filterStatus === "all"
+    ? scopedItems
+    : scopedItems.filter((i) => i.status === filterStatus)
+  const selectedItems = filteredItems.filter((i) => selectedKeys.has(i.key))
 
   if (loading) {
     return (
@@ -618,6 +860,8 @@ export default function IsoFormsPage() {
               disabled={searching || !searchQuery.trim() || !factoryId}
               className="flex items-center justify-center gap-2 w-full sm:w-auto px-5 py-2.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-all shadow-sm"
             >
+              {searching ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
+              Tìm kiếm
             </button>
           </div>
 
@@ -701,13 +945,79 @@ export default function IsoFormsPage() {
           </div>
         </div>
 
+        {/* ── GĐ5: bộ lọc chung (hồ sơ upload tay + phiếu hệ thống) ── */}
+        <FilterBar layout="grid" activeCount={activeFilterCount} className="!mb-0">
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-500">Nguồn</span>
+            <select
+              value={filterSource}
+              onChange={(e) => setFilterSource(e.target.value as "all" | "upload" | "system")}
+              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none focus:border-brand-500"
+            >
+              <option value="all">Tất cả</option>
+              <option value="upload">Hồ sơ lập tay</option>
+              <option value="system">Phiếu hệ thống</option>
+            </select>
+          </label>
+          <div>
+            <span className="mb-1 block text-xs font-bold text-slate-500">Phòng ban</span>
+            <FilterMultiSelect fullWidth options={pbOptions} selected={filterPb} onChange={setFilterPb} placeholder="Tất cả phòng ban" searchPlaceholder="Tìm phòng ban..." />
+          </div>
+          <div>
+            <span className="mb-1 block text-xs font-bold text-slate-500">Mã hồ sơ</span>
+            <FilterMultiSelect fullWidth options={maOptions} selected={filterMa} onChange={setFilterMa} placeholder="Tất cả mã" searchPlaceholder="Tìm mã..." />
+          </div>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-500">Từ ngày</span>
+            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-brand-500" />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-500">Đến ngày</span>
+            <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-brand-500" />
+          </label>
+          <div className="flex items-end gap-2">
+            <button
+              type="button"
+              disabled={activeFilterCount === 0}
+              onClick={() => { setFilterSource("all"); setFilterPb([]); setFilterMa([]); setFromDate(""); setToDate("") }}
+              className="h-10 rounded-xl px-3 text-sm font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+            >
+              Xóa lọc
+            </button>
+            <button
+              type="button"
+              disabled={!!zipping || (!selectMode && filteredItems.length === 0)}
+              onClick={() => {
+                if (selectMode) { setSelectMode(false); setSelectedKeys(new Set()) }
+                else setSelectMode(true)
+              }}
+              title={selectMode ? "Thoát chế độ chọn" : "Chọn phiếu trong danh sách để tải thành 1 file ZIP"}
+              className={`flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-sm font-bold disabled:opacity-50 ${
+                selectMode ? "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" : "bg-brand-700 text-white hover:bg-brand-800"
+              }`}
+            >
+              {selectMode ? <X size={14} /> : <Download size={14} />}
+              {selectMode ? "Hủy chọn" : "Tải ZIP"}
+            </button>
+          </div>
+        </FilterBar>
+        {sysError && (
+          <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-800">
+            <AlertTriangle size={14} /> Phiếu hệ thống: {sysError}
+          </div>
+        )}
+
         {/* ── Instances list ── */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-slate-100">
             <div>
               <h2 className="text-sm font-extrabold text-slate-700">{seeAllForms ? "Hồ sơ thực hiện" : "Hồ sơ của tôi"}</h2>
               {!seeAllForms && (
-                <p className="text-[11px] text-slate-400">Đang hiển thị hồ sơ bạn lập hoặc có tên trong luồng ký</p>
+                <p className="text-[11px] text-slate-400">
+                  {leaderDeptCode
+                    ? `Hồ sơ của phòng ${leaderDeptCode} + hồ sơ bạn lập, có tên trong luồng ký hoặc được chia sẻ`
+                    : "Đang hiển thị hồ sơ bạn lập, có tên trong luồng ký hoặc được chia sẻ"}
+                </p>
               )}
             </div>
             {/* Status filter — Doc-UI SegmentedTabs */}
@@ -719,17 +1029,42 @@ export default function IsoFormsPage() {
               items={(["all", "draft", "cho_xem_xet", "cho_phe_duyet", "da_phe_duyet", "tra_ve"] as const).map((s) => ({
                 key: s,
                 label: s === "all" ? "Tất cả" : (FORM_INSTANCE_STATUS_LABEL[s as IsoFormInstanceStatus] ?? s),
-                count: s === "all" ? instances.length : instances.filter((x) => x.trang_thai === s).length,
+                count: s === "all" ? scopedItems.length : scopedItems.filter((x) => x.status === s).length,
               }))}
             />
           </div>
 
+          {selectMode && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-100 bg-brand-50 px-5 py-2.5">
+              <span className="text-xs font-semibold text-brand-800">
+                Chọn phiếu cần tải (ô tiêu đề = chọn tất cả {filteredItems.length} phiếu đang lọc) · Đã chọn {selectedItems.length}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setSelectMode(false); setSelectedKeys(new Set()) }}
+                  className="h-9 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={!!zipping || selectedItems.length === 0}
+                  onClick={() => void handleZip(selectedItems)}
+                  className="flex h-9 items-center gap-1.5 rounded-xl bg-brand-700 px-3 text-xs font-bold text-white hover:bg-brand-800 disabled:opacity-50"
+                >
+                  {zipping ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                  {zipping ? `Đang tải ${zipping}` : `Tải ${selectedItems.length} phiếu (ZIP)`}
+                </button>
+              </div>
+            </div>
+          )}
           {instLoading ? (
             <div className="p-8 text-center text-slate-400 text-sm">
               <Loader2 size={24} className="animate-spin mx-auto mb-2 opacity-40" />
               Đang tải...
             </div>
-          ) : filteredInstances.length === 0 ? (
+          ) : filteredItems.length === 0 ? (
             <div className="p-12 text-center text-slate-400">
               <FolderOpen size={36} className="mx-auto mb-3 opacity-30" />
               <p className="text-sm">Chưa có hồ sơ nào</p>
@@ -740,15 +1075,86 @@ export default function IsoFormsPage() {
             <table className="enterprise-table">
               <thead>
                 <tr>
+                  {selectMode && (
+                    <th className="w-8">
+                      <input
+                        type="checkbox"
+                        aria-label="Chọn tất cả để tải ZIP"
+                        checked={filteredItems.length > 0 && filteredItems.every((i) => selectedKeys.has(i.key))}
+                        onChange={(e) => setSelectedKeys(e.target.checked ? new Set(filteredItems.map((i) => i.key)) : new Set())}
+                      />
+                    </th>
+                  )}
                   <th className="max-w-[220px]">Tiêu đề</th>
                   <th>Trạng thái</th>
-                  <th>Ngày tạo</th>
+                  <th>Ngày</th>
                   <th>Luồng ký</th>
                   <th className="w-32 !text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredInstances.map((inst) => {
+                {filteredItems.map((item) => {
+                  if (item.kind === "system") {
+                    const r = item.row
+                    return (
+                      <tr key={item.key} onClick={() => router.push(`/dashboard/iso/forms/he-thong/${r.id}`)} className="cursor-pointer">
+                        {selectMode && (
+                          <td className="px-2 py-3" onClick={(e) => e.stopPropagation()}>
+                            <input type="checkbox" aria-label="Chọn để tải ZIP" checked={selectedKeys.has(item.key)} onChange={() => toggleSelect(item.key)} />
+                          </td>
+                        )}
+                        <td className="px-4 py-3 max-w-[260px]">
+                          <div className="font-semibold text-slate-800 truncate">{r.tieu_de}</div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                            <span className="font-mono">{r.ma_tai_lieu}</span>
+                            <StatusBadge tone="accent" label={GENERATED_SOURCE_LABEL[r.modun]} size="xs" />
+                            {r.mau_thieu && <span className="text-amber-600" title="Chưa có biểu mẫu hiệu lực trong kho ISO">⚠ chưa có biểu mẫu</span>}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge tone={GENERATED_STATUS_TONE[r.trang_thai]} label={GENERATED_STATUS_LABEL[r.trang_thai]} size="xs" />
+                          {r.nguoi_phe_duyet_ten && r.trang_thai === "da_phe_duyet" && (
+                            <div className="text-[10px] text-slate-400 mt-0.5 truncate">{r.nguoi_phe_duyet_ten}</div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-500">{formatIsoDayVN(r.ngay)}</td>
+                        <td className="px-4 py-3">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+                            {r.loai === "F11" || r.loai === "F12" ? "2 bước" : "Dấu duyệt"}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                            {r.toi_luot_ky && r.yeu_cau_ky_id && (
+                              <button
+                                type="button"
+                                onClick={() => router.push(`/dashboard/ky/${r.yeu_cau_ky_id}`)}
+                                className="rounded-lg bg-brand-700 px-2.5 py-1 text-xs font-bold text-white hover:bg-brand-800"
+                              >
+                                Ký ngay
+                              </button>
+                            )}
+                            <button
+                              title="Xem chi tiết"
+                              onClick={() => router.push(`/dashboard/iso/forms/he-thong/${r.id}`)}
+                              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors"
+                            >
+                              <Eye size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              title="Tải xuống"
+                              onClick={() => void openSecureFile(`/api/iso/generated-records/${r.id}/file-url?download=1`)}
+                              className="p-1.5 rounded-lg hover:bg-brand-100 text-slate-400 hover:text-brand-600 transition-colors"
+                            >
+                              <Download size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  }
+                  const inst = item.inst
                   const isAdmin = userRole === "admin"
                   const isCreator = inst.nguoi_tao === userId
                   const isDrafter = (inst.thu_tu_ky_json as Array<{ user_id?: string }>)?.[0]?.user_id === userId
@@ -762,8 +1168,14 @@ export default function IsoFormsPage() {
                       onClick={() => router.push(`/dashboard/iso/forms/${inst.id}`)}
                       className="cursor-pointer"
                     >
+                      {selectMode && (
+                        <td className="px-2 py-3" onClick={(e) => e.stopPropagation()}>
+                          <input type="checkbox" aria-label="Chọn để tải ZIP" checked={selectedKeys.has(item.key)} onChange={() => toggleSelect(item.key)} />
+                        </td>
+                      )}
                       <td className="px-4 py-3 max-w-[260px]">
                         <div className="font-semibold text-slate-800 truncate">{inst.tieu_de}</div>
+                        {item.ma && <div className="font-mono text-[11px] text-slate-400 truncate">{item.ma}</div>}
                         {(drafterName || approverName) && (
                           <div className="text-[11px] text-slate-400 truncate mt-0.5">
                             {drafterName && <span>Lập: {drafterName}</span>}

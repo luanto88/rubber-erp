@@ -21,11 +21,12 @@ import { authFetch } from "@/lib/auth-fetch"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
 import { IconAction } from "@/app/dashboard/_components/doc-ui/icon-action"
 import { DocCodePill } from "@/app/dashboard/_components/doc-ui/doc-code-pill"
+import type { GeneratedRecordView } from "@/lib/iso/generated-record-types"
 
 type KhoItem = {
   recipientId: string
   docId: string
-  itemType: "document" | "form"
+  itemType: "document" | "form" | "system"
   ma_tai_lieu: string | null
   ten_tai_lieu: string
   loai_tai_lieu: string | null
@@ -97,7 +98,9 @@ function getFileUrl(doc: {
 }
 
 function fileUrlEndpoint(item: Pick<KhoItem, "docId" | "itemType">, download?: boolean): string {
-  const base = item.itemType === "form"
+  const base = item.itemType === "system"
+    ? `/api/iso/generated-records/${item.docId}/file-url`
+    : item.itemType === "form"
     ? `/api/iso/forms/${item.docId}/file-url`
     : `/api/iso/documents/${item.docId}/file-url?variant=main`
   if (!download) return base
@@ -424,6 +427,32 @@ export default function KhoPage() {
           }
         }
 
+        // 4. GĐ5: phiếu hệ thống đã phê duyệt mình lập / ký (F09, F11/F12, F01/F02). Lỗi / chưa migration ⇒ bỏ qua.
+        try {
+          const res = await authFetch("/api/iso/generated-records?scope=mine&status=da_phe_duyet")
+          const json = (await res.json()) as { rows?: GeneratedRecordView[] }
+          for (const r of res.ok ? json.rows || [] : []) {
+            seen.set(`sys-${r.id}`, {
+              recipientId: `owner-sys-${r.id}`,
+              docId: r.id,
+              itemType: "system",
+              ma_tai_lieu: r.ma_tai_lieu,
+              ten_tai_lieu: r.tieu_de,
+              loai_tai_lieu: "Phiếu hệ thống",
+              trang_thai: "co_hieu_luc",
+              ngay_hieu_luc: r.phe_duyet_luc,
+              lan_ban_hanh: "—",
+              ngay_nhan: r.created_at,
+              first_viewed_at: null,
+              first_downloaded_at: null,
+              file_url: r.storage_path,
+              is_owner: true,
+            })
+          }
+        } catch {
+          /* bỏ qua */
+        }
+
         setItems([...seen.values()])
       } finally {
         setLoading(false)
@@ -602,6 +631,11 @@ export default function KhoPage() {
                     >
                       <td className="px-4 py-3 font-bold text-slate-800">
                         <div className="flex items-center gap-1.5 flex-wrap">
+                          {item.itemType === "system" && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 bg-violet-50 text-violet-700 rounded border border-violet-200 shrink-0">
+                              Phiếu hệ thống
+                            </span>
+                          )}
                           {item.itemType === "form" && (
                             <span className="text-[10px] font-bold px-1.5 py-0.5 bg-brand-50 text-brand-800 rounded border border-brand-200 shrink-0">
                               Hồ sơ

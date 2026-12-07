@@ -20,6 +20,7 @@ import {
   type ProductSignRow,
 } from "@/lib/product-report-sign/server"
 import { PRODUCT_REPORT_SIGN_PERMISSION, errorStatus, isDay, requireReportSign } from "../_access"
+import { syncGeneratedRecordForProductSnapshot } from "@/lib/iso/generated-records"
 
 export const dynamic = "force-dynamic"
 
@@ -127,6 +128,7 @@ export async function POST(req: NextRequest) {
       gui_ky_boi: actor.userId,
     })
     if (insErr) return NextResponse.json({ error: insErr.message }, { status: 400 })
+    await syncGeneratedRecordForProductSnapshot(snap.id)
     scheduleSigningNotify(notifyPlan)
     return NextResponse.json({ yeuCauId })
   } catch (err) {

@@ -1013,3 +1013,51 @@ Không có migration. Chi tiết chung GĐ3 ở rule 16 mục "GĐ3".
   Chưa có mẫu ⇒ vẫn chặn + nút "Cài đặt vị trí ký" trên header.
 - Cột "Ký duyệt" sắp lại: Trạng thái → Hành động (chỉ ký / Đổi người ký / Thu hồi / Từ chối) → thẻ "Tệp hồ sơ" (Thay file, Xem /
   Cài đặt mẫu vị trí ký, Tự chuyển PDF) → thẻ "Người ký" (bước ký + Ghi chú + Lưu cấu hình cuối thẻ) → thẻ "Tiến trình ký".
+
+## Sửa sau test GĐ4 (2026-12-06, chờ chạy migration 20261247 + test tay)
+- CHỈ người được giao bước 1 (chưa chọn ⇒ người tạo) ký bước 1 — bỏ quyền ký thay của người tạo / admin (client `canSignStep1`
+  + server `finalize` 403). Xem xét / phê duyệt kiểu cũ cũng bỏ admin. Người khác thấy "Chờ … ký bước 1". Từ bước 2 người đang tới
+  lượt có "Từ chối" (như ISO).
+- Vị trí ký LƯU RIÊNG từng hồ sơ: `iso_form_instances.vi_tri_ky` (khung) + `vi_tri_ky_xac_nhan_at/_boi/_file_goc`. Mẫu biểu mẫu
+  chỉ là gợi ý (màn cài đặt có chỉnh thì lưu thêm phiên bản mẫu). Nháp / Trả về + PDF chưa xác nhận đúng `draft_file_url`
+  (`needsPositionSetup`) ⇒ nút chính "Cài đặt vị trí ký" (người tạo / người ký bước 1), chưa ký được; thay file ⇒ cài lại.
+  Server `finalize` bước 1 PDF: 409 nếu chưa xác nhận; 400 nếu thiếu QR. Màn ký + màn cài đặt đọc `vi_tri_ky` trước `mau_vi_tri`.
+- Màn ký (`SignPlacementModal`): không nạp lại khi chức vụ tải về sau (dùng ref + `instanceKhungKey`), huỷ lượt vẽ cũ
+  (`renderTaskRef`), chỉ hiện khối kéo sau khi áp mẫu (hết "QR 1 giây"), QR theo trang của khung QR mẫu (`qrPage`), toạ độ quy đổi
+  theo trang của khối (`toPdfOn`), bấm Ký kiểm QR nằm trong trang.
+
+## GĐ5 — Phiếu hệ thống trong Thực hiện hồ sơ ISO (2026-12-07, chờ chạy migration 20261248 + backfill + test tay)
+Người dùng chốt: phiếu do module tự dựng (F09 / F11 / F12 Thành phẩm, F01 / F02 TKSX Chấm công) tự "đẩy" sang Thực hiện hồ
+sơ ISO thành hồ sơ của đúng biểu mẫu (theo mã in trên phiếu) — thay cho tải về rồi upload tay. CHUNG danh sách với hồ sơ lập
+tay, nhãn "Từ Thành phẩm / Từ Chấm công". Ký F11/F12 GIỮ ở Thành phẩm (GĐ4) — ISO chỉ hiển thị + đồng bộ trạng thái. F09,
+F01/F02 (không ký số, có dấu bảo chứng) vào ngay khi lưu bản cứng, "Đã phê duyệt". Biểu mẫu chưa có / hết hiệu lực ⇒ vẫn ghi
+theo mã + cảnh báo vàng, tự gắn lại khi kho ISO có biểu mẫu.
+- Migration `20261248_iso_generated_records.sql` (chạy tay TRƯỚC deploy): bảng `iso_generated_records` (1 dòng / bản cứng,
+  UNIQUE nguon_table + nguon_id; trạng thái chua_gui_ky | cho_ky | tra_ve | da_phe_duyet | het_hieu_luc). RLS chỉ SELECT: admin |
+  `iso.forms.view_all` | `iso.view_library` | người lập | có trong `nguoi_ky_ids`. Ghi qua service role.
+- Thuần: `src/lib/iso/generated-record-types.ts` (mã tài liệu `generatedDocCode` — F09 hằng `F09_DOC_CODE` dùng chung với
+  shift-report-pdf, F11/F12 từ `SYSTEM_REPORTS`, F01/F02 từ `F01_DOC_CODE`; nhãn / tông trạng thái; tên file). Máy chủ:
+  `src/lib/iso/generated-records.ts` (`registerGeneratedRecord` — upsert + bản cũ cùng ngày/loại/dây chuyền ⇒ het_hieu_luc;
+  `syncGeneratedRecordForProductSnapshot`; `expireProductDayRecords`). Lỗi chỉ log, không chặn lưu bản cứng / ký.
+- Hook: `finalizeReportSnapshot` (F09/F11/F12, không đăng ký bản gộp F11_F12), `finalizeSheetSnapshot` (F01/F02),
+  `api/product/report-sign/submit`, `syncProductReportFromSigning` (sign-field / return-request / cancel-request), `cancel-day`.
+  Phiếu mới phát sinh sau này: gọi `registerGeneratedRecord` lúc lưu bản cứng + thêm loại vào CHECK của bảng.
+- API: `GET /api/iso/generated-records?from&to&scope=mine&status` (≤ 500 phiếu mới nhất khi không lọc ngày), `/[id]` (chi tiết +
+  biểu mẫu + phiếu điểm danh nguồn), `/[id]/file-url` (file ký hiện tại nếu có, ngược lại bản cứng; `?view=1` | `?download=1`).
+- UI: `iso/forms/page.tsx` danh sách gộp + FilterBar (Nguồn, Phòng ban, Mã hồ sơ, Từ–Đến ngày, Xóa lọc, "Tải ZIP" phiếu đã tick
+  hoặc mọi phiếu đang lọc — jszip). Trạng thái phiếu hệ thống quy về tab: chưa gửi ký → Nháp, đang ký → Chờ phê duyệt.
+  Chi tiết `iso/forms/he-thong/[id]` (70/30, "Ký ngay" khi tới lượt, "Mở ở Thành phẩm / Chấm công", SHA-256, link xác thực).
+  Kho của tôi: phiếu hệ thống đã phê duyệt mình lập / ký (nhãn "Phiếu hệ thống").
+- Dữ liệu cũ: `scripts/backfill-iso-generated-records.mjs` (xem trước → `--apply`; mã + tiêu đề phải khớp file types).
+- Chưa làm: admin xoá phiếu ngày / mở lại phiếu điểm danh không tự đánh dấu phiếu hệ thống hết hiệu lực (chỉ khi bản cứng mới
+  được lưu); tab trạng thái không có "Hết hiệu lực" riêng (chỉ thấy ở "Tất cả").
+- Sửa sau test GĐ5 (2026-12-07, chờ test tay, không migration):
+  - Phạm vi xem (danh sách gộp): admin | `iso.forms.view_all` (phiếu hệ thống thêm `iso.view_library`) ⇒ cả nhà máy; LÃNH ĐẠO
+    phòng (chức vụ ĐÚNG 1 trong 6 chức danh như `kpi_is_department_leader`) ⇒ mọi hồ sơ / phiếu của PHÒNG MÌNH + hồ sơ mình tham
+    gia; còn lại ⇒ hồ sơ mình lập / có tên ký + hồ sơ được chia sẻ (`iso_distribution_recipients.iso_form_instance_id`). Máy chủ:
+    `src/app/api/iso/_lib/iso-viewer-scope.ts` (`resolveIsoViewerScope` → deptCode, leaderDeptCode) + `resolveGeneratedAccess` /
+    `canSeeGeneratedRow(row, actor, access)` (`generated-records/_lib.ts`, dùng ở list / [id] / file-url); API list trả `viewer`.
+    Hồ sơ lập tay: phòng của hồ sơ = `iso_documents.phong_ban` của biểu mẫu (mã phòng ban); vẫn chỉ chặn ở giao diện (RLS mở).
+  - Bộ lọc Phòng ban mặc định = phòng của người đăng nhập (1 lần, "Xóa lọc" bỏ được).
+  - Ô tick chỉ hiện sau khi bấm "Tải ZIP" (chế độ chọn): ô tiêu đề = chọn tất cả dòng đang lọc, thanh "Tải N phiếu (ZIP)" / "Hủy";
+    đổi bộ lọc / tab ⇒ bỏ chọn; tải xong thoát chế độ.

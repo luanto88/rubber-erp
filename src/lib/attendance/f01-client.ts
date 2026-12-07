@@ -48,7 +48,9 @@ export async function resolveF01Pdf(factoryId: string, sheetId: string): Promise
   }
 
   const model = await loadF01Model(t, factoryId, sheetId)
-  const bytes = await buildF01PdfBytes(model)
+  // Mã xác thực công khai cho dấu bảo chứng — chỉ khi sẽ lưu bản cứng (đủ duyệt + đã cấu hình lưu).
+  const verifyToken = model.approved && !state?.unavailable ? crypto.randomUUID() : null
+  const bytes = await buildF01PdfBytes(model, verifyToken)
   const fileName = f01FileName(model)
   if (!model.approved) {
     // 20261235 — nêu rõ vì sao chưa đủ duyệt (phần nào chưa duyệt / kiện quét sau giờ duyệt).
@@ -66,7 +68,7 @@ export async function resolveF01Pdf(factoryId: string, sheetId: string): Promise
       .from("attendance-sheet-reports")
       .uploadToSignedUrl(path, uploadToken, new Blob([bytes as BlobPart], { type: "application/pdf" }), { contentType: "application/pdf" })
     if (error) throw error
-    const snap = await finalizeSheetSnapshot(t, factoryId, sheetId, path, fileName)
+    const snap = await finalizeSheetSnapshot(t, factoryId, sheetId, path, fileName, verifyToken)
     return { bytes, fileName, kind: "hard", snapshot: snap, warning: null, sheetId }
   } catch (err) {
     return { bytes, fileName, kind: "live", snapshot: null, warning: `Chưa lưu được bản cứng: ${getErrorMessage(err, "lỗi không xác định")}. Mở lại trang để thử lại.`, sheetId }

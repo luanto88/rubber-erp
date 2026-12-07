@@ -36,7 +36,7 @@ import { prepareSharpCanvas } from "@/lib/pdf-render-scale"
 import { PinDialog } from "../../_components/doc-ui/pin-dialog"
 import { ensurePdfjsWorker } from "@/app/dashboard/_components/doc-ui/pdfjs-worker"
 import { SignWorkspaceShell } from "@/app/dashboard/_components/doc-ui/sign-workspace-shell"
-import { SignZoomControls, SignZoomFrame, SignZoomProvider, useSignZoom, useSignZoomValue } from "@/app/dashboard/_components/doc-ui/sign-zoom"
+import { SignZoomFrame, SignZoomProvider, useSignZoom, useSignZoomValue } from "@/app/dashboard/_components/doc-ui/sign-zoom"
 
 function toTitleCase(str: string | null | undefined): string {
   if (!str) return ""
@@ -2172,9 +2172,6 @@ export function IsoBatchSignModal({
                 </div>
                 </SignZoomFrame>
                 </SignZoomProvider>
-              </div>
-              <div className="pointer-events-none absolute bottom-3 right-3 z-40">
-                <SignZoomControls zoom={zoom} onZoomIn={signZoom.zoomIn} onZoomOut={signZoom.zoomOut} onFit={signZoom.fit} />
               </div>
               </div>
             </div>

@@ -86,7 +86,7 @@ import {
   SignRailThumb,
   SignWorkspaceShell,
 } from "@/app/dashboard/_components/doc-ui/sign-workspace-shell"
-import { SignZoomControls, SignZoomFrame, SignZoomProvider, useSignZoom, useSignZoomValue } from "@/app/dashboard/_components/doc-ui/sign-zoom"
+import { SignZoomFrame, SignZoomProvider, useSignZoom, useSignZoomValue } from "@/app/dashboard/_components/doc-ui/sign-zoom"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type ProfileOption = { id: string; full_name: string | null; username: string | null }
@@ -411,6 +411,7 @@ function SignPlacementModal({
   templateMa,
   templateLoai,
   hasTemplate,
+  instanceKhung,
   instanceId,
   userId,
   acting,
@@ -437,6 +438,8 @@ function SignPlacementModal({
   templateMa: string | null
   templateLoai: string | null
   hasTemplate?: boolean
+  /** Vị trí ký riêng đã xác nhận cho hồ sơ này (ưu tiên hơn mẫu biểu mẫu). */
+  instanceKhung?: unknown[] | null
   instanceId: string
   userId: string
   acting: boolean
@@ -454,9 +457,24 @@ function SignPlacementModal({
 
   // Chức vụ thực tế hiển thị (có thể thay đổi linh hoạt theo cờ kiem_nhiem vs chinh_quyen của mẫu)
   const [currentChucVuText, setCurrentChucVuText] = useState(userChucVu)
+  // Khoá chức vụ mẫu chọn (kiem_nhiem / chinh_quyen) — đặt khi áp mẫu; chức vụ tải về SAU khi mở màn ký chỉ cập nhật
+  // CHỮ, không dựng lại cả màn (sửa 2026-12-06: trước đây effect nạp PDF chạy lại ⇒ QR mất, tên lệch khung).
+  const tmplCvKeyRef = useRef<string | null>(null)
+  // Khoá chuỗi ổn định của vị trí riêng — trang cha tải lại hồ sơ (mảng mới, nội dung y hệt) không làm màn ký nạp lại.
+  const instanceKhungKey = useMemo(() => JSON.stringify(instanceKhung ?? null), [instanceKhung])
+  const userInfoRef = useRef({ userName, userChucVu, userStaffTitles })
   useEffect(() => {
-    setCurrentChucVuText(userChucVu)
-  }, [userChucVu])
+    userInfoRef.current = { userName, userChucVu, userStaffTitles }
+    const key = tmplCvKeyRef.current
+    const t = userStaffTitles
+    setCurrentChucVuText(
+      key === "kiem_nhiem"
+        ? (t?.kiem_nhiem || t?.chinh_quyen || userChucVu)
+        : key
+          ? (t?.chinh_quyen || t?.kiem_nhiem || userChucVu)
+          : userChucVu,
+    )
+  }, [userName, userChucVu, userStaffTitles])
 
   // Màu sắc nhận diện chuẩn của người ký theo bước (đồng bộ 100% với bảng màu cài đặt trong mau-vi-tri)
   const activeStepColor = useMemo(() => {
@@ -503,6 +521,8 @@ function SignPlacementModal({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pdfDocRef = useRef<any>(null)
   const pdfPageDimsRef = useRef<Record<number, { w: number; h: number }>>({})
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const renderTaskRef = useRef<any>(null)
   const [currentPage, setCurrentPage] = useState(1)
   const [numPages, setNumPages] = useState(1)
   const [thumbnails, setThumbnails] = useState<Record<number, string>>({})
@@ -552,6 +572,8 @@ function SignPlacementModal({
   // Ngày đóng dấu chuẩn ISO: tick xanh + "Hồ sơ được ký dd/mm/yyyy hh:mm:ss"
   const [ngayKyPreview] = useState(() => `Hồ sơ được ký ${formatFactoryDateTimeVN(new Date())}`)
   const [mainBoxPage, setMainBoxPage] = useState<number>(1)
+  // Trang đặt QR — theo khung QR của mẫu (trước đây cố định trang 1 ⇒ mẫu đặt QR trang khác thì lệch).
+  const [qrPage, setQrPage] = useState<number>(1)
   const [extraSigBoxes, setExtraSigBoxes] = useState<ExtraBoxItem[]>([])
   // Theo dõi các trang có khung ký đã được người ký duyệt qua (Reviewed Pages) — KHÔNG khởi tạo trước trang 1
   const [reviewedPages, setReviewedPages] = useState<Set<number>>(() => new Set<number>())
@@ -568,8 +590,11 @@ function SignPlacementModal({
   }, [mainBoxPage, extraSigBoxes])
 
   const signingPages: number[] = useMemo(() => {
-    return Array.from(new Set(allBoxes.map((b) => b.page || 1))).sort((a, b) => a - b)
-  }, [allBoxes])
+    // Bước đầu: trang đặt QR cũng phải được xem qua (QR khác trang khung ký).
+    const pages = allBoxes.map((b) => b.page || 1)
+    if (isFirstStep) pages.push(qrPage)
+    return Array.from(new Set(pages)).sort((a, b) => a - b)
+  }, [allBoxes, isFirstStep, qrPage])
   const totalSigs = allBoxes.length
   const unreviewedPages: number[] = useMemo(() => {
     return signingPages.filter((p: number) => !reviewedPages.has(p))
@@ -630,8 +655,19 @@ function SignPlacementModal({
 
     const ctx = canvas.getContext("2d")
     if (!ctx) return null
+    // Huỷ lượt vẽ đang chạy trên CÙNG canvas — 2 lượt chồng nhau làm pdf.js ném lỗi / vẽ sai trang.
+    try { renderTaskRef.current?.cancel() } catch { /* bỏ qua */ }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await page.render({ canvasContext: ctx, viewport } as any).promise
+    const renderTask = page.render({ canvasContext: ctx, viewport } as any)
+    renderTaskRef.current = renderTask
+    try {
+      await renderTask.promise
+    } catch (err) {
+      if ((err as { name?: string })?.name === "RenderingCancelledException") return null
+      throw err
+    } finally {
+      if (renderTaskRef.current === renderTask) renderTaskRef.current = null
+    }
 
     const unscaledViewport = page.getViewport({ scale: 1 })
     setPdfScale(scale)
@@ -642,7 +678,7 @@ function SignPlacementModal({
   // Load PDF and render to canvas — chỉ chạy khi đã sang bước "placement" (PIN đã
   // xác thực đúng), tránh tải file lãng phí nếu người dùng hủy ngay ở bước nhập PIN.
   useEffect(() => {
-    if (!showCanvas || !sourceFileUrl || step !== "placement") return
+    if (!showCanvas || !sourceFileUrl || step !== "placement" || !factoryId) return
     let cancelled = false
 
     /**
@@ -660,6 +696,7 @@ function SignPlacementModal({
       pageDims: Record<number, { w: number; h: number }>,
       isCancelled: () => boolean,
     ) => {
+      const { userName, userChucVu, userStaffTitles } = userInfoRef.current
       if (!factoryId) {
         if (!isCancelled()) setHasTemplateForRole(false)
         return
@@ -673,23 +710,32 @@ function SignPlacementModal({
           return
         }
 
-        const { data: rows } = await supabase
-          .from("mau_vi_tri")
-          .select("khung, loai_tai_lieu, phien_ban")
-          .eq("factory_id", factoryId)
-          .in("loai_tai_lieu", keys)
-          .order("phien_ban", { ascending: false })
+        // Hồ sơ đã xác nhận vị trí riêng (migration 20261247) ⇒ dùng đúng vị trí đó, không đọc mẫu biểu mẫu
+        // (mẫu có thể đã bị hồ sơ khác cùng biểu mẫu sửa sau).
+        const parsedKhung = JSON.parse(instanceKhungKey) as unknown[] | null
+        const instanceRow = parsedKhung && parsedKhung.length > 0
+          ? { khung: parsedKhung, loai_tai_lieu: "instance", phien_ban: 0 }
+          : null
+        const { data: tmplRows } = instanceRow
+          ? { data: null }
+          : await supabase
+              .from("mau_vi_tri")
+              .select("khung, loai_tai_lieu, phien_ban")
+              .eq("factory_id", factoryId)
+              .in("loai_tai_lieu", keys)
+              .order("phien_ban", { ascending: false })
+        const rows = instanceRow ? [instanceRow] : tmplRows
         if (isCancelled() || !rows || rows.length === 0) {
           if (!isCancelled()) setHasTemplateForRole(false)
           return
         }
 
         // Ưu tiên mẫu đặt riêng cho ĐÚNG mã biểu mẫu; chỉ khi không có mới dùng mẫu chung theo loại.
-        const codeRow = templateMa
+        const codeRow = instanceRow ?? (templateMa
           ? rows.find((r) => r.loai_tai_lieu === `iso:code:${templateMa}`
               || r.loai_tai_lieu === `iso:loai:${templateMa}`
               || r.loai_tai_lieu === templateMa)
-          : null
+          : null)
         const best = codeRow ?? rows[0]
         const khung = Array.isArray(best?.khung)
           ? (best.khung as Array<Record<string, unknown>>)
@@ -717,6 +763,7 @@ function SignPlacementModal({
         const wantedPage = num(roleBox?.so_trang, 0) || num(qrBox?.so_trang, 0) || 1
         const effectiveMainPage = (roleBox?.neo_trang === "cuoi" && pdf.numPages) ? pdf.numPages : (wantedPage > 0 ? wantedPage : 1)
         setMainBoxPage(effectiveMainPage)
+        if (pageDims[effectiveMainPage]?.h) curPageH = pageDims[effectiveMainPage].h
         if (effectiveMainPage > 1 && effectiveMainPage <= pdf.numPages) {
           const d = await renderPdfPage(pdf, effectiveMainPage)
           if (isCancelled()) return
@@ -749,6 +796,7 @@ function SignPlacementModal({
           const withPrefix = isFinalStep && !!tmplSignAs
 
           const selectedCvKey = (roleBox.chuc_vu_key as string) || "chinh_quyen"
+          tmplCvKeyRef.current = selectedCvKey
           const resolvedCv = selectedCvKey === "kiem_nhiem"
             ? (userStaffTitles?.kiem_nhiem || userStaffTitles?.chinh_quyen || userChucVu)
             : (userStaffTitles?.chinh_quyen || userStaffTitles?.kiem_nhiem || userChucVu)
@@ -759,7 +807,8 @@ function SignPlacementModal({
           setTmplAllowChucVu(tmplShowCv)
           // Tầng 2: Trạng thái bật/tắt ban đầu của người ký
           setShowName(tmplShowName)
-          setShowChucVu(tmplShowCv && !!resolvedCv)
+          // Chức vụ có thể tải về sau — khối chỉ hiện khi có chữ (điều kiện ở chỗ vẽ + lúc gửi).
+          setShowChucVu(tmplShowCv)
           if (isFinalStep) {
             setSignAs(tmplSignAs ?? "none")
           }
@@ -936,12 +985,16 @@ function SignPlacementModal({
 
         // QR chỉ đặt ở bước đầu tiên (các bước sau dùng lại QR đã chốt của bước đầu).
         if (qrBox && isFirstStep) {
-          const qrRegion = toCanvas({
-            x: num(qrBox.x_pt, 0),
-            y: num(qrBox.y_pt, 0),
-            width: num(qrBox.w_pt, 54),
-            height: num(qrBox.h_pt, 54),
-          })
+          const qPage = num(qrBox.so_trang, 0) || (qrBox.neo_trang === "cuoi" ? (pdf.numPages || 1) : 1)
+          const qPageH = pageDims[qPage]?.h ?? curPageH
+          const qPt = { x: num(qrBox.x_pt, 0), y: num(qrBox.y_pt, 0), width: num(qrBox.w_pt, 54), height: num(qrBox.h_pt, 54) }
+          const qrRegion: ElemState = {
+            x: qPt.x * curScale,
+            y: (qPageH - qPt.y - qPt.height) * curScale,
+            w: qPt.width * curScale,
+            h: qPt.height * curScale,
+          }
+          setQrPage(qPage >= 1 && qPage <= (pdf.numPages || 1) ? qPage : 1)
           setQrState(qrRegion)
           setTemplateQrBox(qrRegion)
         }
@@ -981,6 +1034,7 @@ function SignPlacementModal({
     }
 
     const loadPdf = async () => {
+      setCanvasReady(false)
       const pdfjsLib = await import("pdfjs-dist")
       ensurePdfjsWorker(pdfjsLib)
 
@@ -1061,7 +1115,12 @@ function SignPlacementModal({
       setNameState({ x: 60, y: cH - 57, w: 140, h: 24 })
       setQrState({ x: cW - 100, y: 10, w: 80, h: 80 })
       setPrefixState({ x: 220, y: cH - 85, w: 60, h: 24 })
-      setCanvasReady(true)
+      setCurrentPage(1)
+      setMainBoxPage(1)
+      setQrPage(1)
+      setTemplateBox(null)
+      setTemplateQrBox(null)
+      setExtraSigBoxes([])
 
       // ── Áp mẫu vị trí ký (nếu biểu mẫu này đã có mẫu) ──────────────────────
       // Mẫu chỉ GỢI Ý vị trí ban đầu — người ký vẫn kéo/chỉnh tự do trước khi ký, khác
@@ -1071,6 +1130,8 @@ function SignPlacementModal({
       } else {
         if (!cancelled) setTemplateLoaded(true)
       }
+      // Chỉ hiện khối kéo-thả SAU khi đã áp mẫu — không còn cảnh hiện vị trí mặc định rồi nhảy (lỗi "QR 1 giây").
+      if (!cancelled) setCanvasReady(true)
     }
 
     loadPdf().catch(() => {
@@ -1084,7 +1145,7 @@ function SignPlacementModal({
     // ký bên trong effect. Modal ký chỉ mở SAU khi trang cha đã nạp xong hồ sơ + biểu mẫu +
     // phiên đăng nhập, nên trong suốt vòng đời một lần mở modal chúng không đổi — không gây tải
     // lại PDF ngoài ý muốn.
-  }, [showCanvas, sourceFileUrl, step, action, factoryId, templateMa, templateLoai, userChucVu, isFinalStep, isFirstStep, stepIndex, stepKey, stepName])
+  }, [showCanvas, sourceFileUrl, step, action, factoryId, templateMa, templateLoai, instanceKhungKey, isFinalStep, isFirstStep, stepIndex, stepKey, stepName])
 
   const goToPage = (p: number) => {
     if (p < 1 || p > numPages || !pdfDocRef.current) return
@@ -1142,6 +1203,12 @@ function SignPlacementModal({
     width: w / pdfScale,
     height: h / pdfScale,
   })
+  // Quy đổi theo ĐÚNG trang của khối (không theo trang đang xem) — người ký bấm Ký khi đang xem trang khác thì toạ độ
+  // vẫn đúng kể cả 2 trang khác khổ.
+  const toPdfOn = (page: number, canX: number, canY: number, w: number, h: number) => {
+    const ph = pdfPageDimsRef.current[page]?.h ?? pdfPageH
+    return { x: canX / pdfScale, y: ph - (canY + h) / pdfScale, width: w / pdfScale, height: h / pdfScale }
+  }
 
   // Xác thực PIN thật qua server TRƯỚC khi mở bước đặt vị trí chữ ký — bắt lỗi PIN
   // sai ngay, không cần đợi tới lúc bấm "Ký xác nhận" ở cuối. onConfirm() bên dưới
@@ -1186,6 +1253,17 @@ function SignPlacementModal({
       setConfirmError(`Bạn chưa kiểm tra vị trí ký tại Trang ${unreviewedPages[0]}. Vui lòng duyệt qua tất cả các vị trí ký trước khi xác nhận.`)
       return
     }
+    // Bước đầu PDF: QR phải nằm trọn trong trang (PDF sau ký không được thiếu QR — lỗi 2026-12-06).
+    if (showCanvas && isFirstStep) {
+      const dim = pdfPageDimsRef.current[qrPage]
+      const q = toPdfOn(qrPage, qrState.x, qrState.y, qrState.w, qrState.h)
+      const inside = !!dim && q.width >= 20 && q.x >= -1 && q.y >= -1 && q.x + q.width <= dim.w + 1 && q.y + q.height <= dim.h + 1
+      if (!inside) {
+        goToPage(qrPage)
+        setConfirmError(`Mã QR ở Trang ${qrPage} nằm ngoài trang hoặc quá nhỏ. Kéo mã QR vào trong trang rồi bấm Ký lại.`)
+        return
+      }
+    }
     setPin("")
     setPinError("")
     setPinOpen(true)
@@ -1211,7 +1289,7 @@ function SignPlacementModal({
       // (`clampRectToBox`) — bounds/maxSize của UI đã chặn rồi, đây là lưới an toàn cuối cho
       // các trường hợp biên (đổi trang giữa chừng, khung mẫu nhỏ hơn cỡ tối thiểu của khối...).
       const boxPdf = templateBox
-        ? toPdf(templateBox.x, templateBox.y, templateBox.w, templateBox.h)
+        ? toPdfOn(mainBoxPage, templateBox.x, templateBox.y, templateBox.w, templateBox.h)
         : null
       const fit = (r: { x: number; y: number; width: number; height: number }) =>
         boxPdf ? clampRectToBox(r, boxPdf) : r
@@ -1221,9 +1299,9 @@ function SignPlacementModal({
       const ngayKyPdf = ngayKyBox ? toPdf(ngayKyBox.x, ngayKyBox.y, ngayKyBox.w, ngayKyBox.h) : null
       const ghiChuPdf = ghiChuBox ? toPdf(ghiChuBox.x, ghiChuBox.y, ghiChuBox.w, ghiChuBox.h) : null
 
-      const sigPdf = fit(toPdf(sigState.x, sigState.y, sigState.w, sigState.h))
-      const namePdf = fit(toPdf(nameState.x, nameState.y, nameState.w, nameState.h))
-      const cvPdf = fit(toPdf(cvState.x, cvState.y, cvState.w, cvState.h))
+      const sigPdf = fit(toPdfOn(mainBoxPage, sigState.x, sigState.y, sigState.w, sigState.h))
+      const namePdf = fit(toPdfOn(mainBoxPage, nameState.x, nameState.y, nameState.w, nameState.h))
+      const cvPdf = fit(toPdfOn(mainBoxPage, cvState.x, cvState.y, cvState.w, cvState.h))
       const activeCv = currentChucVuText || userChucVu
       const cvOn = tmplAllowChucVu && showChucVu && !!activeCv
 
@@ -1294,17 +1372,17 @@ function SignPlacementModal({
       }
 
       if (isFirstStep) {
-        const qrPdf = toPdf(qrState.x, qrState.y, qrState.w, qrState.h)
+        const qrPdf = toPdfOn(qrPage, qrState.x, qrState.y, qrState.w, qrState.h)
         placement.qrX = qrPdf.x
         placement.qrY = qrPdf.y
         placement.qrWidth = qrPdf.width
         placement.qrHeight = qrPdf.height
-        placement.qrPage = 1
+        placement.qrPage = qrPage
         placement.qrAllPages = false
       }
 
       if (isFinalStep && signAs !== "none") {
-        const prefixPdf = fit(toPdf(prefixState.x, prefixState.y, prefixState.w, prefixState.h))
+        const prefixPdf = fit(toPdfOn(mainBoxPage, prefixState.x, prefixState.y, prefixState.w, prefixState.h))
         placement.showPrefix = true
         placement.prefixX = prefixPdf.x
         placement.prefixY = prefixPdf.y
@@ -1353,7 +1431,7 @@ function SignPlacementModal({
         const hasMainSig = pageNum === mainBoxPage
         const extraCountOnPage = extraSigBoxes.filter((b) => (b.page || 1) === pageNum).length
         const totalSigsOnPage = (hasMainSig ? 1 : 0) + extraCountOnPage
-        const hasQrOnPage = isFirstStep && pageNum === 1
+        const hasQrOnPage = isFirstStep && pageNum === qrPage
         const hasSigningOnPage = totalSigsOnPage > 0 || hasQrOnPage
         const mainBox = templateBox || (hasMainSig ? sigState : null)
         const qrBoxToRender = hasQrOnPage ? (templateQrBox || qrState) : null
@@ -1599,9 +1677,6 @@ function SignPlacementModal({
 
       <SignCanvasArea
         areaRef={signZoom.areaRef}
-        overlay={showCanvas && canvasReady ? (
-          <SignZoomControls zoom={zoom} onZoomIn={signZoom.zoomIn} onZoomOut={signZoom.zoomOut} onFit={signZoom.fit} />
-        ) : null}
       >
           {showCanvas ? (
             <SignZoomProvider zoom={zoom}>
@@ -1742,8 +1817,8 @@ function SignPlacementModal({
                   )
                 })()}
 
-                {/* QR — only first step, page 1 */}
-                {currentPage === 1 && isFirstStep && (
+                {/* QR — chỉ bước đầu, đúng trang của khung QR trong mẫu */}
+                {currentPage === qrPage && isFirstStep && (
                   <Draggable
                     scale={zoom}
                     nodeRef={qrNodeRef as RefObject<HTMLElement>}
@@ -2165,6 +2240,20 @@ function SignPlacementModal({
 }
 
 // ─── Main page ────────────────────────────────────────────────────────────────
+/**
+ * Hồ sơ Nháp / Trả về, file PDF, chưa xác nhận vị trí ký cho ĐÚNG file hiện tại ⇒ phải "Cài đặt vị trí ký" trước khi ký
+ * bước 1 (sửa 2026-12-06, migration 20261247). Chưa chạy migration (không có cột) ⇒ quy tắc cũ theo mẫu biểu mẫu.
+ */
+function needsPositionSetup(inst: IsoFormInstance, templateExists: boolean | null): boolean {
+  const editable = inst.trang_thai === "draft" || inst.trang_thai === "tra_ve"
+  const isPdf = inst.draft_file_type === "pdf" || urlIsPdf(inst.draft_file_url)
+  if (!editable || !isPdf) return false
+  const confirmed = "vi_tri_ky_xac_nhan_at" in inst
+    ? !!inst.vi_tri_ky_xac_nhan_at && inst.vi_tri_ky_file_goc === inst.draft_file_url
+    : templateExists === true
+  return !confirmed
+}
+
 export default function IsoFormInstancePage() {
   const params = useParams()
   const instanceId = params.id as string
@@ -2884,8 +2973,8 @@ export default function IsoFormInstancePage() {
 
   const openSendModal = async () => {
     if (!instance || !factoryId) return
-    if (needsSignTemplate && templateExists === false) {
-      setActionError("Biểu mẫu chưa có mẫu vị trí ký — bấm 'Cài đặt vị trí ký' trước khi ký & gửi hồ sơ.")
+    if (needsPositionSetup(instance, templateExists)) {
+      setActionError("Hồ sơ này chưa cài đặt vị trí ký cho file hiện tại — bấm 'Cài đặt vị trí ký' trước khi ký & gửi.")
       return
     }
     const reloaded = await persistApprovalConfig()
@@ -3237,7 +3326,10 @@ export default function IsoFormInstancePage() {
   const canManageDraft = isEditable && (isNguoiTao || isDrafter || userRole === "admin")
   // GĐ2 chuẩn hoá quyền ISO: bỏ quyền "ký số" (`iso.sign` chưa từng tồn tại, `iso.signature` đã
   // gỡ). Người tạo / người được chọn ký bước 1 thì bắt buộc phải ký được — không cần thêm quyền.
-  const canSignStep1 = isEditable && (isStep1Signer || userRole === "admin")
+  // Sửa 2026-12-06: chữ ký là của cá nhân — CHỈ người được giao bước 1 (chưa chọn ⇒ người tạo) ký được.
+  // Người tạo / admin khác người ký bước 1 không có nút ký (trước đây có ⇒ ký thay Ryta được).
+  const step1SignerId = firstStepSignerId || instance.nguoi_tao
+  const canSignStep1 = isEditable && step1SignerId === userId
   // GĐ4: bước 1 đã ký, bước 2 chưa ký; chỉ người tạo / người ký bước 1 / admin.
   const isWaitingState = instance.trang_thai === "cho_xem_xet" || instance.trang_thai === "cho_phe_duyet"
   const canRecall = isWaitingState && (isStep1Signer || userRole === "admin") && (
@@ -3251,7 +3343,10 @@ export default function IsoFormInstancePage() {
 
   // Hồ sơ PDF mới có khái niệm "vị trí ký"; file Office thay tag nên không cần mẫu.
   const needsSignTemplate = instance.draft_file_type === "pdf" || urlIsPdf(instance.draft_file_url)
-  const mustSetupTemplate = needsSignTemplate && templateExists !== true
+  // Vị trí ký xác nhận RIÊNG cho hồ sơ này, đúng file hiện tại (migration 20261247, sửa 2026-12-06). Mẫu biểu mẫu chỉ là
+  // gợi ý — dù đã có mẫu vẫn phải cài đặt / xác nhận 1 lần cho từng hồ sơ; thay file ⇒ phải xác nhận lại.
+  // Chưa chạy migration (không có cột) ⇒ giữ quy tắc cũ theo mẫu biểu mẫu.
+  const mustSetupTemplate = needsPositionSetup(instance, templateExists)
 
   const signStepsReady = isNStep
     ? steps.length > 0 && steps.every((s) => !!stepSignerUserId(s))
@@ -3285,7 +3380,17 @@ export default function IsoFormInstancePage() {
     ? (steps.length === 2 ? "Ký & Gửi phê duyệt" : steps.length > 2 ? "Ký & Gửi xem xét" : "Ký & Gửi hồ sơ")
     : (cap_tl === "Cấp 1" ? "Ký & Gửi xem xét" : "Ký & Gửi phê duyệt")
   let signPrimary: SignAction | null = null
-  if (canSignStep1 && (!needsSignTemplate || templateExists === true)) {
+  if (isEditable && canManageDraft && mustSetupTemplate) {
+    // Chưa cài đặt vị trí cho hồ sơ này ⇒ việc đầu tiên là cài đặt (người tạo HOẶC người ký bước 1), chưa ký được.
+    signPrimary = {
+      key: "setup_position",
+      label: "Cài đặt vị trí ký",
+      icon: <LayoutTemplate size={16} />,
+      onClick: () => void goToTemplateSetup(),
+      disabled: !signStepsReady || !templateSignSetupKey || saving,
+      title: signStepsReady ? "Đặt vị trí chữ ký / QR cho hồ sơ này trước khi ký" : "Chọn đủ người ký ở thẻ 'Người ký' trước",
+    }
+  } else if (canSignStep1 && !mustSetupTemplate) {
     signPrimary = {
       key: "send",
       label: sendLabel,
@@ -3437,16 +3542,6 @@ export default function IsoFormInstancePage() {
                 />
               )}
               {/* Header chỉ còn nút khi CHƯA có mẫu (bắt buộc); xem mẫu đã có nằm ở thẻ "Tệp hồ sơ" (2026-12-06). */}
-              {isEditable && canManageDraft && templateSignSetupUrl && mustSetupTemplate && (
-                <button
-                  onClick={() => void goToTemplateSetup()}
-                  disabled={!signStepsReady || saving}
-                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-brand-600 bg-brand-600 px-3 text-[13px] font-semibold text-white shadow-md ring-2 ring-brand-200 animate-pulse transition-all disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
-                  title={signStepsReady ? "Cần cài đặt vị trí ký trước khi ký & gửi hồ sơ" : "Chọn đủ người ký ở thẻ 'Người ký' trước khi cài đặt vị trí ký"}
-                >
-                  <LayoutTemplate size={15} /> Cài đặt vị trí ký
-                </button>
-              )}
               {/* Nút "Làm mới" đã bỏ: trang tự nạp lại sau mỗi thao tác ký/trả về/thu hồi */}
               <HeaderQr
                 value={`${typeof window !== "undefined" ? window.location.origin : ""}/dashboard/iso/forms/${instanceId}`}
@@ -3473,10 +3568,14 @@ export default function IsoFormInstancePage() {
           <div className="flex items-start gap-3 p-4 bg-sky-50 border border-sky-200 rounded-2xl">
             <LayoutTemplate size={18} className="text-sky-600 shrink-0 mt-0.5" />
             <div className="text-sm">
-              <p className="font-bold text-sky-800">Biểu mẫu này chưa có mẫu vị trí ký</p>
+              <p className="font-bold text-sky-800">
+                {instance.vi_tri_ky_xac_nhan_at ? "Đã thay file — cần cài đặt lại vị trí ký" : "Hồ sơ này chưa cài đặt vị trí ký"}
+              </p>
               <p className="text-xs text-sky-700 mt-0.5">
                 {signStepsReady
-                  ? "Bấm \"Cài đặt vị trí ký\" để vẽ vị trí chữ ký một lần cho biểu mẫu — mọi hồ sơ lập sau của cùng biểu mẫu sẽ tự áp dụng."
+                  ? (templateExists
+                      ? "Biểu mẫu đã có vị trí gợi ý — bấm \"Cài đặt vị trí ký\", kiểm tra / chỉnh rồi xác nhận cho hồ sơ này. Người ký bước 1 sẽ không phải cài lại."
+                      : "Bấm \"Cài đặt vị trí ký\" để đặt vị trí chữ ký / QR cho hồ sơ này. Vị trí sẽ thành gợi ý cho hồ sơ sau cùng biểu mẫu.")
                   : "Chọn đủ người ký ở thẻ \"Người ký\", sau đó bấm \"Cài đặt vị trí ký\"."}
               </p>
             </div>
@@ -3694,6 +3793,9 @@ export default function IsoFormInstancePage() {
               primary={signPrimary}
               secondary={signSecondary}
               danger={signDanger}
+              hint={isEditable && !canSignStep1 && firstStep
+                ? <>Chờ <b>{firstStep.ten?.trim() || stepDisplayLabel(firstStep)}</b> ký bước 1 (người lập). Chỉ người được giao bước 1 ký được.</>
+                : undefined}
             />
             {/* Tệp hồ sơ — gom Thay file + mẫu vị trí ký + tuỳ chọn PDF (2026-12-06, trước nằm rời rạc 3 nơi). */}
             {canManageDraft && instance.draft_file_url && (
@@ -3730,7 +3832,7 @@ export default function IsoFormInstancePage() {
                             : "border-slate-200 bg-white text-slate-700 hover:border-brand-300 hover:bg-brand-50"
                         }`}
                       >
-                        <LayoutTemplate size={14} /> {templateExists ? "Xem mẫu vị trí ký" : "Cài đặt vị trí ký"}
+                        <LayoutTemplate size={14} /> {mustSetupTemplate ? "Cài đặt vị trí ký" : "Chỉnh lại vị trí ký"}
                       </button>
                     )}
                   </div>
@@ -4001,6 +4103,7 @@ export default function IsoFormInstancePage() {
           templateMa={template?.ma_tai_lieu ?? null}
           templateLoai={template?.loai_tai_lieu ?? null}
           hasTemplate={templateExists === true}
+          instanceKhung={Array.isArray(instance.vi_tri_ky?.khung) && instance.vi_tri_ky!.khung!.length > 0 ? instance.vi_tri_ky!.khung! : null}
           instanceId={instanceId}
           userId={userId}
           acting={signLoading}

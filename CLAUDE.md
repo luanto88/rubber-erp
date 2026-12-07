@@ -543,6 +543,17 @@ Vi du:
   2026-12-06 (sau): sửa màn ký mobile (tab mặc định Tài liệu, 3 nút đều, phóng to, bàn phím, Thực hiện ISO không bắt xem mẫu lại,
   Văn bản nhớ vị trí) + GĐ4 (F11/F12 ký số Người lập → Giám đốc, F09/F01/F02 dấu bảo chứng) ĐÃ CODE, CHƯA commit — chạy
   `20261246_product_report_signing.sql` TRƯỚC deploy rồi test tay: `.claude/plans/ban-giao-ky-so-mobile-gd4-2026-12-06.md`.
+  2026-12-06 (sau test): 20261246 ĐÃ CHẠY. Sửa 6 lỗi (chỉ người ký bước 1 ký Thực hiện ISO, vị trí ký riêng từng hồ sơ, QR mất /
+  tên lệch khung ở màn ký, bỏ thanh zoom, lối vào trang ngày F11/F12, trang xác thực công khai bản cứng) ĐÃ CODE, CHƯA commit — chạy
+  `20261247_iso_form_instance_sign_position.sql` TRƯỚC deploy, test theo `.claude/plans/ke-hoach-sua-sau-test-gd4-2026-12-06.md`.
+  2026-12-07: 20261247 ĐÃ CHẠY localhost, test 1–6 PASS. Mục 8–9 (link `/xac-thuc-ban-cung/…` 404) = trang chưa deploy, không phải
+  lỗi code. Mục 7 đã sửa: trang ngày Thành phẩm xem bản cứng F09 với `product.view`, tab F11/F12 có bản xem trước + lập Báo cáo
+  ngày tại tab (rule 06 mục 4.32). GĐ5 "Phiếu hệ thống" trong Thực hiện hồ sơ ISO ĐÃ CODE, CHƯA commit — chạy
+  `20261248_iso_generated_records.sql` TRƯỚC deploy, rồi `scripts/backfill-iso-generated-records.mjs` (xem trước → `--apply`),
+  test tay (rule 20 mục GĐ5).
+  2026-12-07 (sau test GĐ5 1–5): 1–3, 5 PASS; lỗi "Giám đốc ký trước" là nhầm (máy chủ chặn đúng). Đã sửa (chưa commit, không
+  migration): phạm vi xem Thực hiện hồ sơ ISO theo phòng ban + lãnh đạo phòng + hồ sơ được chia sẻ, Phòng ban mặc định, ô tick chỉ
+  hiện ở chế độ "Tải ZIP" (rule 20 cuối mục GĐ5); Tải PDF / Chia sẻ ảnh theo tab ở trang ngày Thành phẩm (rule 06 mục 4.32).
 
 ## Nhật ký các phiên cũ
 

@@ -1033,7 +1033,18 @@ export default function SignTemplateEditorPage() {
         const json = (await res.json()) as { template?: { khung: SignTemplateBox[] } | null; error?: string }
         if (cancelled) return
         if (!res.ok) throw new Error(json.error || "Không tải được mẫu vị trí")
-        const template = json.template
+        let template = json.template
+        // Hồ sơ Thực hiện ISO đã có vị trí RIÊNG (migration 20261247) ⇒ mở đúng vị trí đó; mẫu biểu mẫu chỉ là gợi ý.
+        if (isIso && formInstanceId) {
+          const { data: inst, error: instErr } = await supabase
+            .from("iso_form_instances")
+            .select("vi_tri_ky")
+            .eq("id", formInstanceId)
+            .maybeSingle()
+          if (cancelled) return
+          const own = !instErr ? (inst?.vi_tri_ky as { khung?: SignTemplateBox[] } | null)?.khung : null
+          if (Array.isArray(own) && own.length > 0) template = { khung: own }
+        }
         const roleOrder = isIso ? ISO_ROLE_ORDER : ROLE_ORDER
         const roleDefs = isIso
           ? (ISO_ROLE_DEFS as unknown as Record<
@@ -2467,6 +2478,37 @@ export default function SignTemplateEditorPage() {
           }
         } catch (notifyErr) {
           console.error("Lỗi gửi thông báo giao soạn thảo sau khi lưu mẫu vị trí:", notifyErr)
+        }
+      }
+
+      // Hồ sơ Thực hiện ISO: lưu vị trí RIÊNG của hồ sơ + dấu xác nhận đúng file hiện tại (migration 20261247). Mẫu biểu
+      // mẫu (lưu ở trên khi có chỉnh) chỉ còn là gợi ý cho hồ sơ sau. Người ký bước 1 không phải cài lại.
+      if (isIso && formInstanceId) {
+        const khungOwn = buildKhungPayload()
+        const { data: instRow, error: instErr } = await supabase
+          .from("iso_form_instances")
+          .select("draft_file_url")
+          .eq("id", formInstanceId)
+          .eq("factory_id", factoryId)
+          .maybeSingle()
+        if (instErr || !instRow) throw new Error("Không đọc được hồ sơ để ghi vị trí ký: " + (instErr?.message || "không tìm thấy"))
+        const nowIso = new Date().toISOString()
+        const { error: posErr } = await supabase
+          .from("iso_form_instances")
+          .update({
+            vi_tri_ky: { khung: khungOwn, loai_tai_lieu: activeLoai, luc: nowIso },
+            vi_tri_ky_xac_nhan_at: nowIso,
+            vi_tri_ky_xac_nhan_boi: me.id,
+            vi_tri_ky_file_goc: instRow.draft_file_url,
+          })
+          .eq("id", formInstanceId)
+          .eq("factory_id", factoryId)
+        if (posErr) {
+          throw new Error(
+            posErr.message.includes("vi_tri_ky")
+              ? "Chưa chạy migration 20261247_iso_form_instance_sign_position.sql — không ghi được vị trí ký của hồ sơ."
+              : "Không ghi được vị trí ký của hồ sơ: " + posErr.message,
+          )
         }
       }
 

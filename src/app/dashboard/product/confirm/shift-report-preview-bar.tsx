@@ -172,9 +172,17 @@ export function DailyReportPreviewBar({
         <ReportPartRow label="F11 · Báo cáo lô sản xuất" doc={lotDoc} fileName={lotFileName} />
         <ReportPartRow label="F12 · Báo cáo sản xuất hằng ngày" doc={dailyDoc} fileName={dailyFileName} />
         {signHref && (
-          <a href={signHref} className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800 underline">
-            <PenLine size={13} /> Ký số F11 / F12 ở trang ngày
-          </a>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(["F11", "F12"] as const).map((k) => (
+              <a
+                key={k}
+                href={`${signHref}?tab=${k}`}
+                className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-brand-700 px-2 text-xs font-bold text-white hover:bg-brand-800"
+              >
+                <PenLine size={13} /> Gửi ký {k}
+              </a>
+            ))}
+          </div>
         )}
       </div>
       {warning && (

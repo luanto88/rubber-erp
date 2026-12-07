@@ -17,6 +17,9 @@
 /.next/
 /out/
 
+# Claude agent git worktrees (khong phai source chinh, tranh quet thua tren localhost)
+.claude/worktrees/
+
 # production
 /build
 

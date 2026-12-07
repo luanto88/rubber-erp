@@ -102,7 +102,7 @@ import {
   SignToolbarButton,
   SignWorkspaceShell,
 } from "@/app/dashboard/_components/doc-ui/sign-workspace-shell"
-import { SignZoomControls, SignZoomFrame, SignZoomProvider, useSignZoom, useSignZoomValue } from "@/app/dashboard/_components/doc-ui/sign-zoom"
+import { SignZoomFrame, SignZoomProvider, useSignZoom, useSignZoomValue } from "@/app/dashboard/_components/doc-ui/sign-zoom"
 import { ensurePdfjsWorker } from "@/app/dashboard/_components/doc-ui/pdfjs-worker"
 
 const STORAGE_BUCKET = "iso-documents"
@@ -1175,9 +1175,6 @@ function SignPlacementModal({
     >
       <SignCanvasArea
         areaRef={signZoom.areaRef}
-        overlay={showCanvas && canvasReady ? (
-          <SignZoomControls zoom={zoom} onZoomIn={signZoom.zoomIn} onZoomOut={signZoom.zoomOut} onFit={signZoom.fit} />
-        ) : null}
       >
         {showCanvas ? (
           <SignZoomProvider zoom={zoom}>

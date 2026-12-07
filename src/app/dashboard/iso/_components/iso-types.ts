@@ -423,6 +423,11 @@ export type IsoFormAction =
 
 export interface IsoFormInstance {
   id: string
+  /** Vị trí ký riêng của hồ sơ (migration 20261247) — mẫu biểu mẫu chỉ là gợi ý. */
+  vi_tri_ky?: { khung?: unknown[]; loai_tai_lieu?: string; luc?: string } | null
+  vi_tri_ky_xac_nhan_at?: string | null
+  vi_tri_ky_xac_nhan_boi?: string | null
+  vi_tri_ky_file_goc?: string | null
   factory_id: string
   template_doc_id: string
   tieu_de: string

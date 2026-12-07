@@ -91,8 +91,7 @@ export function IsoShell({ children }: IsoShellProps) {
     let channel: ReturnType<typeof supabase.channel> | null = null
 
     const loadPendingTasks = async () => {
-      const fid = await getActiveFactoryId()
-      const session = await getFreshAuthSession()
+      const [fid, session] = await Promise.all([getActiveFactoryId(), getFreshAuthSession()])
       const uid = session?.user?.id
       if (!fid || !uid) {
         if (alive) setPendingTaskCount(0)

@@ -13,8 +13,9 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { PDF_FONT_NAME, ensurePdfFont, safeName } from "@/lib/pdf-qr-shared";
 import { formatDateDisplay } from "@/lib/date-utils";
-import { drawApprovalStampPdf, type ApprovalStamp } from "@/lib/pdf-approval-stamp";
+import { buildSnapshotVerifyUrl, drawApprovalStampPdf, type ApprovalStamp } from "@/lib/pdf-approval-stamp";
 import { EQUIPMENT_QR_DEFAULT_ORIGIN } from "@/lib/equipment-qr";
+import { F09_DOC_CODE } from "@/lib/iso/generated-record-types";
 
 /** Trang chi tiết ngày Thành phẩm — đích của dấu bảo chứng F09. */
 export function buildProductDayUrl(ngay: string) {
@@ -30,7 +31,7 @@ import type { ShiftReportCaSection, ShiftReportData } from "@/app/dashboard/prod
 const COMPANY_LINE = "NHÀ MÁY CHẾ BIẾN CAO SU PHƯỚC HÒA KAMPONG THOM";
 const TITLE_BASE = "PHIẾU BÁO THÀNH PHẨM NHẬP KHO";
 // Mã tài liệu ISO của đúng mẫu giấy gốc — in cố định góc dưới bên trái mọi trang.
-const DOC_CODE_LINE = "NMCB-QT01-F09 (03-01/08/2026) Có hiệu lực";
+const DOC_CODE_LINE = `${F09_DOC_CODE} (03-01/08/2026) Có hiệu lực`;
 
 const PAGE_LEFT = 14;
 const CONTENT_WIDTH = 182; // 210mm (A4) - 14*2 lề
@@ -408,7 +409,11 @@ function renderCaSection(
   return (doc as PdfWithTable).lastAutoTable?.finalY ?? y + 20;
 }
 
-export async function buildShiftReportPdf(data: ShiftReportData, approval?: ApprovalStamp | null): Promise<jsPDF> {
+export async function buildShiftReportPdf(
+  data: ShiftReportData,
+  approval?: ApprovalStamp | null,
+  verifyToken?: string | null,
+): Promise<jsPDF> {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   await ensurePdfFont(doc);
 
@@ -433,7 +438,8 @@ export async function buildShiftReportPdf(data: ShiftReportData, approval?: Appr
     doc.setFont(PDF_FONT_NAME, "normal");
     // Dấu xác nhận BẢO CHỨNG (2026-12-06): F09 không ký số — dấu này là xác nhận nhập kho; bấm vào mở trang ngày.
     const box = drawApprovalStampPdf(doc, approval, PAGE_LEFT + CONTENT_WIDTH, stampY, "Phiếu được xác nhận nhập kho bởi");
-    doc.link(box.x, box.y, box.w, box.h, { url: buildProductDayUrl(data.ngay) });
+    // Có mã xác thực ⇒ trang xác thực CÔNG KHAI (như /sign-verify); không có (bảng chưa có cột) ⇒ trang ngày.
+    doc.link(box.x, box.y, box.w, box.h, { url: verifyToken ? buildSnapshotVerifyUrl(verifyToken) : buildProductDayUrl(data.ngay) });
   }
 
   renderFooter(doc);

@@ -8,6 +8,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { cancelSigningRequest } from "@/lib/signing/requests"
 import { computeDayLocks, loadCurrentSnapshots } from "@/app/dashboard/product/confirm/report-snapshots-core"
 import { SYSTEM_REPORTS, type SystemReportLoai } from "@/lib/system-report-sign/registry"
+import { syncGeneratedRecordForProductSnapshot } from "@/lib/iso/generated-records"
 
 export const PRODUCT_SIGN_MODUN = "product"
 export const PRODUCT_SIGN_TABLE = "product_report_sign_requests"
@@ -122,9 +123,12 @@ export async function syncProductReportFromSigning(yeuCauId: string): Promise<vo
     if (yc.trang_thai === "hoan_tat") next = "da_ky"
     else if (yc.trang_thai === "dang_luan_chuyen") next = yc.tra_ve_ly_do ? "tra_ve" : "cho_ky"
     else if (yc.trang_thai === "huy") next = "huy"
-    if (next === r.trang_thai) return
-    const { error } = await supabase.from(PRODUCT_SIGN_TABLE).update({ trang_thai: next, cap_nhat_luc: new Date().toISOString() }).eq("id", r.id)
-    if (error) console.warn("[product-sign] Không cập nhật được trạng thái ký:", error.message)
+    if (next !== r.trang_thai) {
+      const { error } = await supabase.from(PRODUCT_SIGN_TABLE).update({ trang_thai: next, cap_nhat_luc: new Date().toISOString() }).eq("id", r.id)
+      if (error) console.warn("[product-sign] Không cập nhật được trạng thái ký:", error.message)
+    }
+    // GĐ5: phiếu hệ thống bên Thực hiện hồ sơ ISO theo trạng thái ký mới.
+    await syncGeneratedRecordForProductSnapshot(r.snapshot_id)
   } catch (err) {
     console.error("[product-sign] Lỗi đồng bộ từ ký số:", err)
   }

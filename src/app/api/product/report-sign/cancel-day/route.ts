@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { resolveIsoActor, isoAuthErrorStatus } from "@/app/api/iso/_lib/iso-actor"
 import { cancelProductReportSigningForDay } from "@/lib/product-report-sign/server"
 import { isDay } from "../_access"
+import { expireProductDayRecords } from "@/lib/iso/generated-records"
 
 export const dynamic = "force-dynamic"
 
@@ -21,6 +22,8 @@ export async function POST(req: NextRequest) {
       isAdmin: true,
       lyDo: `Hủy phê duyệt ca: ${lyDo}`,
     })
+    // GĐ5: phiếu hệ thống của ngày (F09, F11/F12 chưa ký xong) hết hiệu lực bên Thực hiện hồ sơ ISO.
+    await expireProductDayRecords(actor.factoryId, body.ngay)
     return NextResponse.json(res)
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "Lỗi server" }, { status: isoAuthErrorStatus(err) })
