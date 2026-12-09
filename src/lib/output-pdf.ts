@@ -2,7 +2,7 @@ import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
 import { OUTPUT_MATERIALS, type ProductionRecord } from "@/app/dashboard/output/_components/output-types"
 import { PDF_FONT_NAME, addQrImage, ensurePdfFont, safeName } from "@/lib/pdf-qr-shared"
-import { drawApprovalStampPdf, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
+import { drawApprovalStampPdf, linkStampPdf, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
 
 const ORG_LINE_1 = "Nhà máy chế biến"
 const ORG_LINE_2 = "Báo cáo sản lượng"
@@ -86,6 +86,8 @@ export type OutputDayPdfParams = {
   qrUrl?: string | null
   /** Ngày đã duyệt sản lượng (GĐ8b) ⇒ dấu "✓ Phiếu được duyệt bởi …" góc phải dưới; null ⇒ "BẢN CHƯA DUYỆT". */
   approval?: ApprovalStamp | null
+  /** Mã xác thực bản cứng (migration 20261249) ⇒ dấu duyệt mang link xác thực. */
+  verifyToken?: string | null
 }
 
 // A4 NGANG, cố gắng vừa 1 trang: thử lần lượt từng mức mật độ, mức đầu tiên ra đúng 1 trang được dùng.
@@ -108,7 +110,7 @@ async function buildOutputDayDoc(params: OutputDayPdfParams) {
 }
 
 async function buildOutputDayDocAt(params: OutputDayPdfParams, density: (typeof DAY_DENSITY)[number]) {
-  const { ngay, records, makerName, qrUrl, approval } = params
+  const { ngay, records, makerName, qrUrl, approval, verifyToken } = params
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" })
   await ensurePdfFont(doc)
 
@@ -194,7 +196,7 @@ async function buildOutputDayDocAt(params: OutputDayPdfParams, density: (typeof 
   const pageH = doc.internal.pageSize.getHeight()
   doc.setFont(PDF_FONT_NAME, "normal")
   if (approval) {
-    drawApprovalStampPdf(doc, approval, pageW - 12, pageH - 10)
+    linkStampPdf(doc, drawApprovalStampPdf(doc, approval, pageW - 12, pageH - 10), verifyToken, qrUrl)
   } else {
     doc.setFontSize(8.5)
     doc.setTextColor(148, 163, 184)
@@ -209,6 +211,10 @@ async function buildOutputDayDocAt(params: OutputDayPdfParams, density: (typeof 
 export async function buildOutputDayPdfBytes(params: OutputDayPdfParams): Promise<Uint8Array> {
   const doc = await buildOutputDayDoc(params)
   return new Uint8Array(doc.output("arraybuffer"))
+}
+
+export function outputDayPdfFileName(ngay: string): string {
+  return `san-luong-${safeName(ngay)}.pdf`
 }
 
 export async function downloadOutputDayPdf(params: OutputDayPdfParams) {

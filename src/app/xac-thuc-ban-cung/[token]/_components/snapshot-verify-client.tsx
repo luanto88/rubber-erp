@@ -3,7 +3,7 @@
 // Mirror src/app/sign-verify/[nguoiKyId]/_components/sign-verify-client.tsx. Dấu bảo chứng KHÔNG phải chữ ký số:
 // bằng chứng là bản cứng bất biến đã lưu trên hệ thống + mã SHA-256 — người xem có thể chọn file PDF đang giữ để so.
 import { useEffect, useState } from "react"
-import { CheckCircle2, FileSearch, Loader2, ShieldAlert, XCircle } from "lucide-react"
+import { CheckCircle2, FileSearch, Loader2, PenLine, ShieldAlert, XCircle } from "lucide-react"
 import type { SnapshotVerifyResponse } from "@/app/api/public/snapshot-verify/[token]/route"
 
 const fmtDate = (iso: string) => (iso ? iso.split("-").reverse().join("/") : "—")
@@ -92,12 +92,29 @@ export function SnapshotVerifyClient({ token }: { token: string }) {
       </div>
       <div className="space-y-2 p-6 text-sm">
         <Row label="Phiếu">{data.tenPhieu}</Row>
-        <Row label="Mã tài liệu">{data.maTaiLieu}</Row>
+        {data.maTaiLieu && data.maTaiLieu !== "—" && <Row label="Mã tài liệu">{data.maTaiLieu}</Row>}
         {data.maPhieu && <Row label="Mã phiếu">{data.maPhieu}</Row>}
         {data.nhaMay && <Row label="Nhà máy">{data.nhaMay}</Row>}
-        <Row label="Ngày">{fmtDate(data.ngay)}</Row>
-        <Row label={data.xacNhanNhan}>{data.nguoiXacNhan || "—"}</Row>
-        <Row label="Thời điểm xác nhận">{fmtTime(data.xacNhanLuc)}</Row>
+        {data.ngay && <Row label="Ngày">{fmtDate(data.ngay)}</Row>}
+        {data.suKien && data.suKien.length > 0 ? (
+          data.suKien.map((ev, i) => (
+            <Row key={`${ev.kind}-${i}`} label={ev.kind === "ghi_so" ? "Ghi sổ" : "Duyệt"}>
+              <span className="inline-flex items-center gap-1.5">
+                {ev.kind === "ghi_so" ? (
+                  <PenLine size={14} className="shrink-0 text-blue-600" />
+                ) : (
+                  <CheckCircle2 size={14} className="shrink-0 text-emerald-600" />
+                )}
+                {ev.ten} · {fmtTime(ev.luc)}
+              </span>
+            </Row>
+          ))
+        ) : (
+          <>
+            <Row label={data.xacNhanNhan}>{data.nguoiXacNhan || "—"}</Row>
+            <Row label="Thời điểm xác nhận">{fmtTime(data.xacNhanLuc)}</Row>
+          </>
+        )}
         <Row label="Lưu bản cứng lúc">{fmtTime(data.luuLuc)}</Row>
       </div>
       <div className="space-y-3 border-t border-slate-100 bg-slate-50/60 p-6 text-xs">

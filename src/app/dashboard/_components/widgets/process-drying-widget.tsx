@@ -8,7 +8,18 @@ import { hasPermission } from "@/lib/auth"
 import { supabase } from "@/lib/supabase"
 import { ChartTooltip } from "@/lib/chart-theme"
 import { CHI_TIEU_BY_CSR, CSR_BY_DAY_CHUYEN, resolveCheDoSuggestion, type CheDoRow } from "@/app/dashboard/process/_components/process-types"
-import { WidgetCard, WidgetLoading, WidgetEmpty, fetchAllPaged, getCurrentRanges, type WidgetProps } from "./widget-shared"
+import {
+  WidgetCard,
+  WidgetLoading,
+  WidgetEmpty,
+  fetchAllPaged,
+  getCurrentRanges,
+  normalizeRawOrigin,
+  ORIGIN_GROUPS,
+  ORIGIN_STYLE,
+  type OriginGroup,
+  type WidgetProps,
+} from "./widget-shared"
 import { AnimatedNumber } from "./animated-number"
 
 // Màu badge riêng cho từng chỉ tiêu trong bảng kết quả đo — chỉ để phân biệt trực quan giữa
@@ -31,60 +42,108 @@ const fmtTemp = (v: number) => `${Math.round(v)}°C`
 const fmtMinutes = (v: number) => `${Number(v.toFixed(1)).toLocaleString("vi-VN")}p`
 
 type MonthPoint = { ngay: string } & Record<string, number | string>
+type MonthSample = { combo: string; day: string; origin: OriginGroup; ketQua: Record<string, number> }
+
+function inferOriginFromLoText(lo?: string | null): OriginGroup {
+  const v = String(lo || "").trim().toUpperCase()
+  if (!v) return "NT"
+  if (v.includes("GC") || v.includes("GIA CÔNG") || v.includes("GIA CONG")) return "GC"
+  if (v.includes("THU MUA") || v.includes("TM") || /\d+M(\/|\b|$)/.test(v)) return "TM"
+  return "NT"
+}
 
 /**
- * Trung bình kết quả đo nhanh THEO NGÀY từ đầu tháng tới nay, gom theo (dây chuyền, CSR).
- * Tải 1 lần cho cả nhà máy rồi tách ở client — không query riêng từng CSR.
+ * Tải toàn bộ mẫu đo nhanh trong tháng hiện tại (kèm nguồn gốc NT / TM / GC suy từ ngăn/hồ nguồn).
+ * Tải 1 lần cho cả nhà máy rồi lọc theo (CSR × Nguồn gốc) ngay tại client.
  */
-async function loadMonthSeries(factoryId: string): Promise<Record<string, MonthPoint[]>> {
+async function loadMonthSamples(factoryId: string): Promise<MonthSample[]> {
   const { monthStart, today } = getCurrentRanges()
   const sheets = await fetchAllPaged<{ id: string; ngay: string; day_chuyen: string | null; loai_csr: string | null }>(
     "quick_measurements",
     "id,ngay,day_chuyen,loai_csr",
     (q) => q.eq("factory_id", factoryId).gte("ngay", monthStart).lte("ngay", today),
   )
-  if (sheets.length === 0) return {}
+  if (sheets.length === 0) return []
   const sheetById = new Map(sheets.map((s) => [s.id, s]))
   const ids = sheets.map((s) => s.id)
 
   // Chia lô 200 id/lần cho câu IN (...) — xem .claude/rules/04-code-patterns.md.
-  type RawRow = { sheet_id: string; ket_qua: Record<string, unknown> | null }
+  type RawRow = { sheet_id: string; ngan_id: string | null; lo: string | null; ket_qua: Record<string, unknown> | null }
   const rows: RawRow[] = []
   for (let i = 0; i < ids.length; i += 200) {
     const chunk = ids.slice(i, i + 200)
-    rows.push(...(await fetchAllPaged<RawRow>("quick_measurement_rows", "sheet_id,ket_qua", (q) => q.in("sheet_id", chunk))))
+    rows.push(
+      ...(await fetchAllPaged<RawRow>("quick_measurement_rows", "sheet_id,ngan_id,lo,ket_qua", (q) => q.in("sheet_id", chunk))),
+    )
   }
 
-  // combo → ngày → chỉ tiêu → các giá trị
-  const acc: Record<string, Record<string, Record<string, number[]>>> = {}
-  for (const r of rows) {
-    const sheet = sheetById.get(r.sheet_id)
-    if (!sheet?.day_chuyen || !sheet.loai_csr) continue
-    const key = comboKey(sheet.day_chuyen, sheet.loai_csr)
-    const day = sheet.ngay.slice(0, 10)
-    for (const [ct, raw] of Object.entries(r.ket_qua || {})) {
-      if (raw == null || raw === "") continue
-      const v = Number(raw)
-      if (!Number.isFinite(v)) continue
-      const byDay = (acc[key] ??= {})
-      const byCt = (byDay[day] ??= {})
-      ;(byCt[ct] ??= []).push(v)
+  // Tra nguồn gốc từ ngans + latex_tanks cho các ngan_id có xuất hiện
+  const nganIds = Array.from(new Set(rows.map((r) => r.ngan_id).filter((v): v is string => !!v)))
+  const nganOriginMap = new Map<string, OriginGroup>()
+  if (nganIds.length > 0) {
+    const nganRows: { id: string; nguon_goc: string | null; ghi_chu: string | null; la_ho?: boolean | null }[] = []
+    const tankRows: { ngan_id: string; nguon_goc: string | null }[] = []
+    for (let i = 0; i < nganIds.length; i += 200) {
+      const chunk = nganIds.slice(i, i + 200)
+      const [nRes, tRes] = await Promise.all([
+        supabase.from("ngans").select("id,nguon_goc,ghi_chu,la_ho").in("id", chunk),
+        supabase.from("latex_tanks").select("ngan_id,nguon_goc").in("ngan_id", chunk),
+      ])
+      if (!nRes.error && nRes.data) nganRows.push(...(nRes.data as typeof nganRows))
+      if (!tRes.error && tRes.data) tankRows.push(...(tRes.data as typeof tankRows))
+    }
+    const tankByNgan = new Map(tankRows.map((t) => [t.ngan_id, t.nguon_goc]))
+    for (const n of nganRows) {
+      const tankNguon = tankByNgan.get(n.id)
+      const origin = n.la_ho || tankNguon !== undefined
+        ? normalizeRawOrigin(tankNguon, n.nguon_goc || n.ghi_chu)
+        : normalizeRawOrigin(n.nguon_goc, n.ghi_chu)
+      nganOriginMap.set(n.id, origin)
     }
   }
 
-  const out: Record<string, MonthPoint[]> = {}
-  for (const [key, byDay] of Object.entries(acc)) {
-    out[key] = Object.entries(byDay)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([day, byCt]) => {
-        const point: MonthPoint = { ngay: `${day.slice(8, 10)}/${day.slice(5, 7)}` }
-        for (const [ct, vals] of Object.entries(byCt)) {
-          point[ct] = Number((vals.reduce((s, x) => s + x, 0) / vals.length).toFixed(2))
-        }
-        return point
-      })
+  const out: MonthSample[] = []
+  for (const r of rows) {
+    const sheet = sheetById.get(r.sheet_id)
+    if (!sheet?.day_chuyen || !sheet.loai_csr) continue
+    const ketQua: Record<string, number> = {}
+    for (const [ct, raw] of Object.entries(r.ket_qua || {})) {
+      if (raw == null || raw === "") continue
+      const v = Number(raw)
+      if (Number.isFinite(v)) ketQua[ct] = v
+    }
+    if (Object.keys(ketQua).length === 0) continue
+    const origin = (r.ngan_id && nganOriginMap.get(r.ngan_id)) || inferOriginFromLoText(r.lo)
+    out.push({
+      combo: comboKey(sheet.day_chuyen, sheet.loai_csr),
+      day: sheet.ngay.slice(0, 10),
+      origin,
+      ketQua,
+    })
   }
   return out
+}
+
+function buildMonthSeries(samples: MonthSample[], key: string | null, originFilter: "ALL" | OriginGroup): MonthPoint[] {
+  if (!key) return []
+  const byDay: Record<string, Record<string, number[]>> = {}
+  for (const s of samples) {
+    if (s.combo !== key) continue
+    if (originFilter !== "ALL" && s.origin !== originFilter) continue
+    for (const [ct, v] of Object.entries(s.ketQua)) {
+      const dayBucket = (byDay[s.day] ??= {})
+      ;(dayBucket[ct] ??= []).push(v)
+    }
+  }
+  return Object.entries(byDay)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, byCt]) => {
+      const point: MonthPoint = { ngay: `${day.slice(8, 10)}/${day.slice(5, 7)}` }
+      for (const [ct, vals] of Object.entries(byCt)) {
+        point[ct] = Number((vals.reduce((sum, x) => sum + x, 0) / vals.length).toFixed(2))
+      }
+      return point
+    })
 }
 
 type MeasurementRow = {
@@ -181,9 +240,10 @@ export function ProcessDryingWidget({ factoryId, user }: WidgetProps) {
   const canView = hasPermission(user, "process.view")
   const [loading, setLoading] = useState(true)
   const [cards, setCards] = useState<ComboCard[]>([])
-  const [monthSeries, setMonthSeries] = useState<Record<string, MonthPoint[]>>({})
+  const [monthSamples, setMonthSamples] = useState<MonthSample[]>([])
   const [monthLoading, setMonthLoading] = useState(true)
   const [pickedKey, setPickedKey] = useState<string | null>(null)
+  const [pickedOrigin, setPickedOrigin] = useState<"ALL" | OriginGroup>("ALL")
 
   useEffect(() => {
     if (!factoryId || !canView) {
@@ -209,9 +269,9 @@ export function ProcessDryingWidget({ factoryId, user }: WidgetProps) {
   useEffect(() => {
     if (!factoryId || !canView) return
     let alive = true
-    loadMonthSeries(factoryId)
+    loadMonthSamples(factoryId)
       .then((res) => {
-        if (alive) setMonthSeries(res)
+        if (alive) setMonthSamples(res)
       })
       .catch(() => {})
       .finally(() => {
@@ -228,7 +288,18 @@ export function ProcessDryingWidget({ factoryId, user }: WidgetProps) {
     return cards[0] ? comboKey(cards[0].dc, cards[0].csr) : null
   }, [pickedKey, cards])
   const selectedCard = cards.find((c) => comboKey(c.dc, c.csr) === selectedKey) || null
-  const selectedSeries = selectedKey ? monthSeries[selectedKey] || [] : []
+  const availableOrigins = useMemo(() => {
+    const present = new Set(
+      monthSamples.filter((s) => !selectedKey || s.combo === selectedKey).map((s) => s.origin),
+    )
+    return ORIGIN_GROUPS.filter((o) => present.has(o))
+  }, [monthSamples, selectedKey])
+  const effectiveOrigin: "ALL" | OriginGroup =
+    pickedOrigin === "ALL" || availableOrigins.includes(pickedOrigin) ? pickedOrigin : "ALL"
+  const selectedSeries = useMemo(
+    () => buildMonthSeries(monthSamples, selectedKey, effectiveOrigin),
+    [monthSamples, selectedKey, effectiveOrigin],
+  )
   const selectedCts = selectedCard ? CHI_TIEU_BY_CSR[selectedCard.csr] || [] : []
 
   if (!canView) return null
@@ -350,30 +421,62 @@ export function ProcessDryingWidget({ factoryId, user }: WidgetProps) {
 
         {/* Kết quả đo nhanh trong tháng — cột phải trên desktop, xếp dưới thẻ trên mobile */}
         <div className="flex-1 min-w-0 rounded-xl border border-slate-200 p-3 flex flex-col">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-2">
-            <div>
-              <div className="text-sm font-bold text-slate-700">Kết quả đo trong tháng</div>
-              <div className="text-[11px] text-slate-400">
-                Trung bình theo ngày{selectedCard ? ` · ${selectedCard.dc} · CSR${selectedCard.csr}` : ""}
+          <div className="flex flex-col gap-2 mb-2">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="text-sm font-bold text-slate-700">Kết quả đo trong tháng</div>
+                <div className="text-[11px] text-slate-400">
+                  Trung bình theo ngày
+                  {selectedCard ? ` · ${selectedCard.dc} · CSR${selectedCard.csr}` : ""}
+                  {effectiveOrigin !== "ALL" ? ` · ${effectiveOrigin}` : ""}
+                </div>
               </div>
+              {cards.length > 1 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {cards.map((c) => {
+                    const key = comboKey(c.dc, c.csr)
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setPickedKey(key)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors ${
+                          key === selectedKey ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }`}
+                      >
+                        CSR{c.csr}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
-            {cards.length > 1 && (
-              <div className="flex flex-wrap gap-1.5">
-                {cards.map((c) => {
-                  const key = comboKey(c.dc, c.csr)
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setPickedKey(key)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors ${
-                        key === selectedKey ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                      }`}
-                    >
-                      CSR{c.csr}
-                    </button>
-                  )
-                })}
+            {availableOrigins.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-400 mr-0.5">Nguồn gốc:</span>
+                <button
+                  type="button"
+                  onClick={() => setPickedOrigin("ALL")}
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors ${
+                    effectiveOrigin === "ALL" ? "bg-slate-700 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  Tất cả
+                </button>
+                {availableOrigins.map((origin) => (
+                  <button
+                    key={origin}
+                    type="button"
+                    onClick={() => setPickedOrigin(origin)}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors border ${
+                      effectiveOrigin === origin
+                        ? `${ORIGIN_STYLE[origin].chipActive} border-transparent`
+                        : `${ORIGIN_STYLE[origin].badge} hover:opacity-80`
+                    }`}
+                  >
+                    {origin}
+                  </button>
+                ))}
               </div>
             )}
           </div>

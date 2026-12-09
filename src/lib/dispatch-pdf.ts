@@ -15,7 +15,7 @@ import {
 import { describeNoteFilterMulti } from "@/lib/note-filter"
 import { DOI_NHO_UNASSIGNED } from "@/lib/dispatch-master"
 import { addQrImage } from "@/lib/pdf-qr-shared"
-import { drawApprovalStampPdf, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
+import { drawApprovalStampPdf, linkStampPdf, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
 
 /**
  * QR tra cứu Phiếu điều xe ngày: `/dashboard/dispatch?entry={id}` — trang danh sách tự mở chi tiết
@@ -595,7 +595,12 @@ function renderEntrySignatures(doc: jsPDF, makerName?: string): DispatchEntrySig
  * "✓ Phiếu được duyệt bởi {Tên} dd/mm/yyyy hh:mm:ss" góc PHẢI dưới trang cuối (cùng kiểu F09);
  * chưa duyệt ⇒ chữ xám "BẢN CHƯA DUYỆT" cùng vị trí.
  */
-function renderEntryApproval(doc: jsPDF, approval: ApprovalStamp | null | undefined) {
+function renderEntryApproval(
+  doc: jsPDF,
+  approval: ApprovalStamp | null | undefined,
+  verifyToken?: string | null,
+  fallbackUrl?: string | null,
+) {
   const pdf = doc as PdfWithTable
   const pageW = doc.internal.pageSize.getWidth()
   const pageH = doc.internal.pageSize.getHeight()
@@ -605,7 +610,8 @@ function renderEntryApproval(doc: jsPDF, approval: ApprovalStamp | null | undefi
   if (endY > stampY - 5) doc.addPage()
   doc.setFont(PDF_FONT_NAME, "normal")
   if (approval) {
-    drawApprovalStampPdf(doc, approval, pageW - 14, stampY)
+    // Bản cứng (2026-12-07, migration 20261249): bấm vào dấu ⇒ trang xác thực công khai.
+    linkStampPdf(doc, drawApprovalStampPdf(doc, approval, pageW - 14, stampY), verifyToken, fallbackUrl)
   } else {
     doc.setFontSize(9)
     doc.setTextColor(148, 163, 184)
@@ -619,12 +625,14 @@ export type DispatchEntryPdfParams = {
   trips: DispatchFlatTrip[]
   factoryName: string
   approval?: ApprovalStamp | null
+  /** Mã xác thực bản cứng — có ⇒ dấu duyệt mang link /xac-thuc-ban-cung/<mã>. */
+  verifyToken?: string | null
 }
 
 /** Phiếu điều xe ngày (jsPDF) — dùng cho xem nhúng, tải PDF, chia sẻ ảnh PNG. */
 export async function buildDispatchEntryPdfDoc(params: DispatchEntryPdfParams): Promise<jsPDF> {
   const doc = await buildDispatchEntryDoc(params)
-  renderEntryApproval(doc, params.approval)
+  renderEntryApproval(doc, params.approval, params.verifyToken, params.entry.id ? buildDispatchEntryLookupUrl(params.entry.id) : null)
   footer(doc)
   return doc
 }

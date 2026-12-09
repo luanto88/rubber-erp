@@ -8,7 +8,7 @@ import { hasPermission, hydrateActiveSession } from "@/lib/auth"
 import { formatDateDisplay } from "@/lib/date-utils"
 import {
   buildExportOrderPdfBytes,
-  downloadExportOrderPdf,
+  exportOrderPdfFileName,
   type ExportOrderPdfAssignment,
   type ExportOrderPdfInput,
   type ExportOrderPdfVehicle,
@@ -24,6 +24,8 @@ import { InspectorCard, MetaList, MetaRow, StatusSummaryBar } from "@/app/dashbo
 import { SignActionBox, type SignAction } from "@/app/dashboard/_components/doc-ui/sign-action-box"
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
+import { downloadPdfBytes, duyetStampOf, resolveApprovedPdf } from "@/lib/approval-snapshots/client"
+import { appAbsoluteUrl } from "@/lib/pdf-approval-stamp"
 
 /**
  * Trang chi tiết đơn xuất hàng (rule 29 mục C, 2026-10-17).
@@ -51,6 +53,8 @@ type ExportOrderRow = {
   yeu_cau_chi_tieu: ChiTieuReq[] | null
   nguoi_xuat_hang_ids?: string[] | null
   trang_thai: string | null
+  approved_at?: string | null
+  approved_by_name?: string | null
   updated_at?: string | null
   customers?: { ma_kh: string | null; ten_kh_en: string | null } | null
 }
@@ -68,6 +72,7 @@ export default function ExportOrderDetailPage() {
 
   const [order, setOrder] = useState<ExportOrderRow | null>(null)
   const [factoryName, setFactoryName] = useState<string | null>(null)
+  const [factoryId, setFactoryId] = useState<string | null>(null)
   const [exportStaffNames, setExportStaffNames] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -113,6 +118,7 @@ export default function ExportOrderDetailPage() {
         return
       }
       setOrder(data as ExportOrderRow)
+      setFactoryId(fid)
       const xhIds = (data as ExportOrderRow).nguoi_xuat_hang_ids || []
       if (xhIds.length > 0) {
         const { data: st } = await supabase.from("maintenance_staff").select("id, ten").eq("factory_id", fid).in("id", xhIds)
@@ -151,6 +157,12 @@ export default function ExportOrderDetailPage() {
       assignments: order.assignments ?? [],
       tong_banh: order.tong_banh,
       customerName: order.customers?.ten_kh_en || null,
+      approval:
+        order.trang_thai !== "cho_phe_duyet" && order.approved_at
+          ? { ten: order.approved_by_name || "Người duyệt", luc: order.approved_at }
+          : null,
+      pendingApproval: order.trang_thai === "cho_phe_duyet",
+      detailUrl: appAbsoluteUrl(`/dashboard/export/${order.id}`),
     }
   }, [order])
 
@@ -185,9 +197,26 @@ export default function ExportOrderDetailPage() {
   const customerName = order.customers?.ten_kh_en || "—"
   const fileBase = `Biên bản xuất hàng ${order.ma_don}`.replace(/[\\/:*?"<>|]/g, "-")
 
+  // Đơn đã duyệt ⇒ bản cứng bất biến có dấu duyệt + link xác thực (migration 20261249).
+  const resolvePdf = async (): Promise<Uint8Array> => {
+    const local = pdfInput.approval
+    if (!factoryId || !local) return buildExportOrderPdfBytes(pdfInput, factoryName)
+    const res = await resolveApprovedPdf({
+      factoryId,
+      loai: "export_order",
+      nguonId: order.id,
+      fileName: exportOrderPdfFileName(order.ma_don),
+      localEvents: [{ kind: "duyet", ten: local.ten, luc: local.luc }],
+      build: (events, verifyToken) =>
+        buildExportOrderPdfBytes({ ...pdfInput, approval: duyetStampOf(events) ?? local, verifyToken }, factoryName),
+    })
+    if (res.warning) showToast(res.warning, false)
+    return res.bytes
+  }
+
   const downloadPdf = async () => {
     try {
-      await downloadExportOrderPdf(pdfInput, factoryName)
+      downloadPdfBytes(await resolvePdf(), exportOrderPdfFileName(order.ma_don))
     } catch {
       showToast("Không tạo được PDF biên bản.", false)
     }
@@ -336,7 +365,7 @@ export default function ExportOrderDetailPage() {
               <DocViewer
                 key={`export-${order.id}`}
                 active={isDesktop || mobileTab === "doc"}
-                loadBytes={() => buildExportOrderPdfBytes(pdfInput, factoryName)}
+                loadBytes={resolvePdf}
                 sourceKey={`export-${order.id}-${order.updated_at ?? ""}-${assignments.length}-${vehicles.length}-${factoryName ?? ""}`}
                 kind="pdf"
                 fileExt="pdf"

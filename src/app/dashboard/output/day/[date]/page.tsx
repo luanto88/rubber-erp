@@ -7,10 +7,12 @@ import { loadOutputDayApproval } from "@/lib/output-approval"
 import type { ApprovalStamp } from "@/lib/pdf-approval-stamp"
 import { OutputDayApprovalCell } from "../../_components/output-day-approval"
 import { supabase } from "@/lib/supabase"
-import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
+import { getActiveFactoryId, getFreshAuthSession, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
+import { loadLatexTripsNotInTank } from "@/app/dashboard/storage/latex-actions"
 import { formatDateDisplay } from "@/lib/date-utils"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
-import { buildOutputDayPdfBytes, downloadOutputDayPdf } from "@/lib/output-pdf"
+import { buildOutputDayPdfBytes, outputDayPdfFileName } from "@/lib/output-pdf"
+import { downloadPdfBytes, duyetStampOf, resolveApprovedPdf } from "@/lib/approval-snapshots/client"
 import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
@@ -72,6 +74,19 @@ export default function OutputDayDetailPage() {
   const [origin, setOrigin] = useState("")
   const [factoryId, setFactoryId] = useState<string | null>(null)
   const [approval, setApproval] = useState<ApprovalStamp | null>(null)
+  const [latexMissing, setLatexMissing] = useState<{ so_xe: string; chuyen: number }[]>([])
+
+  // Chuyến Mủ nước của ngày chưa vào hồ đánh đông ⇒ Mủ nước chưa có số QLCL
+  useEffect(() => {
+    if (!factoryId || !ngay) return
+    let alive = true
+    void (async () => {
+      const session = await getFreshAuthSession()
+      const list = await loadLatexTripsNotInTank(session?.access_token ?? null, factoryId, ngay)
+      if (alive) setLatexMissing(list)
+    })().catch(() => { if (alive) setLatexMissing([]) })
+    return () => { alive = false }
+  }, [factoryId, ngay])
 
   const loadApproval = useCallback(async (fid: string) => {
     try {
@@ -194,9 +209,27 @@ export default function OutputDayDetailPage() {
   const canEditOrDelete = !approval && (isAdmin || hasPermission(user, "output.edit") || hasPermission(user, "output.delete"))
   const pdfParams = { ngay, records, makerName: user?.full_name, qrUrl: detailUrl || null, approval }
 
+  // Ngày đã duyệt ⇒ bản cứng bất biến có dấu bảo chứng + link xác thực (migration 20261249).
+  const resolvePdf = async () => {
+    if (!factoryId) return buildOutputDayPdfBytes(pdfParams)
+    const res = await resolveApprovedPdf({
+      factoryId,
+      loai: "output_day",
+      nguonId: ngay,
+      fileName: outputDayPdfFileName(ngay),
+      localEvents: approval ? [{ kind: "duyet", ten: approval.ten, luc: approval.luc }] : [],
+      build: (events, verifyToken) => buildOutputDayPdfBytes({ ...pdfParams, approval: duyetStampOf(events), verifyToken }),
+    })
+    if (res.warning) {
+      setToast(res.warning)
+      window.setTimeout(() => setToast(null), 6000)
+    }
+    return res.bytes
+  }
+
   const downloadPdf = async () => {
     try {
-      await downloadOutputDayPdf(pdfParams)
+      downloadPdfBytes(await resolvePdf(), outputDayPdfFileName(ngay))
     } catch {
       setToast("Không tạo được PDF ngày.")
       window.setTimeout(() => setToast(null), 4000)
@@ -329,7 +362,7 @@ export default function OutputDayDetailPage() {
               <DocViewer
                 key={`output-day-${ngay}`}
                 active={isDesktop || mobileTab === "doc"}
-                loadBytes={() => buildOutputDayPdfBytes(pdfParams)}
+                loadBytes={resolvePdf}
                 sourceKey={`output-day-${ngay}-${records.length}-${summary.lastUpdate}-${detailUrl}-${approval?.luc ?? "nhap"}`}
                 kind="pdf"
                 fileExt="pdf"
@@ -350,6 +383,12 @@ export default function OutputDayDetailPage() {
                   : <StatusBadge tone="valid" label="Không cảnh báo" size="md" />
               }
             />
+            {latexMissing.length > 0 && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                <p className="font-bold">{latexMissing.length} chuyến Mủ nước chưa vào hồ đánh đông</p>
+                <p className="mt-0.5 text-xs">{latexMissing.slice(0, 10).map((t) => `${t.so_xe} c${t.chuyen}`).join(", ")}{latexMissing.length > 10 ? "…" : ""} — số Mủ nước (KL tươi, DRC QLCL) nhập tại hồ.</p>
+              </div>
+            )}
             <InspectorCard title="Duyệt sản lượng ngày" icon={ShieldCheck}>
               <OutputDayApprovalCell
                 ngay={ngay}

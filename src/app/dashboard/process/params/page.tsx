@@ -118,7 +118,8 @@ export default function ProcessParamsPage() {
   useEffect(() => {
     if (!modal || !factoryId || !form.day_chuyen) { setCheDoWarning(null); return }
     const fetchLast = async () => {
-      const selectCols = "nhiet_do_dau_1, nhiet_do_dau_2, thoi_gian_say, ngay, created_at, loai_csr"
+      // "*" để vẫn chạy khi chưa có cột công suất (migration 20261250)
+      const selectCols = "*"
 
       let csrQuery = form.loai_csr
         ? supabase.from("process_params").select(selectCols)
@@ -146,6 +147,7 @@ export default function ProcessParamsPage() {
           nhiet_do_dau_1: row.nhiet_do_dau_1 != null ? String(row.nhiet_do_dau_1) : f.nhiet_do_dau_1,
           nhiet_do_dau_2: row.nhiet_do_dau_2 != null ? String(row.nhiet_do_dau_2) : f.nhiet_do_dau_2,
           thoi_gian_say: row.thoi_gian_say != null ? String(row.thoi_gian_say) : f.thoi_gian_say,
+          cong_suat_tan_gio: row.cong_suat_tan_gio != null ? String(row.cong_suat_tan_gio) : f.cong_suat_tan_gio,
         }))
       }
 
@@ -184,6 +186,7 @@ export default function ProcessParamsPage() {
       nhiet_do_dau_1: item.nhiet_do_dau_1 != null ? String(item.nhiet_do_dau_1) : "",
       nhiet_do_dau_2: item.nhiet_do_dau_2 != null ? String(item.nhiet_do_dau_2) : "",
       thoi_gian_say: item.thoi_gian_say != null ? String(item.thoi_gian_say) : "",
+      cong_suat_tan_gio: item.cong_suat_tan_gio != null ? String(item.cong_suat_tan_gio) : "",
       ghi_chu: item.ghi_chu || "",
     })
     setEditId(item.id)
@@ -191,11 +194,14 @@ export default function ProcessParamsPage() {
     setModal("edit")
   }
 
+  const editingHadCapacity = !!editId && items.find(i => i.id === editId)?.cong_suat_tan_gio != null
+
   const handleSave = async () => {
     if (!factoryId) return
     if (editId ? !canEdit : !canCreate) { setSaveError("Bạn không có quyền thực hiện thao tác này."); return }
     if (!form.day_chuyen) { setSaveError("Vui lòng chọn dây chuyền."); return }
     if (!form.loai_csr) { setSaveError("Vui lòng chọn Loại CSR."); return }
+    if (form.cong_suat_tan_gio && !(Number(form.cong_suat_tan_gio) > 0)) { setSaveError("Công suất phải lớn hơn 0."); return }
     setSaving(true)
     setSaveError(null)
     const payload = {
@@ -207,6 +213,10 @@ export default function ProcessParamsPage() {
       nhiet_do_dau_2: form.nhiet_do_dau_2 ? Number(form.nhiet_do_dau_2) : null,
       thoi_gian_say: form.thoi_gian_say ? Number(form.thoi_gian_say) : null,
       ghi_chu: form.ghi_chu || null,
+      // Chỉ gửi khi có số hoặc đang sửa bản đã có công suất — chưa chạy migration 20261250 vẫn lưu được phần còn lại
+      ...(form.cong_suat_tan_gio || editingHadCapacity
+        ? { cong_suat_tan_gio: form.cong_suat_tan_gio ? Number(form.cong_suat_tan_gio) : null }
+        : {}),
     }
     try {
       if (editId) {
@@ -249,7 +259,7 @@ export default function ProcessParamsPage() {
       banner={
         <PageHeaderBanner
           title="Thông số kỹ thuật"
-          subtitle="Nhiệt độ và thời gian sấy theo dây chuyền"
+          subtitle="Nhiệt độ, thời gian sấy và công suất theo dây chuyền"
           theme="teal"
           icon={Thermometer}
           action={canCreate ? (
@@ -305,7 +315,7 @@ export default function ProcessParamsPage() {
         ) : items.length === 0 ? (
           <ListState kind="empty" message="Chưa có thông số nào" />
         ) : (
-          <table className="enterprise-table dense min-w-[900px]">
+          <table className="enterprise-table dense min-w-[980px]">
             <thead>
               <tr>
                 <th>Ngày</th>
@@ -314,6 +324,7 @@ export default function ProcessParamsPage() {
                 <th className="text-right">Đầu ướt (°C)</th>
                 <th className="text-right">Đầu khô (°C)</th>
                 <th className="text-right">T.gian sấy (ph)</th>
+                <th className="text-right">Công suất (t/giờ)</th>
                 <th>Ghi chú / Lý do</th>
                 <th>Thời điểm</th>
                 <th className="text-right">Thao tác</th>
@@ -328,6 +339,7 @@ export default function ProcessParamsPage() {
                   <td className="text-right font-code">{item.nhiet_do_dau_1 != null ? item.nhiet_do_dau_1 : <span className="text-slate-300">—</span>}</td>
                   <td className="text-right font-code">{item.nhiet_do_dau_2 != null ? item.nhiet_do_dau_2 : <span className="text-slate-300">—</span>}</td>
                   <td className="text-right font-code">{item.thoi_gian_say != null ? item.thoi_gian_say : <span className="text-slate-300">—</span>}</td>
+                  <td className="text-right font-code">{item.cong_suat_tan_gio != null ? item.cong_suat_tan_gio : <span className="text-slate-300">—</span>}</td>
                   <td className="max-w-xs truncate text-slate-600" title={item.ghi_chu || ""}>{item.ghi_chu || ""}</td>
                   <td className="whitespace-nowrap text-xs text-slate-400">{formatDateTime(item.created_at)}</td>
                   <td>
@@ -407,7 +419,7 @@ export default function ProcessParamsPage() {
                   </p>
                 )}
               </div>
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <div>
                   <label className="text-xs font-bold text-slate-600 block mb-1.5">Đầu ướt (°C)</label>
                   <input type="number" step="0.1" placeholder="VD: 122" value={form.nhiet_do_dau_1}
@@ -424,6 +436,12 @@ export default function ProcessParamsPage() {
                   <label className="text-xs font-bold text-slate-600 block mb-1.5">T.gian sấy (phút)</label>
                   <input type="number" step="0.1" placeholder="VD: 9.5" value={form.thoi_gian_say}
                     onChange={e => setForm(f => ({ ...f, thoi_gian_say: e.target.value }))}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1.5">Công suất (tấn/giờ)</label>
+                  <input type="number" step="0.01" min="0" placeholder="VD: 2" value={form.cong_suat_tan_gio}
+                    onChange={e => setForm(f => ({ ...f, cong_suat_tan_gio: e.target.value }))}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
                 </div>
               </div>

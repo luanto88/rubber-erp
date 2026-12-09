@@ -2,6 +2,7 @@ import jsPDF from "jspdf"
 import { ensurePdfFont, addQrImage, safeName, PDF_FONT_NAME } from "@/lib/pdf-qr-shared"
 import { formatDateDisplay } from "@/lib/date-utils"
 import { fetchImageForPdf, isPdfImageFailure, type PdfImage } from "@/lib/image-format"
+import { drawStampEventPdf, linkStampPdf } from "@/lib/pdf-approval-stamp"
 
 export type ExportOrderPdfVehicle = {
   id: string
@@ -41,6 +42,14 @@ export type ExportOrderPdfInput = {
   assignments: ExportOrderPdfAssignment[]
   tong_banh: number
   customerName?: string | null
+  /** Đơn đã duyệt ⇒ dấu "✓ {Tên} đã duyệt vào lúc …" dưới khối ký (2026-12-07). */
+  approval?: { ten: string; luc: string } | null
+  /** Đơn đang chờ duyệt ⇒ in "BẢN CHƯA DUYỆT". */
+  pendingApproval?: boolean
+  /** Mã xác thực bản cứng (migration 20261249) ⇒ dấu duyệt mang link xác thực. */
+  verifyToken?: string | null
+  /** Trang chi tiết đơn — link dự phòng của dấu khi chưa có bản cứng. */
+  detailUrl?: string | null
 }
 
 // Loại pallet xuất "Rời" (tên) — không có nắp đi kèm nên không in dòng "Kèm nắp".
@@ -341,12 +350,33 @@ async function buildExportOrderDoc(order: ExportOrderPdfInput, factoryName?: str
     doc.text("(Ký và ghi rõ họ tên)", cx, sigY, { align: "center" })
   })
 
+  // Dấu duyệt đơn (Ban giám đốc) — góc phải dưới khối ký, bấm vào ⇒ trang xác thực bản cứng.
+  const stampY = sigY + 8
+  doc.setFont(PDF_FONT_NAME, "normal")
+  if (order.approval) {
+    const box = drawStampEventPdf(doc, { kind: "duyet", ten: order.approval.ten, luc: order.approval.luc }, PAGE_W - MARGIN, stampY, {
+      align: "right",
+      maxWidth: CONTENT_W,
+      fontSize: 8.5,
+    })
+    linkStampPdf(doc, box, order.verifyToken, order.detailUrl)
+  } else if (order.pendingApproval) {
+    doc.setFontSize(8.5)
+    doc.setTextColor(148, 163, 184)
+    doc.text("BẢN CHƯA DUYỆT", PAGE_W - MARGIN, stampY + 1, { align: "right" })
+  }
+  doc.setTextColor(0, 0, 0)
+
   return doc
+}
+
+export function exportOrderPdfFileName(maDon: string): string {
+  return `bien-ban-giao-nhan-${safeName(maDon)}.pdf`
 }
 
 export async function downloadExportOrderPdf(order: ExportOrderPdfInput, factoryName?: string | null) {
   const doc = await buildExportOrderDoc(order, factoryName)
-  doc.save(`bien-ban-giao-nhan-${safeName(order.ma_don)}.pdf`)
+  doc.save(exportOrderPdfFileName(order.ma_don))
 }
 
 /** Bytes PDF biên bản để nhúng vào `DocViewer loadBytes`. */

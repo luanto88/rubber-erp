@@ -51,18 +51,27 @@ export function dayChuyenFromLoaiNl(loaiNl: string | null | undefined): string {
   return s.includes("nước") || s.includes("nuoc") ? "Mủ nước" : "Mủ tạp";
 }
 
-/** Ngăn Chờ / Đang sản xuất, còn nguyên liệu, của nhà máy. */
+/** Ngăn Chờ / Đang sản xuất, còn nguyên liệu, của nhà máy + Hồ Mủ nước đã Đóng (dự đoán trước khi cán). */
 export async function loadActiveProductionNgans(factoryId: string): Promise<PredictAvailableNgan[]> {
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
     .from("ngans")
     .select(NGAN_COLUMNS)
     .eq("factory_id", factoryId)
-    .in("trang_thai", ACTIVE_NGAN_STATUSES)
+    .in("trang_thai", [...ACTIVE_NGAN_STATUSES, "Đóng"])
     .gt("tong_kho", 0)
     .order("ten_ngan", { ascending: true });
   if (error) throw new Error(error.message);
-  return (data || []) as PredictAvailableNgan[];
+  const rows = (data || []) as PredictAvailableNgan[];
+  const closed = rows.filter((n) => n.trang_thai === "Đóng").map((n) => n.id);
+  // Chỉ Hồ (latex_tanks) mới được dự đoán khi Đóng; bảng chưa có ⇒ bỏ qua mọi ngăn Đóng.
+  const tankIds = new Set<string>();
+  for (const part of chunk(closed)) {
+    const { data: t, error: tErr } = await supabase.from("latex_tanks").select("ngan_id").in("ngan_id", part);
+    if (tErr) break;
+    for (const r of (t || []) as { ngan_id: string }[]) tankIds.add(r.ngan_id);
+  }
+  return rows.filter((n) => n.trang_thai !== "Đóng" || tankIds.has(n.id));
 }
 
 /** Ngăn theo id — CHỈ trong nhà máy (P8), không lọc trạng thái. */

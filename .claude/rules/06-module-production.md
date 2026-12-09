@@ -1009,3 +1009,15 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 - Sau test GĐ5 (2026-12-07, chờ test tay): "Tải PDF" / "Chia sẻ ảnh" (thẻ hành động + header) theo TAB đang xem — F09 như cũ,
   F11 / F12 = file ký hiện tại → bản cứng → bản xem trước (chỉ người có `product.report_daily`) (`resolveTabPdf`); tab "Danh sách
   lô" không có 2 nút. Nhãn nút ghi rõ phiếu ("Tải PDF F11").
+
+
+## 4.33. Hộp "Báo cáo ngày" F11/F12 gửi ký tại chỗ + giao diện thoáng (2026-12-07, chờ test tay, không migration)
+- `DailyReportPreviewBar` (prop `signNgay` thay `signHref`): mỗi phiếu 1 thẻ (mã + tên, Xem · Tải · Ảnh, rồi "Gửi ký F11/F12" mở
+  `ProductReportSignDialog` lồng z-[60] ngay trong hộp; đã gửi ⇒ chip Chờ ký / Bị trả về / Đã ký + "Mở màn ký"). Tải bản gộp ở cuối.
+- Dòng bản cứng ghi "Bản cứng ngày đã khoá đủ ca · lưu lúc … · bởi <người lưu>" (người LƯU, không phải người ký).
+- Người lập F11/F12: `loadReportApprovers` scope `nmcb_staff` = nhân viên NMCB (loại công nhân) ∪ Ban giám đốc; mặc định người đang
+  thao tác; Giám đốc mặc định `mac_dinh_ky`. Áp cả approvers + submit.
+- Sau test 2026-12-08 (chờ test tay): bản cứng F11/F12 tạo trước GĐ4 (`sign_boxes` NULL) ⇒ nút "Lập lại bản cứng có khung ký"
+  (hộp Báo cáo ngày + thẻ Ký số trang ngày, quyền `product.report_daily` | admin) — `rebuildSignableDaily` dựng lại từ dữ liệu
+  hiện tại, dầu DO + ghi chú lấy từ bản cũ, lưu bản mới; server (`canSupersedeUnsignable` trong `report-snapshots.ts`) chỉ cho
+  thay F11/F12 chưa có khung, F11_F12 khi cũ hơn F11/F12 hiện hành. Bản cũ giữ làm lịch sử.

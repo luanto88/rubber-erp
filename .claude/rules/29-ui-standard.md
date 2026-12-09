@@ -133,3 +133,23 @@ TRƯỚC mọi `return` sớm của trang. Trang chi tiết mới có ký số �
   clientX thì chia zoom. Đã áp Văn bản, Thực hiện ISO, ISO hàng loạt. `ky/[id]` chưa (trang đã vừa bề ngang).
 - `ReasonConfirmDialog` theo dõi `visualViewport` ⇒ bàn phím không che ô lý do.
 - (Sau test 2026-12-06) KHÔNG hiện thanh − % + ở màn ký — chỉ tự vừa bề ngang, chụm 2 ngón, Ctrl+lăn (`SignZoomControls` không dùng).
+
+## K. Bản cứng + dấu bảo chứng cho phiếu Duyệt / Ghi sổ (2026-12-07, chờ chạy migration 20261249 + test tay)
+Áp cho Điều xe (phiếu ngày), Sản lượng ngày, Xuất hàng (đơn), Kho vật tư (Nhập / Xuất / Chuyển) — cùng cơ chế F09 / F01-F02.
+- Migration `20261249_approval_snapshots.sql` (**chạy tay TRƯỚC deploy**): bảng bất biến `approval_snapshots` (loai, nguon_id,
+  approval_key, su_kien, sha256, verify_token), bucket private `approval-snapshots`, cột `export_orders.approved_by_name`.
+- Lõi `src/lib/approval-snapshots/`: `types.ts` (thuần), `source.ts` (server: đọc trạng thái duyệt THẬT + sự kiện + dấu vân tay nội
+  dung `version` ⇒ `computeApprovalKey`), `actions.ts` ("use server": state / prepare upload / finalize tự tính SHA-256 / signed URL,
+  quyền = quyền xem module), `client.ts` `resolveApprovedPdf({ loai, nguonId, fileName, localEvents, build(events, verifyToken) })`.
+- Quy tắc: đã duyệt (Chuyển kho: đã ghi sổ) ⇒ lần mở / tải đầu sinh bản cứng, các lần sau mọi người nhận ĐÚNG bản đó. Huỷ duyệt /
+  duyệt lại / sửa nội dung sau duyệt (vd KL điều xe ghi ngược, sửa đơn xuất) ⇒ approval_key đổi ⇒ bản mới; bản cũ trang xác thực báo
+  "không còn hiện hành". Lỗi lưu không chặn xem (toast vàng, PDF dựng lại không link).
+- Dấu: Điều xe / Sản lượng giữ chữ "✓ Phiếu được duyệt bởi …" + link; Xuất hàng "✓ {Tên} đã duyệt vào lúc dd/mm/yy hh:mm:ss" dưới
+  khối ký; Phiếu kho: cột Thủ kho = tên người ghi sổ + dấu 🖊 "… đã ghi sổ vào lúc …", cột BGĐ = tên người duyệt + dấu ✓ (vẽ bằng nét:
+  `drawStampEventPdf`, `linkStampPdf` trong `pdf-approval-stamp.ts`).
+- Danh sách Sản lượng / Điều xe: tải PDF của ngày / phiếu ĐÃ DUYỆT luôn là bản cứng toàn bộ dữ liệu (không theo bộ lọc).
+- Trang `/xac-thuc-ban-cung/<mã>` (API `snapshot-verify`) có nhánh thứ 3 tra `approval_snapshots`, liệt kê từng sự kiện ghi sổ / duyệt.
+- Chưa làm: đẩy 4 loại phiếu này sang "Phiếu hệ thống" ISO; trang in HTML kho (`/dashboard/inventory/print`) chưa có dấu.
+- Sau test 2026-12-08: dấu luôn có link — có mã bản cứng ⇒ `/xac-thuc-ban-cung/<mã>`, chưa có ⇒ trang chi tiết phiếu
+  (`linkStampPdf(…, fallbackUrl)`, `appAbsoluteUrl`). Migration chưa chạy ⇒ toast vàng "Chưa bật lưu bản cứng…". Test localhost
+  2026-12-08 không thấy link vì 20261249 CHƯA CHẠY (DB chưa có bảng / bucket / cột).

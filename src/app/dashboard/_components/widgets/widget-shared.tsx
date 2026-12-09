@@ -7,6 +7,9 @@ import type { ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { buildMonthlyQualityReport, SAN_PHAM_GROUP, TIEU_CHUAN_OPTIONS } from "@/lib/quality-stats"
+import { getFactoryTodayISO } from "@/lib/date-utils"
+import { formatKg } from "@/lib/chart-theme"
+import { makeNguonResolver, nguonShortCode, suffixOfMaLo, type LotSuffixRow } from "@/lib/lot-source"
 import { cachedQuery } from "./dashboard-cache"
 import type { SessionUser } from "@/lib/auth"
 
@@ -151,12 +154,11 @@ function pad2(n: number) {
   return String(n).padStart(2, "0")
 }
 
-/** Khoảng ngày tháng-tới-nay và năm-tới-nay theo giờ hệ thống, dạng "YYYY-MM-DD". */
+/** Khoảng ngày tháng-tới-nay và năm-tới-nay theo giờ nhà máy, dạng "YYYY-MM-DD". */
 export function getCurrentRanges() {
-  const now = new Date()
-  const y = now.getFullYear()
-  const m = now.getMonth() + 1
-  const today = `${y}-${pad2(m)}-${pad2(now.getDate())}`
+  const today = getFactoryTodayISO()
+  const y = Number(today.slice(0, 4))
+  const m = Number(today.slice(5, 7))
   const monthStart = `${y}-${pad2(m)}-01`
   const yearStart = `${y}-01-01`
   return { nam: y, thang: m, today, monthStart, yearStart }
@@ -185,20 +187,157 @@ export async function fetchAllPaged<T>(table: string, selectCols: string, applyF
   return all
 }
 
+// ── Chuẩn hóa & hiển thị tách nguồn gốc NT / TM / GC trên Dashboard ──────────────────
+
+export type OriginGroup = "NT" | "TM" | "GC"
+export const ORIGIN_GROUPS: readonly OriginGroup[] = ["NT", "TM", "GC"] as const
+
+export type OriginBreakdown = { total: number; nt: number; tm: number; gc: number }
+
+export const ORIGIN_STYLE: Record<OriginGroup, { badge: string; chipActive: string; color: string; label: string }> = {
+  NT: {
+    badge: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
+    chipActive: "bg-emerald-600 text-white",
+    color: "#059669",
+    label: "NT",
+  },
+  TM: {
+    badge: "bg-amber-50 text-amber-700 border-amber-200/80",
+    chipActive: "bg-amber-600 text-white",
+    color: "#d97706",
+    label: "TM",
+  },
+  GC: {
+    badge: "bg-violet-50 text-violet-700 border-violet-200/80",
+    chipActive: "bg-violet-600 text-white",
+    color: "#7c3aed",
+    label: "GC",
+  },
+}
+
+export function emptyOriginBreakdown(): OriginBreakdown {
+  return { total: 0, nt: 0, tm: 0, gc: 0 }
+}
+
+export function addOriginValue(acc: OriginBreakdown, origin: OriginGroup, value: number) {
+  const v = Number(value) || 0
+  acc.total += v
+  if (origin === "TM") acc.tm += v
+  else if (origin === "GC") acc.gc += v
+  else acc.nt += v
+}
+
+/** Chuẩn hóa nguồn gốc cho ngăn/hồ nguyên liệu (ngans.nguon_goc / latex_tanks.nguon_goc / ghi_chu). */
+export function normalizeRawOrigin(primary?: string | null, fallback?: string | null): OriginGroup {
+  for (const raw of [primary, fallback]) {
+    const v = String(raw || "").trim().toUpperCase()
+    if (!v) continue
+    if (v.startsWith("GC") || v.includes("GIA CÔNG") || v.includes("GIA CONG")) return "GC"
+    if (v === "M" || v.startsWith("TM") || v.includes("THU MUA")) return "TM"
+    if (v === "NT" || v === "CS" || v.includes("NÔNG TRƯỜNG") || v.includes("CÔNG TY")) return "NT"
+  }
+  return "NT"
+}
+
+/** Chuẩn hóa nguồn gốc cho dòng Sản lượng (production_records). */
+export function prodRowOrigin(r: { doi?: number | null; ma_nguon?: string | null; ghi_chu?: string | null }): OriginGroup {
+  const note = String(r.ghi_chu || "").trim().toUpperCase()
+  const ma = String(r.ma_nguon || "").trim().toUpperCase()
+  if (note.startsWith("GC") || ma.startsWith("GC")) return "GC"
+  if (r.doi === 0 || note.startsWith("TM") || ma === "M" || ma === "TM") return "TM"
+  return "NT"
+}
+
+/** Chuyển nhãn nguồn từ makeNguonResolver / nguonShortCode về 3 nhóm chính NT / TM / GC. */
+export function originFromNguonLabel(label?: string | null): OriginGroup {
+  const code = nguonShortCode(label)
+  if (code === "TM") return "TM"
+  if (code === "GC") return "GC"
+  return "NT"
+}
+
+/** Hiển thị tách nguồn NT / TM / GC — chỉ hiện các nguồn có giá trị > 0. */
+export function OriginBreakdownPills({
+  data,
+  format = formatKg,
+  className = "",
+}: {
+  data: OriginBreakdown | null | undefined
+  format?: (n: number) => string
+  className?: string
+}) {
+  if (!data) return null
+  const rawItems: { key: OriginGroup; val: number }[] = [
+    { key: "NT", val: data.nt },
+    { key: "TM", val: data.tm },
+    { key: "GC", val: data.gc },
+  ]
+  const items = rawItems.filter((x) => x.val > 0)
+  if (items.length === 0) return null
+  return (
+    <div className={`flex flex-wrap gap-1 mt-1.5 ${className}`}>
+      {items.map((it) => (
+        <span
+          key={it.key}
+          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold leading-tight ${ORIGIN_STYLE[it.key].badge}`}
+        >
+          <span className="font-extrabold">{it.key}:</span>
+          <span>{format(it.val)}</span>
+        </span>
+      ))}
+    </div>
+  )
+}
+
 // ── Dữ liệu dùng chung nhiều widget (cache Promise, xem dashboard-cache.ts) ──────────
 
-/** Tổng KL khô nguyên liệu còn trong các ngăn chưa sản xuất xong. */
-export function getRawStockKho(factoryId: string): Promise<number> {
-  return cachedQuery(`ton-nl:${factoryId}`, async () => {
-    const rows = await fetchAllPaged<{ tong_kho: number | null }>("ngans", "tong_kho", (q) =>
-      q.eq("factory_id", factoryId).neq("trang_thai", "Đã sản xuất"),
-    )
-    return rows.reduce((s, r) => s + Number(r.tong_kho || 0), 0)
+/** Danh mục hậu tố mã lô (suffixes) của nhà máy. */
+export function getFactorySuffixes(factoryId: string): Promise<LotSuffixRow[]> {
+  return cachedQuery(`suffixes:${factoryId}`, async () => {
+    const { data, error } = await supabase.from("suffixes").select("code,nguon,name").eq("factory_id", factoryId)
+    if (error) return []
+    return (data || []) as LotSuffixRow[]
   })
+}
+
+/** Tổng KL khô nguyên liệu còn trong các ngăn/hồ chưa sản xuất xong, tách theo NT / TM / GC. */
+export function getRawStockBreakdown(factoryId: string): Promise<OriginBreakdown> {
+  return cachedQuery(`ton-nl-origin:${factoryId}`, async () => {
+    const [ngans, tanks] = await Promise.all([
+      fetchAllPaged<{ id: string; tong_kho: number | null; nguon_goc: string | null; ghi_chu: string | null; la_ho?: boolean | null }>(
+        "ngans",
+        "id,tong_kho,nguon_goc,ghi_chu,la_ho",
+        (q) => q.eq("factory_id", factoryId).neq("trang_thai", "Đã sản xuất"),
+      ),
+      fetchAllPaged<{ ngan_id: string; nguon_goc: string | null }>("latex_tanks", "ngan_id,nguon_goc", (q) =>
+        q.eq("factory_id", factoryId),
+      ).catch(() => [] as { ngan_id: string; nguon_goc: string | null }[]),
+    ])
+    const tankMap = new Map(tanks.map((t) => [t.ngan_id, t.nguon_goc]))
+    const acc = emptyOriginBreakdown()
+    for (const r of ngans) {
+      const kg = Number(r.tong_kho || 0)
+      if (kg <= 0) continue
+      const tankNguon = tankMap.get(r.id)
+      const origin = r.la_ho || tankNguon !== undefined
+        ? normalizeRawOrigin(tankNguon, r.nguon_goc || r.ghi_chu)
+        : normalizeRawOrigin(r.nguon_goc, r.ghi_chu)
+      addOriginValue(acc, origin, kg)
+    }
+    return acc
+  })
+}
+
+/** Tổng KL khô nguyên liệu còn trong các ngăn chưa sản xuất xong. */
+export async function getRawStockKho(factoryId: string): Promise<number> {
+  return (await getRawStockBreakdown(factoryId)).total
 }
 
 export type ProdKhoRow = {
   ngay: string
+  doi: number | null
+  ma_nguon: string | null
+  ghi_chu: string | null
   mn_kho: number | null
   ct_kho: number | null
   dct_kho: number | null
@@ -213,11 +352,116 @@ export function prodRowKho(r: ProdKhoRow) {
 /** Sản lượng từ đầu năm tới hôm nay (widget tự lọc phần tháng nếu cần). */
 export function getYearProductionRows(factoryId: string): Promise<ProdKhoRow[]> {
   const { yearStart, today } = getCurrentRanges()
-  return cachedQuery(`sl-nam:${factoryId}:${yearStart}:${today}`, () =>
-    fetchAllPaged<ProdKhoRow>("production_records", "ngay,mn_kho,ct_kho,dct_kho,dkt_kho,dt_kho", (q) =>
+  return cachedQuery(`sl-nam-v2:${factoryId}:${yearStart}:${today}`, () =>
+    fetchAllPaged<ProdKhoRow>("production_records", "ngay,doi,ma_nguon,ghi_chu,mn_kho,ct_kho,dct_kho,dkt_kho,dt_kho", (q) =>
       q.eq("factory_id", factoryId).gte("ngay", yearStart).lte("ngay", today),
     ),
   )
+}
+
+export type DashboardLotRow = {
+  id: string
+  ma_lo: string | null
+  loai_csr: string | null
+  loai_banh: number | null
+  boc: string | null
+  suffix: string | null
+  tong_kg: number | null
+  tong_banh: number | null
+  trang_thai: string | null
+  ngay_sx: string | null
+}
+
+export type FinishedGoodsStockSummary = {
+  stockByOrigin: OriginBreakdown
+  breakdownRows: { key: string; loai_csr: string; nguon: OriginGroup; loai_banh: number; boc: string; tong_kg: number }[]
+  lots: DashboardLotRow[]
+}
+
+/**
+ * Tồn kho thành phẩm thực tế (kg), tách theo NT / TM / GC và theo (CSR × Nguồn × Bành × Bọc):
+ * trừ mọi đơn xuất có ngày xuất ≤ hôm nay ở cả trạng thái Đã phê duyệt & Chờ phê duyệt
+ * (đồng bộ tuyệt đối với tồn pallet ở pallet-flow-actions.ts).
+ */
+export function getFinishedGoodsStockSummary(factoryId: string): Promise<FinishedGoodsStockSummary> {
+  const { today } = getCurrentRanges()
+  return cachedQuery(`ton-tp-v2:${factoryId}:${today}`, async () => {
+    type ExportOrderLite = {
+      id: string
+      ngay: string | null
+      trang_thai?: string | null
+      assignments: Array<{ lot_id?: string; ma_lo?: string; kien_a?: number; kien_b?: number; kien_c?: number; kien_d?: number }> | null
+    }
+    const [lots, orders, suffixes] = await Promise.all([
+      fetchAllPaged<DashboardLotRow>(
+        "lots",
+        "id,ma_lo,loai_csr,loai_banh,boc,suffix,tong_kg,tong_banh,trang_thai,ngay_sx",
+        (q) => q.eq("factory_id", factoryId).order("id", { ascending: true }),
+      ),
+      fetchAllPaged<ExportOrderLite>("export_orders", "id,ngay,trang_thai,assignments", (q) =>
+        q.eq("factory_id", factoryId).lte("ngay", today).order("id", { ascending: true }),
+      ),
+      getFactorySuffixes(factoryId),
+    ])
+
+    const resolveNguon = makeNguonResolver(suffixes)
+    const lotIds = new Set(lots.map((l) => l.id))
+    const maToId = new Map<string, string>()
+    for (const l of lots) {
+      if (l.ma_lo) maToId.set(l.ma_lo.trim().toLowerCase(), l.id)
+    }
+
+    const exportedBalesByLot = new Map<string, number>()
+    for (const o of orders) {
+      const st = (o.trang_thai || "").trim().toLowerCase()
+      if (st && st !== "da_phe_duyet" && st !== "cho_phe_duyet") continue
+      const list = Array.isArray(o.assignments) ? o.assignments : []
+      for (const a of list) {
+        if (!a) continue
+        const byId = typeof a.lot_id === "string" && lotIds.has(a.lot_id) ? a.lot_id : null
+        const byMa = typeof a.ma_lo === "string" ? maToId.get(a.ma_lo.trim().toLowerCase()) : undefined
+        const lotId = byId || byMa
+        if (!lotId) continue
+        const bales = (Number(a.kien_a) || 0) + (Number(a.kien_b) || 0) + (Number(a.kien_c) || 0) + (Number(a.kien_d) || 0)
+        if (bales > 0) exportedBalesByLot.set(lotId, (exportedBalesByLot.get(lotId) || 0) + bales)
+      }
+    }
+
+    const stockByOrigin = emptyOriginBreakdown()
+    const tonMap = new Map<
+      string,
+      { loai_csr: string; nguon: OriginGroup; loai_banh: number; boc: string; tong_kg: number }
+    >()
+
+    for (const lot of lots) {
+      const loaiBanh = Number(lot.loai_banh) || 35
+      const tongKg = Number(lot.tong_kg) || 0
+      const tongBanh = Number(lot.tong_banh) || (loaiBanh > 0 ? Math.round(tongKg / loaiBanh) : 0)
+      if (tongBanh <= 0 && tongKg <= 0) continue
+      const exportedBales = exportedBalesByLot.get(lot.id) || 0
+      const remainBales = Math.max(0, tongBanh - exportedBales)
+      if (remainBales <= 0) continue
+      const remainKg = exportedBales === 0 ? tongKg : Math.round(remainBales * loaiBanh * 100) / 100
+      if (remainKg <= 0) continue
+
+      const suffix = (lot.suffix || suffixOfMaLo(lot.ma_lo) || "").trim()
+      const origin = originFromNguonLabel(resolveNguon(suffix))
+      addOriginValue(stockByOrigin, origin, remainKg)
+
+      const csr = (lot.loai_csr || "?").trim()
+      const boc = (lot.boc || "—").trim() || "—"
+      const key = `${csr}|${origin}|${loaiBanh}|${boc}`
+      const cur = tonMap.get(key) || { loai_csr: csr, nguon: origin, loai_banh: loaiBanh, boc, tong_kg: 0 }
+      cur.tong_kg += remainKg
+      tonMap.set(key, cur)
+    }
+
+    const breakdownRows = [...tonMap.entries()]
+      .map(([key, v]) => ({ key, ...v, tong_kg: Math.round(v.tong_kg * 100) / 100 }))
+      .sort((a, b) => b.tong_kg - a.tong_kg)
+
+    return { stockByOrigin, breakdownRows, lots }
+  })
 }
 
 /** Báo cáo chất lượng tháng hiện tại, tiêu chuẩn mặc định, mọi sản phẩm. */

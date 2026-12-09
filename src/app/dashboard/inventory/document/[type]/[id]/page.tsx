@@ -9,7 +9,8 @@ import { getFreshAuthSession, hasPermission, hydrateActiveSession, type SessionU
 import { formatDateDisplay } from "@/lib/date-utils"
 import {
   buildInventoryDocumentPdfBytes,
-  downloadInventoryDocumentPdf,
+  inventoryDocumentFileName,
+  inventoryDocumentLocalEvents,
   inventoryDocumentTitle,
   type InventoryDocumentPdfInput,
   type InventoryDocumentPdfType,
@@ -32,6 +33,7 @@ import { resolveCanApproveInventory } from "../../../_components/inventory-appro
 import { canEditInventoryDraft, canPostInventoryDocument } from "../../../_components/inventory-edit-access"
 import { PostConfirmDialog } from "../../../_components/post-confirm-dialog"
 import { getErrorMessage } from "@/lib/error-message"
+import { downloadPdfBytes, resolveApprovedPdf } from "@/lib/approval-snapshots/client"
 
 /**
  * Trang chi tiết phiếu Nhập / Xuất / Chuyển kho (rule 29 mục C, 2026-10-17).
@@ -235,9 +237,25 @@ export default function InventoryDocumentDetailPage() {
   const whLabel = (w: InventoryDocumentPdfWarehouse | null | undefined, fallback: string | null) =>
     w ? `${w.code} - ${w.name}` : fallback || "—"
 
+  // Đã duyệt (Chuyển: đã ghi sổ) ⇒ bản cứng bất biến, dấu 🖊 ghi sổ + ✓ duyệt có link xác thực (migration 20261249).
+  const resolvePdf = async (): Promise<Uint8Array> => {
+    const localEvents = inventoryDocumentLocalEvents(pdfInput)
+    if (!factoryId || doc.status !== "posted") return buildInventoryDocumentPdfBytes(pdfInput)
+    const res = await resolveApprovedPdf({
+      factoryId,
+      loai: docType === "import" ? "inventory_receipt" : docType === "export" ? "inventory_issue" : "inventory_transfer",
+      nguonId: doc.id,
+      fileName: inventoryDocumentFileName(pdfInput),
+      localEvents,
+      build: (events, verifyToken) => buildInventoryDocumentPdfBytes({ ...pdfInput, events, verifyToken }),
+    })
+    if (res.warning) showToast(res.warning, false)
+    return res.bytes
+  }
+
   const downloadPdf = async () => {
     try {
-      await downloadInventoryDocumentPdf(pdfInput)
+      downloadPdfBytes(await resolvePdf(), inventoryDocumentFileName(pdfInput))
     } catch {
       showToast("Không tạo được PDF phiếu.", false)
     }
@@ -416,7 +434,7 @@ export default function InventoryDocumentDetailPage() {
               <DocViewer
                 key={`inv-${doc.id}`}
                 active={(isDesktop || mobileTab === "doc") && !modal}
-                loadBytes={() => buildInventoryDocumentPdfBytes(pdfInput)}
+                loadBytes={resolvePdf}
                 sourceKey={`inv-${doc.id}-${doc.status}-${doc.approved_at ?? ""}-${lines.length}-${Object.keys(warehouses).length}-${detailUrl}`}
                 kind="pdf"
                 fileExt="pdf"

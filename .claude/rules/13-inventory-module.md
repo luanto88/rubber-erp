@@ -629,3 +629,7 @@ Người dùng chốt: lồng vào tab Nhập / Xuất (không tab riêng); Kho 
 Danh sách Nhập / Xuất / Chuyển (`inventory-document-list.tsx`) mặc định chỉ phiếu tôi lập (`created_by`) | tôi duyệt (`approved_by`) |
 (người duyệt được theo `resolveCanApproveInventory`) phiếu đã ghi sổ chờ duyệt. Phiếu cũ AppSheet chỉ hiện ở "Tất cả". Admin |
 `inventory.view_all` (seed theo `inventory.post`) có toggle "Của tôi | Tất cả". Thẻ thống kê theo phạm vi. Chỉ lọc ở client.
+
+
+## Bản cứng + dấu bảo chứng (2026-12-07, chờ chạy migration 20261249 + test tay)
+PDF phiếu: cột Thủ kho = người ghi sổ + 🖊 "… đã ghi sổ vào lúc …", cột BGĐ = người duyệt + ✓ "… đã duyệt vào lúc …" (chú thích "(Đã xác nhận trên hệ thống)"). Bản cứng khi Nhập/Xuất đã duyệt, Chuyển đã ghi sổ; huỷ phiếu ⇒ hết hiện hành. Chi tiết: rule 29 mục K.

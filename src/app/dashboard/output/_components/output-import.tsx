@@ -20,7 +20,9 @@ import { isBlankNoteContent } from "@/lib/note-filter"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { loadOutputDayApprovals } from "@/lib/output-approval"
 import { OutputWarnBadge } from "./output-badges"
-import type { SessionUser } from "@/lib/auth"
+import { getFreshAuthSession, type SessionUser } from "@/lib/auth"
+import { latexTripKey, loadLatexTripLinks } from "@/lib/latex/tanks-client"
+import { syncLatexToProduction } from "@/app/dashboard/storage/latex-actions"
 
 // Danh sách loại mủ cho bảng xem trước (Step 2) — chỉ cột của loại có dữ liệu trong file mới hiện.
 const PREVIEW_MATERIALS = OUTPUT_MATERIALS
@@ -39,14 +41,23 @@ function excelSerialToISO(serial: number): string {
 
 const fmtKg = (v: number) => (Math.round(v * 100) / 100).toLocaleString("vi-VN")
 
+// Nhận cả phẩy thập phân: "34,5" ⇒ 34.5; "1.234,5" ⇒ 1234.5 (trước đây parseFloat("34,5") = 34).
 function toNum(v: unknown): number {
-  const n = parseFloat(String(v ?? 0))
+  if (typeof v === "number") return Number.isFinite(v) ? Math.round(v * 100) / 100 : 0
+  let s = String(v ?? "").trim().replace(/\s/g, "")
+  if (s.includes(",") && s.includes(".")) s = s.replace(/\./g, "").replace(",", ".")
+  else if (s.includes(",")) s = s.replace(",", ".")
+  const n = parseFloat(s)
   return isNaN(n) ? 0 : Math.round(n * 100) / 100
 }
 
 // Auto-calc KL khô nếu cột khô = 0 nhưng tươi và DRC có giá trị
 const calcKhoFromDrc = (t: number, d: number, k: number) =>
-  k === 0 && t > 0 && d > 0 ? Math.round(t * d / 100 * 100) / 100 : k
+  k === 0 && t > 0 && d > 0 && d <= 100 ? Math.round(t * d / 100 * 100) / 100 : k
+
+/** DRC ngoài (0, 100]: có cột khô ⇒ suy DRC = khô / tươi; không ⇒ giữ nguyên để báo DRC_INVALID. */
+const fixDrc = (t: number, d: number, k: number) =>
+  d > 100 && t > 0 && k > 0 && k <= t ? Math.round((k / t) * 10000) / 100 : d
 
 /** Mẫu "SLRpt_SanLuongNgay_TongHop": STT | Đội | Số xe | Ngày | 5 bộ Tươi/DRC/Khô | Tổng quy khô | Ghi chú. */
 function isSlRptSheet(raw: unknown[][]): boolean {
@@ -74,8 +85,8 @@ function parseSlRptRows(raw: unknown[][]): ParsedSlRow[] {
 
     const { base_xe } = parseVehicleCode(xe)
     const triple = (i: number) => {
-      const t = toNum(row[i]); const d = toNum(row[i + 1])
-      return [t, d, calcKhoFromDrc(t, d, toNum(row[i + 2]))] as const
+      const t = toNum(row[i]); const k0 = toNum(row[i + 2]); const d = fixDrc(t, toNum(row[i + 1]), k0)
+      return [t, d, calcKhoFromDrc(t, d, k0)] as const
     }
     const [mn_tuoi, mn_drc, mn_kho] = triple(4)
     const [ct_tuoi, ct_drc, ct_kho] = triple(7)
@@ -126,13 +137,15 @@ async function parseSlFile(file: File): Promise<ParsedSlRow[]> {
 
     const { base_xe, chuyen } = parseVehicleCode(colC)
 
-    const calcKho = calcKhoFromDrc
-
-    const mn_tuoi = toNum(row[3]);  const mn_drc = toNum(row[4]);  const mn_kho = calcKho(mn_tuoi, mn_drc, toNum(row[5]))
-    const ct_tuoi = toNum(row[6]);  const ct_drc = toNum(row[7]);  const ct_kho = calcKho(ct_tuoi, ct_drc, toNum(row[8]))
-    const dct_tuoi = toNum(row[9]); const dct_drc = toNum(row[10]); const dct_kho = calcKho(dct_tuoi, dct_drc, toNum(row[11]))
-    const dkt_tuoi = toNum(row[12]); const dkt_drc = toNum(row[13]); const dkt_kho = calcKho(dkt_tuoi, dkt_drc, toNum(row[14]))
-    const dt_tuoi = toNum(row[15]); const dt_drc = toNum(row[16]);  const dt_kho = calcKho(dt_tuoi, dt_drc, toNum(row[17]))
+    const triple = (i: number) => {
+      const t = toNum(row[i]); const k0 = toNum(row[i + 2]); const d = fixDrc(t, toNum(row[i + 1]), k0)
+      return [t, d, calcKhoFromDrc(t, d, k0)] as const
+    }
+    const [mn_tuoi, mn_drc, mn_kho] = triple(3)
+    const [ct_tuoi, ct_drc, ct_kho] = triple(6)
+    const [dct_tuoi, dct_drc, dct_kho] = triple(9)
+    const [dkt_tuoi, dkt_drc, dkt_kho] = triple(12)
+    const [dt_tuoi, dt_drc, dt_kho] = triple(15)
     let ghi_chu = String(row[18] ?? "").trim()
     if (!ghi_chu && doi === 0) {
       ghi_chu = "TM"
@@ -352,6 +365,9 @@ export function matchRows(
     if ((existingKeyCounts?.get(fileKey) ?? 0) > 0) {
       warns.push("DUPLICATE_IN_SYSTEM")
     }
+    if ([row.mn_drc, row.ct_drc, row.dct_drc, row.dkt_drc, row.dt_drc].some((d) => d < 0 || d > 100)) {
+      warns.push("DRC_INVALID")
+    }
 
     return { ...row, dispatch_entry_id, tai_xe, warn_codes: warns }
   }).map(row => {
@@ -437,7 +453,12 @@ export function OutputImport({
       const noteCatalog = noteRows.map((row) => row.content)
       setRequiredNotes(noteCatalog)
       const matchedRows = matchRows(parsed, dispatches, deliveryPoints, existingKeyCounts)
-      const result = applyNoteWarnings(matchedRows, noteCatalog)
+      // Chuyến đã vào hồ Mủ nước ⇒ số Mủ nước của file bị thay bằng số QLCL nhập tại hồ sau khi nhập
+      const dates = [...new Set(matchedRows.map((r) => r.ngay))].sort()
+      const links = dates.length ? await loadLatexTripLinks(factoryId, dates[0], dates[dates.length - 1]) : new Map()
+      const withHo = matchedRows.map((r) => (links.has(latexTripKey(r.ngay, r.base_xe, r.chuyen))
+        ? { ...r, warn_codes: [...r.warn_codes, "MN_FROM_HO" as WarnCode] } : r))
+      const result = applyNoteWarnings(withHo, noteCatalog)
       setMatched(result)
       setFileName(file.name)
       setStep(2)
@@ -548,6 +569,10 @@ export function OutputImport({
       if (duplicateInFileCount > 0) {
         throw new Error(`File đang có ${duplicateInFileCount} dòng trùng khóa ngày + đội + xe + chuyến. Vui lòng xử lý file trước khi import.`)
       }
+      const badDrc = matched.filter((row) => row.warn_codes.includes("DRC_INVALID"))
+      if (badDrc.length > 0) {
+        throw new Error(`DRC ngoài 0–100% ở dòng ${badDrc.slice(0, 8).map((r) => r.row_index).join(", ")} — sửa file (DRC 34,5 chứ không phải 345) rồi nhập lại.`)
+      }
 
       const unresolvedNoteRows = matched.filter((row) => row.warn_codes.includes("UNKNOWN_NOTE"))
       if (unresolvedNoteRows.length > 0 && !options?.skipInvalidNotes) {
@@ -652,6 +677,18 @@ export function OutputImport({
       for (const ngay of uniqueNgays) {
         await writeBackToDispatch(factoryId, ngay, supabase)
       }
+      // Chuyến đã vào hồ: ghi lại Mủ nước theo số QLCL nhập tại hồ (đè số của file)
+      const hoRows = rowsToImport.filter((r) => r.warn_codes.includes("MN_FROM_HO"))
+      if (hoRows.length > 0) {
+        const dates = [...new Set(hoRows.map((r) => r.ngay))].sort()
+        const links = await loadLatexTripLinks(factoryId, dates[0], dates[dates.length - 1])
+        const refs = [...new Set(hoRows.flatMap((r) => links.get(latexTripKey(r.ngay, r.base_xe, r.chuyen))?.refs || []))]
+        if (refs.length > 0) {
+          const session = await getFreshAuthSession()
+          const res = await syncLatexToProduction(session?.access_token ?? null, factoryId, refs)
+          if (res.errors.length) throw new Error(`Đã nhập file nhưng chưa ghi lại Mủ nước từ hồ: ${res.errors.slice(0, 2).join("; ")}`)
+        }
+      }
       setImportResult({
         ok: rows.length,
         inserted,
@@ -673,7 +710,7 @@ export function OutputImport({
   const redCount = matched.filter(r =>
     r.warn_codes.some(c => WARN_SEVERITY[c] === "red")
   ).length
-  const hasDuplicateInFile = matched.some(r => r.warn_codes.includes("DUPLICATE_IN_FILE"))
+  const hasDuplicateInFile = matched.some(r => r.warn_codes.includes("DUPLICATE_IN_FILE") || r.warn_codes.includes("DRC_INVALID"))
   const unresolvedNoteCount = matched.filter(r => r.warn_codes.includes("UNKNOWN_NOTE")).length
   const validCount = matched.length - unresolvedNoteCount
 

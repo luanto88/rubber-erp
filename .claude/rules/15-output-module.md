@@ -463,3 +463,7 @@ tự duyệt ngày có bản ghi do chính mình nhập (trừ admin); Huỷ duy
 - PDF ngày (`src/lib/output-pdf.ts`): A4 NGANG, tự giảm mật độ (`DAY_DENSITY`) cho vừa 1 trang; Xe / Chuyến / Đội / Tài xế + cột số
   `cellWidth: "wrap"` (không xuống dòng); dấu "✓ Phiếu được duyệt bởi …" góc phải dưới (`drawApprovalStampPdf`), chưa duyệt ⇒
   "BẢN CHƯA DUYỆT"; số trang góc trái dưới.
+
+
+## Bản cứng + dấu bảo chứng (2026-12-07, chờ chạy migration 20261249 + test tay)
+Ngày đã duyệt sản lượng: PDF ngày (trang ngày + nút ở danh sách) = bản cứng toàn bộ bản ghi của ngày, dấu duyệt có link xác thực. Chi tiết: rule 29 mục K.

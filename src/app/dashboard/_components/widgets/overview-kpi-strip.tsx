@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { Warehouse, Package, BarChart3, FileOutput, ClipboardCheck, ListTodo } from "lucide-react"
 import { hasPermission } from "@/lib/auth"
-import { normalizeLotStatus } from "@/app/dashboard/product/shared"
 import {
   getIsoTasks,
   getDocumentsTasks,
@@ -16,10 +15,16 @@ import { formatKg, formatCompact, formatPercent } from "@/lib/chart-theme"
 import {
   getCurrentRanges,
   fetchAllPaged,
-  getRawStockKho,
+  getRawStockBreakdown,
+  getFinishedGoodsStockSummary,
   getYearProductionRows,
   getCurrentMonthQualityReport,
   prodRowKho,
+  prodRowOrigin,
+  emptyOriginBreakdown,
+  addOriginValue,
+  OriginBreakdownPills,
+  type OriginBreakdown,
   type WidgetProps,
 } from "./widget-shared"
 import { AnimatedNumber } from "./animated-number"
@@ -31,10 +36,10 @@ type TileDef = {
   bg: string
   href?: string
   format: (n: number) => string
-  load: () => Promise<{ num: number | null; sub?: string }>
+  load: () => Promise<{ num: number | null; sub?: string; breakdown?: OriginBreakdown }>
 }
 
-type TileResult = { num: number | null; sub?: string } | "error"
+type TileResult = { num: number | null; sub?: string; breakdown?: OriginBreakdown } | "error"
 
 export function OverviewKpiStrip({ factoryId, user }: WidgetProps) {
   const [results, setResults] = useState<Record<string, TileResult>>({})
@@ -53,7 +58,10 @@ export function OverviewKpiStrip({ factoryId, user }: WidgetProps) {
         bg: "from-blue-500 to-indigo-600",
         href: "/dashboard/storage",
         format: formatKg,
-        load: async () => ({ num: await getRawStockKho(factoryId) }),
+        load: async () => {
+          const breakdown = await getRawStockBreakdown(factoryId)
+          return { num: breakdown.total, breakdown }
+        },
       })
     }
 
@@ -66,17 +74,8 @@ export function OverviewKpiStrip({ factoryId, user }: WidgetProps) {
         href: "/dashboard/product",
         format: formatKg,
         load: async () => {
-          // Chỉ lấy lô còn trong kho (Hoàn thành) — lọc tại DB thay vì tải toàn bộ bảng lots.
-          // Gồm cả giá trị không dấu "Hoan thanh" còn sót từ trigger cũ (xem rule 06).
-          const rows = await fetchAllPaged<{ tong_kg: number | null; trang_thai: string | null }>(
-            "lots",
-            "tong_kg,trang_thai",
-            (q) => q.eq("factory_id", factoryId).in("trang_thai", ["Hoàn thành", "Hoan thanh"]),
-          )
-          const kho = rows
-            .filter((r) => normalizeLotStatus(r.trang_thai) === "Hoàn thành")
-            .reduce((s, r) => s + Number(r.tong_kg || 0), 0)
-          return { num: kho }
+          const summary = await getFinishedGoodsStockSummary(factoryId)
+          return { num: summary.stockByOrigin.total, breakdown: summary.stockByOrigin }
         },
       })
     }
@@ -91,8 +90,12 @@ export function OverviewKpiStrip({ factoryId, user }: WidgetProps) {
         format: formatKg,
         load: async () => {
           const rows = await getYearProductionRows(factoryId)
-          const kho = rows.filter((r) => r.ngay >= monthStart).reduce((s, r) => s + prodRowKho(r), 0)
-          return { num: kho }
+          const breakdown = emptyOriginBreakdown()
+          for (const r of rows) {
+            if (r.ngay < monthStart) continue
+            addOriginValue(breakdown, prodRowOrigin(r), prodRowKho(r))
+          }
+          return { num: breakdown.total, breakdown }
         },
       })
     }
@@ -197,6 +200,9 @@ export function OverviewKpiStrip({ factoryId, user }: WidgetProps) {
                 <AnimatedNumber value={r.num} format={t.format} />
               )}
             </div>
+            {r !== undefined && r !== "error" && r.breakdown && (
+              <OriginBreakdownPills data={r.breakdown} format={t.format} className="relative" />
+            )}
             {r !== undefined && r !== "error" && r.sub && <div className="text-xs text-slate-400 mt-0.5">{r.sub}</div>}
           </div>
         )

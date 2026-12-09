@@ -11,6 +11,8 @@ export type ProcessParam = {
   nhiet_do_dau_1: number | null
   nhiet_do_dau_2: number | null
   thoi_gian_say: number | null
+  /** Công suất dây chuyền (tấn/giờ) — dùng tính giờ cán mương Mủ nước. Migration 20261250. */
+  cong_suat_tan_gio?: number | null
   ghi_chu: string | null
   logged_by: string | null
   created_at: string
@@ -98,6 +100,7 @@ export type CheDoRow = {
   nhiet_do_dau_1: number | null
   nhiet_do_dau_2: number | null
   thoi_gian_say: number | null
+  cong_suat_tan_gio?: number | null
   ngay: string
   created_at: string
   loai_csr: string | null
@@ -147,6 +150,7 @@ export type EmptyProcessParamForm = {
   nhiet_do_dau_1: string
   nhiet_do_dau_2: string
   thoi_gian_say: string
+  cong_suat_tan_gio: string
   ghi_chu: string
 }
 
@@ -158,6 +162,7 @@ export function emptyProcessParamForm(): EmptyProcessParamForm {
     nhiet_do_dau_1: "",
     nhiet_do_dau_2: "",
     thoi_gian_say: "",
+    cong_suat_tan_gio: "",
     ghi_chu: "",
   }
 }

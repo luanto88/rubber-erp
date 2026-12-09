@@ -63,6 +63,7 @@ import { RowAction } from "@/app/dashboard/_components/doc-ui/row-action"
 import { IconAction } from "@/app/dashboard/_components/doc-ui/icon-action"
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
+import { LatexStorageView } from "./_components/latex-storage-view"
 import { loadGradeConfig } from "@/lib/product-grade-client"
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -224,6 +225,10 @@ export default function StoragePage() {
   const [nganTab, setNganTab]   = useState<"active" | "history" | "print">("active")
   const [filterGhiChu, setFilterGhiChu] = useState<string[]>([])
   const [dayChuyen, setDayChuyen] = useState<"Mủ tạp" | "Mủ nước">("Mủ tạp")
+  // ?ho=<id> (sửa hồ từ trang chi tiết) ⇒ mở thẳng dây chuyền Mủ nước
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("ho")) setDayChuyen("Mủ nước")
+  }, [])
   const [requiredNotes, setRequiredNotes] = useState<string[]>([])
   const [reportFrom, setReportFrom] = useState("")
   const [reportTo, setReportTo] = useState("")
@@ -346,6 +351,7 @@ export default function StoragePage() {
           ngayKt: ngan.ngay_kt,
           current: ngan.trang_thai,
           nowMs: todayMs,
+          isTank: (ngan as { la_ho?: boolean | null }).la_ho,
         }),
       }))
       const statusUpdates = resolvedWithStatus
@@ -1187,6 +1193,11 @@ export default function StoragePage() {
         </p>
       </div>
 
+      {dayChuyen === "Mủ nước" && factoryId && (
+        <LatexStorageView factoryId={factoryId} currentUser={currentUser} unassignedTotal={unassignedSummary.total} />
+      )}
+
+      {dayChuyen === "Mủ tạp" && (<>
       {/* Xe chưa vào ngăn */}
       {unassignedSummary.total > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-4">
@@ -1819,6 +1830,7 @@ export default function StoragePage() {
           </div>
         ))}
       </div>
+      </>)}
 
       {/* ── Add / Edit Modal ───────────────────────────────────────────────── */}
       {(modal === "add" || modal === "edit") && (

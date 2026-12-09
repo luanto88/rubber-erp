@@ -321,6 +321,7 @@ Vi du:
 - Đề nghị mua vật tư hàng hóa (ký số 3 bước, số ĐNMVT theo năm, gợi ý giá/trùng vật tư): `.claude/rules/28-purchase-module.md`
 - ISO và hồ sơ con: đọc `.claude/rules/16-iso-vanban-module.md` và `.claude/rules/17-iso-soat-xet.md`; ưu tiên các mục "Cập nhật mới nhất (2026-05-28)" nếu có mâu thuẫn với logic cũ.
 - Kho thanh pham (so do kho): `.claude/rules/18-warehouse-tp-module.md`
+- Dây chuyền Mủ nước (Hồ hỗn hợp → Xe → Mương, trạng thái hồ, đổi hồ cho kiện): `.claude/rules/32-latex-line-module.md`
 - Chấm công / Điểm danh (trực ca quét QR, công nhân không tài khoản, Khmer, F01/F02, sổ phép, chuyên cần cho KPI): `.claude/rules/31-attendance-module.md` + `.claude/plans/cham-cong-2026-11-19.md`
 - Van ban noi bo: `.claude/rules/22-documents-module.md`
 - Lich su chi tiet (khong tu nap): `.claude/history/`
@@ -554,6 +555,20 @@ Vi du:
   2026-12-07 (sau test GĐ5 1–5): 1–3, 5 PASS; lỗi "Giám đốc ký trước" là nhầm (máy chủ chặn đúng). Đã sửa (chưa commit, không
   migration): phạm vi xem Thực hiện hồ sơ ISO theo phòng ban + lãnh đạo phòng + hồ sơ được chia sẻ, Phòng ban mặc định, ô tick chỉ
   hiện ở chế độ "Tải ZIP" (rule 20 cuối mục GĐ5); Tải PDF / Chia sẻ ảnh theo tab ở trang ngày Thành phẩm (rule 06 mục 4.32).
+
+- Bản cứng + dấu bảo chứng cho Điều xe / Sản lượng ngày / Xuất hàng / Kho vật tư (2026-12-07): ĐÃ CODE, CHƯA commit — chạy
+  `20261249_approval_snapshots.sql` TRƯỚC deploy rồi test tay (rule 29 mục K). Hộp Báo cáo ngày F11/F12 gửi ký tại chỗ + người lập
+  chỉ nhân viên / BGĐ (rule 06 mục 4.33). Kế hoạch phiên riêng định mức tách Thu mua: `.claude/plans/dinh-muc-thu-mua-2026-12-07.md`.
+  2026-12-08: test localhost — 20261249 CHƯA CHẠY nên PDF không có link xác thực (đã thêm link dự phòng tới trang chi tiết + toast
+  báo chưa bật bản cứng); thêm "Lập lại bản cứng có khung ký" cho F11/F12 cũ (rule 06 mục 4.33). CHƯA commit.
+
+- Dây chuyền Mủ nước Đợt 1 (2026-12-08): công suất ở Kiểm soát quá trình + Hồ / Xe / Mương + Dự đoán theo dây chuyền + đổi hồ kiện
+  đã quét ĐÃ CODE, CHƯA commit — chạy `20261250_process_params_capacity.sql` → `20261251_latex_tanks.sql` TRƯỚC deploy rồi test tay
+  (rule 32). Định mức tách nguồn NT/TM/GC + Mẫu 4b = Đợt 5 (cùng file kế hoạch; mẫu T11 `.claude/plans/dinh-muc-thu-mua-mau-t11-2026.md`).
+  2026-12-09: Đợt 1b (sửa sau test: DRC "34,5" nhập file, ô DRC gõ dấu chấm, TGTT âm; QLCL nhập KL tươi + DRC QLCL tại hồ ⇒ trả về
+  Sản lượng + Điều xe; DRC NM ↔ QLCL lệch > 0,50 chặn lưu; DRC hồ + hệ số 0,8820; số mương thực tế; Parem cấp 1; C% acid formic; LP152
+  bí mật quyền `latex.lp152`; Cài đặt "Dây chuyền Mủ nước") ĐÃ CODE, CHƯA commit — chạy `20261252_latex_tank_qc_parem.sql` sau 20261251,
+  TRƯỚC deploy, rồi test tay (rule 32 mục "Đợt 1b").
 
 ## Nhật ký các phiên cũ
 

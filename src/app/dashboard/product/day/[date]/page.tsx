@@ -17,6 +17,7 @@ import {
   loadReportSnapshotBytes,
   resolveShiftReport,
   shiftBundleBytes,
+  rebuildSignableDaily,
   type DailyReportDraft,
   type ShiftReportBundle,
 } from "@/app/dashboard/product/confirm/report-bundle"
@@ -292,6 +293,27 @@ export default function ProductDayDetailPage() {
       void getDailyDraft().catch(() => {})
     }
   }, [docTab, canReportDaily, factoryId, getDailyDraft, draftVersion, lockState])
+
+  // Bản cứng F11 / F12 tạo trước GĐ4 (không khung ký) ⇒ lập lại bản mới để gửi ký (2026-12-08).
+  const [rebuilding, setRebuilding] = useState(false)
+  const handleRebuildSignable = async () => {
+    if (!factoryId) return
+    if (!window.confirm("Lập lại bản cứng F11 / F12 có khung ký?\nSố liệu dựng lại từ dữ liệu hiện tại, dầu DO + ghi chú giữ như bản cũ. Bản cũ vẫn lưu làm lịch sử.")) return
+    setRebuilding(true)
+    try {
+      await rebuildSignableDaily(factoryId, date)
+      showToast("Đã lập lại bản cứng có khung ký — có thể Gửi ký.")
+      draftPromiseRef.current = null
+      setDraft(null)
+      setDraftVersion((v) => v + 1)
+      setLockState(await loadReportLockState(factoryId, date))
+      void loadSigning()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Không lập lại được bản cứng.", false)
+    } finally {
+      setRebuilding(false)
+    }
+  }
 
   const handleCreateDaily = async (inputs: DailyReportInputs) => {
     if (!factoryId) return
@@ -678,9 +700,19 @@ export default function ProductDayDetailPage() {
                     <span className="text-xs text-slate-500">Người lập → Giám đốc</span>
                   </div>
                   {activeSign.snapshotId && !activeSign.signable && (
-                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                      Bản cứng này tạo trước khi có khung ký — muốn ký số, admin hủy phê duyệt 1 ca rồi phê duyệt lại để tạo bản mới.
-                    </p>
+                    <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      <p>Bản cứng này tạo trước khi có khung ký — lập lại bản cứng mới để gửi ký số.</p>
+                      {canReportDaily && (
+                        <button
+                          type="button"
+                          disabled={rebuilding}
+                          onClick={() => void handleRebuildSignable()}
+                          className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+                        >
+                          {rebuilding ? "Đang lập lại…" : "Lập lại bản cứng có khung ký"}
+                        </button>
+                      )}
+                    </div>
                   )}
                   {activeSign.staleSignedYeuCauId && (
                     <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">

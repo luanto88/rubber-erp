@@ -51,6 +51,8 @@ import {
   getLoaiCSRByDayChuyen as getLoaiCSRByDayChuyenFromConfig,
 } from "@/lib/product-lot-config";
 import { isThuMuaSuffix, THU_MUA_NOTE, type LotSuffixRow } from "@/lib/lot-source";
+import { promoteReadyLatexTanks } from "@/lib/latex/tanks-client";
+import { storageUnitLabel } from "@/lib/storage-status";
 import { resolveFactoryPrefix, type GradeConfig } from "@/lib/product-grade";
 import { loadGradeConfig } from "@/lib/product-grade-client";
 import { ReasonConfirmBanner } from "@/app/dashboard/product/_components/reason-confirm-banner";
@@ -206,6 +208,8 @@ type Ngan = {
   loai_nl: string;
   chung_nhan: string;
   ngay_kt: string;
+  /** Hồ hỗn hợp Mủ nước (migration 20261251) */
+  la_ho?: boolean | null;
 };
 
 type SuffixItem = {
@@ -646,6 +650,7 @@ function getResolvedProductNganStatus(ngan: Pick<Ngan, "ngay_bd" | "ngay_kt" | "
     ngayBd: ngan.ngay_bd,
     ngayKt: ngan.ngay_kt,
     current: normalizeStorageStatus(ngan.trang_thai),
+    isTank: (ngan as { la_ho?: boolean | null }).la_ho,
   });
 }
 
@@ -1546,13 +1551,14 @@ export default function ProductPage() {
         return all;
       };
 
+      // Hồ Mủ nước tới giờ (cán mương 1 − 2h) ⇒ Đang sản xuất trước khi đọc danh sách
+      await promoteReadyLatexTanks(fid);
       const [lotsData, { data: ngansData }, { data: historyData }, activeLocks] = await Promise.all([
         fetchAllLots(),
         supabase
           .from("ngans")
-          .select(
-            "id,ten_ngan,ma_ngan,tong_kho,trang_thai,ngay_bd,loai_nl,chung_nhan,ngay_kt",
-          )
+          // "*" để đọc cờ la_ho (hồ Mủ nước) mà vẫn chạy khi chưa có cột
+          .select("*")
           .eq("factory_id", fid),
         supabase
           .from("sk_history")
@@ -3764,6 +3770,12 @@ export default function ProductPage() {
   const syncNganStatusAfterLotEdit = async (nganId: string) => {
     const ngan = ngans.find((item) => item.id === nganId);
     if (!ngan) return;
+    if (ngan.la_ho) {
+      // Hồ Mủ nước: trạng thái theo kiện dự đoán (RPC), không theo % lấp đầy.
+      const { error: tankSyncError } = await supabase.rpc("sync_ngan_production_status", { p_ngan_id: nganId });
+      if (tankSyncError) console.error("sync_ngan_production_status:", tankSyncError);
+      return;
+    }
 
     const { data: lotsWithTx, error: lotsError } = await supabase
       .from("lots")
@@ -4590,7 +4602,7 @@ export default function ProductPage() {
                         <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
                           <div>
                             <label className="text-xs font-bold text-slate-600 block mb-1.5">
-                              Ngăn lưu của block
+                              {storageUnitLabel(session.day_chuyen) === "Hồ" ? "Hồ của block" : "Ngăn lưu của block"}
                             </label>
                             <select
                               value={block.ngan_id}
@@ -4599,7 +4611,7 @@ export default function ProductPage() {
                               }
                               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500"
                             >
-                              <option value="">Chọn ngăn lưu</option>
+                              <option value="">{storageUnitLabel(session.day_chuyen) === "Hồ" ? "Chọn hồ" : "Chọn ngăn lưu"}</option>
                               {productNganOptions.map((n) => (
                                 <option key={n.id} value={n.id}>
                                   {(n.ma_ngan || n.ten_ngan) +
@@ -6063,14 +6075,14 @@ export default function ProductPage() {
                     <div className="grid gap-3 md:grid-cols-[1.25fr_0.75fr]">
                       <div>
                         <label className="text-xs font-bold text-slate-600 block mb-1.5">
-                          Chọn ngăn *
+                          Chọn {storageUnitLabel(editForm.day_chuyen, true)} *
                         </label>
                         <select
                           value={editForm.ngan_id}
                           onChange={(e) => updateEditForm({ ngan_id: e.target.value })}
                           className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500 bg-white"
                         >
-                          <option value="">-- Chọn ngăn --</option>
+                          <option value="">-- Chọn {storageUnitLabel(editForm.day_chuyen, true)} --</option>
                           {editProductNganOptions.map((n) => (
                             <option key={n.id} value={n.id}>
                               {(n.ma_ngan || n.ten_ngan) +

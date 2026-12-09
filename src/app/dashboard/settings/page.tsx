@@ -36,6 +36,7 @@ import { RepairThresholdCard } from "./_components/repair-threshold-card"
 import { ShiftAssignmentsTab } from "./_components/shift-assignments-tab"
 import { ShiftNamesTab } from "./_components/shift-names-tab"
 import { FinishedProductTab } from "./_components/finished-product-tab"
+import { LatexLineSettingsTab } from "./_components/latex-line-settings-tab"
 import { ExportPalletTypesTab } from "./_components/export-pallet-types-tab"
 import { ProductPackagingTab } from "./_components/product-packaging-tab"
 import { PalletComponentsTab } from "./_components/pallet-components-tab"
@@ -252,7 +253,7 @@ type VanBanDocumentTypeRow = {
   is_active: boolean
 }
 
-type FactoryConfigTab = "warehouses" | "categories" | "items" | "delivery-points" | "forest-plots" | "quality-targets" | "shift-assignments" | "opening-stock" | "export-pallet-types" | "product-packaging" | "product-grade" | "pallet-components" | "norms" | "notifications"
+type FactoryConfigTab = "warehouses" | "categories" | "items" | "delivery-points" | "forest-plots" | "quality-targets" | "shift-assignments" | "opening-stock" | "export-pallet-types" | "product-packaging" | "product-grade" | "pallet-components" | "norms" | "latex-line" | "notifications"
 
 type MaintenanceTab = "assets" | "staff" | "vehicles" | "ext-materials"
 type ListSearchKey =
@@ -683,6 +684,7 @@ const PERMISSION_MODULE_LABELS: Record<string, string> = {
   iso: "ISO",
   kpi: "KPI & 5S",
   attendance: "Chấm công",
+  latex: "Dây chuyền Mủ nước",
   maintenance: "Bảo trì",
   notes: "Ghi chú nhanh",
   norms: "Định mức KTKT",
@@ -762,6 +764,7 @@ const PERMISSION_CODE_LABELS: Record<string, string> = {
   "inventory.cancel": "hủy phiếu đã ghi sổ (hoàn tồn)",
   "inventory.daily_report": "lập & gửi ký báo cáo sử dụng theo ngày (55-BC, 46-BC)",
   "inventory.view_all": "xem tất cả phiếu nhập / xuất / chuyển kho",
+  "latex.lp152": "xem / nhập LP152 (bí mật)",
   "maintenance.view_all": "xem tất cả biên bản bảo trì",
   "maintenance.qr_lookup": "tra cứu lý lịch thiết bị bằng QR",
   "maintenance.view_cost": "xem giá / chi phí bảo trì",
@@ -911,6 +914,11 @@ function downloadConfigTemplate(tab: FactoryConfigTab) {
     "shift-assignments": {
       // Tab này không dùng nút "Tải mẫu"/"Nhập CSV" (bị ẩn), giữ entry để thỏa mãn kiểu Record đầy đủ.
       filename: "phan_cong_truc_ca.csv",
+      rows: [],
+    },
+    "latex-line": {
+      // Tab này không dùng nút "Tải mẫu"/"Nhập CSV" (bị ẩn), giữ entry để thỏa mãn kiểu Record đầy đủ.
+      filename: "day_chuyen_mu_nuoc.csv",
       rows: [],
     },
     "opening-stock": {
@@ -4232,7 +4240,7 @@ export default function SettingsPage() {
                 <SlidersHorizontal size={16} className="text-amber-600" />
                 <span className="font-extrabold text-slate-700">Cấu hình nhà máy</span>
               </div>
-              {canManageSettings && configTab !== "quality-targets" && configTab !== "shift-assignments" && configTab !== "opening-stock" && configTab !== "export-pallet-types" && configTab !== "product-packaging" && configTab !== "product-grade" && configTab !== "pallet-components" && configTab !== "norms" && configTab !== "notifications" && (
+              {canManageSettings && configTab !== "quality-targets" && configTab !== "shift-assignments" && configTab !== "opening-stock" && configTab !== "export-pallet-types" && configTab !== "product-packaging" && configTab !== "product-grade" && configTab !== "pallet-components" && configTab !== "norms" && configTab !== "latex-line" && configTab !== "notifications" && (
                 <div className="flex flex-wrap items-center gap-2">
                   {configTab !== "forest-plots" && (
                     <>
@@ -4322,6 +4330,7 @@ export default function SettingsPage() {
                   { key: "product-packaging" as const, label: "Quy cách đóng gói TP" },
                   { key: "pallet-components" as const, label: "Thành phần pallet" },
                   { key: "export-pallet-types" as const, label: "Loại pallet xuất" },
+                  { key: "latex-line" as const, label: "Dây chuyền Mủ nước" },
                   ...(hasPermission(user, "norms.view") ? [{ key: "norms" as const, label: "Định mức KTKT" }] : []),
                   { key: "notifications" as const, label: "Thông báo" },
                 ].map((item) => (
@@ -4656,6 +4665,8 @@ export default function SettingsPage() {
                 <QualityTargetsTab factoryId={factoryId} canManage={canManageSettings} />
               ) : configTab === "opening-stock" ? (
                 <FinishedProductTab factoryId={factoryId} canManage={canManageSettings} />
+              ) : configTab === "latex-line" ? (
+                factoryId ? <LatexLineSettingsTab factoryId={factoryId} canManage={canManageSettings} userId={user?.id ?? null} /> : null
               ) : configTab === "export-pallet-types" ? (
                 <ExportPalletTypesTab factoryId={factoryId} canManage={canManageSettings} />
               ) : configTab === "product-packaging" ? (

@@ -69,6 +69,7 @@ import {
 import { PACK_STALE_MS, useOfflineQueue } from "@/app/dashboard/product/confirm/use-offline-queue";
 import { NetworkStatusBar } from "@/app/dashboard/product/confirm/network-status-bar";
 import { OfflineQueueCard } from "@/app/dashboard/product/confirm/offline-queue-card";
+import { LatexTankStrip } from "@/app/dashboard/product/confirm/latex-tank-strip";
 import { buildProductLabelLookupPath, KIEN_LETTERS, type KienLetter } from "@/lib/product-label";
 import {
   checkIncompleteLotsForDay,
@@ -774,7 +775,7 @@ export default function ConfirmKienProductionPage() {
             if (fromPack) {
               setActiveNgans(offline.pack?.ngans || []);
             } else {
-              const ngans = await loadActiveNgansForFactory(factoryId);
+              const ngans = await loadActiveNgansForFactory(factoryId, result.dayChuyen);
               if (alive) setActiveNgans(ngans);
             }
           }
@@ -1554,6 +1555,9 @@ export default function ConfirmKienProductionPage() {
                 </div>
               </div>
             )}
+            {view === "hub" && factoryId && isOnline && (
+              <div className="mb-3"><LatexTankStrip factoryId={factoryId} user={currentUser} /></div>
+            )}
             {view === "hub" ? (
               <HubView
                 tt={tt}
@@ -1944,7 +1948,7 @@ export default function ConfirmKienProductionPage() {
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-2 rounded-xl border-2 border-emerald-200 bg-emerald-50/50 px-3.5 py-3">
                       <Warehouse size={16} className="shrink-0 text-emerald-500" />
-                      <span className="text-[15.4px] font-bold text-slate-500">{tt("nganNguon")}: </span>
+                      <span className="text-[15.4px] font-bold text-slate-500">{tt(lookup.dayChuyen === "Mủ nước" ? "hoNguon" : "nganNguon")}: </span>
                       <span className="min-w-0 flex-1 truncate text-[15.4px] font-extrabold text-slate-800">
                         {lookup.nganMa || "—"} {lookup.nganTen ? `— ${lookup.nganTen}` : ""}
                       </span>

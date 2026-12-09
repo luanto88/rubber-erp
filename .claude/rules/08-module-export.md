@@ -345,3 +345,7 @@ bản gốc ra `../rubber-erp-backups/export-orders-backup-*.json` trước khi 
   (nhóm "Xuất hàng" chưa có thành viên ⇒ hướng dẫn thêm ở Cài đặt → Nhân sự). Sửa đơn cũ chưa có người ⇒ phải chọn bổ sung.
 - Máy chủ: trigger `trg_export_orders_require_duty_staff` CHỈ BEFORE INSERT (migration 20261229) — UPDATE (duyệt đơn, đồng bộ
   trạng thái lô, script) trên đơn cũ chưa có người vẫn chạy. Không đổi sang upsert khi tạo đơn mới.
+
+
+## Bản cứng + dấu bảo chứng (2026-12-07, chờ chạy migration 20261249 + test tay)
+Duyệt đơn ghi thêm `approved_by_name`; PDF biên bản có "✓ {Tên} đã duyệt vào lúc …" dưới khối ký (đơn chờ duyệt in "BẢN CHƯA DUYỆT"); trang chi tiết đơn đã duyệt dùng bản cứng. Sửa đơn sau duyệt ⇒ bản cứng mới. Chi tiết: rule 29 mục K.

@@ -2381,14 +2381,19 @@ export default function ExportPage() {
       return;
     }
 
-    const { error } = await supabase
+    const approvePayload = {
+      trang_thai: EXPORT_ORDER_STATUS_APPROVED,
+      approved_by: currentUser.id,
+      approved_at: new Date().toISOString(),
+    };
+    // Tên người duyệt in trên dấu bảo chứng (migration 20261249). Chưa có cột ⇒ ghi như cũ.
+    let { error } = await supabase
       .from("export_orders")
-      .update({
-        trang_thai: EXPORT_ORDER_STATUS_APPROVED,
-        approved_by: currentUser.id,
-        approved_at: new Date().toISOString(),
-      })
+      .update({ ...approvePayload, approved_by_name: currentUser.full_name || currentUser.username || null })
       .eq("id", order.id);
+    if (error && (error.code === "42703" || /approved_by_name/.test(error.message || ""))) {
+      ({ error } = await supabase.from("export_orders").update(approvePayload).eq("id", order.id));
+    }
 
     if (error) {
       showToast(error.message, "error");

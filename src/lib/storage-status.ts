@@ -26,8 +26,11 @@ export function deriveStorageStatus(params: {
   ngayKt?: string | null
   current?: string | null
   nowMs?: number
+  /** Hồ hỗn hợp Mủ nước (ngans.la_ho): trạng thái do RPC hồ quyết định, không áp quy tắc 6 / 21 ngày. */
+  isTank?: boolean | null
 }) {
   const current = normalizeStorageStatus(params.current)
+  if (params.isTank) return current || STORAGE_STATUS_RECEIVING
   const agingDays = getStorageAgingDays(params.ngayBd, params.nowMs)
   const hasNgayBd = Boolean(String(params.ngayBd || "").trim())
   const hasNgayKt = Boolean(String(params.ngayKt || "").trim())
@@ -43,6 +46,15 @@ export function deriveStorageStatus(params: {
     return STORAGE_STATUS_WAITING
   }
   return STORAGE_STATUS_CLOSED
+}
+
+export const LINE_MU_NUOC = "Mủ nước"
+export const LINE_MU_TAP = "Mủ tạp"
+
+/** Nhãn đơn vị chứa nguyên liệu theo dây chuyền: Mủ nước ⇒ "Hồ", Mủ tạp ⇒ "Ngăn". */
+export function storageUnitLabel(dayChuyen?: string | null, lower = false): string {
+  const label = String(dayChuyen || "").trim() === LINE_MU_NUOC ? "Hồ" : "Ngăn"
+  return lower ? label.toLowerCase() : label
 }
 
 export function canManuallyMoveClosedToWaiting(

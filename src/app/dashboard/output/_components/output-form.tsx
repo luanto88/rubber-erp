@@ -5,7 +5,8 @@ import { AlertTriangle, CheckCircle } from "lucide-react"
 import { loadDispatchEntriesWithResolvedRows } from "@/lib/dispatch-entry-rows"
 import { supabase } from "@/lib/supabase"
 import type { ProductionRecord, OutputFormState } from "./output-types"
-import { OUTPUT_MATERIALS, emptyOutputForm } from "./output-types"
+import { OUTPUT_MATERIALS, emptyOutputForm, parseVehicleCode } from "./output-types"
+import { latexTripKey, loadLatexTripLinks } from "@/lib/latex/tanks-client"
 import { formatDateDisplay, getFactoryTodayISO, normalizeDateInput } from "@/lib/date-utils"
 import { DateTextInput } from "@/app/dashboard/_components/date-text-input"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
@@ -47,6 +48,8 @@ export function OutputForm({ record, factoryId, initialDate, onSave, onClose }: 
   const [dispatchVehicles, setDispatchVehicles] = useState<DispatchVehicle[]>([])
   const [dispatchLoading, setDispatchLoading] = useState(false)
   const [enteredKeys, setEnteredKeys] = useState<Set<string>>(new Set())
+  // Chuyến đã vào hồ Mủ nước ⇒ Mủ nước lấy từ hồ (QLCL nhập tại hồ), chỉ đọc ở đây
+  const [fromHo, setFromHo] = useState<string[]>([])
 
   useEffect(() => {
     const fetchSuffixes = async () => {
@@ -145,6 +148,14 @@ export function OutputForm({ record, factoryId, initialDate, onSave, onClose }: 
     }
     void fetchForDate()
   }, [form.ngay, factoryId])
+
+  useEffect(() => {
+    if (!factoryId || !form.ngay || !form.so_xe) { setFromHo([]); return }
+    let alive = true
+    const key = latexTripKey(form.ngay, parseVehicleCode(form.so_xe).base_xe, Number(form.chuyen) || 1)
+    void loadLatexTripLinks(factoryId, form.ngay, form.ngay).then((m) => { if (alive) setFromHo(m.get(key)?.maHo || []) })
+    return () => { alive = false }
+  }, [factoryId, form.ngay, form.so_xe, form.chuyen])
 
   // Auto-fill tài xế, nguồn mủ, đội và ký hiệu kỹ thuật khi chọn xe + chuyến từ dispatch
   useEffect(() => {
@@ -429,35 +440,39 @@ export function OutputForm({ record, factoryId, initialDate, onSave, onClose }: 
                     const tuoiKey = `${key}_tuoi` as keyof OutputFormState
                     const drcKey  = `${key}_drc`  as keyof OutputFormState
                     const khoKey  = `${key}_kho`  as keyof OutputFormState
+                    const lockedHo = key === "mn" && fromHo.length > 0
                     return (
                       <tr key={key} className="border-t border-slate-100">
-                        <td className="px-3 py-2 font-bold text-slate-700">{label}</td>
+                        <td className="px-3 py-2 font-bold text-slate-700">{label}{lockedHo && <span className="block text-[11px] font-semibold text-teal-700">Từ hồ {fromHo.join(", ")}</span>}</td>
                         <td className="px-2 py-1.5">
                           <input
+                            disabled={lockedHo}
                             type="number" min={0} step={0.01}
                             value={String(form[tuoiKey])}
                             onChange={e => setField(tuoiKey, e.target.value)}
                             onBlur={() => handleTuoiOrDrcBlur(key)}
-                            className="w-full px-2 py-1 border border-slate-200 rounded-lg text-right text-sm outline-none focus:border-emerald-500"
+                            className="w-full px-2 py-1 border border-slate-200 rounded-lg text-right text-sm outline-none focus:border-emerald-500 disabled:bg-slate-100 disabled:text-slate-500"
                             placeholder="0"
                           />
                         </td>
                         <td className="px-2 py-1.5">
                           <input
+                            disabled={lockedHo}
                             type="number" min={0} max={100} step={0.01}
                             value={String(form[drcKey])}
                             onChange={e => setField(drcKey, e.target.value)}
                             onBlur={() => handleTuoiOrDrcBlur(key)}
-                            className="w-full px-2 py-1 border border-slate-200 rounded-lg text-right text-sm outline-none focus:border-emerald-500"
+                            className="w-full px-2 py-1 border border-slate-200 rounded-lg text-right text-sm outline-none focus:border-emerald-500 disabled:bg-slate-100 disabled:text-slate-500"
                             placeholder="0"
                           />
                         </td>
                         <td className="px-2 py-1.5">
                           <input
+                            disabled={lockedHo}
                             type="number" min={0} step={0.01}
                             value={String(form[khoKey])}
                             onChange={e => setField(khoKey, e.target.value)}
-                            className="w-full px-2 py-1 border border-slate-200 rounded-lg text-right text-sm outline-none focus:border-emerald-500 bg-emerald-50"
+                            className="w-full px-2 py-1 border border-slate-200 rounded-lg text-right text-sm outline-none focus:border-emerald-500 bg-emerald-50 disabled:bg-slate-100 disabled:text-slate-500"
                             placeholder="0"
                           />
                         </td>

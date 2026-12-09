@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
   try {
     const actor = await resolveIsoActor(req)
     await requireReportSign(actor)
-    return NextResponse.json(await loadReportApprovers(actor, PRODUCT_REPORT_SIGN_PERMISSION, { nguoiLapScope: "nmcb" }))
+    return NextResponse.json(await loadReportApprovers(actor, PRODUCT_REPORT_SIGN_PERMISSION, { nguoiLapScope: "nmcb_staff" }))
   } catch (err) {
     const auth = isoAuthErrorStatus(err)
     return NextResponse.json({ error: err instanceof Error ? err.message : "Lỗi server" }, { status: auth !== 500 ? auth : errorStatus(err, 500) })

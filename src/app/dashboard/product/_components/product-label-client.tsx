@@ -377,13 +377,15 @@ export function ProductLabelClient({ factoryId, maLo, kien }: ProductLabelClient
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
                   <Warehouse size={16} />
                 </span>
-                <span className="min-w-0 flex-1 truncate">{tt("plNganNguonGoc")}</span>
+                <span className="min-w-0 flex-1 truncate">{tt(/CV\s*\d|^(CSR|SVR)?\s*(L|3L|5S?|10L)$/i.test(String(data.loaiCsr || "").trim()) ? "plHoNguonGoc" : "plNganNguonGoc")}</span>
                 <span className="inline-flex max-w-[45%] shrink-0 items-center gap-0.5 rounded-full border border-slate-200 bg-slate-50 py-0.5 pl-2.5 pr-1.5 text-xs font-bold text-slate-700">
                   <span className="truncate">{data.nganTen || data.nganMa || "—"}</span>
                   <ChevronRight size={14} className="shrink-0 text-slate-400" />
                 </span>
               </a>
-              {canSwapNgan && (data.status === "predicted" || data.status === "partial") && (
+              {canSwapNgan && (data.status === "predicted" || data.status === "partial" ||
+                // Mủ nước: kiện đã quét vẫn đổi được hồ (máy chủ kiểm lại điều kiện)
+                ((data.status === "produced" || data.status === "partial_kien") && /CV\s*\d|^(CSR|SVR)?\s*(L|3L|5S?|10L)$/i.test(String(data.loaiCsr || "").trim()))) && (
                 <button
                   type="button"
                   onClick={() => {

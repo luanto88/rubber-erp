@@ -283,3 +283,7 @@ mọi `CREATE OR REPLACE dispatch_entries_approval_guard / dispatch_unapprove` v
 - ⚠️ `ma_dx` KHÔNG phải cột của `dispatch_entries` — chỉ tính ở trình duyệt (`dispatch/page.tsx`, `DX-ddmmyy/<thứ tự created_at
   trong ngày>`). SQL muốn hiện mã phải tự tính bằng `row_number() over (order by created_at nulls first, id)` (lỗi đã gặp:
   `output_approve_day`, sửa ở 20261232).
+
+
+## Bản cứng + dấu bảo chứng (2026-12-07, chờ chạy migration 20261249 + test tay)
+Phiếu ĐÃ DUYỆT: xem / tải / chia sẻ ảnh dùng bản cứng bất biến (`resolveEntryPdf` trong dispatch/page.tsx), dấu duyệt có link /xac-thuc-ban-cung. KL ghi ngược sau duyệt ⇒ bản cứng mới. Chi tiết: rule 29 mục K.

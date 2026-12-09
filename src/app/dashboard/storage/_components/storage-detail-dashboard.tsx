@@ -2,7 +2,18 @@
 
 import dynamic from "next/dynamic"
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Boxes, Download, ExternalLink, FileText, Map as MapIcon, Pencil, Truck, Warehouse, Weight } from "lucide-react"
+import { Boxes, CheckCircle2, Droplets, Download, ExternalLink, FileText, Lock, Map as MapIcon, Pencil, Truck, Warehouse, Waves, Weight } from "lucide-react"
+import { supabase } from "@/lib/supabase"
+import {
+  closeLatexTank,
+  loadLatexTankByNgan,
+  loadLatexTankProgress,
+  markLatexTankDone,
+  nguonGocLabel,
+  type LatexTankRow,
+} from "@/lib/latex/tanks-client"
+import { isCvGrade, productionStartAt, stirMinutes } from "@/lib/latex/schedule"
+import { buildLatexTankPdfBytes, downloadLatexTankPdf } from "@/lib/latex-tank-pdf"
 import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import type { GradeConfig } from "@/lib/product-grade"
 import { loadGradeConfig } from "@/lib/product-grade-client"
@@ -19,6 +30,7 @@ import {
 import { buildStorageDetailPdfBytes, downloadStorageDetailPdf } from "@/lib/storage-pdf"
 import {
   normalizeStorageStatus,
+  STORAGE_STATUS_IN_PRODUCTION,
   STORAGE_STATUS_CLOSED,
   STORAGE_STATUS_RECEIVING,
   STORAGE_STATUS_WAITING,
@@ -54,7 +66,14 @@ const StorageGeoJsonMap = dynamic(
   },
 )
 
-type DocTab = "file" | "trips" | "lots" | "map"
+type DocTab = "file" | "trips" | "trucks" | "troughs" | "lots" | "map"
+
+const pad2 = (n: number) => String(n).padStart(2, "0")
+const fmtClock = (iso: string | null | undefined) => {
+  if (!iso) return ""
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? "" : `${pad2(d.getHours())}:${pad2(d.getMinutes())} ${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}`
+}
 
 const safeDownloadName = (value: string) =>
   value
@@ -79,6 +98,10 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
   const [exportingPdf, setExportingPdf] = useState(false)
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null)
   const [origin, setOrigin] = useState("")
+  const [tankRow, setTankRow] = useState<LatexTankRow | null>(null)
+  const [tankProgress, setTankProgress] = useState<{ duKien: number; daQuet: number; realKg: number } | null>(null)
+  const [factoryName, setFactoryName] = useState("")
+  const [tankBusy, setTankBusy] = useState(false)
 
   useEffect(() => {
     setOrigin(window.location.origin)
@@ -105,6 +128,18 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
       setUser(sessionUser)
       const data = await loadStorageDetailByLookup({ nganId })
       setDetail(data)
+      // Hồ hỗn hợp Mủ nước (migration 20261251); bảng chưa có ⇒ coi như ngăn thường
+      const fid = data?.ngan.factory_id
+      const tr = fid ? await loadLatexTankByNgan(fid, nganId).catch(() => null) : null
+      setTankRow(tr?.tank ? tr : null)
+      if (tr?.tank && fid) {
+        const [prog, f] = await Promise.all([
+          loadLatexTankProgress(nganId),
+          supabase.from("factories").select("name").eq("id", fid).maybeSingle(),
+        ])
+        setTankProgress(prog)
+        setFactoryName(String((f.data as { name?: string } | null)?.name || ""))
+      }
     } catch (err) {
       setDetail(null)
       setLoadError(err instanceof Error ? err.message : "Không tải được chi tiết ngăn lưu.")
@@ -201,20 +236,49 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
   }
 
   const ngan = detail.ngan
-  const tenNgan = ngan.ten_ngan || ngan.ma_ngan || "Ngăn lưu"
+  const tank = tankRow?.tank ?? null
+  const isTank = !!tank
+  const tenNgan = tank?.ma_ho || ngan.ten_ngan || ngan.ma_ngan || "Ngăn lưu"
   const ratio = ngan.tong_kho > 0 ? (summary.thanhPhamKg / ngan.tong_kho) * 100 : null
   const lookupPath = buildStorageLookupPath(ngan.id, ngan.ma_ngan)
   const detailUrl = origin ? `${origin}/dashboard/storage/${ngan.id}` : ""
   const normalizedStatus = normalizeStorageStatus(ngan.trang_thai)
   const isAdmin = user?.role === "admin"
   // Cùng điều kiện nút Sửa ở danh sách (storage/page.tsx, canEditThisNgan).
-  const canEdit =
-    (hasPermission(user, "storage.create") || hasPermission(user, "storage.edit")) &&
-    (isAdmin ||
-      normalizedStatus === STORAGE_STATUS_RECEIVING ||
-      normalizedStatus === STORAGE_STATUS_CLOSED ||
-      normalizedStatus === STORAGE_STATUS_WAITING)
-  const editHref = `/dashboard/storage?edit=${encodeURIComponent(ngan.id)}`
+  const canEditPerm = hasPermission(user, "storage.create") || hasPermission(user, "storage.edit")
+  const canEdit = isTank
+    ? canEditPerm && (isAdmin || normalizedStatus === STORAGE_STATUS_RECEIVING)
+    : canEditPerm &&
+      (isAdmin ||
+        normalizedStatus === STORAGE_STATUS_RECEIVING ||
+        normalizedStatus === STORAGE_STATUS_CLOSED ||
+        normalizedStatus === STORAGE_STATUS_WAITING)
+  const editHref = isTank ? `/dashboard/storage?ho=${encodeURIComponent(ngan.id)}` : `/dashboard/storage?edit=${encodeURIComponent(ngan.id)}`
+  // DRC QLCL: nhập tại hồ (Đợt 1b); dòng cũ chưa có ⇒ suy từ Sản lượng của chuyến
+  const drcQlclByRef: Record<string, number | null> = {
+    ...Object.fromEntries(detail.trips.map((tr) => [tr.ref, tr.kl_mn > 0 && tr.kl_mnk > 0 ? Math.round((tr.kl_mnk / tr.kl_mn) * 10000) / 100 : null])),
+    ...Object.fromEntries((tankRow?.trucks || []).filter((x) => x.drc_qlcl_pct != null).map((x) => [x.trip_ref, Number(x.drc_qlcl_pct)])),
+  }
+  const tankPdfInput = tankRow ? { row: tankRow, factoryName, qrUrl: detailUrl || `/dashboard/storage/${ngan.id}`, drcQlclByRef } : null
+  const realKg = tankProgress?.realKg ?? summary.thanhPhamKg
+  const canMarkDone =
+    isTank && normalizedStatus === STORAGE_STATUS_IN_PRODUCTION && ngan.tong_kho > 0 && realKg >= 0.9 * ngan.tong_kho &&
+    (isAdmin || hasPermission(user, "product.confirm_scan") || hasPermission(user, "storage.edit"))
+  const canCloseTank = isTank && normalizedStatus === STORAGE_STATUS_RECEIVING && canEditPerm
+  const runTankAction = async (kind: "close" | "done") => {
+    if (!tank) return
+    setTankBusy(true)
+    try {
+      if (kind === "close") await closeLatexTank(tank.id)
+      else await markLatexTankDone(tank.id)
+      showToast(kind === "close" ? "Đã đóng hồ." : "Đã chuyển Đã sản xuất.")
+      void loadDetail()
+    } catch (e) {
+      showToast((e as Error).message, false)
+    } finally {
+      setTankBusy(false)
+    }
+  }
   const lotCountLabel =
     summary.doDangCount > 0
       ? `${summary.totalLots} lô (${summary.tronLoCount} tròn, ${summary.doDangCount} dở dang)`
@@ -223,7 +287,8 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
   const downloadPdf = async () => {
     setExportingPdf(true)
     try {
-      await downloadStorageDetailPdf(detail)
+      if (tankPdfInput) await downloadLatexTankPdf(tankPdfInput)
+      else await downloadStorageDetailPdf(detail)
     } catch {
       showToast("Không tạo được PDF chi tiết ngăn.", false)
     } finally {
@@ -251,11 +316,13 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
   }
 
   const secondary: SignAction[] = [
+    ...(canCloseTank ? [{ key: "close", label: "Đóng hồ", icon: <Lock size={14} />, loading: tankBusy, onClick: () => void runTankAction("close") }] : []),
+    ...(canMarkDone ? [{ key: "done", label: "Đã sản xuất", icon: <CheckCircle2 size={14} />, loading: tankBusy, onClick: () => void runTankAction("done") }] : []),
     { key: "pdf", label: "Tải PDF", icon: <Download size={14} />, loading: exportingPdf, onClick: () => void downloadPdf() },
     { key: "geo", label: "Tải GeoJSON", icon: <MapIcon size={14} />, loading: geoLoading, onClick: () => void downloadGeoJson() },
     { key: "lookup", label: "Trang tra cứu", icon: <ExternalLink size={14} />, onClick: () => window.open(lookupPath, "_blank") },
     ...(canEdit
-      ? [{ key: "edit", label: "Chỉnh sửa ngăn", icon: <Pencil size={14} />, onClick: () => window.location.assign(editHref) }]
+      ? [{ key: "edit", label: isTank ? "Sửa hồ" : "Chỉnh sửa ngăn", icon: <Pencil size={14} />, onClick: () => window.location.assign(editHref) }]
       : []),
   ]
 
@@ -320,6 +387,47 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
     </ResponsiveTableWrapper>
   )
 
+  const fmtNum = (v: number | null | undefined, d = 1) => (v == null ? "" : Number(v).toLocaleString("vi-VN", { maximumFractionDigits: d }))
+  const tankTrucksTable = tankRow && (
+    <ResponsiveTableWrapper>
+      <table className="enterprise-table dense min-w-[720px]">
+        <thead><tr><th>Xe · chuyến</th><th>Nguồn gốc</th><th className="text-right">KL tươi (kg)</th><th className="text-right">DRC NM (%)</th><th className="text-right">QK NM (kg)</th><th className="text-right">DRC QLCL (%)</th></tr></thead>
+        <tbody>
+          {tankRow.trucks.length === 0 ? <ListState kind="empty" message="Hồ chưa có xe mủ" asRow colSpan={6} /> : tankRow.trucks.map((x) => (
+            <tr key={x.trip_ref}>
+              <td className="whitespace-nowrap font-semibold text-slate-800">{x.so_xe || "—"} · C{x.chuyen ?? ""}</td>
+              <td>{nguonGocLabel(x.nguon_goc)}</td>
+              <td className="text-right tabular-nums">{fmtNum(x.khoi_luong_kg)}</td>
+              <td className="text-right tabular-nums">{fmtNum(x.drc_nha_may_pct, 2)}</td>
+              <td className="text-right font-semibold tabular-nums text-mod-800">{fmtNum((Number(x.khoi_luong_kg || 0) * Number(x.drc_nha_may_pct || 0)) / 100)}</td>
+              <td className="text-right tabular-nums text-slate-500">{fmtNum(drcQlclByRef[x.trip_ref], 2) || "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </ResponsiveTableWrapper>
+  )
+  const tankTroughsTable = tankRow && (
+    <ResponsiveTableWrapper>
+      <table className="enterprise-table dense min-w-[720px]">
+        <thead><tr><th>Mương</th><th>Số mương</th><th>Giờ đánh đông</th><th className="text-right">KL ước tính (kg)</th><th>Cán dự kiến</th><th>Cán thực tế</th><th>pH đđ</th></tr></thead>
+        <tbody>
+          {tankRow.troughs.length === 0 ? <ListState kind="empty" message="Chưa nhập giờ rót và số mương" asRow colSpan={7} /> : tankRow.troughs.map((m) => (
+            <tr key={m.so_muong} className={m.la_bot ? "bg-slate-50" : undefined}>
+              <td className="font-semibold">{m.so_muong}</td>
+              <td>{m.ma_muong || ""}</td>
+              <td className="tabular-nums">{m.la_bot ? "" : fmtClock(m.gio_danh_dong)}</td>
+              <td className="text-right tabular-nums">{fmtNum(m.kl_uoc_tinh_kg)}</td>
+              <td className="tabular-nums">{m.la_bot ? "" : fmtClock(m.gio_can_du_kien)}</td>
+              <td className="tabular-nums">{fmtClock(m.gio_can_thuc_te)}</td>
+              <td>{m.ph_danh_dong ?? ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </ResponsiveTableWrapper>
+  )
+
   const mapPanel = geoLoading ? (
     <ListState kind="loading" message="Đang tải bản đồ lô thu hoạch..." />
   ) : geoError ? (
@@ -341,8 +449,8 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
         header={
           <DetailPageHeader
             backHref="/dashboard/storage"
-            backLabel="Quay lại danh sách ngăn lưu"
-            eyebrow="Ngăn lưu nguyên liệu"
+            backLabel={isTank ? "Quay lại danh sách hồ" : "Quay lại danh sách ngăn lưu"}
+            eyebrow={isTank ? "Hồ hỗn hợp Mủ nước" : "Ngăn lưu nguyên liệu"}
             title={tenNgan}
             code={ngan.ma_ngan || null}
             tags={
@@ -352,7 +460,7 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
                   {formatStorageDate(ngan.ngay_bd)}
                   {ngan.ngay_kt ? ` → ${formatStorageDate(ngan.ngay_kt)}` : ""}
                 </span>
-                <span className={chip}>{detail.trips.length} chuyến · {lotCountLabel}</span>
+                <span className={chip}>{isTank ? `${tankRow?.trucks.length ?? 0} xe` : `${detail.trips.length} chuyến`} · {lotCountLabel}</span>
               </>
             }
             actions={
@@ -364,7 +472,7 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
                   onClick={() => void downloadPdf()}
                 />
                 {canEdit && <HeaderButton icon={<Pencil size={15} />} label="Chỉnh sửa" href={editHref} />}
-                {detailUrl ? <HeaderQr value={detailUrl} code={ngan.ma_ngan || tenNgan} title="QR ngăn lưu" /> : null}
+                {detailUrl ? <HeaderQr value={detailUrl} code={ngan.ma_ngan || tenNgan} title={isTank ? "QR hồ" : "QR ngăn lưu"} /> : null}
               </>
             }
           />
@@ -376,8 +484,13 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
               value={docTab}
               onChange={setDocTab}
               items={[
-                { key: "file", label: "Bản PDF", icon: FileText },
-                { key: "trips", label: "Chuyến xe", icon: Truck, count: detail.trips.length },
+                { key: "file", label: isTank ? "Phiếu hồ" : "Bản PDF", icon: FileText },
+                ...(isTank
+                  ? [
+                      { key: "trucks" as const, label: "Xe mủ", icon: Truck, count: tankRow?.trucks.length ?? 0 },
+                      { key: "troughs" as const, label: "Mương", icon: Waves, count: tank?.so_muong ?? 0 },
+                    ]
+                  : [{ key: "trips" as const, label: "Chuyến xe", icon: Truck, count: detail.trips.length }]),
                 { key: "lots", label: "Lô thành phẩm", icon: Boxes, count: summary.totalLots },
                 { key: "map", label: "Bản đồ", icon: MapIcon },
               ]}
@@ -386,13 +499,13 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
               <DocViewer
                 key={`ngan-${ngan.id}`}
                 active={isDesktop || mobileTab === "doc"}
-                loadBytes={() => buildStorageDetailPdfBytes(detail)}
+                loadBytes={() => (tankPdfInput ? buildLatexTankPdfBytes(tankPdfInput) : buildStorageDetailPdfBytes(detail))}
                 sourceKey={`ngan-${ngan.id}-${ngan.trang_thai}-${ngan.tong_kho}-${detail.trips.length}-${detail.lots.length}-${summary.thanhPhamKg}`}
                 kind="pdf"
                 fileExt="pdf"
                 label={`Chi tiết ngăn ${tenNgan} · Bản xem trước PDF`}
               />
-            ) : docTab === "trips" ? tripsTable : docTab === "lots" ? lotsTable : mapPanel}
+            ) : docTab === "trips" ? tripsTable : docTab === "trucks" ? tankTrucksTable : docTab === "troughs" ? tankTroughsTable : docTab === "lots" ? lotsTable : mapPanel}
           </>
         }
         inspector={
@@ -402,6 +515,30 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
               status={normalizedStatus || ngan.trang_thai}
               headline={ratio === null ? "Chưa có KL khô" : `TP/QK ${ratio.toFixed(1)}%`}
             />
+            {isTank && tank && (
+              <InspectorCard title="Hồ hỗn hợp" icon={Droplets}>
+                <MetaList>
+                  <MetaRow label="Vị trí hồ" value={tank.ma_ho} mono />
+                  <MetaRow label="Ngày đánh đông" value={formatStorageDate(tank.ngay_danh_dong)} />
+                  <MetaRow label="Chủng loại dự kiến" value={tank.csr_du_kien || "—"} />
+                  <MetaRow label="Nguồn gốc" value={nguonGocLabel(tank.nguon_goc)} />
+                  {normalizedStatus === STORAGE_STATUS_CLOSED && tank.gio_can_du_kien_1 && (
+                    <MetaRow label="Tự vào sản xuất" value={fmtClock(productionStartAt(tank.gio_can_du_kien_1))} />
+                  )}
+                  {tankProgress && tankProgress.duKien > 0 && (
+                    <MetaRow label="Kiện đã quét" value={`${tankProgress.daQuet} / ${tankProgress.duKien}`} />
+                  )}
+                  <MetaRow label="Thành phẩm / dự kiến" value={`${fmtKg(realKg)} / ${fmtKg(ngan.tong_kho)}`} />
+                  <MetaRow label="Thể tích · pH đầu" value={`${fmtNum(tank.the_tich_lit, 0) || "—"} lít · ${tank.ph_dau ?? "—"}`} />
+                  <MetaRow label={isCvGrade(tank.csr_du_kien) ? "Thời gian khuấy" : "Thời gian lắng"} value={stirMinutes(tank.the_tich_lit) != null ? `${stirMinutes(tank.the_tich_lit)} phút` : "—"} />
+                  {tank.drc_ho_pct != null && <MetaRow label="DRC hồ" value={`${fmtNum(tank.drc_ho_pct, 2)}%`} />}
+                  {tank.c_formic_pct != null && <MetaRow label="C% acid formic" value={`${fmtNum(tank.c_formic_pct, 2)}%`} />}
+                  {isCvGrade(tank.csr_du_kien) && <MetaRow label="pH HAS · Mooney" value={`${tank.ph_co_has ?? "—"} · ${tank.mooney_test_nhanh ?? "—"}`} />}
+                  <MetaRow label="Chế độ sấy" value={[tank.nhiet_do_dau_1, tank.nhiet_do_dau_2].filter((v) => v != null).map((v) => `${v}°`).join(" – ") + (tank.thoi_gian_say != null ? ` · ${tank.thoi_gian_say} ph` : "") || "—"} />
+                  {tank.ghi_chu && <MetaRow label="Ghi chú" value={tank.ghi_chu} />}
+                </MetaList>
+              </InspectorCard>
+            )}
             <SignActionBox title="Hành động" secondary={secondary} />
             <InspectorCard title="Khối lượng" icon={Weight}>
               <MetaList>
@@ -417,6 +554,7 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
                 </div>
               )}
             </InspectorCard>
+            {!isTank && (
             <InspectorCard title="Thông tin ngăn" icon={Warehouse}>
               <MetaList>
                 <MetaRow label="Mã ngăn" value={ngan.ma_ngan || "—"} mono />
@@ -435,6 +573,7 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
                 {ngan.ghi_chu_tu_do && <MetaRow label="Ghi chú" value={ngan.ghi_chu_tu_do} />}
               </MetaList>
             </InspectorCard>
+            )}
           </>
         }
       />

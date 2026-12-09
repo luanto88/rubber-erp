@@ -80,6 +80,7 @@ export default function ProcessOverviewPage() {
   const [totalSheets, setTotalSheets] = useState(0)
   const [avgPo, setAvgPo] = useState<number | null>(null)
   const [latestTemp1, setLatestTemp1] = useState<number | null>(null)
+  const [capacityText, setCapacityText] = useState<string>("—")
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const loadData = useCallback(async (fid: string) => {
@@ -102,6 +103,23 @@ export default function ProcessOverviewPage() {
       })
       setParams(pData)
       setLatestTemp1(pData.length ? pData[pData.length - 1].nhiet_do_dau_1 : null)
+
+      // Công suất hiện hành = bản mới nhất có công suất (không theo kỳ lọc); "*" để chạy cả khi chưa có cột
+      const { data: capRows } = await supabase
+        .from("process_params")
+        .select("*")
+        .eq("factory_id", fid)
+        .not("cong_suat_tan_gio", "is", null)
+        .order("ngay", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(200)
+      const capByDc = new Map<string, number>()
+      for (const r of (capRows || []) as { day_chuyen: string; cong_suat_tan_gio: number | null }[]) {
+        if (r.cong_suat_tan_gio != null && !capByDc.has(r.day_chuyen)) capByDc.set(r.day_chuyen, Number(r.cong_suat_tan_gio))
+      }
+      const dcs = filterDayChuyen ? [filterDayChuyen] : ["Mủ tạp", "Mủ nước"]
+      const parts = dcs.filter((d) => capByDc.has(d)).map((d) => (filterDayChuyen ? `${capByDc.get(d)} t/giờ` : `${d === "Mủ nước" ? "MN" : "MT"} ${capByDc.get(d)}`))
+      setCapacityText(parts.length ? parts.join(" · ") : "—")
 
       // Quick measurements + rows
       type SheetPoint = { id: string; ngay: string; day_chuyen: string | null; chung_loai: string | null; rows: { ket_qua: Record<string, number | null> | null }[] }
@@ -241,7 +259,7 @@ export default function ProcessOverviewPage() {
 
       {loadError && <ListState kind="error" message={loadError} onRetry={() => factoryId && void loadData(factoryId)} />}
 
-      <StatGrid cols={3}>
+      <StatGrid cols={4}>
         <StatCard icon={ClipboardCheck} label="Số phiếu đo" value={totalSheets} sub="trong kỳ lọc" loading={loading} />
         <StatCard icon={Activity} label="Po trung bình" value={avgPo != null ? avgPo : "—"} sub="toàn kỳ lọc" loading={loading} />
         <StatCard
@@ -250,6 +268,7 @@ export default function ProcessOverviewPage() {
           value={latestTemp1 != null ? `${latestTemp1}°C` : "—"}
           loading={loading}
         />
+        <StatCard icon={Gauge} label="Công suất hiện hành" value={capacityText} sub="tấn/giờ" loading={loading} />
       </StatGrid>
 
       {/* Temperature chart */}

@@ -11,6 +11,7 @@ import { formatDateDisplay, getFactoryTodayISO, getTodayISODate, isDateInRange }
 import { renderDispatchPlanImage, shareDispatchPlanImage } from "@/lib/dispatch-plan-image"
 import { buildDispatchEntryDraftPdfBytes, buildDispatchEntryPdfDoc, dispatchEntryPdfFileName, downloadDispatchEntryPdf, downloadDispatchStatsPdf, downloadDispatchTripPdf } from "@/lib/dispatch-pdf"
 import { shareReportImages } from "@/lib/pdf-share-image"
+import { downloadPdfBytes, duyetStampOf, resolveApprovedPdf } from "@/lib/approval-snapshots/client"
 import { approvalStampText, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
 import { buildStorageDownloadUrl } from "@/lib/storage-download"
 import type { DispatchSigningStatus } from "@/app/dashboard/dispatch/_components/dispatch-sign-status"
@@ -1264,9 +1265,34 @@ export default function DispatchPage() {
     }
   }
 
+  // Phiếu ĐÃ DUYỆT ⇒ bản cứng bất biến (toàn bộ chuyến, không theo bộ lọc) có dấu duyệt + link xác thực
+  // (migration 20261249). Chưa duyệt ⇒ dựng sống như cũ.
+  const resolveEntryPdf = async (entry: DispatchEntry): Promise<Uint8Array> => {
+    const dayAnalytics = buildDispatchAnalytics([entry], deliveryPoints, {})
+    if (dayAnalytics.trips.length === 0) throw new Error("Phiếu chưa có chuyến để dựng PDF")
+    const local = approvalOf(entry)
+    const build = (approval: ApprovalStamp | null, verifyToken: string | null) =>
+      buildDispatchEntryDraftPdfBytes({ entry, trips: dayAnalytics.trips, factoryName, approval, verifyToken })
+    if (!factoryId || !local) return build(local, null)
+    const res = await resolveApprovedPdf({
+      factoryId,
+      loai: "dispatch",
+      nguonId: entry.id,
+      fileName: dispatchEntryPdfFileName(entry),
+      localEvents: [{ kind: "duyet", ten: local.ten, luc: local.luc }],
+      build: (events, verifyToken) => build(duyetStampOf(events), verifyToken),
+    })
+    if (res.warning) showToast(res.warning)
+    return res.bytes
+  }
+
   // PDF
   const exportEntryPdf = async (entry: DispatchEntry) => {
     try {
+      if (approvalOf(entry)) {
+        downloadPdfBytes(await resolveEntryPdf(entry), dispatchEntryPdfFileName(entry))
+        return
+      }
       const exportEntry = {
         ...entry,
         rows: filterRowsByActiveFilters(entry.rows || []),
@@ -1296,7 +1322,9 @@ export default function DispatchPage() {
     try {
       const dayAnalytics = buildDispatchAnalytics([entry], deliveryPoints, {})
       if (dayAnalytics.trips.length === 0) { showToast("Phiếu chưa có chuyến để chia sẻ"); return }
-      const doc = await buildDispatchEntryPdfDoc({ entry, trips: dayAnalytics.trips, factoryName, approval: approvalOf(entry) })
+      const doc = approvalOf(entry)
+        ? new Blob([(await resolveEntryPdf(entry)).slice()], { type: "application/pdf" })
+        : await buildDispatchEntryPdfDoc({ entry, trips: dayAnalytics.trips, factoryName, approval: null })
       await shareReportImages([{ doc, fileName: dispatchEntryPdfFileName(entry) }])
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Không tạo được ảnh phiếu")
@@ -2415,11 +2443,7 @@ export default function DispatchPage() {
     const docTab: "file" | "content" | "legacy" =
       detailDocTab === "legacy" && hasLegacyFile ? "legacy" : detailDocTab === "content" || !hasDraft ? "content" : "file"
     const selectedApproval = approvalOf(selected)
-    const loadDraftPdf = async () => {
-      const dayAnalytics = buildDispatchAnalytics([selected], deliveryPoints, {})
-      if (dayAnalytics.trips.length === 0) throw new Error("Phiếu chưa có chuyến để dựng PDF")
-      return buildDispatchEntryDraftPdfBytes({ entry: selected, trips: dayAnalytics.trips, factoryName, approval: selectedApproval })
-    }
+    const loadDraftPdf = () => resolveEntryPdf(selected)
     const trips = selected.rows || []
     const totalFresh = trips.reduce((a, r) => a + getDispatchRowFresh(r), 0)
     const totalDry = trips.reduce((a, r) => a + getDispatchRowDry(r), 0)

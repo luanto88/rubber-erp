@@ -53,6 +53,8 @@ export type StorageTripItem = {
   kl_mnk: number
   ghi_chu: string
   ghi_chu_tu_do?: string
+  /** Dây chuyền của chuyến ("Mủ tạp" | "Mủ nước"), theo dòng rồi phiếu */
+  day_chuyen?: string
 }
 
 export type StorageProducedLot = {
@@ -227,6 +229,7 @@ function mapTripRow(
   ngay: string,
   dispatchEntryId?: string,
   chungNhan?: string,
+  dayChuyen?: string,
 ): StorageTripItem {
   const rawDate = strOf(row._date)
   const date = rawDate && /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : toISODate(ngay)
@@ -258,6 +261,7 @@ function mapTripRow(
     kl_mnk: Number(row.kl_mnk) || 0,
     ghi_chu: strOf(row.ghi_chu).trim(),
     ghi_chu_tu_do: strOf(row.ghi_chu_tu_do).trim(),
+    day_chuyen: strOf(row.day_chuyen).trim() || String(dayChuyen || "").trim() || undefined,
   }
 }
 
@@ -386,6 +390,8 @@ export async function resolveStorageNgansActualTotals(
   const updates: Array<{ id: string; tong_tuoi: number; tong_kho: number; trips: string[] }> = []
 
   const resolved = ngans.map((ngan) => {
+    // Hồ Mủ nước: 1 chuyến có thể chia nhiều hồ ⇒ KL do RPC latex_tank_save tính, không cộng nguyên chuyến.
+    if ((ngan as { la_ho?: boolean | null }).la_ho) return ngan
     const currentTripRefs = Array.isArray(ngan.trips) ? ngan.trips.filter(Boolean) : []
     const persistedTripRefs = currentTripRefs.flatMap((tripRef) => {
       const parsed = parseDispatchTripRef(tripRef)
@@ -446,9 +452,9 @@ export async function resolveStorageNgansActualTotals(
 export async function loadDispatchTripsByDateRange(factoryId: string, fromDate: string, toDate: string) {
   if (!factoryId || !fromDate || !toDate) return []
   const tripsByUid = new Map<string, StorageTripItem>()
-  const entries = await loadDispatchEntriesWithResolvedRows<{ chung_nhan?: string }>(supabase, {
+  const entries = await loadDispatchEntriesWithResolvedRows<{ chung_nhan?: string; day_chuyen?: string }>(supabase, {
     factoryId,
-    select: "id,ngay,chung_nhan,rows",
+    select: "id,ngay,chung_nhan,day_chuyen,rows",
     fromDate,
     toDate,
     ascending: true,
@@ -457,9 +463,10 @@ export async function loadDispatchTripsByDateRange(factoryId: string, fromDate: 
   for (const entry of entries) {
     const ngay = typeof entry.ngay === "string" ? toISODate(entry.ngay) : ""
     const chungNhan = typeof entry.chung_nhan === "string" ? entry.chung_nhan : ""
+    const dayChuyen = typeof entry.day_chuyen === "string" ? entry.day_chuyen : ""
     const rows = Array.isArray(entry.rows) ? (entry.rows as Record<string, string>[]) : []
     for (const row of rows) {
-      const trip = mapTripRow(row, ngay, entry.id, chungNhan)
+      const trip = mapTripRow(row, ngay, entry.id, chungNhan, dayChuyen)
       if (!trip.ref || tripsByUid.has(trip.ref)) continue
       tripsByUid.set(trip.ref, trip)
     }

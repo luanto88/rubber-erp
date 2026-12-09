@@ -91,3 +91,111 @@ export function drawApprovalStampCanvas(
   ctx.restore()
   return { x: startX, y: centerY - tick / 2 - 2, w: rightX - startX, h: tick + 4 }
 }
+
+// ─── Dấu theo SỰ KIỆN (2026-12-07): 🖊 "X đã ghi sổ vào lúc …" / ✓ "Y đã duyệt vào lúc …" ─────────────────────
+// Dùng cho phiếu kho (ghi sổ + duyệt) và các phiếu có bản cứng mới (migration 20261249). Icon vẽ bằng nét — không glyph.
+
+export type StampEventKind = "ghi_so" | "duyet"
+export type StampEvent = { kind: StampEventKind; ten: string; luc: string }
+
+const PEN_RGB: [number, number, number] = [37, 99, 235]
+
+/** dd/mm/yy hh:mm:ss theo giờ nhà máy. */
+export function formatStampShortDateTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ""
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(d)
+  const p = (t: string) => parts.find((x) => x.type === t)?.value || ""
+  return `${p("day")}/${p("month")}/${p("year")} ${p("hour") === "24" ? "00" : p("hour")}:${p("minute")}:${p("second")}`
+}
+
+export function stampEventText(ev: StampEvent): string {
+  const verb = ev.kind === "ghi_so" ? "đã ghi sổ vào lúc" : "đã duyệt vào lúc"
+  return `${ev.ten} ${verb} ${formatStampShortDateTime(ev.luc)}`.trim()
+}
+
+function drawPenIcon(doc: jsPDF, x: number, y0: number, s: number) {
+  doc.setDrawColor(...PEN_RGB)
+  doc.setLineWidth(Math.max(0.45, s * 0.2))
+  doc.line(x + s * 0.28, y0 + s * 0.72, x + s * 0.86, y0 + s * 0.14)
+  doc.setLineWidth(Math.max(0.25, s * 0.08))
+  // ngòi bút
+  doc.line(x + s * 0.28, y0 + s * 0.72, x + s * 0.12, y0 + s * 0.88)
+  // gạch chân chữ ký
+  doc.line(x + s * 0.06, y0 + s * 0.97, x + s * 0.62, y0 + s * 0.97)
+}
+
+function drawTickIcon(doc: jsPDF, x: number, y0: number, s: number) {
+  doc.setDrawColor(...TICK_RGB)
+  doc.setLineWidth(Math.max(0.35, s * 0.12))
+  doc.line(x + s * 0.16, y0 + s * 0.48, x + s * 0.42, y0 + s * 0.76)
+  doc.line(x + s * 0.42, y0 + s * 0.76, x + s * 0.86, y0 + s * 0.22)
+}
+
+/**
+ * jsPDF (mm). Vẽ 1 dấu sự kiện, canh `align` quanh `anchorX`, tâm dòng `centerY`.
+ * `maxWidth` ⇒ tự thu chữ (tối thiểu 5 pt) cho vừa. Trả khung bao để đặt link xác thực.
+ */
+export function drawStampEventPdf(
+  doc: jsPDF,
+  ev: StampEvent,
+  anchorX: number,
+  centerY: number,
+  opts: { align?: "left" | "center" | "right"; maxWidth?: number; fontSize?: number } = {},
+): ApprovalStampBox {
+  const text = stampEventText(ev)
+  let size = opts.fontSize ?? 8
+  doc.setFontSize(size)
+  const iconFor = (fs: number) => fs * 0.42
+  const widthAt = (fs: number) => {
+    doc.setFontSize(fs)
+    const ic = iconFor(fs)
+    return ic + ic * 0.35 + doc.getTextWidth(text)
+  }
+  if (opts.maxWidth) {
+    while (size > 5 && widthAt(size) > opts.maxWidth) size -= 0.25
+  }
+  const totalW = widthAt(size)
+  const icon = iconFor(size)
+  const gap = icon * 0.35
+  const startX = opts.align === "left" ? anchorX : opts.align === "center" ? anchorX - totalW / 2 : anchorX - totalW
+  const y0 = centerY - icon / 2
+  if (ev.kind === "ghi_so") drawPenIcon(doc, startX, y0, icon)
+  else drawTickIcon(doc, startX, y0, icon)
+  doc.setTextColor(...TEXT_RGB)
+  doc.setFontSize(size)
+  doc.text(text, startX + icon + gap, centerY + size * 0.12)
+  doc.setTextColor(0, 0, 0)
+  doc.setDrawColor(0, 0, 0)
+  return { x: startX, y: centerY - icon / 2 - 0.6, w: totalW, h: icon + 1.2 }
+}
+
+/**
+ * Gắn link lên khung dấu: có mã bản cứng ⇒ trang xác thực công khai; chưa có (chưa duyệt / chưa bật bản cứng) ⇒
+ * `fallbackUrl` (trang chi tiết phiếu trong app). Không có cả hai ⇒ không gắn.
+ */
+export function linkStampPdf(
+  doc: jsPDF,
+  box: ApprovalStampBox,
+  verifyToken: string | null | undefined,
+  fallbackUrl?: string | null,
+) {
+  const url = verifyToken ? buildSnapshotVerifyUrl(verifyToken) : fallbackUrl || null
+  if (!url) return
+  doc.link(box.x, box.y, box.w, box.h, { url })
+}
+
+/** URL tuyệt đối tới 1 trang trong app (domain production như QR — mở được cả từ file PDF đã tải về). */
+export function appAbsoluteUrl(path: string): string {
+  const origin = (process.env.NEXT_PUBLIC_APP_URL || EQUIPMENT_QR_DEFAULT_ORIGIN).replace(/\/+$/, "")
+  return `${origin}${path.startsWith("/") ? path : `/${path}`}`
+}

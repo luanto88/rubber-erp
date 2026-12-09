@@ -1007,6 +1007,15 @@ export default function InventoryOnHandPage() {
             </div>
             {palletLoading ? <div className="text-slate-500">Đang tính pallet...</div> : null}
             {palletError ? <div className="font-semibold text-rose-600">Không tính được pallet: {palletError}</div> : null}
+            {palletReady && palletFlow?.success ? (
+              <div className="font-semibold text-violet-800">
+                Đang lưu thực tế dưới kho TP:{" "}
+                <span className="font-extrabold">{palletFlow.activeKienCount.toLocaleString("vi-VN")} kiện</span>{" "}
+                (≈ <span className="font-extrabold">{Math.round(palletFlow.activeKg).toLocaleString("vi-VN")} kg</span>
+                {" · "}đã trừ đơn xuất ngày ≤ hôm nay ở cả trạng thái Chờ phê duyệt; cột bên dưới tách theo từng thành
+                phần pallet gồm cả đế/nắp đi kèm kiện).
+              </div>
+            ) : null}
             {palletReady && palletFlow?.success && palletFlow.unknownKien > 0 ? (
               <div className="text-amber-700">
                 {palletFlow.unknownKien} kiện còn tồn chưa quy đổi được pallet ({palletFlow.unknownLabels.join(", ")}).

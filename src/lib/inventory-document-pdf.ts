@@ -2,6 +2,7 @@ import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
 import { ensurePdfFont, addQrImage, safeName, PDF_FONT_NAME } from "@/lib/pdf-qr-shared"
 import { formatDateDisplay } from "@/lib/date-utils"
+import { drawStampEventPdf, linkStampPdf, type StampEvent } from "@/lib/pdf-approval-stamp"
 
 /**
  * Phiếu Nhập / Xuất / Chuyển kho dạng PDF thật (jsPDF) — cùng nội dung với trang in HTML
@@ -44,6 +45,25 @@ export type InventoryDocumentPdfInput = {
   }>
   /** URL QR in góc phải trên (trang chi tiết phiếu). */
   qrUrl?: string | null
+  /**
+   * Dấu bảo chứng theo thao tác (2026-12-07): 🖊 ghi sổ (cột Thủ kho) + ✓ duyệt (cột BGĐ), mỗi dấu ngay dưới
+   * tên người thao tác. Không truyền ⇒ suy từ posted_* / approved_* (không link).
+   */
+  events?: StampEvent[] | null
+  /** Mã xác thực bản cứng (migration 20261249) ⇒ dấu mang link /xac-thuc-ban-cung/<mã>. */
+  verifyToken?: string | null
+}
+
+/** Sự kiện dấu suy từ chính dữ liệu phiếu (dùng khi chưa hỏi được máy chủ). */
+export function inventoryDocumentLocalEvents(input: Pick<InventoryDocumentPdfInput, "type" | "status" | "posted_at" | "posted_by_name" | "approved_at" | "approved_by_name">): StampEvent[] {
+  const out: StampEvent[] = []
+  if (input.status === "posted" && input.posted_at) {
+    out.push({ kind: "ghi_so", ten: input.posted_by_name || "Người ghi sổ", luc: input.posted_at })
+    if (input.type !== "transfer" && input.approved_at) {
+      out.push({ kind: "duyet", ten: input.approved_by_name || "Người duyệt", luc: input.approved_at })
+    }
+  }
+  return out
 }
 
 const INK: [number, number, number] = [15, 23, 42]
@@ -205,24 +225,23 @@ async function buildInventoryDocumentDoc(input: InventoryDocumentPdfInput) {
     y += noteLines.length * 3.6 + 2
   }
 
-  // Khối ký
+  // Khối ký — Người lập / Người nhận ký tay; Thủ kho (ghi sổ) + BGĐ (duyệt) mang dấu bảo chứng ngay dưới tên.
+  const events = input.events ?? inventoryDocumentLocalEvents(input)
+  const ghiSo = events.find((e) => e.kind === "ghi_so") || null
+  const duyet = events.find((e) => e.kind === "duyet") || null
   const keeper =
     input.type === "import" ? input.targetWarehouse?.keeper_name : input.sourceWarehouse?.keeper_name
-  const sigs: Array<{ title: string; name: string; sub?: string }> = [
+  const sigs: Array<{ title: string; name: string; stamp?: StampEvent | null }> = [
     { title: "Người lập phiếu", name: input.requester_name || "" },
-    { title: "Thủ kho", name: keeper || "" },
+    { title: "Thủ kho", name: ghiSo?.ten || keeper || "", stamp: ghiSo },
     input.type === "export"
       ? { title: "Người nhận", name: input.recipient_name || "" }
       : { title: "Người bàn giao", name: input.recipient_name || input.source_name || "" },
   ]
   if (input.type !== "transfer") {
-    sigs.push({
-      title: "Người phê duyệt (BGĐ)",
-      name: input.approved_by_name || "",
-      sub: input.approved_at ? fmtDate(input.approved_at) : undefined,
-    })
+    sigs.push({ title: "Người phê duyệt (BGĐ)", name: duyet?.ten || input.approved_by_name || "", stamp: duyet })
   }
-  const sigBlockH = 26
+  const sigBlockH = 29
   if (y + sigBlockH > PAGE_H - MARGIN) {
     doc.addPage()
     y = MARGIN
@@ -235,18 +254,18 @@ async function buildInventoryDocumentDoc(input: InventoryDocumentPdfInput) {
     doc.text(sig.title, cx, y + 4, { align: "center" })
     doc.setFontSize(6.5)
     doc.setTextColor(...GRAY)
-    doc.text("(Ký và ghi rõ họ tên)", cx, y + 7.5, { align: "center" })
+    doc.text(sig.stamp ? "(Đã xác nhận trên hệ thống)" : "(Ký và ghi rõ họ tên)", cx, y + 7.5, { align: "center" })
     if (sig.name) {
       doc.setFontSize(8.5)
       doc.setTextColor(...INK)
-      doc.text(doc.splitTextToSize(sig.name, colW - 4)[0] as string, cx, y + 22, { align: "center" })
+      doc.text(doc.splitTextToSize(sig.name, colW - 4)[0] as string, cx, y + 21, { align: "center" })
     }
-    if (sig.sub) {
-      doc.setFontSize(6.5)
-      doc.setTextColor(...GRAY)
-      doc.text(sig.sub, cx, y + 25, { align: "center" })
+    if (sig.stamp) {
+      const box = drawStampEventPdf(doc, sig.stamp, cx, y + 25, { align: "center", maxWidth: colW - 2, fontSize: 6.5 })
+      linkStampPdf(doc, box, input.verifyToken, input.qrUrl)
     }
   })
+  doc.setTextColor(0, 0, 0)
 
   return doc
 }

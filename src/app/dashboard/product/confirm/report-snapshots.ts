@@ -139,6 +139,23 @@ export async function loadDayLockState(
   };
 }
 
+/**
+ * Bản cứng F11 / F12 tạo TRƯỚC GĐ4 (chưa có khung ký `sign_boxes`) ⇒ cho "lập lại bản cứng có khung ký" (2026-12-08):
+ * bản mới nhất thành hiện hành, bản cũ giữ làm lịch sử. Bản gộp F11_F12 được lập lại khi nó CŨ HƠN F11 / F12 hiện hành
+ * (tức vừa có F11 / F12 lập lại).
+ */
+function canSupersedeUnsignable(
+  rows: Partial<Record<ReportSnapshotKind, { sign_boxes: unknown; created_at: string }>>,
+  loai: ReportSnapshotKind,
+): boolean {
+  if (loai === "F11" || loai === "F12") return !!rows[loai] && !rows[loai]!.sign_boxes;
+  if (loai === "F11_F12") {
+    const at = rows.F11_F12?.created_at || "";
+    return [rows.F11?.created_at, rows.F12?.created_at].some((t) => !!t && t > at);
+  }
+  return false;
+}
+
 async function assertCanCreate(
   accessToken: string | null,
   factoryId: string,
@@ -159,7 +176,7 @@ async function assertCanCreate(
   }
   const { missing, rows } = await loadCurrentSnapshots(factoryId, ngay, locks.lockIds);
   if (missing) throw new Error("Chưa cấu hình lưu bản cứng (migration 20261003 chưa chạy).");
-  if (rows[loai]) {
+  if (rows[loai] && !canSupersedeUnsignable(rows, loai)) {
     throw new Error("Ngày này đã có bản cứng. Muốn tạo lại, admin mở khóa rồi khóa lại ca.");
   }
   return { userId, lockIds: locks.lockIds };

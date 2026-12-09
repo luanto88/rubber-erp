@@ -20,12 +20,15 @@ export function ProductReportSignDialog({
   title,
   onClose,
   onDone,
+  zIndexClassName,
 }: {
   ngay: string
   kind: "F11" | "F12"
   title: string
   onClose: () => void
   onDone: (yeuCauId: string) => void
+  /** Mở lồng trên 1 modal khác (hộp Báo cáo ngày) ⇒ "z-[60]". */
+  zIndexClassName?: string
 }) {
   const [ap, setAp] = useState<Approvers | null>(null)
   const [nguoiLapId, setNguoiLapId] = useState("")
@@ -74,6 +77,7 @@ export function ProductReportSignDialog({
       title={`Gửi ký ${title}`}
       onClose={() => !busy && onClose()}
       maxWidth="lg"
+      zIndexClassName={zIndexClassName}
       footer={
         <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
           <button
@@ -104,6 +108,7 @@ export function ProductReportSignDialog({
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1">
               <span className="text-xs font-semibold text-slate-600">Người lập (ký bước 1) *</span>
+              <span className="block text-[11px] text-slate-400">Mặc định là bạn · chọn trong nhân viên / Ban giám đốc nhà máy</span>
               <select className={inputCls} value={nguoiLapId} onChange={(e) => setNguoiLapId(e.target.value)}>
                 <option value="">— Chọn —</option>
                 {ap.nguoiLap.map((p) => (
@@ -116,6 +121,7 @@ export function ProductReportSignDialog({
             </label>
             <label className="block space-y-1">
               <span className="text-xs font-semibold text-slate-600">Giám đốc (phê duyệt) *</span>
+              <span className="block text-[11px] text-slate-400">Mặc định theo Cài đặt → Nhân sự (người ký mặc định)</span>
               <select className={inputCls} value={giamDocId} onChange={(e) => setGiamDocId(e.target.value)}>
                 <option value="">— Chọn —</option>
                 {ap.bgd.map((p) => (

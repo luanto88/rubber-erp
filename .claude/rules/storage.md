@@ -345,3 +345,7 @@ Chi tiết đầy đủ cơ chế + component dùng chung xem `.claude/rules/04-
 - Loại NL chọn nhiều (`reportLoaiNL: string[]`, `FilterMultiSelect`), xoá chọn khi đổi dây chuyền.
 - FilterBar 1 hàng ở xl: Tìm · Trạng thái · Ký hiệu KT · Loại NL · Từ ngày · Đến ngày · [Xóa lọc + Xuất báo cáo theo kỳ]; chú thích
   dưới chân thanh lọc. `FilterBar` có prop mới `gridCols` (mặc định `lg:grid-cols-4 xl:grid-cols-6`, module khác không đổi).
+
+## 20. Hồ hỗn hợp Mủ nước (2026-12-08, chờ test tay)
+Nhánh Mủ nước của Kho nguyên liệu là màn Hồ riêng (`latex-storage-view.tsx`), ngăn `la_ho` không theo quy tắc 21 ngày / tính lại KL theo
+chuyến. Chi tiết: rule 32.

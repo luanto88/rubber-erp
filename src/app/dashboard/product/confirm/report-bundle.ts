@@ -14,6 +14,7 @@
 // là lớp thứ nhất.
 import type jsPDF from "jspdf";
 import { getFreshAuthSession } from "@/lib/auth";
+import { formatFactoryDateTimeVN } from "@/lib/date-utils";
 import { supabase } from "@/lib/supabase";
 import { loadShiftReportData, type ShiftReportData } from "@/app/dashboard/product/confirm/actions";
 import {
@@ -76,7 +77,8 @@ export type DailyReportBundle = {
   hint?: string;
   warning?: string | null;
   /** Trang ngày (gửi ký số F11 / F12) — chỉ khi ngày đã phê duyệt đủ ca (có bản cứng). */
-  signHref?: string | null;
+  /** Ngày của bản cứng F11/F12 ⇒ thanh xem trước hiện trạng thái + nút Gửi ký tại chỗ. */
+  signNgay?: string | null;
 };
 
 async function getAccessToken(): Promise<string | null> {
@@ -90,9 +92,10 @@ function errorText(err: unknown): string {
   return String(err);
 }
 
+// Người LƯU bản cứng (không phải người ký) — ghi rõ "bởi" để khỏi nhầm (2026-12-07).
 function formatStamp(info: ReportSnapshotInfo): string {
-  const at = new Date(info.createdAt).toLocaleString("vi-VN");
-  return `${at} – ${info.createdByName}`;
+  const at = formatFactoryDateTimeVN(new Date(info.createdAt));
+  return `lưu lúc ${at} · bởi ${info.createdByName}`;
 }
 
 // ── Bản cứng: tải lên / tải về ──────────────────────────────────────────────────────────────────
@@ -179,7 +182,7 @@ export async function resolveShiftReport(factoryId: string, ngay: string): Promi
       return {
         doc: blob,
         fileName: saved.fileName,
-        hint: `Bản cứng (ngày đã khóa đủ ca) — tạo ${formatStamp(saved)}.`,
+        hint: `Bản cứng ngày đã khoá đủ ca · ${formatStamp(saved)}.`,
       };
     } catch (err) {
       // Không đọc được bản cứng → vẫn dựng sống để người dùng có phiếu, kèm cảnh báo rõ.
@@ -202,7 +205,7 @@ export async function resolveShiftReport(factoryId: string, ngay: string): Promi
   }
   try {
     const info = await saveReportSnapshot(factoryId, ngay, "F09", live.doc, live.fileName, null, verifyToken);
-    return { ...live, hint: `Đã lưu bản cứng (ngày đã khóa đủ ca) — ${formatStamp(info)}.` };
+    return { ...live, hint: `Bản cứng ngày đã khoá đủ ca · ${formatStamp(info)}.` };
   } catch (err) {
     return { ...live, warning: `Chưa lưu được bản cứng: ${errorText(err)}. Mở lại phiếu để thử lại.` };
   }
@@ -266,8 +269,8 @@ export async function prepareDailyReport(factoryId: string, ngay: string): Promi
           dailyFileName: cur.F12.fileName,
           lotBundleDoc,
           lotBundleFileName: cur.F11_F12.fileName,
-          hint: `Bản cứng (ngày đã khóa đủ ca) — tạo ${formatStamp(cur.F11_F12)}.`,
-          signHref: `/dashboard/product/day/${ngay}`,
+          hint: `Bản cứng ngày đã khoá đủ ca · ${formatStamp(cur.F11_F12)}.`,
+          signNgay: ngay,
         },
       };
     } catch {
@@ -290,6 +293,23 @@ export async function prepareDailyReport(factoryId: string, ngay: string): Promi
 }
 
 /**
+ * "Lập lại bản cứng có khung ký" (2026-12-08): bản cứng F11 / F12 tạo trước GĐ4 không có khung ký ⇒ dựng lại từ dữ liệu
+ * hiện tại, dầu DO + ghi chú lấy từ bản cũ, lưu bản mới (F11, F12, F11_F12). Bản cũ giữ làm lịch sử.
+ */
+export async function rebuildSignableDaily(factoryId: string, ngay: string): Promise<DailyReportBundle> {
+  const draft = await loadDailyReportDraft(factoryId, ngay);
+  const cur = draft.lockState?.current || {};
+  const saved = (cur.F11?.inputs || cur.F12?.inputs || cur.F11_F12?.inputs || {}) as Partial<DailyReportInputs>;
+  const inputs: DailyReportInputs = {
+    doLit: Number(saved.doLit ?? draft.daily.doSuggestToday ?? 0) || 0,
+    doGhiChu: String(saved.doGhiChu ?? ""),
+  };
+  const bundle = await buildDailyReport(draft, inputs, { openTab: false, force: true });
+  if (bundle.warning) throw new Error(bundle.warning);
+  return bundle;
+}
+
+/**
  * Bản XEM TRƯỚC F11 hoặc F12 (trang ngày, khi chưa có bản cứng — 2026-12-07): dầu DO theo gợi ý xuất kho DO750K,
  * không lưu, không mở tab. Bytes cho `DocViewer loadBytes`.
  */
@@ -304,7 +324,7 @@ export async function buildDailyPreviewBytes(draft: DailyReportDraft, kind: "F11
 export async function buildDailyReport(
   draft: DailyReportDraft,
   inputs: DailyReportInputs,
-  opts?: { openTab?: boolean },
+  opts?: { openTab?: boolean; /** Lập lại bản cứng thiếu khung ký (server chỉ cho khi bản hiện hành chưa có khung). */ force?: boolean },
 ): Promise<DailyReportBundle> {
   const lotDoc = await buildLotReportPdf(draft.shift);
   const dailyDoc = await buildDailyReportPdf(draft.daily, inputs);
@@ -321,7 +341,8 @@ export async function buildDailyReport(
 
   const lockState = draft.lockState;
   const factoryId = draft.factoryId;
-  if (!factoryId || !lockState?.fullyLocked || lockState.unavailable || lockState.current.F11_F12) return bundle;
+  const force = !!opts?.force;
+  if (!factoryId || !lockState?.fullyLocked || lockState.unavailable || (lockState.current.F11_F12 && !force)) return bundle;
 
   // Lưu F11, F12 rồi bản gộp cuối cùng — bản gộp là dấu "đủ bộ". Bỏ qua loại đã có (lần trước lưu
   // dở dang) vì server từ chối ghi đè bản hiện hành.
@@ -334,11 +355,13 @@ export async function buildDailyReport(
   try {
     let last: ReportSnapshotInfo | null = null;
     for (const [loai, doc, fileName] of jobs) {
-      if (lockState.current[loai]) continue;
+      const existing = lockState.current[loai];
+      // Lập lại: chỉ thay F11 / F12 chưa có khung ký (bản gộp luôn dựng lại); thường: bỏ loại đã có.
+      if (existing && (!force || (loai !== "F11_F12" && existing.signable))) continue;
       last = await saveReportSnapshot(factoryId, draft.daily.ngay, loai, doc, fileName, savedInputs);
     }
-    if (last) bundle.hint = `Đã lưu bản cứng (ngày đã khóa đủ ca) — ${formatStamp(last)}.`;
-    bundle.signHref = `/dashboard/product/day/${draft.daily.ngay}`;
+    if (last) bundle.hint = `Bản cứng ngày đã khoá đủ ca · ${formatStamp(last)}.`;
+    bundle.signNgay = draft.daily.ngay;
   } catch (err) {
     bundle.warning = `Chưa lưu được bản cứng: ${errorText(err)}. Mở lại Báo cáo ngày để thử lại.`;
   }

@@ -554,6 +554,7 @@ export const DEFAULT_PERMISSION_CODES = [
   "inventory.daily_report",
   // Xem tất cả phiếu nhập / xuất / chuyển (mặc định chỉ "Của tôi") — migration 20261233
   "inventory.view_all",
+  "latex.lp152",
   "product.view",
   "product.create",
   "product.edit",

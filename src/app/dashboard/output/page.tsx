@@ -49,7 +49,8 @@ import { OutputConverterView, FxToExcelIcon } from "./_components/output-convert
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select"
 import { loadRequiredNotes } from "@/lib/required-notes"
 import { EMPTY_NOTE_FILTER, isBlankNoteContent, matchesNoteFilterMulti } from "@/lib/note-filter"
-import { downloadOutputDayPdf } from "@/lib/output-pdf"
+import { buildOutputDayPdfBytes, downloadOutputDayPdf, outputDayPdfFileName } from "@/lib/output-pdf"
+import { downloadPdfBytes, duyetStampOf, resolveApprovedPdf } from "@/lib/approval-snapshots/client"
 import { friendlyOutputLockError, loadOutputDayApprovals, type OutputDayApprovalMap } from "@/lib/output-approval"
 import { OutputDayApprovalCell } from "./_components/output-day-approval"
 import { formatDateDisplay, getFactoryTodayISO, getFirstDayOfMonthISO } from "@/lib/date-utils"
@@ -533,12 +534,30 @@ export default function OutputPage() {
   const handleExportDayPdf = async (ngay: string, dayRecords: ProductionRecord[]) => {
     if (dayRecords.length === 0) return
     try {
+      const approval = dayApprovals.get(ngay) ?? null
+      const qrUrl = `${window.location.origin}${DAY_HREF(ngay)}`
+      if (approval && factoryId) {
+        // Ngày đã duyệt ⇒ bản cứng (toàn bộ bản ghi của ngày, KHÔNG theo bộ lọc) có link xác thực.
+        const allOfDay = records.filter((r) => String(r.ngay).slice(0, 10) === ngay)
+        const res = await resolveApprovedPdf({
+          factoryId,
+          loai: "output_day",
+          nguonId: ngay,
+          fileName: outputDayPdfFileName(ngay),
+          localEvents: [{ kind: "duyet", ten: approval.ten, luc: approval.luc }],
+          build: (events, verifyToken) =>
+            buildOutputDayPdfBytes({ ngay, records: allOfDay, approval: duyetStampOf(events), makerName: currentUser?.full_name, qrUrl, verifyToken }),
+        })
+        downloadPdfBytes(res.bytes, outputDayPdfFileName(ngay))
+        if (res.warning) setSaveError(res.warning)
+        return
+      }
       await downloadOutputDayPdf({
         ngay,
         records: dayRecords,
-        approval: dayApprovals.get(ngay) ?? null,
+        approval,
         makerName: currentUser?.full_name,
-        qrUrl: `${window.location.origin}${DAY_HREF(ngay)}`,
+        qrUrl,
       })
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "Không tạo được PDF ngày.")
@@ -556,7 +575,7 @@ export default function OutputPage() {
     setFilterXe(text.trim())
   }
 
-  // `?day=<ngày>` (Sửa / Xóa dòng) và `?add=<ngày>` (Thêm dòng) từ trang chi tiết ngày — xử lý 1 lần.
+  // `?day=<ngày>` (Sửa / Xóa dòng), `?add=<ngày>` (Thêm dòng), `?action=import|create` (từ Chọn module) — xử lý 1 lần.
   const queryHandled = useRef(false)
   useEffect(() => {
     if (queryHandled.current || !factoryId || !currentUser || loading) return
@@ -566,6 +585,7 @@ export default function OutputPage() {
     const isIso = (v: string | null): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v)
     const day = params.get("day")
     const add = params.get("add")
+    const action = params.get("action")
     if (isIso(day)) {
       if (!filterFrom || day < filterFrom) setFilterFrom(day)
       if (!filterTo || day > filterTo) setFilterTo(day)
@@ -576,9 +596,16 @@ export default function OutputPage() {
       setEditRecord(null)
       setFormInitialDate(add)
       setShowForm(true)
+    } else if (action === "import") {
+      if (isAdmin || canImport) setShowImport(true)
+      else if (canUseConverter) setView("converter")
+    } else if (action === "create" && (isAdmin || canCreate)) {
+      setEditRecord(null)
+      setFormInitialDate(null)
+      setShowForm(true)
     }
-    if (day || add) window.history.replaceState(null, "", window.location.pathname)
-  }, [factoryId, currentUser, loading, filterFrom, filterTo, isAdmin, canCreate])
+    if (day || add || action) window.history.replaceState(null, "", window.location.pathname)
+  }, [factoryId, currentUser, loading, filterFrom, filterTo, isAdmin, canCreate, canImport, canUseConverter])
 
   const handleSave = async (form: OutputFormState) => {
     if (!factoryId) return

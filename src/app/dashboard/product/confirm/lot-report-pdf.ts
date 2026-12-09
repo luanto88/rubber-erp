@@ -57,6 +57,32 @@ function applyDitto(rows: string[][], cols: number[]): string[][] {
   });
 }
 
+// Dấu " phân cấp cho bảng tổng hợp: khi cột cha (Loại SP / Nguồn gốc) đổi thì KHÔNG ditto các cột con
+// phía sau để người đọc thấy rõ ngay nhóm mới (vd đổi từ Công ty → Thu mua).
+function applyHierarchicalDitto(rows: string[][], cols: number[]): string[][] {
+  return rows.map((row, i) => {
+    if (i === 0) return row;
+    const prev = rows[i - 1];
+    let chainMatch = true;
+    return row.map((cell, c) => {
+      if (!cols.includes(c)) return cell;
+      if (chainMatch && cell !== "" && cell === prev[c]) return DITTO;
+      chainMatch = false;
+      return cell;
+    });
+  });
+}
+
+const NGUON_GOC_ORDER = ["Công ty", "Thu mua", "Gia công", "Thanh lý"];
+function compareNguonGoc(a: string, b: string): number {
+  const ia = NGUON_GOC_ORDER.indexOf(a);
+  const ib = NGUON_GOC_ORDER.indexOf(b);
+  if (ia !== -1 && ib !== -1) return ia - ib;
+  if (ia !== -1) return -1;
+  if (ib !== -1) return 1;
+  return a.localeCompare(b, "vi");
+}
+
 function ensurePageSpace(doc: jsPDF, y: number, minSpace: number): number {
   const pageH = doc.internal.pageSize.getHeight();
   if (y + minSpace > pageH - FOOTER_RESERVE) {
@@ -179,52 +205,55 @@ export function renderLotReport(doc: jsPDF, data: ShiftReportData): SnapshotSign
   const groups = [...data.byGroup].sort(
     (a, b) =>
       a.loaiCsr.localeCompare(b.loaiCsr) ||
+      compareNguonGoc(a.nguonGoc || "Công ty", b.nguonGoc || "Công ty") ||
       a.loaiBanh - b.loaiBanh ||
       a.boc.localeCompare(b.boc) ||
       a.pallet.localeCompare(b.pallet),
   );
-  const groupRows = applyDitto(
+  const groupRows = applyHierarchicalDitto(
     groups.map((g) => [
       "",
       g.loaiCsr || "—",
+      g.nguonGoc || "Công ty",
       formatBanh(g.loaiBanh),
       g.boc,
       joinUnique(g.pallet.split(",")),
       g.soBanh.toLocaleString("vi-VN"),
       g.soKg.toLocaleString("vi-VN"),
     ]),
-    [1, 2, 3],
+    [1, 2, 3, 4],
   ).map((row, i) => {
     row[0] = String(i + 1);
     return row;
   });
-  groupRows.push(["Cộng", "", "", "", "", data.tongBanh.toLocaleString("vi-VN"), data.tongKg.toLocaleString("vi-VN")]);
+  groupRows.push(["Cộng", "", "", "", "", "", data.tongBanh.toLocaleString("vi-VN"), data.tongKg.toLocaleString("vi-VN")]);
   const congIndex = groupRows.length - 1;
 
-  // Tổng 182mm: 10 + 26 + 16 + 50 + 34 + 20 + 26
+  // Tổng 182mm: 9 + 20 + 18 + 13 + 46 + 30 + 20 + 26
   autoTable(doc, {
     startY: y + 3,
     margin: { left: PAGE_LEFT, right: PAGE_LEFT, bottom: FOOTER_RESERVE },
     head: [
       [
         { content: "TT", rowSpan: 2 },
-        { content: "Thành phẩm", colSpan: 4 },
+        { content: "Thành phẩm", colSpan: 5 },
         { content: "Khối lượng", colSpan: 2 },
       ],
-      ["Loại sản phẩm", "Loại bành", "Bọc PE", "Loại pallet", "Số bành", "Số kg"],
+      ["Loại sản phẩm", "Nguồn gốc", "Loại bành", "Bọc PE", "Loại pallet", "Số bành", "Số kg"],
     ],
     body: groupRows,
     theme: "grid",
     styles: bodyStyles,
     headStyles,
     columnStyles: {
-      0: { cellWidth: 10 },
-      1: { cellWidth: 26 },
-      2: { cellWidth: 16 },
-      3: { cellWidth: 50 },
-      4: { cellWidth: 34 },
-      5: { cellWidth: 20, halign: "right" },
-      6: { cellWidth: 26, halign: "right" },
+      0: { cellWidth: 9 },
+      1: { cellWidth: 20 },
+      2: { cellWidth: 18 },
+      3: { cellWidth: 13 },
+      4: { cellWidth: 46 },
+      5: { cellWidth: 30 },
+      6: { cellWidth: 20, halign: "right" },
+      7: { cellWidth: 26, halign: "right" },
     },
     didParseCell: (hookData) => {
       if (hookData.section === "body" && hookData.row.index === congIndex) {

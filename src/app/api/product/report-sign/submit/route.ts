@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    const ap = await loadReportApprovers(actor, PRODUCT_REPORT_SIGN_PERMISSION, { nguoiLapScope: "nmcb" })
+    const ap = await loadReportApprovers(actor, PRODUCT_REPORT_SIGN_PERMISSION, { nguoiLapScope: "nmcb_staff" })
     if (!ap.nguoiLap.some((p) => p.id === body.nguoiLapId)) {
       return NextResponse.json({ error: "Người lập được chọn không thuộc nhân viên Nhà máy chế biến (hoặc tài khoản đã khoá)" }, { status: 400 })
     }

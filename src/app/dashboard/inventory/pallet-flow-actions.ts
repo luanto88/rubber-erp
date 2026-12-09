@@ -9,6 +9,7 @@
 //  - Pallet dùng theo TỔNG, không theo kho (người dùng chốt 2026-10-27): Tổng sở hữu = sổ sách mọi kho −
 //    mất do xuất khẩu từ mốc (phiếu nhập đầu tiên); Trống = Tổng sở hữu − Đang lưu.
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
+import { getFactoryTodayISO } from "@/lib/date-utils"
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access"
 import { applyTxToKienPallet, KIEN_KEYS, kienPalletOf, type KienKey, type KienPallet } from "@/lib/lot-kien-boc"
 import {
@@ -45,6 +46,10 @@ export type PalletFlowResult =
       unknownLabels: string[]
       /** Loại pallet xuất trên đơn không có trong Cài đặt (tạm tính như xuất khẩu dạng kiện). */
       unknownExportTypes: string[]
+      /** Số kiện TP thực tế đang lưu (không cộng trùng thành phần phụ như đế/nắp). */
+      activeKienCount: number
+      /** Khối lượng TP còn tồn (kg) của các kiện đang lưu (đã trừ đơn xuất ngày ≤ hôm nay, gồm cả Chờ phê duyệt). */
+      activeKg: number
     }
   | { success: false; error: string }
 
@@ -95,12 +100,12 @@ export async function loadPalletFlow(
     const components = await loadPalletComponentsServer(factoryId)
 
     // 2. Lô + giao dịch theo kiện
-    type LotRow = { id: string; ma_lo: string | null; pallet: string[] | null }
+    type LotRow = { id: string; ma_lo: string | null; pallet: string[] | null; loai_banh: number | null }
     const lots: LotRow[] = []
     for (let from = 0; ; from += 1000) {
       const { data, error } = await supabase
         .from("lots")
-        .select("id, ma_lo, pallet")
+        .select("id, ma_lo, pallet, loai_banh")
         .eq("factory_id", factoryId)
         .order("id", { ascending: true })
         .range(from, from + 999)
@@ -109,6 +114,7 @@ export async function loadPalletFlow(
       if (!data || data.length < 1000) break
     }
     const lotSnap = new Map(lots.map((l) => [l.id, l.pallet]))
+    const lotBanh = new Map(lots.map((l) => [l.id, Number(l.loai_banh) || 35]))
     const maToId = new Map<string, string>()
     for (const l of lots) if (l.ma_lo) maToId.set(l.ma_lo.trim().toLowerCase(), l.id)
 
@@ -150,10 +156,13 @@ export async function loadPalletFlow(
       }
     }
 
-    // 3. Đơn xuất theo ngày tăng dần — đơn làm tổng gán đạt bành sản xuất là đơn "đưa kiện đi"
+    // 3. Đơn xuất theo ngày tăng dần — trừ mọi đơn có ngày xuất ≤ hôm nay (kể cả Chờ phê duyệt,
+    //    bỏ đơn hủy/từ chối và bỏ đơn ngày tương lai). Đơn làm tổng gán đạt bành sản xuất là đơn "đưa kiện đi".
+    const todayIso = getFactoryTodayISO()
     type OrderRow = {
       id: string
       ngay: string | null
+      trang_thai?: string | null
       loai_pallet: string | null
       xuat_nap?: boolean | null
       assignments: unknown
@@ -162,12 +171,17 @@ export async function loadPalletFlow(
     for (let from = 0; ; from += 1000) {
       const { data, error } = await supabase
         .from("export_orders")
-        .select("id, ngay, loai_pallet, xuat_nap, assignments")
+        .select("id, ngay, trang_thai, loai_pallet, xuat_nap, assignments")
         .eq("factory_id", factoryId)
+        .lte("ngay", todayIso)
         .order("id", { ascending: true })
         .range(from, from + 999)
       if (error) throw new Error(error.message)
-      orders.push(...((data || []) as OrderRow[]))
+      const activeOrders = ((data || []) as OrderRow[]).filter((o) => {
+        const st = (o.trang_thai || "").trim().toLowerCase()
+        return !st || st === "da_phe_duyet" || st === "cho_phe_duyet"
+      })
+      orders.push(...activeOrders)
       if (!data || data.length < 1000) break
     }
     orders.sort((a, b) => String(a.ngay || "").localeCompare(String(b.ngay || "")))
@@ -254,6 +268,8 @@ export async function loadPalletFlow(
       if (moc && exitDay && exitDay.slice(0, 10) >= moc) bump(c, "matTuMoc")
     }
     let unknownKien = 0
+    let activeKienCount = 0
+    let activeKg = 0
     const unknownLabels = new Set<string>()
     const unknownExportTypes = new Set<string>()
 
@@ -275,6 +291,9 @@ export async function loadPalletFlow(
 
       const exit = exitOf.get(key)
       if (!exit) {
+        activeKienCount += 1
+        const remainBanh = Math.max(0, prod - (assigned.get(key) || 0))
+        activeKg += remainBanh * (lotBanh.get(lotId) || 35)
         if (unknown) unknownKien += 1
         for (const c of comps) bump(c, "dangLuu")
       }
@@ -312,6 +331,8 @@ export async function loadPalletFlow(
       unknownKien,
       unknownLabels: [...unknownLabels],
       unknownExportTypes: [...unknownExportTypes],
+      activeKienCount,
+      activeKg: Math.round(activeKg * 100) / 100,
     }
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : String(error) }

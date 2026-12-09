@@ -18,23 +18,41 @@ import {
 } from "recharts"
 import { hasPermission } from "@/lib/auth"
 import { normalizeLotStatus } from "@/app/dashboard/product/shared"
+import { makeNguonResolver, suffixOfMaLo } from "@/lib/lot-source"
 import { CHART_PALETTE, STATUS_COLORS, ChartTooltip, formatKg } from "@/lib/chart-theme"
-import { WidgetCard, WidgetLoading, WidgetEmpty, getCurrentRanges, fetchAllPaged, type WidgetProps } from "./widget-shared"
+import {
+  WidgetCard,
+  WidgetLoading,
+  WidgetEmpty,
+  getCurrentRanges,
+  fetchAllPaged,
+  getFactorySuffixes,
+  getFinishedGoodsStockSummary,
+  emptyOriginBreakdown,
+  addOriginValue,
+  originFromNguonLabel,
+  OriginBreakdownPills,
+  ORIGIN_STYLE,
+  type DashboardLotRow,
+  type OriginBreakdown,
+  type OriginGroup,
+  type WidgetProps,
+} from "./widget-shared"
 
-type LotRow = {
-  ma_lo: string | null
-  loai_csr: string | null
-  loai_banh: number | null
-  boc: string | null
-  tong_kg: number | null
-  tong_banh: number | null
-  trang_thai: string | null
-  ngay_sx: string | null
+type TxRow = {
+  ngay_nhap: string | null
+  ca: string | null
+  so_kg: number | null
+  lots: { suffix: string | null; ma_lo: string | null } | { suffix: string | null; ma_lo: string | null }[] | null
 }
 
-type TxRow = { ngay_nhap: string | null; ca: string | null; so_kg: number | null }
-
 const CA_LABELS: Record<string, string> = { A: "Ca A", B: "Ca B", C: "Ca C" }
+
+function formatCsrTitle(raw: string) {
+  const v = (raw || "").trim()
+  if (!v) return "—"
+  return /^(CSR|SVR)/i.test(v) ? v : `CSR${v}`
+}
 
 export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
   const canView = hasPermission(user, "product.view")
@@ -42,13 +60,13 @@ export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
   const [csrData, setCsrData] = useState<{ name: string; lots: number; banh: number }[]>([])
   const [statusData, setStatusData] = useState<{ name: string; value: number }[]>([])
   const [tonKhoBreakdown, setTonKhoBreakdown] = useState<
-    { key: string; loai_csr: string; loai_banh: number; boc: string; tong_kg: number }[]
+    { key: string; loai_csr: string; nguon: OriginGroup; loai_banh: number; boc: string; tong_kg: number }[]
   >([])
-  const [recentLots, setRecentLots] = useState<LotRow[]>([])
-  const [dailyChart, setDailyChart] = useState<{ ngay: string; kg: number }[]>([])
+  const [recentLots, setRecentLots] = useState<DashboardLotRow[]>([])
+  const [dailyChart, setDailyChart] = useState<{ ngay: string; NT: number; TM: number; GC: number }[]>([])
   const [caStats, setCaStats] = useState<{ ca: string; kg: number }[]>([])
-  const [thangKg, setThangKg] = useState(0)
-  const [namKg, setNamKg] = useState(0)
+  const [thangKg, setThangKg] = useState<OriginBreakdown>(emptyOriginBreakdown())
+  const [namKg, setNamKg] = useState<OriginBreakdown>(emptyOriginBreakdown())
 
   useEffect(() => {
     if (!factoryId || !canView) {
@@ -60,20 +78,19 @@ export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
       try {
         const { monthStart, yearStart, today } = getCurrentRanges()
 
-        const [lots, txRows] = await Promise.all([
-          fetchAllPaged<LotRow>(
-            "lots",
-            "ma_lo,loai_csr,loai_banh,boc,tong_kg,tong_banh,trang_thai,ngay_sx",
-            (q) => q.eq("factory_id", factoryId),
-          ),
-          fetchAllPaged<TxRow>("lot_transactions", "ngay_nhap,ca,so_kg,lots!inner(factory_id)", (q) =>
+        const [summary, txRows, suffixes] = await Promise.all([
+          getFinishedGoodsStockSummary(factoryId),
+          fetchAllPaged<TxRow>("lot_transactions", "ngay_nhap,ca,so_kg,lots!inner(factory_id,suffix,ma_lo)", (q) =>
             q.eq("lots.factory_id", factoryId).gte("ngay_nhap", yearStart).lte("ngay_nhap", today),
           ),
+          getFactorySuffixes(factoryId),
         ])
 
         if (!alive) return
+        const lots = summary.lots
+        const resolveNguon = makeNguonResolver(suffixes)
 
-        // CSR bar + trạng thái pie (mirror page.tsx hiện tại)
+        // CSR bar + trạng thái pie
         const csrMap: Record<string, { lots: number; banh: number }> = {}
         const statusMap: Record<string, number> = {}
         for (const lot of lots) {
@@ -87,20 +104,8 @@ export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
         setCsrData(Object.entries(csrMap).map(([name, v]) => ({ name, ...v })).sort((a, b) => b.lots - a.lots))
         setStatusData(Object.entries(statusMap).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value))
 
-        // Tồn kho theo CSR × Bành × Bọc — chỉ lô "Hoàn thành" (đã sản xuất, chưa xuất hàng)
-        const tonMap: Record<string, { loai_csr: string; loai_banh: number; boc: string; tong_kg: number }> = {}
-        for (const lot of lots) {
-          if (normalizeLotStatus(lot.trang_thai) !== "Hoàn thành") continue
-          const key = `${lot.loai_csr || "?"}|${lot.loai_banh || 0}|${lot.boc || "?"}`
-          if (!tonMap[key]) tonMap[key] = { loai_csr: lot.loai_csr || "?", loai_banh: lot.loai_banh || 0, boc: lot.boc || "—", tong_kg: 0 }
-          tonMap[key].tong_kg += lot.tong_kg || 0
-        }
-        setTonKhoBreakdown(
-          Object.entries(tonMap)
-            .map(([key, v]) => ({ key, ...v }))
-            .sort((a, b) => b.tong_kg - a.tong_kg)
-            .slice(0, 8),
-        )
+        // Tồn kho thực tế theo CSR × Nguồn × Bành × Bọc (đã trừ đơn xuất ngày ≤ hôm nay gồm cả Chờ phê duyệt)
+        setTonKhoBreakdown(summary.breakdownRows.slice(0, 8))
 
         // Lô gần đây
         setRecentLots(
@@ -110,27 +115,37 @@ export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
             .slice(0, 5),
         )
 
-        // Biểu đồ theo ngày trong tháng + thống kê theo ca + lũy kế
-        const byDay: Record<string, number> = {}
+        // Biểu đồ theo ngày trong tháng + thống kê theo ca + lũy kế tách NT / TM / GC
+        const byDay: Record<string, { NT: number; TM: number; GC: number }> = {}
         const byCa: Record<string, number> = {}
-        let tKg = 0
-        let nKg = 0
+        const tAcc = emptyOriginBreakdown()
+        const nAcc = emptyOriginBreakdown()
         for (const tx of txRows) {
           const kg = Number(tx.so_kg || 0)
-          nKg += kg
+          if (kg <= 0) continue
+          const lotRef = Array.isArray(tx.lots) ? tx.lots[0] : tx.lots
+          const suffix = (lotRef?.suffix || suffixOfMaLo(lotRef?.ma_lo) || "").trim()
+          const origin = originFromNguonLabel(resolveNguon(suffix))
+          addOriginValue(nAcc, origin, kg)
           if (tx.ngay_nhap && tx.ngay_nhap >= monthStart) {
-            tKg += kg
-            byDay[tx.ngay_nhap] = (byDay[tx.ngay_nhap] || 0) + kg
+            addOriginValue(tAcc, origin, kg)
+            if (!byDay[tx.ngay_nhap]) byDay[tx.ngay_nhap] = { NT: 0, TM: 0, GC: 0 }
+            byDay[tx.ngay_nhap][origin] += kg
             const ca = tx.ca || "?"
             byCa[ca] = (byCa[ca] || 0) + kg
           }
         }
-        setThangKg(tKg)
-        setNamKg(nKg)
+        setThangKg(tAcc)
+        setNamKg(nAcc)
         setDailyChart(
           Object.entries(byDay)
             .sort(([a], [b]) => a.localeCompare(b))
-            .map(([ngay, kg]) => ({ ngay: ngay.slice(8, 10), kg })),
+            .map(([ngay, v]) => ({
+              ngay: ngay.slice(8, 10),
+              NT: Math.round(v.NT),
+              TM: Math.round(v.TM),
+              GC: Math.round(v.GC),
+            })),
         )
         setCaStats(
           Object.entries(byCa)
@@ -207,11 +222,13 @@ export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-emerald-50 rounded-xl p-3">
               <div className="text-xs font-semibold text-emerald-600 mb-1">Sản lượng tháng này</div>
-              <div className="text-lg font-extrabold text-emerald-800">{formatKg(thangKg)}</div>
+              <div className="text-lg font-extrabold text-emerald-800">{formatKg(thangKg.total)}</div>
+              <OriginBreakdownPills data={thangKg} />
             </div>
             <div className="bg-blue-50 rounded-xl p-3">
               <div className="text-xs font-semibold text-blue-600 mb-1">Lũy kế năm</div>
-              <div className="text-lg font-extrabold text-blue-800">{formatKg(namKg)}</div>
+              <div className="text-lg font-extrabold text-blue-800">{formatKg(namKg.total)}</div>
+              <OriginBreakdownPills data={namKg} />
             </div>
             {caStats.map((c) => (
               <div key={c.ca} className="bg-slate-50 rounded-xl p-3">
@@ -231,9 +248,27 @@ export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
                   <BarChart data={dailyChart}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
                     <XAxis dataKey="ngay" tick={{ fontSize: 10, fill: "#64748b" }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={40} />
+                    <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={44} />
                     <Tooltip content={<ChartTooltip />} />
-                    <Bar dataKey="kg" name="KL (kg)" fill={CHART_PALETTE[3]} radius={[6, 6, 0, 0]} maxBarSize={24} />
+                    {(() => {
+                      const origins = (["NT", "TM", "GC"] as const).filter((k) => dailyChart.some((d) => d[k] > 0))
+                      return (
+                        <>
+                          {origins.length > 1 && <Legend wrapperStyle={{ fontSize: 11 }} />}
+                          {origins.map((origin, idx) => (
+                            <Bar
+                              key={origin}
+                              dataKey={origin}
+                              stackId="fg"
+                              name={`${origin} (kg)`}
+                              fill={ORIGIN_STYLE[origin].color}
+                              radius={idx === origins.length - 1 ? [6, 6, 0, 0] : [0, 0, 0, 0]}
+                              maxBarSize={24}
+                            />
+                          ))}
+                        </>
+                      )
+                    })()}
                   </BarChart>
                 </ResponsiveContainer>
               )}
@@ -242,17 +277,22 @@ export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div>
-              <h3 className="text-sm font-bold text-slate-600 mb-2">Tồn kho theo CSR × Bành × Bọc</h3>
+              <h3 className="text-sm font-bold text-slate-600 mb-2">Tồn kho theo CSR × Nguồn × Bành × Bọc</h3>
               {tonKhoBreakdown.length === 0 ? (
                 <WidgetEmpty />
               ) : (
                 <div className="space-y-1.5">
                   {tonKhoBreakdown.map((r) => (
-                    <div key={r.key} className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 text-sm">
-                      <span className="font-semibold text-slate-700">
-                        CSR{r.loai_csr} · {r.loai_banh} · {r.boc}
+                    <div key={r.key} className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 text-sm">
+                      <span className="font-semibold text-slate-700 flex items-center gap-1.5 min-w-0 truncate">
+                        <span className={`px-1.5 py-0.5 rounded border text-[10px] font-extrabold shrink-0 ${ORIGIN_STYLE[r.nguon].badge}`}>
+                          {r.nguon}
+                        </span>
+                        <span className="truncate">
+                          {formatCsrTitle(r.loai_csr)} · {r.loai_banh} · {r.boc}
+                        </span>
                       </span>
-                      <span className="font-bold text-slate-800">{formatKg(r.tong_kg)}</span>
+                      <span className="font-bold text-slate-800 shrink-0">{formatKg(r.tong_kg)}</span>
                     </div>
                   ))}
                 </div>

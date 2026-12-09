@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { FlaskConical } from "lucide-react"
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts"
@@ -13,21 +13,36 @@ import {
   toNums,
   mean,
   type ChiTieuKey,
+  type QcResultRow,
 } from "@/lib/quality-stats"
+import { makeNguonResolver, suffixOfMaLo } from "@/lib/lot-source"
 import { CHART_PALETTE, ChartTooltip, formatPercent } from "@/lib/chart-theme"
-import { WidgetCard, WidgetLoading, WidgetEmpty, getCurrentRanges, getCurrentMonthQualityReport, type WidgetProps } from "./widget-shared"
+import {
+  WidgetCard,
+  WidgetLoading,
+  WidgetEmpty,
+  getCurrentRanges,
+  getCurrentMonthQualityReport,
+  getFactorySuffixes,
+  originFromNguonLabel,
+  ORIGIN_GROUPS,
+  ORIGIN_STYLE,
+  type OriginGroup,
+  type WidgetProps,
+} from "./widget-shared"
 import { AnimatedNumber, GrowBar } from "./animated-number"
 
 type ProductAchievement = { sanPham: string; tyLe: number; tyLeMucTieu: number | null; kl: number }
 type TrendSeriesMeta = { key: string; label: string }
+type TaggedQcRow = QcResultRow & { origin: OriginGroup }
 
 export function QualityWidget({ factoryId, user }: WidgetProps) {
   const canView = hasPermission(user, "quality.view")
   const [loading, setLoading] = useState(true)
   const [achievements, setAchievements] = useState<ProductAchievement[]>([])
   const [tyLeToanNhaMay, setTyLeToanNhaMay] = useState<number | null>(null)
-  const [trendData, setTrendData] = useState<Record<string, number | string>[]>([])
-  const [trendSeries, setTrendSeries] = useState<TrendSeriesMeta[]>([])
+  const [taggedQcRows, setTaggedQcRows] = useState<TaggedQcRow[]>([])
+  const [pickedOrigin, setPickedOrigin] = useState<"ALL" | OriginGroup>("ALL")
 
   useEffect(() => {
     if (!factoryId || !canView) {
@@ -39,14 +54,20 @@ export function QualityWidget({ factoryId, user }: WidgetProps) {
       try {
         const { monthStart, today } = getCurrentRanges()
 
-        const [report, rawQcRows] = await Promise.all([
+        const [report, rawQcRows, suffixes] = await Promise.all([
           getCurrentMonthQualityReport(factoryId),
           fetchAllQcResults(factoryId, monthStart, today),
+          getFactorySuffixes(factoryId),
         ])
         if (!alive) return
-        const qcRows = resolveEffectiveQcResults(rawQcRows)
+        const resolveNguon = makeNguonResolver(suffixes)
+        const qcRows = resolveEffectiveQcResults(rawQcRows).map((r) => ({
+          ...r,
+          origin: originFromNguonLabel(resolveNguon(suffixOfMaLo(r.ma_lo))),
+        }))
 
         setTyLeToanNhaMay(report.tyLeDatToanNhaMay.thang)
+        setTaggedQcRows(qcRows)
 
         const tccsRow = report.rows.find((r) => r.chiTieu === "tccs_tong")
         const achv: ProductAchievement[] = []
@@ -58,38 +79,6 @@ export function QualityWidget({ factoryId, user }: WidgetProps) {
         }
         achv.sort((a, b) => b.kl - a.kl)
         setAchievements(achv)
-
-        // Xu hướng theo ngày cho 1 chỉ tiêu đại diện mỗi sản phẩm (tạp chất: mủ tạp, Po: mủ nước) —
-        // chỉ hiện các tổ hợp CSR thực sự có dữ liệu tháng này, không bịa/hardcode danh sách.
-        const csrList = Array.from(new Set(qcRows.map((r) => r.loai_csr).filter((v): v is string => !!v)))
-        const dayMap: Record<string, Record<string, number>> = {}
-        const seriesMeta: TrendSeriesMeta[] = []
-        csrList.forEach((csr, idx) => {
-          const chiTieu: ChiTieuKey = SAN_PHAM_GROUP[csr] === "mu_tap" ? "tap_chat" : "po"
-          const rowsForCsr = qcRows.filter((r) => r.loai_csr === csr)
-          const byDay: Record<string, number[]> = {}
-          for (const r of rowsForCsr) {
-            const vals = toNums(r.samples?.[chiTieu])
-            if (!vals.length) continue
-            const iso = (r.ngay_sx || "").slice(0, 10)
-            if (!iso) continue
-            if (!byDay[iso]) byDay[iso] = []
-            byDay[iso].push(...vals)
-          }
-          if (Object.keys(byDay).length === 0) return
-          const key = `csr_${idx}`
-          seriesMeta.push({ key, label: `${CHI_TIEU_META[chiTieu].label} · CSR${csr}` })
-          for (const [iso, vals] of Object.entries(byDay)) {
-            if (!dayMap[iso]) dayMap[iso] = {}
-            dayMap[iso][key] = Number(mean(vals).toFixed(3))
-          }
-        })
-        setTrendSeries(seriesMeta)
-        setTrendData(
-          Object.entries(dayMap)
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([iso, vals]) => ({ ngay: iso.slice(8, 10), ...vals })),
-        )
       } finally {
         if (alive) setLoading(false)
       }
@@ -98,6 +87,49 @@ export function QualityWidget({ factoryId, user }: WidgetProps) {
       alive = false
     }
   }, [factoryId, canView])
+
+  const availableOrigins = useMemo(() => {
+    const present = new Set(taggedQcRows.map((r) => r.origin))
+    return ORIGIN_GROUPS.filter((o) => present.has(o))
+  }, [taggedQcRows])
+
+  const effectiveOrigin: "ALL" | OriginGroup =
+    pickedOrigin === "ALL" || availableOrigins.includes(pickedOrigin) ? pickedOrigin : "ALL"
+
+  const { trendSeries, trendData } = useMemo(() => {
+    const filtered = effectiveOrigin === "ALL" ? taggedQcRows : taggedQcRows.filter((r) => r.origin === effectiveOrigin)
+    const csrList = Array.from(new Set(filtered.map((r) => r.loai_csr).filter((v): v is string => !!v)))
+    const dayMap: Record<string, Record<string, number>> = {}
+    const seriesMeta: TrendSeriesMeta[] = []
+    csrList.forEach((csr, idx) => {
+      const spKey = csr.replace(/^(CSR|SVR)/i, "")
+      const chiTieu: ChiTieuKey = SAN_PHAM_GROUP[spKey] === "mu_tap" ? "tap_chat" : "po"
+      const rowsForCsr = filtered.filter((r) => r.loai_csr === csr)
+      const byDay: Record<string, number[]> = {}
+      for (const r of rowsForCsr) {
+        const vals = toNums(r.samples?.[chiTieu])
+        if (!vals.length) continue
+        const iso = (r.ngay_sx || "").slice(0, 10)
+        if (!iso) continue
+        if (!byDay[iso]) byDay[iso] = []
+        byDay[iso].push(...vals)
+      }
+      if (Object.keys(byDay).length === 0) return
+      const key = `csr_${idx}`
+      const csrLabel = /^(CSR|SVR)/i.test(csr) ? csr : `CSR${csr}`
+      seriesMeta.push({ key, label: `${CHI_TIEU_META[chiTieu].label} · ${csrLabel}` })
+      for (const [iso, vals] of Object.entries(byDay)) {
+        if (!dayMap[iso]) dayMap[iso] = {}
+        dayMap[iso][key] = Number(mean(vals).toFixed(3))
+      }
+    })
+    return {
+      trendSeries: seriesMeta,
+      trendData: Object.entries(dayMap)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([iso, vals]) => ({ ngay: iso.slice(8, 10), ...vals })),
+    }
+  }, [taggedQcRows, effectiveOrigin])
 
   if (!canView) return null
 
@@ -150,34 +182,71 @@ export function QualityWidget({ factoryId, user }: WidgetProps) {
             )}
           </div>
 
-          {trendSeries.length > 0 && (
+          {taggedQcRows.length > 0 && (
             <div>
-              <h3 className="text-sm font-bold text-slate-600 mb-2">Xu hướng chỉ tiêu chính theo ngày</h3>
-              <div className="h-56">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={trendData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                    <XAxis dataKey="ngay" tick={{ fontSize: 10, fill: "#64748b" }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={40} />
-                    <Tooltip content={<ChartTooltip />} />
-                    <Legend wrapperStyle={{ fontSize: 11 }} />
-                    {trendSeries.map((s, i) => (
-                      <Line
-                        key={s.key}
-                        type="monotone"
-                        dataKey={s.key}
-                        name={s.label}
-                        stroke={CHART_PALETTE[i % CHART_PALETTE.length]}
-                        strokeWidth={2}
-                        dot={{ r: 2 }}
-                        connectNulls
-                        animationDuration={900}
-                        animationEasing="ease-out"
-                      />
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-2">
+                <h3 className="text-sm font-bold text-slate-600">
+                  Xu hướng chỉ tiêu chính theo ngày
+                  {effectiveOrigin !== "ALL" ? ` · ${effectiveOrigin}` : ""}
+                </h3>
+                {availableOrigins.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-slate-400 mr-0.5">Nguồn gốc:</span>
+                    <button
+                      type="button"
+                      onClick={() => setPickedOrigin("ALL")}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors ${
+                        effectiveOrigin === "ALL" ? "bg-slate-700 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      }`}
+                    >
+                      Tất cả
+                    </button>
+                    {availableOrigins.map((origin) => (
+                      <button
+                        key={origin}
+                        type="button"
+                        onClick={() => setPickedOrigin(origin)}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors border ${
+                          effectiveOrigin === origin
+                            ? `${ORIGIN_STYLE[origin].chipActive} border-transparent`
+                            : `${ORIGIN_STYLE[origin].badge} hover:opacity-80`
+                        }`}
+                      >
+                        {origin}
+                      </button>
                     ))}
-                  </LineChart>
-                </ResponsiveContainer>
+                  </div>
+                )}
               </div>
+              {trendSeries.length === 0 ? (
+                <WidgetEmpty label="Chưa có dữ liệu cho nguồn gốc đang chọn" />
+              ) : (
+                <div className="h-56">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={trendData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                      <XAxis dataKey="ngay" tick={{ fontSize: 10, fill: "#64748b" }} axisLine={false} tickLine={false} />
+                      <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={40} />
+                      <Tooltip content={<ChartTooltip />} />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      {trendSeries.map((s, i) => (
+                        <Line
+                          key={s.key}
+                          type="monotone"
+                          dataKey={s.key}
+                          name={s.label}
+                          stroke={CHART_PALETTE[i % CHART_PALETTE.length]}
+                          strokeWidth={2}
+                          dot={{ r: 2 }}
+                          connectNulls
+                          animationDuration={900}
+                          animationEasing="ease-out"
+                        />
+                      ))}
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </div>
           )}
         </div>

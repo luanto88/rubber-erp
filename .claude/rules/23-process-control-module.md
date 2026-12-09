@@ -447,3 +447,7 @@ Fix "Chế độ sấy" (query 2 tầng + cảnh báo + bắt buộc CSR) mới 
   `?edit=<id>`, Thêm mẫu `?add=<id>`, Xoá) → Thông tin phiếu. Danh sách đọc `?edit`/`?add` 1 lần sau khi tải xong,
   kiểm lại quyền rồi mở form dùng chung.
 - Trang in HTML `/dashboard/process/print` giữ nguyên cho nút "In".
+
+## Công suất dây chuyền (2026-12-08, chờ chạy migration 20261250 + test tay)
+Ô "Công suất (tấn/giờ)" trên phiếu Thông số kỹ thuật (theo Dây chuyền + CSR, tự điền theo bản trước như chế độ sấy), cột ở bảng,
+thẻ "Công suất hiện hành" ở Tổng quan. Hồ Mủ nước chụp bản mới nhất để tính giờ cán mương (rule 32). Helper `src/lib/process-latest.ts`.

@@ -10,7 +10,7 @@ import type { IsoActor } from "@/app/api/iso/_lib/iso-actor"
 
 const DEPT_CODE = "NMCB"
 type ProfileRow = { id: string; full_name: string | null; username: string | null; role: string | null; department: string | null; department_id: string | null }
-type StaffRow = { profile_id: string | null; chuc_vu: string | null; chuc_vu_chinh_quyen: string | null; mac_dinh_ky?: boolean | null }
+type StaffRow = { profile_id: string | null; chuc_vu: string | null; chuc_vu_chinh_quyen: string | null; mac_dinh_ky?: boolean | null; loai_nhan_su?: string | null }
 export type ReportPerson = { id: string; full_name: string; chuc_vu: string }
 export type ReportApprovers = { nguoiLap: ReportPerson[]; bgd: ReportPerson[]; bgdFallback: boolean; defaultBgdId: string | null; defaultNguoiLapId: string }
 
@@ -21,7 +21,11 @@ const isMainDirector = (cv: string) => lower(cv).replace(/\s+nhà\s+máy$/u, "")
 export async function loadReportApprovers(
   actor: IsoActor,
   permission: string,
-  opts: { nguoiLapScope?: "permission" | "nmcb" } = {},
+  /**
+   * `nmcb_staff` (F11/F12, 2026-12-07): nhân viên NMCB (hồ sơ Nhân sự `loai_nhan_su = 'nhan_vien'`, loại công nhân)
+   * ∪ Ban giám đốc; chưa khai loại ⇒ vẫn tính là nhân viên.
+   */
+  opts: { nguoiLapScope?: "permission" | "nmcb" | "nmcb_staff" } = {},
 ): Promise<ReportApprovers> {
   const fid = actor.factoryId
   const [{ data: profiles, error }, { data: deptRow }] = await Promise.all([
@@ -32,7 +36,8 @@ export async function loadReportApprovers(
   const all = (profiles || []) as ProfileRow[]
   const ids = all.map((p) => p.id)
   const loadStaff = (cols: string) => supabaseAdmin.from("maintenance_staff").select(cols).eq("factory_id", fid).eq("active", true).in("profile_id", ids)
-  let staffRes = await loadStaff("profile_id, chuc_vu, chuc_vu_chinh_quyen, mac_dinh_ky")
+  let staffRes = await loadStaff("profile_id, chuc_vu, chuc_vu_chinh_quyen, mac_dinh_ky, loai_nhan_su")
+  if (staffRes.error) staffRes = await loadStaff("profile_id, chuc_vu, chuc_vu_chinh_quyen, mac_dinh_ky")
   if (staffRes.error) staffRes = await loadStaff("profile_id, chuc_vu, chuc_vu_chinh_quyen")
   const staffById = new Map<string, StaffRow>()
   for (const s of (staffRes.data || []) as unknown as StaffRow[]) if (s.profile_id) staffById.set(s.profile_id, s)
@@ -59,8 +64,18 @@ export async function loadReportApprovers(
     const d = (p.department || "").trim()
     return d.toUpperCase() === DEPT_CODE || (!!deptRow?.name && d.toLowerCase() === String(deptRow.name).toLowerCase())
   }
+  const isDirectorProfile = (p: ProfileRow) => {
+    const st = staffById.get(p.id)
+    return [st?.chuc_vu_chinh_quyen, st?.chuc_vu].some((v) => !!v && isDirector(v))
+  }
   let lapPool: ProfileRow[]
-  if (opts.nguoiLapScope === "nmcb") {
+  if (opts.nguoiLapScope === "nmcb_staff") {
+    const isWorker = (p: ProfileRow) => staffById.get(p.id)?.loai_nhan_su === "cong_nhan"
+    const nmcb = all.filter((p) => inNmcb(p) && !isWorker(p))
+    const base = nmcb.length ? nmcb : all.filter((p) => !isWorker(p))
+    const ids = new Set(base.map((p) => p.id))
+    lapPool = [...base, ...all.filter((p) => !ids.has(p.id) && isDirectorProfile(p))]
+  } else if (opts.nguoiLapScope === "nmcb") {
     const nmcb = all.filter(inNmcb)
     lapPool = nmcb.length ? nmcb : all
   } else {

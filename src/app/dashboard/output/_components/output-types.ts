@@ -11,6 +11,8 @@ export type WarnCode =
   | "DUPLICATE_IN_FILE"
   | "DUPLICATE_IN_SYSTEM"
   | "UNKNOWN_NOTE"
+  | "DRC_INVALID"
+  | "MN_FROM_HO"
 
 export interface ProductionRecord {
   id: string
@@ -204,12 +206,18 @@ WARN_SEVERITY.DUPLICATE_IN_SYSTEM = "amber"
 WARN_LABELS.UNKNOWN_NOTE = "Ghi chú lạ — chưa có trong danh mục"
 WARN_SEVERITY.UNKNOWN_NOTE = "red"
 
+WARN_LABELS.DRC_INVALID = "DRC ngoài 0–100% — sửa file"
+WARN_SEVERITY.DRC_INVALID = "red"
+
+WARN_LABELS.MN_FROM_HO = "Mủ nước lấy từ hồ đánh đông — bỏ qua số Mủ nước của file"
+WARN_SEVERITY.MN_FROM_HO = "slate"
+
 // 2 mã DUY NHẤT thực sự chặn import (throw Error trong handleConfirm), khác với phần còn
 // lại của warn_codes vốn chỉ là thông tin tham khảo, không chặn nghiệp vụ (xem
 // .claude/rules/15-output-module.md). DUPLICATE_IN_FILE chặn toàn bộ file (lỗi cấu trúc,
 // không thể bỏ qua từng dòng); UNKNOWN_NOTE chặn theo từng dòng, có thể "Nhập phần hợp lệ,
 // bỏ qua phần lỗi" ở bước xem trước.
-export const BLOCKING_WARN_CODES: ReadonlySet<WarnCode> = new Set(["DUPLICATE_IN_FILE", "UNKNOWN_NOTE"])
+export const BLOCKING_WARN_CODES: ReadonlySet<WarnCode> = new Set(["DUPLICATE_IN_FILE", "UNKNOWN_NOTE", "DRC_INVALID"])
 
 type DispatchKg = {
   mn_tuoi: number
@@ -245,22 +253,24 @@ async function syncStorageTotalsFromTripUids(
   const uniqueUids = [...new Set(tripRefs.filter(Boolean))]
   if (uniqueUids.length === 0) return
 
-  const ngans = await fetchAllPaginated<{ id: string; loai_nl: string; trips?: string[] }>((from, to) =>
+  const ngans = await fetchAllPaginated<{ id: string; loai_nl: string; trips?: string[]; la_ho?: boolean | null }>((from, to) =>
     supabase
       .from("ngans")
-      .select("id, loai_nl, trips")
+      // "*" để chạy cả khi chưa có cột la_ho (migration 20261251)
+      .select("*")
       .eq("factory_id", factoryId)
       .order("id")
       .range(from, to),
   ).catch((err: { message?: string }) => { throw new Error(err?.message || "Không tải được ngăn lưu") })
 
-  const affected = (ngans ?? []).filter((ngan: { trips?: string[] }) =>
-    (ngan.trips ?? []).some((uid) => uniqueUids.includes(uid)),
+  // Hồ Mủ nước bỏ qua: 1 chuyến chia nhiều hồ, KL hồ do RPC latex_tank_save tính.
+  const affected = (ngans ?? []).filter((ngan: { trips?: string[]; la_ho?: boolean | null }) =>
+    !ngan.la_ho && (ngan.trips ?? []).some((uid) => uniqueUids.includes(uid)),
   )
   if (affected.length === 0) return
 
   const allTripUids = [...new Set(affected.flatMap((ngan: { trips?: string[] }) => ngan.trips ?? []))]
-  const trips = await loadDispatchTripsByUids(factoryId, allTripUids)
+  const trips = await loadDispatchTripsByUids(factoryId, allTripUids, undefined, supabase)
   const tripMap = new Map(trips.map((trip) => [trip.ref, trip] as const))
 
   await Promise.all(

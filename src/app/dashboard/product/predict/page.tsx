@@ -22,6 +22,7 @@ import { ExpandableRow, ExpandHeaderCell } from "@/app/dashboard/_components/doc
 import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action";
 import { TransferPanel } from "@/app/dashboard/product/predict/_components/transfer-panel";
 import { supabase } from "@/lib/supabase";
+import { storageUnitLabel } from "@/lib/storage-status";
 import { ModalShell } from "@/app/dashboard/_components/modal-shell";
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper";
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select";
@@ -141,6 +142,8 @@ export default function ProductPredictPage() {
   const [ngans, setNgans] = useState<PredictAvailableNgan[]>([]);
   // Thứ tự trong mảng = thứ tự người dùng bấm chọn (FilterMultiSelect luôn append vào cuối)
   const [selectedNganIds, setSelectedNganIds] = useState<string[]>([]);
+  // Dây chuyền chọn TRƯỚC; danh sách ngăn / hồ lọc theo dây chuyền (thay việc đoán theo ngăn đầu tiên)
+  const [lineFilter, setLineFilter] = useState<"Mủ tạp" | "Mủ nước">("Mủ tạp");
   const [loaiCsr, setLoaiCsr] = useState("");
   const [loaiBanh, setLoaiBanh] = useState(35);
   const [boc, setBoc] = useState("");
@@ -239,7 +242,12 @@ export default function ProductPredictPage() {
 
   // day_chuyen dùng chung cho cả nhóm ngăn đã chọn — lấy theo ngăn đầu tiên (đã đảm bảo
   // cùng loại nguyên liệu ở bước chọn, vì UI không cho trộn Mủ tạp/Mủ nước — xem canCreate)
-  const dayChuyen = selectedNgans[0] ? normalizeDayChuyenFromLoaiNl(selectedNgans[0].loai_nl) : "Mủ tạp";
+  const dayChuyen = lineFilter;
+  const unitLabel = storageUnitLabel(lineFilter);
+  const lineNgans = useMemo(
+    () => ngans.filter((n) => normalizeDayChuyenFromLoaiNl(n.loai_nl) === lineFilter),
+    [ngans, lineFilter],
+  );
   const mixedDayChuyen = useMemo(
     () => new Set(selectedNgans.map((n) => normalizeDayChuyenFromLoaiNl(n.loai_nl))).size > 1,
     [selectedNgans],
@@ -269,6 +277,21 @@ export default function ProductPredictPage() {
       const defaultCsr = csrOptions[0];
       setLoaiCsr(defaultCsr);
       setLoaiBanh(getLoaiBanhOptions(defaultCsr, grade)[0] || 35);
+      // Hồ Mủ nước: gợi ý theo chủng loại dự kiến của hồ
+      if (lineFilter === "Mủ nước" && selectedNganIds[0]) {
+        void supabase
+          .from("latex_tanks")
+          .select("csr_du_kien")
+          .eq("ngan_id", selectedNganIds[0])
+          .maybeSingle()
+          .then(({ data }) => {
+            const c = (data as { csr_du_kien?: string | null } | null)?.csr_du_kien;
+            if (c && csrOptions.includes(c)) {
+              setLoaiCsr(c);
+              setLoaiBanh(getLoaiBanhOptions(c, grade)[0] || 35);
+            }
+          });
+      }
     }
     // Tự động nhận diện hậu tố mã lô theo nguồn gốc ngăn đầu tiên
     if (justSelected && suffix === null && selectedNgans[0]) {
@@ -1025,14 +1048,34 @@ export default function ProductPredictPage() {
               {/* Cột trái (PC) / trên cùng (mobile): chọn ngăn + thông số lô */}
               <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                 <div>
-                  <label className="mb-1.5 block text-xs font-bold text-slate-600">1. Chọn ngăn (được chọn nhiều)</label>
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    {(["Mủ tạp", "Mủ nước"] as const).map((dc) => (
+                      <button
+                        key={dc}
+                        type="button"
+                        onClick={() => {
+                          if (dc === lineFilter) return;
+                          setLineFilter(dc);
+                          setSelectedNganIds([]);
+                          setLoaiCsr("");
+                          setBoc("");
+                        }}
+                        className={`rounded-xl border-2 px-4 py-2 text-sm font-bold transition-colors ${
+                          lineFilter === dc ? "border-mod-600 bg-mod-50 text-mod-800" : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"
+                        }`}
+                      >
+                        {dc}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="mb-1.5 block text-xs font-bold text-slate-600">1. Chọn {unitLabel.toLowerCase()} (được chọn nhiều)</label>
                   <FilterMultiSelect
-                    options={ngans.map((n) => n.id)}
+                    options={lineNgans.map((n) => n.id)}
                     selected={selectedNganIds}
                     onChange={setSelectedNganIds}
                     labels={nganLabels}
-                    placeholder="-- Chọn ngăn --"
-                    searchPlaceholder="Tìm ngăn..."
+                    placeholder={`-- Chọn ${unitLabel.toLowerCase()} --`}
+                    searchPlaceholder={`Tìm ${unitLabel.toLowerCase()}...`}
                     className="min-w-0"
                   />
                   {selectedNgans.length > 1 && (

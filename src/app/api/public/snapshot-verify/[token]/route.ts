@@ -7,11 +7,17 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { checkPublicRateLimit } from "@/lib/public-rate-limit"
 import { computeDayLocks, sameIds } from "@/app/dashboard/product/confirm/report-snapshots-core"
 import { F01_DOC_CODE } from "@/lib/attendance/f01-model"
+import { computeApprovalKey, loadApprovalSourceState } from "@/lib/approval-snapshots/source"
+import {
+  APPROVAL_SNAPSHOT_LABEL,
+  isApprovalSnapshotKind,
+  type ApprovalEvent,
+} from "@/lib/approval-snapshots/types"
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export type SnapshotVerifyResponse = {
-  loai: "F09" | "F01" | "F02"
+  loai: "F09" | "F01" | "F02" | "dispatch" | "output_day" | "export_order" | "inventory_receipt" | "inventory_issue" | "inventory_transfer"
   tenPhieu: string
   maTaiLieu: string
   nhaMay: string
@@ -25,6 +31,8 @@ export type SnapshotVerifyResponse = {
   sizeBytes: number | null
   hieuLuc: boolean
   ghiChuHieuLuc: string
+  /** Các thao tác được bảo chứng (ghi sổ / duyệt) — chỉ phiếu có bản cứng loại mới (migration 20261249). */
+  suKien?: ApprovalEvent[]
 }
 
 async function profileName(id: string | null): Promise<string | null> {
@@ -133,6 +141,57 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
       ghiChuHieuLuc: hieuLuc
         ? "Đây là bản cứng hiện hành của phiếu."
         : "Phiếu đã được mở lại / duyệt lại và có bản cứng mới hơn — bản này không còn hiện hành.",
+    }
+    return NextResponse.json(body, { headers: { "Cache-Control": "no-store" } })
+  }
+
+  // 3. Phiếu đã duyệt / ghi sổ: Điều xe, Sản lượng ngày, Xuất hàng, Kho vật tư (migration 20261249)
+  const { data: apr, error: aprErr } = await sb
+    .from("approval_snapshots")
+    .select("id, factory_id, loai, nguon_id, ma_phieu, ngay, approval_key, su_kien, sha256, size_bytes, created_at")
+    .eq("verify_token", token)
+    .maybeSingle()
+  if (apr && !aprErr && isApprovalSnapshotKind(apr.loai)) {
+    const loai = apr.loai
+    const events = (Array.isArray(apr.su_kien) ? apr.su_kien : []) as ApprovalEvent[]
+    let hieuLuc = false
+    try {
+      const src = await loadApprovalSourceState(loai, apr.factory_id as string, apr.nguon_id as string)
+      const { data: latest } = await sb
+        .from("approval_snapshots")
+        .select("id")
+        .eq("factory_id", apr.factory_id)
+        .eq("loai", loai)
+        .eq("nguon_id", apr.nguon_id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      hieuLuc =
+        src.eligible &&
+        computeApprovalKey(src, loai, apr.nguon_id as string) === apr.approval_key &&
+        latest?.id === apr.id
+    } catch {
+      hieuLuc = false
+    }
+    const last = events.find((e) => e.kind === "duyet") || events[events.length - 1] || null
+    const body: SnapshotVerifyResponse = {
+      loai,
+      tenPhieu: APPROVAL_SNAPSHOT_LABEL[loai],
+      maTaiLieu: "—",
+      nhaMay: await factoryName(apr.factory_id as string),
+      ngay: (apr.ngay as string) || "",
+      maPhieu: (apr.ma_phieu as string) || null,
+      xacNhanNhan: last?.kind === "ghi_so" ? "Phiếu được ghi sổ bởi" : "Phiếu được duyệt bởi",
+      nguoiXacNhan: last?.ten ?? null,
+      xacNhanLuc: last?.luc ?? null,
+      luuLuc: apr.created_at as string,
+      sha256: apr.sha256 as string,
+      sizeBytes: (apr.size_bytes as number | null) ?? null,
+      hieuLuc,
+      ghiChuHieuLuc: hieuLuc
+        ? "Đây là bản cứng hiện hành của phiếu."
+        : "Phiếu đã được huỷ duyệt, huỷ phiếu hoặc sửa nội dung sau khi duyệt (đã có bản cứng mới hơn) — bản này không còn hiện hành.",
+      suKien: events,
     }
     return NextResponse.json(body, { headers: { "Cache-Control": "no-store" } })
   }

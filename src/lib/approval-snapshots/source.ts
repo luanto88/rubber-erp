@@ -1,0 +1,163 @@
+// Server-only (service role): đọc trạng thái duyệt THẬT của phiếu từ CSDL ⇒ sự kiện dấu bảo chứng + approval_key.
+// Dùng chung cho server action (sinh bản cứng) và API công khai /api/public/snapshot-verify (tính "còn hiện hành").
+import { createHash } from "crypto"
+import { getSupabaseAdmin } from "@/lib/supabase-admin"
+import type { ApprovalEvent, ApprovalSnapshotKind } from "@/lib/approval-snapshots/types"
+
+export type ApprovalSourceState = {
+  /** Phiếu tồn tại và thuộc nhà máy. */
+  exists: boolean
+  /** Đủ điều kiện lưu bản cứng. */
+  eligible: boolean
+  events: ApprovalEvent[]
+  maPhieu: string | null
+  ngay: string | null
+  /** Dấu vân tay NỘI DUNG phiếu — sửa phiếu sau khi duyệt (vd KL điều xe ghi ngược) ⇒ bản cứng cũ hết hiện hành. */
+  version: string
+}
+
+const EMPTY: ApprovalSourceState = { exists: false, eligible: false, events: [], maPhieu: null, ngay: null, version: "" }
+
+function fingerprint(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex").slice(0, 32)
+}
+
+const INVENTORY_TYPE: Record<string, "import" | "export" | "transfer"> = {
+  inventory_receipt: "import",
+  inventory_issue: "export",
+  inventory_transfer: "transfer",
+}
+
+function toIsoDate(raw: string | null | undefined): string | null {
+  const s = String(raw || "").trim()
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10)
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
+  if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`
+  return null
+}
+
+async function profileName(id: string | null | undefined): Promise<string | null> {
+  if (!id) return null
+  const { data } = await getSupabaseAdmin().from("profiles").select("full_name, username").eq("id", id).maybeSingle()
+  return (data?.full_name as string) || (data?.username as string) || null
+}
+
+/** Mã phiếu điều xe DX-ddmmyy/N — N = thứ tự created_at trong ngày (y hệt màn Điều xe). */
+async function dispatchCode(factoryId: string, entryId: string, isoDay: string): Promise<string> {
+  const [y, m, d] = isoDay.split("-")
+  const { data } = await getSupabaseAdmin()
+    .from("dispatch_entries")
+    .select("id, created_at")
+    .eq("factory_id", factoryId)
+    .in("ngay", [isoDay, `${d}/${m}/${y}`])
+  const group = [...(data || [])].sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")))
+  const seq = Math.max(1, group.findIndex((x) => x.id === entryId) + 1)
+  return `DX-${d}${m}${y.slice(-2)}/${seq}`
+}
+
+export async function loadApprovalSourceState(
+  loai: ApprovalSnapshotKind,
+  factoryId: string,
+  nguonId: string,
+): Promise<ApprovalSourceState> {
+  const sb = getSupabaseAdmin()
+
+  if (loai === "dispatch") {
+    const { data, error } = await sb
+      .from("dispatch_entries")
+      .select("id, factory_id, ngay, trang_thai_duyet, nguoi_duyet_ten, duyet_luc, chung_nhan, day_chuyen, rows")
+      .eq("id", nguonId)
+      .maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!data || data.factory_id !== factoryId) return EMPTY
+    const ngay = toIsoDate(data.ngay as string)
+    const approved = data.trang_thai_duyet === "da_duyet" && !!data.duyet_luc
+    return {
+      exists: true,
+      eligible: approved,
+      events: approved ? [{ kind: "duyet", ten: (data.nguoi_duyet_ten as string) || "Người duyệt", luc: data.duyet_luc as string }] : [],
+      maPhieu: ngay ? await dispatchCode(factoryId, nguonId, ngay) : null,
+      ngay,
+      version: fingerprint([data.ngay, data.chung_nhan, data.day_chuyen, data.rows]),
+    }
+  }
+
+  if (loai === "output_day") {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nguonId)) return EMPTY
+    const { data, error } = await sb
+      .from("output_day_approvals")
+      .select("nguoi_duyet_ten, duyet_luc")
+      .eq("factory_id", factoryId)
+      .eq("ngay", nguonId)
+      .eq("trang_thai", "da_duyet")
+      .maybeSingle()
+    if (error) throw new Error(error.message)
+    const [y, m, d] = nguonId.split("-")
+    return {
+      exists: true,
+      eligible: !!data,
+      events: data ? [{ kind: "duyet", ten: (data.nguoi_duyet_ten as string) || "Người duyệt", luc: data.duyet_luc as string }] : [],
+      maPhieu: `SL-${d}${m}${y.slice(-2)}`,
+      ngay: nguonId,
+      // Ngày đã duyệt bị khoá sửa ở CSDL ⇒ nội dung cố định theo lần duyệt.
+      version: "",
+    }
+  }
+
+  if (loai === "export_order") {
+    const { data, error } = await sb
+      .from("export_orders")
+      .select("*")
+      .eq("id", nguonId)
+      .maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!data || data.factory_id !== factoryId) return EMPTY
+    const approved = data.trang_thai === "da_phe_duyet" && !!data.approved_at
+    const ten = approved ? ((data.approved_by_name as string) || (await profileName(data.approved_by as string)) || "Người duyệt") : ""
+    return {
+      exists: true,
+      eligible: approved,
+      events: approved ? [{ kind: "duyet", ten, luc: data.approved_at as string }] : [],
+      maPhieu: (data.ma_don as string) || null,
+      ngay: toIsoDate(data.ngay as string),
+      version: fingerprint([
+        data.ma_don, data.ngay, data.customer_id, data.so_thong_bao, data.so_hoa_don, data.so_hop_dong, data.chung_loai,
+        data.loai_pallet, data.xuat_nap, data.loai_banh, data.loai_boc, data.vehicles, data.assignments, data.tong_banh,
+      ]),
+    }
+  }
+
+  // Kho vật tư
+  const docType = INVENTORY_TYPE[loai]
+  const { data, error } = await sb
+    .from("inventory_documents")
+    .select("*")
+    .eq("id", nguonId)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  if (!data || data.factory_id !== factoryId || data.document_type !== docType) return EMPTY
+  const posted = data.status === "posted" && !!data.posted_at
+  const events: ApprovalEvent[] = []
+  if (posted) {
+    events.push({ kind: "ghi_so", ten: (await profileName(data.posted_by as string)) || "Người ghi sổ", luc: data.posted_at as string })
+    if (docType !== "transfer" && data.approved_at) {
+      events.push({ kind: "duyet", ten: (data.approved_by_name as string) || (await profileName(data.approved_by as string)) || "Người duyệt", luc: data.approved_at as string })
+    }
+  }
+  const eligible = posted && (docType === "transfer" || !!data.approved_at)
+  return {
+    exists: true,
+    eligible,
+    events,
+    maPhieu: (data.document_code as string) || null,
+    ngay: toIsoDate(data.document_date as string),
+    // Phiếu đã ghi sổ không sửa được (chỉ huỷ) ⇒ nội dung cố định.
+    version: "",
+  }
+}
+
+/** Băm các sự kiện hiện hành — đổi người / giờ duyệt (huỷ duyệt rồi duyệt lại) ⇒ key đổi. */
+export function computeApprovalKey(state: Pick<ApprovalSourceState, "events" | "version">, loai: ApprovalSnapshotKind, nguonId: string): string {
+  const body = [loai, nguonId, state.version, ...state.events.map((e) => `${e.kind}:${new Date(e.luc).toISOString()}:${e.ten}`)].join("|")
+  return createHash("sha256").update(body).digest("hex")
+}

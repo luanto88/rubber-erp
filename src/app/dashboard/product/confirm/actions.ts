@@ -222,16 +222,19 @@ export type ActiveNganOption = { id: string; ma_ngan: string; ten_ngan: string; 
 
 // Fallback khi ngăn dự kiến của kiện này bị null (dữ liệu cũ/đã bị bỏ gán) — cho phép người
 // dùng chọn tay một ngăn đang hoạt động thay vì bị kẹt không thể gửi.
-export async function loadActiveNgansForFactory(factoryId: string): Promise<ActiveNganOption[]> {
+export async function loadActiveNgansForFactory(factoryId: string, dayChuyen?: string | null): Promise<ActiveNganOption[]> {
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
     .from("ngans")
     .select("id,ma_ngan,ten_ngan,loai_nl")
     .eq("factory_id", factoryId)
     .in("trang_thai", ["Chờ sản xuất", "Đang sản xuất"])
+    .gt("tong_kho", 0)
     .order("ten_ngan", { ascending: true });
   if (error) throw new Error(error.message);
-  return (data || []) as ActiveNganOption[];
+  const rows = (data || []) as ActiveNganOption[];
+  // Chỉ ngăn / hồ cùng dây chuyền với chủng loại của kiện (Mủ nước ⇒ hồ, Mủ tạp ⇒ ngăn)
+  return dayChuyen ? rows.filter((r) => dayChuyenFromLoaiNl(r.loai_nl) === dayChuyen) : rows;
 }
 
 // ─── Đổi ngăn nguồn của 1 kiện theo kế hoạch dự đoán (trước khi "Gửi tất cả") ───────────────
@@ -286,12 +289,15 @@ async function computeSwappableNgans(
   maLo: string,
   currentNganId: string | null,
   dayChuyen: string | null,
+  scannedKg?: number | null,
 ): Promise<SwappableNganOption[]> {
-  const kienWeight = await loadPredictionKienWeight(factoryId, maLo);
+  const kienWeight = scannedKg && scannedKg > 0 ? scannedKg : await loadPredictionKienWeight(factoryId, maLo);
   if (!kienWeight) return [];
   const rows = await loadSwapCandidateNgans(factoryId);
   return rows
     .filter((r) => r.ngan.id !== currentNganId)
+    // Kiện đã quét chỉ sang hồ đang sản xuất
+    .filter((r) => r.ngan.trang_thai !== "Đóng" && (!scannedKg || r.ngan.trang_thai === "Đang sản xuất"))
     .filter((r) => !dayChuyen || dayChuyenFromLoaiNl(r.ngan.loai_nl) === dayChuyen)
     .map((r) => {
       const tongKho = Number(r.ngan.tong_kho || 0);
@@ -310,10 +316,14 @@ async function computeSwappableNgans(
 // Điều kiện đổi ngăn — nguồn sự thật DUY NHẤT (client không tự quyết): kiện theo dự đoán, chưa có
 // bành thật lẫn nháp của BẤT KỲ ai, và ngăn đang dùng chính là ngăn kế hoạch (1 kiện 1 ngăn).
 function evaluateSwapEligibility(lookup: ConfirmKienLookup):
-  | { ok: true; nganId: string }
+  | { ok: true; nganId: string; scanned?: boolean }
   | { ok: false; code: SwapBlockCode; reason: string } {
   if (lookup.status === "not_found") {
     return { ok: false, code: "not_found", reason: "Không tìm thấy lô/kiện." };
+  }
+  // Mủ nước: kiện ĐÃ QUÉT đổi được hồ (RPC swap_scanned_kien_tank tách giao dịch), miễn không còn nháp.
+  if (lookup.dayChuyen === "Mủ nước" && lookup.existingBanh > 0 && lookup.pendingDraftBanh <= 0 && lookup.nganId) {
+    return { ok: true, nganId: lookup.nganId, scanned: true };
   }
   if (lookup.existingBanh > 0 || lookup.status === "produced") {
     return {
@@ -350,7 +360,8 @@ export async function loadKienSwapContext(
   const lookup = await resolveKienForConfirm(factoryId, maLo, kien);
   const eligible = evaluateSwapEligibility(lookup);
   if (!eligible.ok) return { canSwap: false, code: eligible.code, reason: eligible.reason };
-  const options = await computeSwappableNgans(factoryId, maLo, eligible.nganId, lookup.dayChuyen);
+  const scannedKg = eligible.scanned ? lookup.existingBanh * Number(lookup.loaiBanh || 0) : null;
+  const options = await computeSwappableNgans(factoryId, maLo, eligible.nganId, lookup.dayChuyen, scannedKg);
   return {
     canSwap: true,
     maLo,
@@ -427,6 +438,29 @@ export async function swapKienNgan(input: {
   const lookup = await resolveKienForConfirm(input.factoryId, input.maLo.trim(), input.kien);
   const eligible = evaluateSwapEligibility(lookup);
   if (!eligible.ok) return { success: false, error: eligible.reason };
+  if (eligible.scanned) {
+    try {
+      const scannedKg = lookup.existingBanh * Number(lookup.loaiBanh || 0);
+      const options = await computeSwappableNgans(input.factoryId, input.maLo.trim(), eligible.nganId, lookup.dayChuyen, scannedKg);
+      const target = options.find((o) => o.id === input.newNganId);
+      if (!target) return { success: false, error: "Hồ này không nhận được kiện (khác dây chuyền hoặc không đang sản xuất)." };
+      if (!target.fits) return { success: false, error: `${target.ten_ngan || target.ma_ngan} sẽ vượt 110% (${target.pctAfter}%) nếu nhận thêm kiện này.` };
+      const supabase = getSupabaseAdmin();
+      const { data: prof } = await supabase.from("profiles").select("role").eq("id", userId).maybeSingle();
+      const { error } = await supabase.rpc("swap_scanned_kien_tank", {
+        p_factory_id: input.factoryId,
+        p_ma_lo: input.maLo.trim(),
+        p_kien: input.kien,
+        p_new_ngan_id: input.newNganId,
+        p_actor_id: userId,
+        p_is_admin: (prof as { role?: string } | null)?.role === "admin",
+      });
+      if (error) return { success: false, error: error.message };
+      return { success: true, nganMa: target.ma_ngan, nganTen: target.ten_ngan };
+    } catch (err) {
+      return { success: false, error: err instanceof Error ? err.message : "Lỗi không xác định khi đổi hồ." };
+    }
+  }
   return swapKienNganInternal({
     factoryId: input.factoryId,
     maLo: input.maLo,
@@ -1201,10 +1235,13 @@ export type ShiftReportLotRow = {
   nguoiNhap: string;
   /** GĐ5 — nguồn theo hậu tố mã lô: "NT" | "TM" | "GC" | "TL" (hoặc nhãn hậu tố lạ). */
   nguon: string;
+  /** Nhãn nguồn gốc đầy đủ giống F12: "Công ty" | "Thu mua" | "Gia công" | "Thanh lý". */
+  nguonGoc: string;
 };
 
 export type ShiftReportGroupRow = {
   loaiCsr: string;
+  nguonGoc: string;
   loaiBanh: number;
   boc: string;
   pallet: string;
@@ -1571,6 +1608,7 @@ export async function loadShiftReportData(
   const bySection = new Map<string, ShiftReportLotRow[]>();
   for (const entry of byGroupKey.values()) {
     const nganMaList = [...entry.nganMas].map((id) => nganMaById.get(id)).filter((v): v is string => !!v);
+    const nguonGoc = nguonOfSuffix(suffixOfMaLo(entry.maLo));
     const row: ShiftReportLotRow = {
       maLo: entry.maLo,
       loaiCsr: entry.loaiCsr,
@@ -1583,7 +1621,8 @@ export async function loadShiftReportData(
       nganMa: [...new Set(nganMaList)].join(", ") || "—",
       hoanThanhAt: entry.hoanThanhAt,
       nguoiNhap: entry.nguoiNhap,
-      nguon: nguonShortCode(nguonOfSuffix(suffixOfMaLo(entry.maLo))),
+      nguon: nguonShortCode(nguonGoc),
+      nguonGoc,
     };
     const list = bySection.get(entry.ca) || [];
     list.push(row);
@@ -1620,12 +1659,20 @@ export async function loadShiftReportData(
 
   const allRows = sections.flatMap((s) => s.rows);
 
-  // Tổng hợp theo Loại CSR - Loại bành - Bọc - Loại pallet, GỘP CHUNG CẢ NGÀY (không tách theo
-  // ca — đã chốt với người dùng: bảng tổng vẫn tổng hợp chung như cũ dù có nhiều ca).
+  // Tổng hợp theo Loại CSR - Nguồn gốc (Công ty / Thu mua / Gia công) - Loại bành - Bọc - Loại pallet,
+  // GỘP CHUNG CẢ NGÀY (không tách theo ca).
   const byGroupMap = new Map<string, ShiftReportGroupRow>();
   for (const r of allRows) {
-    const key = `${r.loaiCsr}||${r.loaiBanh}||${r.boc}||${r.pallet}`;
-    const acc = byGroupMap.get(key) || { loaiCsr: r.loaiCsr, loaiBanh: r.loaiBanh, boc: r.boc, pallet: r.pallet, soBanh: 0, soKg: 0 };
+    const key = `${r.loaiCsr}||${r.nguonGoc}||${r.loaiBanh}||${r.boc}||${r.pallet}`;
+    const acc = byGroupMap.get(key) || {
+      loaiCsr: r.loaiCsr,
+      nguonGoc: r.nguonGoc,
+      loaiBanh: r.loaiBanh,
+      boc: r.boc,
+      pallet: r.pallet,
+      soBanh: 0,
+      soKg: 0,
+    };
     acc.soBanh += r.soBanh;
     acc.soKg += r.soKg;
     byGroupMap.set(key, acc);
