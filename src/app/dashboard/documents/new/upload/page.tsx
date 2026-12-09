@@ -51,7 +51,8 @@ export default function UploadVanBanPage() {
     ghi_chu: "",
     pham_vi: "Cong_ty" as "Cong_ty" | "Don_vi",
     // `cap_tl` đã bỏ 2026-09-05, `phan_loai` (Thường/Mật) đã bỏ 2026-09-06 — xem khối form bên dưới
-    che_do_xem: "cong_khai",
+    // Từ 2026-12-09: mặc định là `gioi_han` (vẫn cho phép chọn lại `cong_khai` nếu cần).
+    che_do_xem: "gioi_han",
     soan_thao_user_id: "",
     phe_duyet_user_id: "",
   })

@@ -2,6 +2,7 @@ import { PDFDocument, PDFFont, PDFPage, rgb } from "pdf-lib"
 import fontkit from "@pdf-lib/fontkit"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import type { ChucVuKey, SignTemplateBox } from "@/lib/signing/templates"
+import { QR_DEFAULT_PT } from "@/lib/signing/qr-layout"
 import type { NameStyle } from "@/lib/signing/stamp-pdf"
 import {
   loadSignerNameFont,
@@ -20,7 +21,6 @@ import {
   resolveEffectiveNoteLayout,
   resolveEffectiveQrRect,
   resolveEffectiveSubLayout,
-  squareRect,
   type TemplateAnchorBox,
   type TemplateBoxesPlacement,
   type TemplateNoteBox,
@@ -524,7 +524,7 @@ export async function stampPdfWithTemplate(params: {
         // Người soạn thảo quy định KHUNG + neo trang của QR trong mẫu; người ký ĐẦU TIÊN được
         // xê dịch QR bên trong khung đó (`box.layout`), các lượt ký sau dùng lại đúng vị trí ấy.
         for (const box of params.qrEntry.boxes) {
-          const rect = squareRect(resolveEffectiveQrRect(box))
+          const rect = resolveEffectiveQrRect(box)
           for (const pageNo of resolveAnchorPages(box, pageCount)) {
             pages[pageNo - 1].drawImage(qrImage, rect)
           }
@@ -534,7 +534,7 @@ export async function stampPdfWithTemplate(params: {
         // im lặng làm mất QR tra cứu công khai của văn bản.
         for (const p of pages) {
           const { width, height } = p.getSize()
-          const qrSize = 54
+          const qrSize = QR_DEFAULT_PT
           const margin = 20
           p.drawImage(qrImage, {
             x: width - qrSize - margin,

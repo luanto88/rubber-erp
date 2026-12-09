@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { squareRect } from "@/lib/signing/template-layout"
+import { QR_DEFAULT_PT, QR_MIN_PT } from "@/lib/signing/qr-layout"
 import { createClient } from "@supabase/supabase-js"
 import { PDFDocument, PDFFont, PDFPage, rgb } from "pdf-lib"
 import { jwtVerify } from "jose"
@@ -270,12 +271,12 @@ function isConDoc(loaiTaiLieu: string | null, phanLoaiTl: string | null): boolea
   return false
 }
 
-/** Lưới an toàn: QR không bao giờ lớn hơn 25 mm (71 pt) dù client gửi ô to — giữ tâm (2026-12-06). */
-const QR_MAX_SIDE_PT = 71
-function capQrSide<T extends { x: number; y: number; width: number; height: number }>(r: T): T {
-  if (!(r.width > QR_MAX_SIDE_PT)) return r
-  const side = QR_MAX_SIDE_PT
-  return { ...r, x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side }
+/** Chuẩn hoá QR vuông tối thiểu 8 mm (QR_MIN_PT), không áp trần cứng 25 mm (2026-12-09). */
+function normalizeQrSquareMin<T extends { x: number; y: number; width: number; height: number }>(r: T): T {
+  const sq = squareRect(r)
+  if (sq.width >= QR_MIN_PT) return sq
+  const side = QR_MIN_PT
+  return { ...sq, x: Math.max(0, sq.x - (side - sq.width) / 2), y: Math.max(0, sq.y - (side - sq.height) / 2), width: side, height: side }
 }
 
 /**
@@ -504,7 +505,7 @@ function classifyFooterLine(searchText: string, maTl: string): FooterLineClass {
 }
 
 async function drawDefaultChildQr(pdfDoc: PDFDocument, page: PDFPage, qrBuffer: Buffer) {
-  const qrSize = 34
+  const qrSize = QR_DEFAULT_PT
   const qrMargin = 18
   const qrImage = await pdfDoc.embedPng(qrBuffer)
   page.drawImage(qrImage, {
@@ -1396,14 +1397,14 @@ export async function POST(req: NextRequest) {
       typeof soanPlacement.qrWidth === "number" &&
       typeof soanPlacement.qrHeight === "number"
     )
-      ? capQrSide(squareRect({
+      ? normalizeQrSquareMin({
           x: soanPlacement.qrX,
           y: soanPlacement.qrY,
           width: soanPlacement.qrWidth,
           height: soanPlacement.qrHeight,
           page: soanPlacement.qrPage || 1,
           allPages: Boolean(soanPlacement.qrAllPages),
-        }))
+        })
       : null
 
     const [pSoan, pXem, pPhe] = await Promise.all([

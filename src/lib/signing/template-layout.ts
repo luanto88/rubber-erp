@@ -1,4 +1,5 @@
 import type { ChucVuKey, SignTemplateAnchor, SignTemplateSignAsKey } from "@/lib/signing/templates"
+import { clampSquareQrInRegion, resolveEffectiveQrSquare } from "@/lib/signing/qr-layout"
 
 // Bố cục các khối con BÊN TRONG một khung mẫu `mau_vi_tri`.
 //
@@ -461,7 +462,7 @@ export function qrLayoutAlreadySet(entry: TemplateQrPlacement | null | undefined
 export function sanitizeQrRect(incoming: unknown, box: TemplateQrBox): LayoutRect | null {
   const rect = readRect(incoming)
   if (!rect) return null
-  return clampRectToBox(rect, box)
+  return clampSquareQrInRegion(rect, box)
 }
 
 export function applyQrLayoutToEntry(entry: TemplateQrPlacement, incoming: unknown): TemplateQrPlacement {
@@ -475,10 +476,9 @@ export function applyQrLayoutToEntry(entry: TemplateQrPlacement, incoming: unkno
   }
 }
 
-/** Không có layout → QR chiếm trọn khung mẫu (hành vi trước 2026-09-05). */
+/** Không có layout → QR vuông đặt giữa khung mẫu (thống nhất với ISO từ 2026-12-09). */
 export function resolveEffectiveQrRect(box: TemplateQrBox): LayoutRect {
-  if (box.layout) return clampRectToBox(box.layout, box)
-  return { x: box.x, y: box.y, width: box.width, height: box.height }
+  return resolveEffectiveQrSquare(box)
 }
 
 /**

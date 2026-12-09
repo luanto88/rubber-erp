@@ -92,7 +92,8 @@ export default function NewDocumentPage() {
     ten_van_ban: "",
     // `cap_tl` đã bỏ khỏi form 2026-09-05 — số bước ký do người soạn thảo tự chọn.
     // `phan_loai` (Thường/Mật) đã bỏ 2026-09-06 — thay bằng `che_do_xem` (phạm vi hiển thị thật).
-    che_do_xem: "cong_khai",
+    // Từ 2026-12-09: mặc định là `gioi_han` (vẫn cho phép chọn lại `cong_khai` nếu cần).
+    che_do_xem: "gioi_han",
     pham_vi: "Cong_ty",        // 'Cong_ty' | 'Don_vi'
     phe_duyet_user_id: "",
     ghi_chu: "",

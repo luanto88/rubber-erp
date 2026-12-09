@@ -30,6 +30,7 @@ import {
   VAN_BAN_SIGNER_NAME_STYLE,
   type ExtraSignaturePlacement,
 } from "@/lib/signing/stamp-pdf"
+import { QR_DEFAULT_PT } from "@/lib/signing/qr-layout"
 import { getLatestSignTemplate } from "@/lib/signing/templates"
 import {
   buildPlacementKyFromTemplate,
@@ -503,7 +504,7 @@ async function stampPdfStep(
       const qrImage = await pdfDoc.embedPng(qrBuf)
       for (const p of pages) {
         const { width, height } = p.getSize()
-        const qrSize = 54
+        const qrSize = QR_DEFAULT_PT
         const margin = 20
         const x = qrBox?.x ?? width - qrSize - margin
         const y = qrBox?.y ?? height - qrSize - margin

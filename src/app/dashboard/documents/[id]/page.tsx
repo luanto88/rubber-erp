@@ -5,12 +5,13 @@ import type { RefObject } from "react"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import Draggable from "react-draggable"
 import { Resizable } from "re-resizable"
-import { QRCodeSVG } from "qrcode.react"
 import { supabase } from "@/lib/supabase"
 import { getActiveFactoryId, hydrateActiveSession, hasPermission } from "@/lib/auth"
 import { fetchSecureUrl, openSecureFile } from "@/app/dashboard/_components/secure-file-open"
 import { DocumentsShell } from "../_components/documents-shell"
 import { EditDocModal } from "../_components/edit-doc-modal"
+import { VanBanDistributionModal } from "../_components/van-ban-distribution-modal"
+import { VanBanDistributionTab } from "../_components/van-ban-distribution-tab"
 import {
   LOAI_VAN_BAN_LABEL,
   CHE_DO_XEM_COLOR,
@@ -89,7 +90,7 @@ import { DetailPageHeader, HeaderButton } from "@/app/dashboard/_components/doc-
 import { SignActionBox, type SignAction } from "@/app/dashboard/_components/doc-ui/sign-action-box"
 import { TimelineSteps, TimelineProgress, type TimelineStepItem } from "@/app/dashboard/_components/doc-ui/timeline-steps"
 import { StatusSummaryBar } from "@/app/dashboard/_components/doc-ui/inspector-card"
-import { computeAutoFitFontSize } from "@/lib/signing/text-fit"
+import { computeAutoFitFontSize, computeSnugBoxSize, computeSnugTextRectPt } from "@/lib/signing/text-fit"
 import { ReasonConfirmDialog } from "../../_components/reason-confirm-dialog"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { PinDialog } from "@/app/dashboard/_components/doc-ui/pin-dialog"
@@ -104,11 +105,12 @@ import {
 } from "@/app/dashboard/_components/doc-ui/sign-workspace-shell"
 import { SignZoomFrame, SignZoomProvider, useSignZoom, useSignZoomValue } from "@/app/dashboard/_components/doc-ui/sign-zoom"
 import { ensurePdfjsWorker } from "@/app/dashboard/_components/doc-ui/pdfjs-worker"
+import { QrAdjustBox } from "@/app/dashboard/_components/doc-ui/qr-adjust-box"
+import { QR_DEFAULT_PT, clampSquareQrInRegion } from "@/lib/signing/qr-layout"
 
 const STORAGE_BUCKET = "iso-documents"
 
 type NguoiKyEntry = { ten: string; chuc_vu: string; ky_at: string; is_kt?: boolean; sign_as?: SignAsType }
-type DistUser = { id: string; full_name: string; department: string; role: string; alreadyReceived: string[] }
 
 /** Người dùng trong 1 phòng ban — trả về bởi GET /api/documents/dept-users */
 type DeptUser = { id: string; full_name: string; username: string; role: string; department: string }
@@ -250,8 +252,8 @@ function SignBlockCard({
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => { e.stopPropagation(); onToggle() }}
         title={toggleTitle}
-        // Icon mắt ở GÓC PHẢI TRÊN, ra ngoài khung — tách xa núm co giãn (góc phải dưới) để dễ bấm (2026-12-06).
-        className={`absolute -top-3.5 -right-3.5 h-6 w-6 rounded-full bg-white shadow ring-1 ring-slate-200 flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-slate-50 ${
+        // Icon mắt ở GÓC TRÁI TRÊN, ra ngoài khung — tách hẳn khỏi núm co giãn góc phải dưới của thẻ Chữ ký phía trên (2026-12-09).
+        className={`absolute -top-3.5 -left-3.5 h-6 w-6 rounded-full bg-white shadow ring-1 ring-slate-200 flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-slate-50 ${
           active ? toneCls.eye : "text-slate-400 hover:text-slate-700"
         }`}
       >
@@ -282,18 +284,54 @@ type SignBlockKey = "sig" | "name" | "chuc_vu" | "prefix"
  */
 function buildDefaultLockedLayout(
   box: TemplateSignBox,
+  signerName: string,
   chucVu: string,
   prefixText: string,
 ): LockedBoxLayout {
   const withName = box.show_name
   const withChucVu = box.show_chuc_vu && !!chucVu
   const withPrefix = !!prefixText
-  const d = computeDefaultSubLayout(box, { withName, withChucVu, withPrefix })
+
+  // Khung bao Tên / Chức vụ / Tiền tố ôm sát kích thước chữ thực tế (Snug Fit, 2026-12-09),
+  // căn giữa ngang trong khung ký để không kéo rộng/cao thừa khoảng trắng.
+  const nameRect = withName
+    ? computeSnugTextRectPt(signerName, "name", box, box.y, SIGN_TEXT_FONT_SIZE_PT)
+    : null
+  const chucVuY = withName && nameRect ? nameRect.y + nameRect.height + 2 : box.y
+  const chucVuRect = withChucVu
+    ? computeSnugTextRectPt(chucVu, "chuc_vu", box, chucVuY, SIGN_TEXT_FONT_SIZE_PT)
+    : null
+  const prefixRect = withPrefix
+    ? computeSnugTextRectPt(
+        prefixText,
+        "prefix",
+        box,
+        box.y + box.height - computeSnugBoxSize(prefixText, "prefix", 1.0, SIGN_PREFIX_FONT_SIZE_PT).h,
+        SIGN_PREFIX_FONT_SIZE_PT,
+      )
+    : null
+
+  const bottomUsedTop = chucVuRect
+    ? chucVuRect.y + chucVuRect.height + 2
+    : nameRect
+      ? nameRect.y + nameRect.height + 2
+      : box.y
+  const topLimit = prefixRect ? prefixRect.y - 2 : box.y + box.height
+  const sigRect = clampRectToBox(
+    {
+      x: box.x,
+      y: bottomUsedTop,
+      width: box.width,
+      height: Math.max(12, topLimit - bottomUsedTop),
+    },
+    box,
+  )
+
   return {
-    sig: d.sig,
-    name: d.name,
-    chuc_vu: d.chuc_vu,
-    prefix: d.prefix,
+    sig: sigRect,
+    name: nameRect,
+    chuc_vu: chucVuRect,
+    prefix: prefixRect,
     show_name: withName,
     show_chuc_vu: withChucVu,
     show_prefix: withPrefix,
@@ -419,6 +457,7 @@ function SignPlacementModal({
   const pdfDocRef = useRef<any>(null)
   const [currentPage, setCurrentPage] = useState(1)
   const [numPages, setNumPages] = useState(1)
+  const [pdfPageW, setPdfPageW] = useState(595.28) // A4 default
   const [pdfPageH, setPdfPageH] = useState(841.89) // A4 default
   const [pdfScale, setPdfScale] = useState(1.5)
   const [canvasReady, setCanvasReady] = useState(false)
@@ -479,9 +518,11 @@ function SignPlacementModal({
   useEffect(() => {
     if (!lockedEntry) { setLockedLayouts([]); return }
     setLockedLayouts(
-      lockedEntry.boxes.map((box) => buildDefaultLockedLayout(box, resolveBoxChucVu(box), lockedPrefixText)),
+      lockedEntry.boxes.map((box) =>
+        buildDefaultLockedLayout(box, userName || "Người ký", resolveBoxChucVu(box), lockedPrefixText),
+      ),
     )
-  }, [lockedEntry, resolveBoxChucVu, lockedPrefixText])
+  }, [lockedEntry, userName, resolveBoxChucVu, lockedPrefixText])
 
   useEffect(() => {
     if (!lockedGhiChuBox) { setNoteLayout(null); return }
@@ -496,7 +537,6 @@ function SignPlacementModal({
   const sigNodeRef = useRef<HTMLDivElement>(null)
   const nameNodeRef = useRef<HTMLDivElement>(null)
   const prefixNodeRef = useRef<HTMLDivElement>(null)
-  const qrNodeRef = useRef<HTMLDivElement>(null)
 
   // Render 1 trang PDF lên canvas — tách riêng để gọi lại khi đổi trang, không
   // phải load lại toàn bộ file. Tính lại viewport/scale mỗi lần vì kích thước
@@ -539,6 +579,7 @@ function SignPlacementModal({
 
     const unscaledViewport = page.getViewport({ scale: 1 })
     setPdfScale(scale)
+    setPdfPageW(unscaledViewport.width)
     setPdfPageH(unscaledViewport.height)
   }
 
@@ -562,10 +603,13 @@ function SignPlacementModal({
       if (cancelled) return
 
       const { w: cW, h: cH } = canvasCssSize(canvasRef.current)
+      const snugName = computeSnugBoxSize(userName || "Người ký", "name", 1.5, SIGN_TEXT_FONT_SIZE_PT)
+      const snugPrefix = computeSnugBoxSize("KT.", "prefix", 1.5, SIGN_PREFIX_FONT_SIZE_PT)
+      const qrDefaultPx = Math.round(QR_DEFAULT_PT * 1.5)
       setSigState({ x: 60, y: cH - 120, w: 140, h: 60 })
-      setNameState({ x: 60, y: cH - 55, w: 140, h: 24 })
-      setPrefixState({ x: 220, y: cH - 55, w: 60, h: 24 })
-      setQrState({ x: Math.max(20, cW - 90), y: 20, w: 70, h: 70 })
+      setNameState({ x: 60 + Math.max(0, (140 - snugName.w) / 2), y: cH - 55, w: snugName.w, h: snugName.h })
+      setPrefixState({ x: 220, y: cH - 55, w: snugPrefix.w, h: snugPrefix.h })
+      setQrState({ x: Math.max(20, cW - qrDefaultPx - 20), y: 20, w: qrDefaultPx, h: qrDefaultPx })
       setCanvasReady(true)
 
       // ── Rail thumbnail: tái dùng đúng `pdf` vừa load, KHÔNG getDocument() lần 2 ──
@@ -758,10 +802,10 @@ function SignPlacementModal({
     setNoteLayout((prev) => (prev ? { ...prev, [key]: clamped } : prev))
   }
 
-  /** Kéo/resize QR — chỉ mở cho lượt ký đầu tiên, và luôn nằm trong khung QR của mẫu. */
-  const setQrRectFromCanvas = (canX: number, canY: number, canW: number, canH: number) => {
+  /** Kéo/resize QR — chỉ mở cho lượt ký đầu tiên, luôn vuông ≥ 8 mm trong khung QR của mẫu. */
+  const setQrRectFromPt = (next: LayoutRect) => {
     if (!lockedQrBox || !lockedQrAdjustable) return
-    setQrRect(clampRectToBox(toPdf(canX, canY, canW, canH), lockedQrBox))
+    setQrRect(clampSquareQrInRegion(next, lockedQrBox))
   }
 
   // Xác thực PIN thật qua server (mirror handlePinConfirm của
@@ -1350,7 +1394,7 @@ function SignPlacementModal({
                             ) : (
                               <span className="text-[10px] text-slate-400">Ẩn tên</span>
                             )}
-                            <div className="absolute -top-3 -right-3 flex items-center gap-1" style={{ zIndex: 20 }}>
+                            <div className="absolute -top-3 -left-3 flex items-center gap-1" style={{ zIndex: 20 }}>
                               <button
                                 type="button"
                                 onMouseDown={(e) => e.stopPropagation()}
@@ -1433,40 +1477,16 @@ function SignPlacementModal({
                       </Draggable>
                     )}
 
-                    {/* QR — chỉ hiện ở lượt ký đầu tiên của cả văn bản (allowQrPlacement),
-                        vị trí đặt ở đây được server lưu lại và tái dùng cho mọi lượt ký sau */}
+                    {/* QR — chỉ hiện ở lượt ký đầu tiên của cả văn bản (allowQrPlacement), dùng QrAdjustBox thống nhất */}
                     {allowQrPlacement && (
-                      <Draggable
-                        scale={zoom}
-                        nodeRef={qrNodeRef as RefObject<HTMLElement>}
-                        position={{ x: qrState.x, y: qrState.y }}
-                        onStop={(_, d) => setQrState((p) => ({ ...p, x: d.x, y: d.y }))}
-                        bounds="parent"
-                        cancel=".resize-handle,.resize-handle *,button,button *,a,.no-drag"
-                      >
-                        <div ref={qrNodeRef} className="absolute top-0 left-0 cursor-move" style={{ zIndex: 11 }}>
-                          <Resizable
-                            scale={zoom}
-                            size={{ width: qrState.w, height: qrState.h }}
-                            onResizeStop={(_, __, ___, delta) =>
-                              setQrState((p) => { const n = Math.min(p.w + delta.width, p.h + delta.height); return { ...p, w: n, h: n } })}
-                            enable={{ bottomRight: true }}
-                            lockAspectRatio
-                            minWidth={30} minHeight={30}
-                            handleComponent={{ bottomRight: <ResizeHandleIcon color="#7c3aed" title="Kéo để co giãn mã QR" /> }}
-                            handleClasses={{ bottomRight: RESIZE_HANDLE_CLASS }}
-                            handleStyles={{ bottomRight: RESIZE_HANDLE_STYLE }}
-                          >
-                            <div className="w-full h-full border-2 border-dashed border-violet-400 bg-white rounded flex items-center justify-center select-none p-1">
-                              <QRCodeSVG
-                                value={`${typeof window !== "undefined" ? window.location.origin : ""}/dashboard/documents/${docId}`}
-                                size={Math.max(20, Math.min(qrState.w, qrState.h) - 8)}
-                                level="L"
-                              />
-                            </div>
-                          </Resizable>
-                        </div>
-                      </Draggable>
+                      <QrAdjustBox
+                        rect={toPdf(qrState.x, qrState.y, qrState.w, qrState.h)}
+                        pageDim={{ w: pdfPageW, h: pdfPageH }}
+                        editable={true}
+                        qrValue={`${typeof window !== "undefined" ? window.location.origin : ""}/dashboard/documents/${docId}`}
+                        tone="violet"
+                        onChange={(next) => setQrState(toCanvas(next))}
+                      />
                     )}
                     {/* Extra duplicate signature and name boxes */}
                     {extraSigBoxes.map((box, idx) => (
@@ -1555,7 +1575,7 @@ function SignPlacementModal({
                                 onTouchStart={(e) => e.stopPropagation()}
                                 onTouchEnd={(e) => e.stopPropagation()}
                                 onClick={(e) => { e.stopPropagation(); setExtraSigBoxes((prev) => prev.map((b) => b.id === box.id ? { ...b, showSignerName: !b.showSignerName } : b)) }}
-                                className="absolute -top-3 -right-3 w-7 h-7 sm:w-5 sm:h-5 bg-white border border-slate-200 rounded-full shadow flex items-center justify-center hover:bg-slate-50 text-slate-600 active:scale-95 transition-transform"
+                                className="absolute -top-3 -left-3 w-7 h-7 sm:w-5 sm:h-5 bg-white border border-slate-200 rounded-full shadow flex items-center justify-center hover:bg-slate-50 text-slate-600 active:scale-95 transition-transform"
                                 style={{ zIndex: 20 }}
                                 title={box.showSignerName ? "Ẩn tên bản sao" : "Hiện tên bản sao"}
                               >
@@ -1593,7 +1613,7 @@ function SignPlacementModal({
                                   onTouchStart={(e) => e.stopPropagation()}
                                   onTouchEnd={(e) => e.stopPropagation()}
                                   onClick={(e) => { e.stopPropagation(); setExtraSigBoxes((prev) => prev.map((b) => b.id === box.id ? { ...b, showChucVu: !b.showChucVu } : b)) }}
-                                  className="absolute -top-3 -right-3 w-7 h-7 sm:w-5 sm:h-5 bg-white border border-slate-200 rounded-full shadow flex items-center justify-center hover:bg-slate-50 text-slate-600 active:scale-95 transition-transform"
+                                  className="absolute -top-3 -left-3 w-7 h-7 sm:w-5 sm:h-5 bg-white border border-slate-200 rounded-full shadow flex items-center justify-center hover:bg-slate-50 text-slate-600 active:scale-95 transition-transform"
                                   style={{ zIndex: 20 }}
                                   title={box.showChucVu ? "Ẩn chức vụ bản sao" : "Hiện chức vụ bản sao"}
                                 >
@@ -1881,58 +1901,20 @@ function SignPlacementModal({
                       )
                     })()}
 
-                    {/* Khung QR: người ký ĐẦU TIÊN kéo/resize được, các lượt sau chỉ xem. */}
-                    {lockedQrBox && qrRect && resolveAnchorPages(lockedQrBox, numPages).includes(currentPage) && (() => {
-                      const region = toCanvas({
-                        x: lockedQrBox.x,
-                        y: lockedQrBox.y,
-                        width: lockedQrBox.width,
-                        height: lockedQrBox.height,
-                      })
-                      const q = toCanvas(qrRect)
-                      const qrValue = `${typeof window !== "undefined" ? window.location.origin : ""}/dashboard/documents/${docId}`
-                      const qrInner = (
-                        <div className={`w-full h-full rounded bg-white flex items-center justify-center overflow-hidden ${lockedQrAdjustable ? "border border-violet-600" : "border border-slate-400 opacity-80"}`}>
-                          <QRCodeSVG value={qrValue} size={Math.max(16, Math.min(q.w, q.h) - 2)} level="L" />
-                        </div>
-                      )
-                      return (
-                        <div
-                          className={`absolute rounded ${lockedQrAdjustable ? "border-2 border-dashed border-violet-500 bg-violet-50/25" : "border border-dashed border-slate-400"}`}
-                          style={{ left: region.x, top: region.y, width: region.w, height: region.h, zIndex: 8 }}
-                        >
-                          <span className="absolute -top-5 left-0 text-[10px] font-bold bg-white/90 px-1 rounded whitespace-nowrap text-violet-700">
-                            {lockedQrAdjustable ? "Vùng QR" : "QR đã chốt ở lượt ký trước"}
-                          </span>
-                          {lockedQrAdjustable ? (
-                            <ExtraDraggableBox
-                              position={{ x: q.x - region.x, y: q.y - region.y }}
-                              onStop={(_, d) => setQrRectFromCanvas(region.x + d.x, region.y + d.y, q.w, q.h)}
-                              zIndex={12}
-                            >
-                              <Resizable
-                                scale={zoom}
-                                size={{ width: q.w, height: q.h }}
-                                onResizeStop={(_, __, ___, delta) =>
-                                  { const n = Math.min(q.w + delta.width, q.h + delta.height); setQrRectFromCanvas(q.x, q.y, n, n) }}
-                                enable={{ bottomRight: true }}
-                                lockAspectRatio
-                                minWidth={20} minHeight={20}
-                                handleComponent={{ bottomRight: <ResizeHandleIcon color="#7c3aed" title="Kéo để co giãn mã QR" /> }}
-                                handleClasses={{ bottomRight: RESIZE_HANDLE_CLASS }}
-                                handleStyles={{ bottomRight: RESIZE_HANDLE_STYLE }}
-                              >
-                                {qrInner}
-                              </Resizable>
-                            </ExtraDraggableBox>
-                          ) : (
-                            <div className="absolute" style={{ left: q.x - region.x, top: q.y - region.y, width: q.w, height: q.h }}>
-                              {qrInner}
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })()}
+                    {/* Khung QR: người ký ĐẦU TIÊN kéo/resize vuông (≥ 8 mm) trong vùng mẫu, các lượt sau chỉ xem. */}
+                    {lockedQrBox && qrRect && resolveAnchorPages(lockedQrBox, numPages).includes(currentPage) && (
+                      <QrAdjustBox
+                        rect={qrRect}
+                        region={lockedQrBox}
+                        pageDim={{ w: pdfPageW, h: pdfPageH }}
+                        editable={lockedQrAdjustable}
+                        qrValue={`${typeof window !== "undefined" ? window.location.origin : ""}/dashboard/documents/${docId}`}
+                        tone="violet"
+                        regionLabel="Vùng QR"
+                        readonlyLabel="QR đã chốt ở lượt ký trước"
+                        onChange={setQrRectFromPt}
+                      />
+                    )}
                   </>
                 )}
               </div>
@@ -2000,13 +1982,10 @@ export default function DocumentDetailPage() {
   const [doiNguoiKyUserId, setDoiNguoiKyUserId] = useState("")
   const [doiNguoiKyLyDo, setDoiNguoiKyLyDo] = useState("")
 
-  // Distribution modal
+  // Distribution modal & refresh key
   const [distModal, setDistModal] = useState(false)
-  const [distUsers, setDistUsers] = useState<DistUser[]>([])
-  const [distLoading, setDistLoading] = useState(false)
-  const [distSelected, setDistSelected] = useState<Set<string>>(new Set())
-  const [distGhiChu, setDistGhiChu] = useState("")
-  const [distSending, setDistSending] = useState(false)
+  const [distRefreshKey, setDistRefreshKey] = useState(0)
+  const viewTrackedRef = useRef<string | null>(null)
 
   // Thay file đính kèm — chỉ khả dụng khi văn bản còn đang draft/tra_ve (canGuiKy)
   const fileReplaceInputRef = useRef<HTMLInputElement>(null)
@@ -2030,14 +2009,16 @@ export default function DocumentDetailPage() {
     } catch { /* ignore */ }
   }, [])
 
-  const loadDoc = useCallback(async (fid: string) => {
+  const loadDoc = useCallback(async (fid: string): Promise<VanBanDocument | null> => {
     const { data } = await supabase
       .from("van_ban_documents")
       .select("*")
       .eq("id", docId)
       .eq("factory_id", fid)
       .single()
-    setDoc(data as VanBanDocument | null)
+    const loaded = (data as VanBanDocument | null) ?? null
+    setDoc(loaded)
+    return loaded
   }, [docId])
 
   // Thay file đính kèm — chỉ gọi được khi canGuiKy (isSoanThao && draft/tra_ve). Bắt buộc
@@ -2116,6 +2097,46 @@ export default function DocumentDetailPage() {
     return data.session?.access_token || ""
   }
 
+  /** Mint Signed URL cho `docSourceUrl` TRƯỚC khi mở modal ký — xem `signedSourceFileUrl`. */
+  const openSignModal = async (step: "ky_buoc" | "phe_duyet", targetDoc?: VanBanDocument | null) => {
+    const d = targetDoc || doc
+    if (!d) return
+    const srcUrl = d.file_signed_office_url || d.file_signed_pdf_url || d.file_goc_url
+    const srcExt = getDocFileExt(srcUrl, d.file_signed_office_url ? d.file_signed_office_type : null)
+    if (srcExt === "pdf" && srcUrl) {
+      const result = await fetchSecureUrl(`/api/documents/${d.id}/file-url`)
+      if (!result.ok) {
+        setActionError(result.error)
+        return
+      }
+      setSignedSourceFileUrl(result.url)
+    } else {
+      setSignedSourceFileUrl(null)
+    }
+    setSignModal(step)
+  }
+
+  /**
+   * Sau khi gửi ký thành công: nếu chính người đang thao tác (người soạn thảo) trùng với người ký
+   * bước 1 (hoặc người phê duyệt khi văn bản 0 bước trung gian), tự động mở thẳng màn ký bước 1.
+   * Truyền `isAdmin = false` để admin gửi hộ văn bản của người khác không bị mở nhầm màn ký.
+   */
+  const maybeAutoOpenStep1Sign = async (freshDoc: VanBanDocument | null) => {
+    if (!freshDoc || !user) return
+    if (freshDoc.trang_thai === "cho_ky_phong_ban" && (freshDoc.buoc_hien_tai ?? 0) === 0) {
+      const step0 = (freshDoc.thu_tu_ky_json || [])[0]
+      if (canSignStep(step0, user.id, userDeptCode, false)) {
+        await openSignModal("ky_buoc", freshDoc)
+      }
+      return
+    }
+    if (freshDoc.trang_thai === "cho_phe_duyet" && (freshDoc.so_buoc_tong || 0) === 0) {
+      if (freshDoc.phe_duyet_user_id === user.id) {
+        await openSignModal("phe_duyet", freshDoc)
+      }
+    }
+  }
+
   const doAction = async (action: string, extra?: Record<string, string | number>) => {
     if (!factoryId || !doc) return
     setActing(true)
@@ -2134,7 +2155,10 @@ export default function DocumentDetailPage() {
       if (!res.ok || !json.ok) throw new Error(json.error || "Lỗi thực hiện")
       setActionOk(`Thao tác thành công!`)
       setTimeout(() => setActionOk(null), 3000)
-      void loadDoc(factoryId)
+      const freshDoc = await loadDoc(factoryId)
+      if (action === "gui_ky") {
+        await maybeAutoOpenStep1Sign(freshDoc)
+      }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Lỗi không xác định")
     } finally {
@@ -2147,8 +2171,7 @@ export default function DocumentDetailPage() {
   // lại/xác nhận đúng vị trí mẫu (hoặc vẽ mới nếu chưa có) rồi mới thật sự gửi đi, theo
   // đúng yêu cầu đã chốt (CLAUDE.md mục "Kế hoạch phiên sau 2026-09-02"). Văn bản nguồn
   // Office (DOCX/XLSX) không có khái niệm "vị trí" (dùng tag {{...}}) nên bỏ qua màn
-  // này, gửi thẳng như cũ. Đây CHỈ là điều hướng UI — chưa đụng gì tới
-  // api/documents/sign/route.ts hay logic đóng dấu PDF thật.
+  // này, gửi thẳng như cũ.
   const goToPlacementSetup = async () => {
     if (!doc) return
       const result = await fetchSecureUrl(`/api/documents/${doc.id}/file-url`)
@@ -2198,7 +2221,8 @@ export default function DocumentDetailPage() {
         if (!res.ok || !json.ok) throw new Error(json.error || "Lỗi thực hiện")
         setActionOk("Đã gửi ký theo vị trí đã cài đặt.")
         setTimeout(() => setActionOk(null), 3000)
-        void loadDoc(factoryId)
+        const freshDoc = await loadDoc(factoryId)
+        await maybeAutoOpenStep1Sign(freshDoc)
       } catch (err) {
         setActionError(err instanceof Error ? err.message : "Lỗi không xác định")
       } finally {
@@ -2209,33 +2233,18 @@ export default function DocumentDetailPage() {
     void doAction("gui_ky")
   }
 
-  /** Mint Signed URL cho `docSourceUrl` TRƯỚC khi mở modal ký — xem `signedSourceFileUrl`. */
-  const openSignModal = async (step: "ky_buoc" | "phe_duyet") => {
-    if (!doc) return
-    if (docExt === "pdf" && docSourceUrl) {
-      const result = await fetchSecureUrl(`/api/documents/${doc.id}/file-url`)
-      if (!result.ok) {
-        setActionError(result.error)
-        return
-      }
-      setSignedSourceFileUrl(result.url)
-    } else {
-      setSignedSourceFileUrl(null)
-    }
-    setSignModal(step)
-  }
-
   // Quay lại từ màn "Cài đặt vị trí ký" (đã xác nhận vị trí, kể cả không đổi gì) — tự
-  // động gọi lại đúng hành động gửi ký, đúng 1 lần, rồi dọn query param khỏi URL.
+  // động gọi lại đúng hành động gửi ký (và vào thẳng màn ký bước 1 nếu trùng người ký),
+  // đúng 1 lần, rồi dọn query param khỏi URL.
   useEffect(() => {
     if (autoSendTriedRef.current) return
-    if (!doc || !factoryId) return
+    if (!doc || !factoryId || !user) return
     if (searchParams.get("confirmedSignTemplate") !== "1") return
     autoSendTriedRef.current = true
     router.replace(`/dashboard/documents/${doc.id}`)
     void doAction("gui_ky")
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc, factoryId, searchParams])
+  }, [doc, factoryId, user, searchParams])
 
   // Chức vụ thật của chính người đang đăng nhập — quyết định khối "chức danh" có nội dung để
   // hiển thị/kéo hay không. Tái dùng đúng route mà màn "Cài đặt vị trí ký" đang dùng
@@ -2373,52 +2382,28 @@ export default function DocumentDetailPage() {
     })
   }
 
-  const openDistModal = useCallback(async () => {
+  // Tự động ghi nhận mốc "Đã xem" (first_viewed_at) nếu người đang mở trang là người nhận phân phối
+  useEffect(() => {
+    if (!doc?.id || !user?.id) return
+    if (viewTrackedRef.current === doc.id) return
+    viewTrackedRef.current = doc.id
+    void (async () => {
+      try {
+        const token = await getAuthToken()
+        if (!token) return
+        await fetch("/api/documents/distribute/track", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ docId: doc.id, action: "view" }),
+        })
+      } catch { /* ignore tracking errors */ }
+    })()
+  }, [doc?.id, user?.id])
+
+  const openDistModal = useCallback(() => {
     if (!factoryId || !doc) return
     setDistModal(true)
-    setDistLoading(true)
-    setDistSelected(new Set())
-    setDistGhiChu("")
-    try {
-      const token = await getAuthToken()
-      const res = await fetch(`/api/documents/distribute?factoryId=${factoryId}&docIds=${doc.id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      const json = (await res.json()) as { users?: DistUser[] }
-      setDistUsers(json.users || [])
-    } catch { setDistUsers([]) }
-    finally { setDistLoading(false) }
   }, [factoryId, doc])
-
-  const handleDistSend = async () => {
-    if (!factoryId || !doc || !user || distSelected.size === 0) return
-    setDistSending(true)
-    try {
-      const token = await getAuthToken()
-      const res = await fetch("/api/documents/distribute", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          factoryId,
-          docIds: [doc.id],
-          recipientUserIds: [...distSelected],
-          ghiChu: distGhiChu || undefined,
-        }),
-      })
-      if (res.ok || res.status === 207) {
-        setDistModal(false)
-        setActionOk(`Đã phân phối đến ${distSelected.size} người nhận!`)
-        setTimeout(() => setActionOk(null), 3000)
-      } else {
-        const json = (await res.json()) as { error?: string }
-        setActionError(json.error || "Lỗi phân phối")
-      }
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Lỗi không xác định")
-    } finally {
-      setDistSending(false)
-    }
-  }
 
   if (loading) {
     return (
@@ -2884,6 +2869,25 @@ export default function DocumentDetailPage() {
               )}
             </div>
           </DetailCard>
+
+          {/* 3. CARD - Theo dõi phân phối văn bản (ai đã xem, đã tải & nhắc nhở) */}
+          {doc.trang_thai === "da_phe_duyet" && factoryId && (
+            <DetailCard
+              icon={<Share2 size={18} />}
+              iconTone="blue"
+              title="Phân phối & Theo dõi tiếp nhận"
+              subtitle="Vai trò xử lý, trạng thái đã xem / đã tải xuống và nhắc nhở"
+            >
+              <VanBanDistributionTab
+                factoryId={factoryId}
+                canDistribute={canDistribute}
+                isAdmin={isAdmin}
+                docId={doc.id}
+                refreshKey={distRefreshKey}
+                onOpenDistribute={() => setDistModal(true)}
+              />
+            </DetailCard>
+          )}
         </>}
         inspector={<>
           <StatusSummaryBar
@@ -2974,110 +2978,22 @@ export default function DocumentDetailPage() {
         />
       )}
 
-      {/* Distribution Modal */}
-      {distModal && (
-        <ModalShell
-          title="Phân phối văn bản"
+      {/* Distribution Modal (chuẩn eOffice: lọc phòng ban → chọn nhân sự → vai trò) */}
+      {distModal && factoryId && (
+        <VanBanDistributionModal
+          factoryId={factoryId}
+          doc={{ id: doc.id, ma_van_ban: doc.ma_van_ban, ten_van_ban: doc.ten_van_ban }}
           onClose={() => setDistModal(false)}
-          maxWidth="lg"
-          footer={
-            <>
-              <button
-                onClick={() => void handleDistSend()}
-                disabled={distSending || distSelected.size === 0}
-                className="flex-1 flex items-center justify-center gap-2 py-2.5 text-sm font-bold text-white bg-brand-700 hover:bg-brand-800 disabled:opacity-50 rounded-xl transition-all shadow-xs"
-              >
-                {distSending ? (
-                  <><Loader2 size={14} className="animate-spin" />Đang gửi...</>
-                ) : (
-                  <><Share2 size={14} />Phân phối ({distSelected.size})</>
-                )}
-              </button>
-              <button
-                onClick={() => setDistModal(false)}
-                disabled={distSending}
-                className="px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-all"
-              >
-                Hủy
-              </button>
-            </>
-          }
-        >
-            <p className="text-xs text-slate-400 -mt-2 mb-2">{doc.ma_van_ban} — {doc.ten_van_ban}</p>
-            <div className="space-y-4">
-              {distLoading ? (
-                <div className="flex items-center justify-center py-10 text-slate-400 gap-2">
-                  <Loader2 size={18} className="animate-spin" />
-                  <span className="text-sm">Đang tải danh sách...</span>
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-slate-700">
-                      Đã chọn {distSelected.size}/{distUsers.filter(u => !u.alreadyReceived.includes(doc.id)).length} người chưa nhận
-                    </span>
-                    <button
-                      onClick={() => {
-                        const eligible = distUsers.filter(u => !u.alreadyReceived.includes(doc.id)).map(u => u.id)
-                        setDistSelected(new Set(eligible))
-                      }}
-                      className="text-xs text-blue-600 hover:underline font-bold"
-                    >
-                      Chọn tất cả
-                    </button>
-                  </div>
-                  <div className="space-y-1.5">
-                    {distUsers.map(u => {
-                      const hasAlready = u.alreadyReceived.includes(doc.id)
-                      const selected = distSelected.has(u.id)
-                      return (
-                        <label
-                          key={u.id}
-                          className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border cursor-pointer transition-all ${hasAlready ? "opacity-50 cursor-default border-slate-100 bg-slate-50" : selected ? "border-blue-300 bg-blue-50" : "border-slate-200 hover:border-blue-200 hover:bg-blue-50/50"}`}
-                        >
-                          <input
-                            type="checkbox"
-                            disabled={hasAlready}
-                            checked={selected}
-                            onChange={() => {
-                              if (hasAlready) return
-                              setDistSelected(prev => {
-                                const next = new Set(prev)
-                                if (next.has(u.id)) next.delete(u.id)
-                                else next.add(u.id)
-                                return next
-                              })
-                            }}
-                            className="rounded"
-                          />
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-bold text-slate-700 truncate">{u.full_name || u.id}</p>
-                            <p className="text-xs text-slate-400">{u.department || u.role}</p>
-                          </div>
-                          {hasAlready && (
-                            <span className="text-xs bg-brand-100 text-brand-700 px-2 py-0.5 rounded-full font-bold shrink-0">Đã nhận</span>
-                          )}
-                        </label>
-                      )
-                    })}
-                    {distUsers.length === 0 && (
-                      <p className="text-sm text-slate-400 text-center py-6">Không có người dùng nào</p>
-                    )}
-                  </div>
-                </>
-              )}
-              <div>
-                <label className="text-xs font-bold text-slate-600 block mb-1.5">Ghi chú kèm theo (tùy chọn)</label>
-                <textarea
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-blue-500 resize-none"
-                  rows={2}
-                  placeholder="Ghi chú..."
-                  value={distGhiChu}
-                  onChange={e => setDistGhiChu(e.target.value)}
-                />
-              </div>
-            </div>
-        </ModalShell>
+          onSuccess={({ distributed, skipped }) => {
+            setDistRefreshKey((k) => k + 1)
+            setActionOk(
+              distributed > 0
+                ? `Đã phân phối đến ${distributed} người nhận${skipped > 0 ? ` (bỏ qua ${skipped} người đã nhận)` : ""}!`
+                : "Tất cả người được chọn đã nhận phân phối văn bản này trước đó.",
+            )
+            setTimeout(() => setActionOk(null), 4000)
+          }}
+        />
       )}
 
       {/* Trả về Modal — hộp lý do dùng chung: Enter gửi, Shift+Enter xuống dòng (2026-12-06) */}

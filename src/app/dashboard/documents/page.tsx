@@ -20,7 +20,9 @@ import {
   type VanBanDocument,
   type VanBanTrangThai,
 } from "./_components/documents-types"
-import { FileText, Search, Eye, Sparkles, Loader2, X, BarChart2, Pencil, Trash2, Download, FileSignature, Lock } from "lucide-react"
+import { FileText, Search, Eye, Sparkles, Loader2, X, BarChart2, Pencil, Trash2, Download, FileSignature, Lock, Share2 } from "lucide-react"
+import { VanBanDistributionModal } from "./_components/van-ban-distribution-modal"
+import { VanBanDistributionTab } from "./_components/van-ban-distribution-tab"
 import Link from "next/link"
 import { FilterBar } from "@/app/dashboard/_components/filter-bar"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
@@ -55,7 +57,14 @@ export default function DocumentsPage() {
   const [myDeptCode, setMyDeptCode] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [docs, setDocs] = useState<VanBanDocument[]>([])
-  const [activeTab, setActiveTab] = useState<"list" | "stats">("list")
+  const [activeTab, setActiveTab] = useState<"list" | "distribution" | "stats">("list")
+  const [distributeTarget, setDistributeTarget] = useState<{
+    id: string
+    ma_van_ban: string | null
+    ten_van_ban: string
+  } | null>(null)
+  const [distRefreshKey, setDistRefreshKey] = useState(0)
+  const [distToast, setDistToast] = useState<string | null>(null)
 
   // Sửa / Xóa (trang danh sách)
   const [editDoc, setEditDoc] = useState<VanBanDocument | null>(null)
@@ -166,6 +175,7 @@ export default function DocumentsPage() {
 
   const isAdmin = user?.role === "admin"
   const canCreate = (user && hasPermission(user, "documents.create")) || isAdmin
+  const canDistribute = isAdmin || (!!user && hasPermission(user, "documents.distribute"))
   const canEditDoc = (d: VanBanDocument) =>
     (d.soan_thao_user_id === user?.id || isAdmin) && (d.trang_thai === "draft" || d.trang_thai === "tra_ve")
   const canDeleteDoc = (d: VanBanDocument) =>
@@ -298,7 +308,7 @@ export default function DocumentsPage() {
         }
       />
 
-      {/* Tab bar cấp cao (Danh sách / Thống kê) + tab lọc trạng thái — Doc-UI SegmentedTabs */}
+      {/* Tab bar cấp cao (Danh sách / Phân phối / Thống kê) + tab lọc trạng thái — Doc-UI SegmentedTabs */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <SegmentedTabs
           ariaLabel="Chế độ xem"
@@ -306,6 +316,7 @@ export default function DocumentsPage() {
           onChange={(k) => setActiveTab(k)}
           items={[
             { key: "list", label: "Danh sách", icon: FileText },
+            { key: "distribution", label: "Phân phối", icon: Share2 },
             { key: "stats", label: "Thống kê", icon: BarChart2 },
           ]}
         />
@@ -325,6 +336,23 @@ export default function DocumentsPage() {
           />
         )}
       </div>
+
+      {distToast && (
+        <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800">
+          {distToast}
+        </div>
+      )}
+
+      {/* Tab Phân phối & Theo dõi */}
+      {activeTab === "distribution" && factoryId && (
+        <VanBanDistributionTab
+          factoryId={factoryId}
+          canDistribute={canDistribute}
+          isAdmin={isAdmin}
+          refreshKey={distRefreshKey}
+          onOpenDistribute={(d) => setDistributeTarget(d)}
+        />
+      )}
 
       {/* Tab Thống kê */}
       {activeTab === "stats" && <VanBanStats docs={docs} loading={loading} />}
@@ -580,6 +608,20 @@ export default function DocumentsPage() {
                             </Link>
                           )}
                           <IconAction icon={Eye} label="Xem chi tiết văn bản" href={`/dashboard/documents/${doc.id}`} />
+                          {doc.trang_thai === "da_phe_duyet" && canDistribute && (
+                            <IconAction
+                              icon={Share2}
+                              label="Phân phối văn bản"
+                              tone="sky"
+                              onClick={() =>
+                                setDistributeTarget({
+                                  id: doc.id,
+                                  ma_van_ban: doc.ma_van_ban,
+                                  ten_van_ban: doc.ten_van_ban,
+                                })
+                              }
+                            />
+                          )}
                           {downloadUrl && (
                             // Vá bảo mật 2026-09-20: mint Signed URL qua route xác thực.
                             <IconAction
@@ -665,6 +707,23 @@ export default function DocumentsPage() {
           factoryId={factoryId}
           onClose={() => setEditDoc(null)}
           onSaved={() => { setEditDoc(null); void loadData(factoryId) }}
+        />
+      )}
+
+      {distributeTarget && factoryId && (
+        <VanBanDistributionModal
+          factoryId={factoryId}
+          doc={distributeTarget}
+          onClose={() => setDistributeTarget(null)}
+          onSuccess={({ distributed, skipped }) => {
+            setDistRefreshKey((k) => k + 1)
+            const msg =
+              distributed > 0
+                ? `Đã phân phối văn bản đến ${distributed} người nhận${skipped > 0 ? ` (bỏ qua ${skipped} người đã nhận trước đó)` : ""}.`
+                : "Tất cả người được chọn đã nhận phân phối văn bản này trước đó."
+            setDistToast(msg)
+            setTimeout(() => setDistToast(null), 4000)
+          }}
         />
       )}
 

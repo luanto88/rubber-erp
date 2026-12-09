@@ -489,6 +489,9 @@ export default function IsoDocumentDetailPage() {
   const [returnBusy, setReturnBusy] = useState(false)
   const [returnError, setReturnError] = useState("")
 
+  const [pendingAutoSignAfterSetup, setPendingAutoSignAfterSetup] = useState(false)
+  const [templateChecked, setTemplateChecked] = useState(false)
+
   useEffect(() => {
     if (autoSendTriedRef.current) return
     if (!doc || !factoryId) return
@@ -497,7 +500,7 @@ export default function IsoDocumentDetailPage() {
     // KHÔNG bật templateConfirmed ở đây — trạng thái đọc từ mau_vi_tri (effect bên dưới), để
     // reload trang / người ký khác đăng nhập vẫn thấy đúng nút "Ký & Gửi" (lỗi 2026-12-06).
     router.replace(`/dashboard/iso/documents/${docId}`)
-    showToast(true, "Đã lưu cài đặt vị trí ký thành công. Vui lòng bấm Ký để tiến hành gửi duyệt.")
+    setPendingAutoSignAfterSetup(true)
   }, [doc, factoryId, searchParams, docId, router])
 
   // Bộ tài liệu đã cài đặt đủ vị trí ký chưa — đọc từ mau_vi_tri (cùng thứ tự khoá với màn ký
@@ -512,12 +515,14 @@ export default function IsoDocumentDetailPage() {
   useEffect(() => {
     if (isNew || !doc || !factoryId) return
     let cancelled = false
+    setTemplateChecked(false)
     const run = async () => {
       const isPdf = (u?: string | null) => !!u && /\.pdf$/i.test(u.split("?")[0])
       const items = [doc, ...childDocs].filter((d) => isPdf(d.file_goc_url) || isPdf(d.file_signed_pdf_url))
       if (items.length === 0) {
         setTemplateMissingDocs([])
         setTemplateConfirmed(true)
+        setTemplateChecked(true)
         return
       }
       const keysFor = (d: Pick<IsoDocument, "ma_tai_lieu" | "loai_tai_lieu">) => {
@@ -535,6 +540,7 @@ export default function IsoDocumentDetailPage() {
       if (cancelled) return
       if (error) {
         console.warn("[iso] không đọc được mẫu vị trí ký:", error.message)
+        setTemplateChecked(true)
         return
       }
       const latest = new Map<string, Array<{ vai_tro?: string; loai?: string }>>()
@@ -554,6 +560,7 @@ export default function IsoDocumentDetailPage() {
       }
       setTemplateMissingDocs(missing)
       setTemplateConfirmed(missing.length === 0)
+      setTemplateChecked(true)
     }
     void run()
     return () => { cancelled = true }
@@ -2246,6 +2253,37 @@ export default function IsoDocumentDetailPage() {
     }
     return queue
   }
+
+  // Sau khi cài đặt vị trí xong cho bộ tài liệu ISO (kể cả bộ nhiều biểu mẫu con):
+  // đợi load xong đầy đủ doc + toàn bộ childDocs + templateChecked; nếu người tạo/đang thao tác
+  // chính là người soạn thảo (`userId === doc.soan_thao_user_id`), tự động mở thẳng màn ký bước 1.
+  useEffect(() => {
+    if (!pendingAutoSignAfterSetup || loading || !doc || !user || !templateChecked) return
+    setPendingAutoSignAfterSetup(false)
+    const status = doc.trang_thai || "draft"
+    const stepsReady = form.cap_tl === "Cấp 2" ? !!form.phe_duyet_user_id : (!!form.xem_xet_user_id && !!form.phe_duyet_user_id)
+    const isSameDrafter = !!user.id && user.id === doc.soan_thao_user_id
+    if ((status === "draft" || status === "tra_ve") && isSameDrafter && stepsReady && templateConfirmed) {
+      if (buildSignFileQueue().length > 0) {
+        setBatchSignModal({ open: true, action: "gui_xem_xet" })
+      } else {
+        const label = form.cap_tl === "Cấp 2"
+          ? (status === "tra_ve" ? "Xác nhận ký & gửi phê duyệt lại" : "Xác nhận ký & gửi phê duyệt")
+          : (status === "tra_ve" ? "Xác nhận ký & gửi xem xét lại" : "Xác nhận ký & gửi xem xét")
+        setPinModal({ action: "gui_xem_xet", label })
+        setPin("")
+        setPinError("")
+      }
+      return
+    }
+    showToast(
+      true,
+      isSameDrafter
+        ? "Đã lưu cài đặt vị trí ký thành công. Vui lòng bấm Ký để tiến hành gửi duyệt."
+        : "Đã lưu cài đặt vị trí ký thành công và gửi thông báo cho người soạn thảo.",
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAutoSignAfterSetup, loading, doc, user, templateChecked, templateConfirmed, childDocsKey])
 
   const buildOfficeFileQueue = (): SignFileTask[] => {
     if (!doc) return []

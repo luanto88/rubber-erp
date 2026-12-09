@@ -134,13 +134,34 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "Văn bản chưa có file" }, { status: 404 })
     }
 
-    const downloadName = req.nextUrl.searchParams.get("download") === "1"
+    const isDownload = req.nextUrl.searchParams.get("download") === "1"
+    const downloadName = isDownload
       ? (doc.ma_van_ban ? `${doc.ma_van_ban} ${doc.ten_van_ban}` : doc.ten_van_ban)
       : undefined
 
     const url = await mintSignedFileUrl(sourceUrl, { bucket: BUCKET, downloadName })
     if (!url) {
       return NextResponse.json({ error: "Không tạo được đường dẫn file — file có thể đã bị xoá khỏi kho lưu trữ" }, { status: 500 })
+    }
+
+    // Tự động ghi nhận mốc Đã tải (và Đã xem nếu chưa có) cho người nhận phân phối — không để lỗi tracking chặn tải file.
+    if (isDownload) {
+      try {
+        const { data: recRows } = await admin
+          .from("van_ban_distribution_recipients")
+          .select("id, first_viewed_at, first_downloaded_at")
+          .eq("van_ban_document_id", id)
+          .eq("recipient_user_id", authUser.id)
+        const now = new Date().toISOString()
+        for (const r of (recRows || []) as Array<{ id: string; first_viewed_at: string | null; first_downloaded_at: string | null }>) {
+          const patch: Record<string, string> = {}
+          if (!r.first_viewed_at) patch.first_viewed_at = now
+          if (!r.first_downloaded_at) patch.first_downloaded_at = now
+          if (Object.keys(patch).length > 0) {
+            await admin.from("van_ban_distribution_recipients").update(patch).eq("id", r.id)
+          }
+        }
+      } catch { /* ignore tracking failure */ }
     }
 
     return NextResponse.json({ url })

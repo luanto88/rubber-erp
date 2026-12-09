@@ -11,6 +11,7 @@ import { mintSignedUrlForPath } from "@/lib/secure-file-url"
 import { shouldSendNotification } from "@/lib/notification-settings-server"
 import { SIGN_AS_OPTIONS, type SignAsType, type ThuTuKyStep, stepSignerUserId, type IsoFormInstanceStatus } from "@/app/dashboard/iso/_components/iso-types"
 import { clampRectToBox, findRoleBoxForStep, squareRect } from "@/lib/signing/template-layout"
+import { QR_DEFAULT_PT, clampSquareQrOnPage } from "@/lib/signing/qr-layout"
 import { getSignatureImage } from "@/lib/signing/signature-image"
 import { computeIntegrityHash } from "@/lib/signing/hash"
 import { sealPdfWithVerifyLinks, type VerifyLinkGroup, type VerifyLinkTarget } from "@/lib/signing/verify-link"
@@ -178,32 +179,25 @@ async function stampPdf(
       const qrImage = await pdfDoc.embedPng(qrBuffer)
 
       if (qrPlacementOverride) {
-        qrPlacementOverride = squareRect(qrPlacementOverride)
         if (qrPlacementOverride.allPages) {
           // Stamp QR ở vị trí người dùng đặt trên TẤT CẢ trang nếu được cấu hình
           for (const page of pdfDoc.getPages()) {
-            page.drawImage(qrImage, {
-              x: qrPlacementOverride.x,
-              y: qrPlacementOverride.y,
-              width: qrPlacementOverride.width,
-              height: qrPlacementOverride.height,
-            })
+            const { width: pw, height: ph } = page.getSize()
+            const sq = clampSquareQrOnPage(qrPlacementOverride, { w: pw, h: ph })
+            page.drawImage(qrImage, sq)
           }
         } else {
           // Stamp QR ở vị trí người dùng đặt trên ĐÚNG TRANG chỉ định (mặc định trang 1)
           const targetPageIndex = Math.max(0, Math.min(pdfDoc.getPageCount() - 1, (qrPlacementOverride.page ?? 1) - 1))
           const targetPage = pdfDoc.getPage(targetPageIndex)
-          targetPage.drawImage(qrImage, {
-            x: qrPlacementOverride.x,
-            y: qrPlacementOverride.y,
-            width: qrPlacementOverride.width,
-            height: qrPlacementOverride.height,
-          })
+          const { width: pw, height: ph } = targetPage.getSize()
+          const sq = clampSquareQrOnPage(qrPlacementOverride, { w: pw, h: ph })
+          targetPage.drawImage(qrImage, sq)
         }
       } else {
-        // Fallback: góc trên phải trang đầu
+        // Fallback: góc trên phải trang đầu (12 mm × 12 mm chuẩn)
         const firstPage = pdfDoc.getPage(0)
-        const qrSize = 54
+        const qrSize = QR_DEFAULT_PT
         const qrMargin = 12
         firstPage.drawImage(qrImage, {
           x: firstPage.getWidth() - qrMargin - qrSize,

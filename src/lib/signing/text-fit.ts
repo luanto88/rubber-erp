@@ -37,21 +37,23 @@ export type SnugBoxSize = {
 }
 
 /**
- * Tính toán kích thước w, h vừa khít text (canvas pixel).
+ * Tính toán kích thước w, h vừa khít text (canvas pixel hoặc PDF point khi scale = 1.0).
  *
- * @param text - Nội dung chữ (họ tên hoặc chức vụ)
- * @param type - "name" (chữ đậm) hoặc "chuc_vu" (chữ thường)
- * @param scale - Tỉ lệ phóng đại canvas so với khổ PDF (thường là 1.5)
- * @param fontSizePt - Cỡ font point chuẩn (mặc định 13pt)
+ * @param text - Nội dung chữ (họ tên, chức vụ hoặc tiền tố)
+ * @param type - "name" (chữ đậm/thường 13pt), "chuc_vu" (13pt), hoặc "prefix" (10pt)
+ * @param scale - Tỉ lệ phóng đại canvas so với khổ PDF (1.0 cho point PDF, thường 1.5 cho canvas)
+ * @param fontSizePt - Cỡ font point chuẩn (mặc định 13pt cho name/chuc_vu, 10pt cho prefix)
  */
 export function computeSnugBoxSize(
   text: string | null | undefined,
-  type: "name" | "chuc_vu",
+  type: "name" | "chuc_vu" | "prefix",
   scale = 1.0,
-  fontSizePt = 13,
+  fontSizePt?: number,
 ): SnugBoxSize {
-  const content = (text || (type === "name" ? "Người ký" : "Chức vụ")).trim()
-  const fontSizePx = fontSizePt * scale
+  const fallbackText = type === "name" ? "Người ký" : type === "chuc_vu" ? "Chức vụ" : "KT."
+  const content = (text || fallbackText).trim()
+  const resolvedPt = fontSizePt ?? (type === "prefix" ? 10 : 13)
+  const fontSizePx = resolvedPt * scale
   const isBold = type === "name"
 
   const measuredWidth = measureTextWidth(
@@ -61,20 +63,35 @@ export function computeSnugBoxSize(
     '"Times New Roman", Times, serif',
   )
 
-  // Padding:
-  // - Bên trái: 8px
-  // - Bên phải: 28px (chừa chỗ cho nút icon mắt ở góc trên-phải và nút kéo ở góc dưới-phải)
-  const padX = 36
-  const minW = type === "name" ? 75 : 65
+  // Đệm gọn ~6pt mỗi bên (icon mắt đã chuyển ra ngoài góc trái trên, núm co giãn ra ngoài góc phải dưới)
+  const padX = Math.ceil(12 * scale)
+  const minW = Math.ceil((type === "prefix" ? 26 : 44) * scale)
   const snugW = Math.max(minW, Math.ceil(measuredWidth + padX))
 
-  // Chiều cao: fontSize * line-height (1.15) + padding viền trên/dưới
-  const snugH = Math.max(
-    type === "name" ? 22 : 20,
-    Math.ceil(fontSizePx * 1.25 + 4),
-  )
+  // Chiều cao vừa đúng 1 dòng chữ + lề trên/dưới gọn
+  const minH = Math.ceil((type === "prefix" ? 14 : 17) * scale)
+  const snugH = Math.max(minH, Math.ceil(fontSizePx * 1.2 + 3 * scale))
 
   return { w: snugW, h: snugH }
+}
+
+/**
+ * Tính khung chữ nhật (đơn vị POINT PDF, gốc dưới-trái) ôm sát nội dung chữ, căn giữa ngang
+ * trong `containerBox` và kẹp gọn không vượt quá kích thước khung chứa.
+ */
+export function computeSnugTextRectPt(
+  text: string | null | undefined,
+  type: "name" | "chuc_vu" | "prefix",
+  containerBox: { x: number; y: number; width: number; height: number },
+  yPt: number,
+  fontSizePt?: number,
+): { x: number; y: number; width: number; height: number } {
+  const { w, h } = computeSnugBoxSize(text, type, 1.0, fontSizePt)
+  const width = Math.min(containerBox.width, Math.max(Math.min(24, containerBox.width), w))
+  const height = Math.min(containerBox.height, Math.max(Math.min(12, containerBox.height), h))
+  const x = containerBox.x + Math.max(0, (containerBox.width - width) / 2)
+  const y = Math.min(Math.max(yPt, containerBox.y), containerBox.y + Math.max(0, containerBox.height - height))
+  return { x, y, width, height }
 }
 
 /**

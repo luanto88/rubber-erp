@@ -63,7 +63,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         phong_ban: report.phong_ban,
         so_van_ban: String(report.so).padStart(2, "0"),
         nam: report.nam,
-        che_do_xem: "cong_khai",
+        che_do_xem: "gioi_han",
         trang_thai: "draft",
         is_uploaded: false,
         thu_tu_ky_json: [],

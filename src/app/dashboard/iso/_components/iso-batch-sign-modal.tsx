@@ -2,7 +2,6 @@
 
 import { Fragment, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Draggable from "react-draggable"
-import { QRCodeSVG } from "qrcode.react"
 import {
   AlertTriangle,
   ArrowRight,
@@ -16,7 +15,6 @@ import {
   Layers,
   Loader2,
   Lock,
-  QrCode,
   X,
 } from "lucide-react"
 import { supabase } from "@/lib/supabase"
@@ -31,6 +29,14 @@ import {
   type SignedFilePlacement,
 } from "./iso-types"
 import { findRoleBoxForStep } from "@/lib/signing/template-layout"
+import {
+  QR_MIN_MM,
+  clampSquareQrInRegion,
+  initSquareQrInRegion,
+  normalizeQrRegion,
+  type QrRectPt,
+} from "@/lib/signing/qr-layout"
+import { QrAdjustBox } from "@/app/dashboard/_components/doc-ui/qr-adjust-box"
 import { computeSnugBoxSize } from "@/lib/signing/text-fit"
 import { prepareSharpCanvas } from "@/lib/pdf-render-scale"
 import { PinDialog } from "../../_components/doc-ui/pin-dialog"
@@ -223,7 +229,6 @@ function BatchInteractiveSignBox({
               : "border-dashed border-slate-300 bg-slate-100 text-slate-400 text-xs opacity-60"
           }`}
         >
-          <span className={box.showPrefix !== false ? "" : "line-through"}>{effectivePrefix}.</span>
           <button
             type="button"
             onMouseDown={(e) => e.stopPropagation()}
@@ -241,6 +246,7 @@ function BatchInteractiveSignBox({
           >
             {box.showPrefix !== false ? <Eye size={12} /> : <EyeOff size={12} />}
           </button>
+          <span className={box.showPrefix !== false ? "" : "line-through"}>{effectivePrefix}.</span>
         </div>
       )}
 
@@ -360,8 +366,8 @@ function BatchInteractiveSignBox({
                 e.stopPropagation()
                 onUpdate({ showChucVu: !box.showChucVu })
               }}
-              // Icon mắt ở góc phải TRÊN, ra ngoài khung — tách xa núm co giãn góc phải dưới (2026-12-06).
-              className={`absolute -top-3.5 -right-3.5 h-6 w-6 rounded-full bg-white shadow ring-1 ring-slate-200 flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-slate-50 ${
+              // Icon mắt ở góc TRÁI TRÊN, ra ngoài khung — tách hẳn khỏi núm co giãn góc phải dưới của thẻ Chữ ký (2026-12-09).
+              className={`absolute -top-3.5 -left-3.5 h-6 w-6 rounded-full bg-white shadow ring-1 ring-slate-200 flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-slate-50 ${
                 box.showChucVu ? "text-violet-600 hover:text-violet-900" : "text-slate-400 hover:text-slate-700"
               }`}
               title={box.showChucVu ? "Ẩn chức vụ" : "Hiện lại chức vụ"}
@@ -453,8 +459,8 @@ function BatchInteractiveSignBox({
                 e.stopPropagation()
                 onUpdate({ showName: !box.showName })
               }}
-              // Icon mắt ở góc phải TRÊN, ra ngoài khung — tách xa núm co giãn góc phải dưới (2026-12-06).
-              className={`absolute -top-3.5 -right-3.5 h-6 w-6 rounded-full bg-white shadow ring-1 ring-slate-200 flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-slate-50 ${
+              // Icon mắt ở góc TRÁI TRÊN, ra ngoài khung — tách hẳn khỏi núm co giãn góc phải dưới của thẻ Chữ ký/Chức vụ (2026-12-09).
+              className={`absolute -top-3.5 -left-3.5 h-6 w-6 rounded-full bg-white shadow ring-1 ring-slate-200 flex items-center justify-center transition-colors z-20 touch-manipulation hover:bg-slate-50 ${
                 box.showName ? "text-sky-600 hover:text-sky-900" : "text-slate-400 hover:text-slate-700"
               }`}
               title={box.showName ? "Ẩn họ tên" : "Hiện lại họ tên"}
@@ -507,102 +513,10 @@ function BatchInteractiveSignBox({
   )
 }
 
-/**
- * Khung QR trên trang: bước Soạn thảo kéo/co giãn được (luôn vuông, 12–25 mm), các bước sau chỉ xem.
- * Toạ độ trả về theo point PDF, gốc dưới-trái.
- */
-function QrAdjustBox({
-  qr,
-  dim,
-  editable,
-  qrValue,
-  onChange,
-}: {
-  qr: NonNullable<BatchSignDoc["qrConfig"]>
-  dim: { w: number; h: number }
-  editable: boolean
-  qrValue: string
-  onChange: (xPt: number, yPt: number, sidePt: number) => void
-}) {
-  const boxRef = useRef<HTMLDivElement>(null)
-  const startDrag = (e: import("react").PointerEvent, mode: "move" | "resize") => {
-    if (!editable) return
-    e.preventDefault()
-    e.stopPropagation()
-    const page = boxRef.current?.parentElement?.getBoundingClientRect()
-    if (!page || page.width <= 0) return
-    const ptPerPxX = dim.w / page.width
-    const ptPerPxY = dim.h / page.height
-    const sx = e.clientX
-    const sy = e.clientY
-    const start = { x: qr.xPt, y: qr.yPt, side: qr.wPt }
-    const onMove = (ev: PointerEvent) => {
-      const dxPt = (ev.clientX - sx) * ptPerPxX
-      const dyPt = (ev.clientY - sy) * ptPerPxY
-      if (mode === "move") {
-        onChange(start.x + dxPt, start.y - dyPt, start.side)
-      } else {
-        // Co giãn từ góc phải dưới: giữ cạnh trên-trái, cạnh vuông theo trục kéo nhiều hơn.
-        const delta = Math.abs(dxPt) > Math.abs(dyPt) ? dxPt : dyPt
-        const side = Math.min(QR_MAX_PT, Math.max(QR_MIN_PT, start.side + delta))
-        // Giữ cạnh trên cố định (gốc dưới-trái ⇒ y đổi theo cạnh); updateQr kẹp trong vùng.
-        onChange(start.x, start.y + start.side - side, side)
-      }
-    }
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove)
-      window.removeEventListener("pointerup", onUp)
-    }
-    window.addEventListener("pointermove", onMove)
-    window.addEventListener("pointerup", onUp)
-  }
-  const sideMm = Math.round((qr.wPt / 72) * 25.4)
-  const reg = qr.region
-  return (
-    <>
-    {editable && reg && (
-      <div
-        className="pointer-events-none absolute z-[9] rounded border-2 border-dashed border-sky-300 bg-sky-50/30"
-        style={{ left: `${reg.xPct}%`, top: `${reg.yPct}%`, width: `${reg.wPct}%`, height: `${reg.hPct}%` }}
-      />
-    )}
-    <div
-      ref={boxRef}
-      onPointerDown={(e) => startDrag(e, "move")}
-      className={`absolute z-10 rounded-md border-2 bg-white/90 p-0.5 shadow-xs touch-none ${
-        editable ? "border-sky-500 cursor-move" : "pointer-events-none border-dashed border-sky-400"
-      }`}
-      style={{ left: `${qr.xPct}%`, top: `${qr.yPct}%`, width: `${qr.wPct}%`, height: `${qr.hPct}%` }}
-      title={editable ? `Kéo để di chuyển trong vùng nét đứt, kéo góc phải dưới để đổi cỡ (12–25 mm, hiện ${sideMm} mm)` : "Mã QR tra cứu"}
-    >
-      <QRCodeSVG value={qrValue} level="L" style={{ width: "100%", height: "100%" }} />
-      {editable && (
-        <>
-          <span className="pointer-events-none absolute -top-5 left-0 whitespace-nowrap rounded bg-sky-600 px-1 text-[9px] font-bold text-white">
-            QR · {sideMm} mm
-          </span>
-          <span
-            onPointerDown={(e) => startDrag(e, "resize")}
-            className="absolute -bottom-3 -right-3 flex h-6 w-6 cursor-nwse-resize items-center justify-center rounded-full border-2 border-white bg-sky-600 shadow"
-            title="Kéo để đổi cỡ QR"
-          >
-            <QrCode size={11} className="text-white" />
-          </span>
-        </>
-      )}
-    </div>
-    </>
-  )
-}
-
 /** Id "điểm cần xem" của QR một tài liệu (bước Soạn thảo). */
 function qrTargetId(d: Pick<BatchSignDoc, "docId" | "kind">): string {
   return `qr:${d.docId}:${d.kind}`
 }
-
-/** QR trên tài liệu ISO: luôn vuông, cạnh 12–25 mm (34–71 pt) — chốt 2026-12-06. */
-const QR_MIN_PT = 34
-const QR_MAX_PT = 71
 
 export type BatchSignDoc = {
   docId: string
@@ -1054,17 +968,17 @@ export function IsoBatchSignModal({
               const rawY = Number(qrBox.y_pt) || 30
               const rawW = Number(qrBox.w_pt) || 40
               const rawH = Number(qrBox.h_pt) || 40
-              // Khung QR của mẫu = VÙNG CHO PHÉP; QR thật luôn vuông 12–25 mm, đặt giữa vùng, chỉ di chuyển /
-              // co giãn bên trong vùng (2026-12-06).
-              const regX = Math.min(Math.max(0, rawX), Math.max(0, qrDim.w - QR_MIN_PT))
-              const regY = Math.min(Math.max(0, rawY), Math.max(0, qrDim.h - QR_MIN_PT))
-              const regW = Math.max(QR_MIN_PT, Math.min(rawW, qrDim.w - regX))
-              const regH = Math.max(QR_MIN_PT, Math.min(rawH, qrDim.h - regY))
-              const side = Math.min(QR_MAX_PT, Math.min(regW, regH))
-              const qrWPt = side
-              const qrHPt = side
-              const qrXPt = regX + (regW - side) / 2
-              const qrYPt = regY + (regH - side) / 2
+              // Khung QR của mẫu = VÙNG CHO PHÉP; QR thật luôn vuông (tối thiểu 8 mm tới trọn vùng), đặt giữa vùng (2026-12-09).
+              const reg = normalizeQrRegion({ x: rawX, y: rawY, width: rawW, height: rawH }, qrDim)
+              const initSq = initSquareQrInRegion(reg)
+              const regX = reg.x
+              const regY = reg.y
+              const regW = reg.width
+              const regH = reg.height
+              const qrWPt = initSq.width
+              const qrHPt = initSq.height
+              const qrXPt = initSq.x
+              const qrYPt = initSq.y
 
               docQrConfig = {
                 page: qrPage,
@@ -1341,29 +1255,28 @@ export function IsoBatchSignModal({
     }
   }
 
-  // Người soạn thảo chỉnh QR của từng tài liệu (vuông, 12–25 mm, kẹp trong trang). yPt = gốc dưới-trái.
-  const updateQr = (docIndex: number, xPt: number, yPt: number, sidePt: number) => {
+  // Người soạn thảo chỉnh QR của từng tài liệu (vuông, tối thiểu 8 mm tới trọn vùng). yPt = gốc dưới-trái.
+  const updateQr = (docIndex: number, nextRect: QrRectPt) => {
     setDocItems((prev) =>
       prev.map((d, idx) => {
         if (idx !== docIndex || !d.qrConfig) return d
         const dim = d.pageDims[d.qrConfig.page || 1] || d.pageDims[1] || { w: 595.28, h: 841.89 }
-        const reg = d.qrConfig.region || { xPt: 0, yPt: 0, wPt: dim.w, hPt: dim.h }
-        const maxSide = Math.min(QR_MAX_PT, reg.wPt, reg.hPt)
-        const side = Math.min(maxSide, Math.max(Math.min(QR_MIN_PT, maxSide), sidePt))
-        const x = Math.min(Math.max(reg.xPt, xPt), reg.xPt + reg.wPt - side)
-        const y = Math.min(Math.max(reg.yPt, yPt), reg.yPt + reg.hPt - side)
+        const reg: QrRectPt = d.qrConfig.region
+          ? { x: d.qrConfig.region.xPt, y: d.qrConfig.region.yPt, width: d.qrConfig.region.wPt, height: d.qrConfig.region.hPt }
+          : { x: 0, y: 0, width: dim.w, height: dim.h }
+        const sq = clampSquareQrInRegion(nextRect, reg)
         return {
           ...d,
           qrConfig: {
             ...d.qrConfig,
-            xPt: x,
-            yPt: y,
-            wPt: side,
-            hPt: side,
-            xPct: (x / dim.w) * 100,
-            yPct: ((dim.h - y - side) / dim.h) * 100,
-            wPct: (side / dim.w) * 100,
-            hPct: (side / dim.h) * 100,
+            xPt: sq.x,
+            yPt: sq.y,
+            wPt: sq.width,
+            hPt: sq.height,
+            xPct: (sq.x / dim.w) * 100,
+            yPct: ((dim.h - sq.y - sq.height) / dim.h) * 100,
+            wPct: (sq.width / dim.w) * 100,
+            hPct: (sq.height / dim.h) * 100,
           },
         }
       }),
@@ -2085,7 +1998,7 @@ export function IsoBatchSignModal({
 
               {isSoanThao && (
                 <div className="shrink-0 border-b border-sky-100 bg-sky-50 px-3 py-1 text-[11px] text-sky-800">
-                  Đi qua từng tài liệu bằng &quot;Xem tiếp&quot; để kiểm tra QR — QR chỉ di chuyển / đổi cỡ (12–25 mm) trong vùng nét đứt đã cài đặt.
+                  Đi qua từng tài liệu bằng &quot;Xem tiếp&quot; để kiểm tra QR — QR luôn giữ hình vuông, co giãn từ {QR_MIN_MM} mm đến hết vùng nét đứt đã cài đặt.
                 </div>
               )}
               {/* Khu vực hiển thị trang tài liệu & Khung chữ ký chuẩn màn Soạn thảo */}
@@ -2136,11 +2049,27 @@ export function IsoBatchSignModal({
                   {/* Vùng QR code theo mẫu (nếu trang này có cấu hình QR hoặc chọn mọi trang) */}
                   {activeDoc?.qrConfig && (activeDoc.qrConfig.allPages || activeDoc.qrConfig.page === activePage) && (
                     <QrAdjustBox
-                      qr={activeDoc.qrConfig}
-                      dim={activeDoc.pageDims[activePage] || activeDoc.pageDims[1] || { w: 595.28, h: 841.89 }}
+                      rect={{
+                        x: activeDoc.qrConfig.xPt,
+                        y: activeDoc.qrConfig.yPt,
+                        width: activeDoc.qrConfig.wPt,
+                        height: activeDoc.qrConfig.hPt,
+                      }}
+                      region={
+                        activeDoc.qrConfig.region
+                          ? {
+                              x: activeDoc.qrConfig.region.xPt,
+                              y: activeDoc.qrConfig.region.yPt,
+                              width: activeDoc.qrConfig.region.wPt,
+                              height: activeDoc.qrConfig.region.hPt,
+                            }
+                          : null
+                      }
+                      pageDim={activeDoc.pageDims[activePage] || activeDoc.pageDims[1] || { w: 595.28, h: 841.89 }}
                       editable={isSoanThao && activeDoc.kind === "main"}
                       qrValue={typeof window !== "undefined" ? `${window.location.origin}/dashboard/iso/documents/${activeDoc.docId}` : activeDoc.docId}
-                      onChange={(xPt, yPt, side) => updateQr(activeDocIndex, xPt, yPt, side)}
+                      tone="sky"
+                      onChange={(next) => updateQr(activeDocIndex, next)}
                     />
                   )}
 

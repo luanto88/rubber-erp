@@ -18,10 +18,11 @@ import {
 } from "@/app/dashboard/_components/detail-view-ui"
 import { DocViewer } from "@/app/dashboard/_components/doc-ui/doc-viewer"
 import { HeaderQr } from "@/app/dashboard/_components/doc-ui/header-qr"
+import { QrAdjustBox } from "@/app/dashboard/_components/doc-ui/qr-adjust-box"
+import { QR_DEFAULT_PT, QR_MIN_PT, initSquareQrInRegion, normalizeQrRegion } from "@/lib/signing/qr-layout"
 import { useIsDesktop } from "@/app/dashboard/_components/doc-ui/use-is-desktop"
 import { extFromStorageUrl } from "@/lib/storage-download"
 import { canvasCssSize, prepareSharpCanvas } from "@/lib/pdf-render-scale"
-import { QRCodeSVG } from "qrcode.react"
 import Draggable from "react-draggable"
 import { Resizable } from "re-resizable"
 import { supabase } from "@/lib/supabase"
@@ -634,7 +635,6 @@ function SignPlacementModal({
   const sigNodeRef = useRef<HTMLDivElement>(null)
   const nameNodeRef = useRef<HTMLDivElement>(null)
   const cvNodeRef = useRef<HTMLDivElement>(null)
-  const qrNodeRef = useRef<HTMLDivElement>(null)
   const prefixNodeRef = useRef<HTMLDivElement>(null)
 
   // Render 1 trang PDF lên canvas — tách riêng để gọi lại khi đổi trang, không
@@ -984,19 +984,25 @@ function SignPlacementModal({
         }
 
         // QR chỉ đặt ở bước đầu tiên (các bước sau dùng lại QR đã chốt của bước đầu).
+        // Chuẩn hoá vùng cho phép (≥ 8 mm mỗi cạnh) và khởi tạo QR vuông đặt giữa vùng (thống nhất ISO + Văn bản).
         if (qrBox && isFirstStep) {
           const qPage = num(qrBox.so_trang, 0) || (qrBox.neo_trang === "cuoi" ? (pdf.numPages || 1) : 1)
-          const qPageH = pageDims[qPage]?.h ?? curPageH
-          const qPt = { x: num(qrBox.x_pt, 0), y: num(qrBox.y_pt, 0), width: num(qrBox.w_pt, 54), height: num(qrBox.h_pt, 54) }
-          const qrRegion: ElemState = {
-            x: qPt.x * curScale,
-            y: (qPageH - qPt.y - qPt.height) * curScale,
-            w: qPt.width * curScale,
-            h: qPt.height * curScale,
-          }
-          setQrPage(qPage >= 1 && qPage <= (pdf.numPages || 1) ? qPage : 1)
-          setQrState(qrRegion)
-          setTemplateQrBox(qrRegion)
+          const clampedPage = qPage >= 1 && qPage <= (pdf.numPages || 1) ? qPage : 1
+          const qDim = pageDims[clampedPage] ?? { w: 595.28, h: curPageH }
+          const regPt = normalizeQrRegion(
+            { x: num(qrBox.x_pt, 0), y: num(qrBox.y_pt, 0), width: num(qrBox.w_pt, 54), height: num(qrBox.h_pt, 54) },
+            qDim,
+          )
+          const sqPt = initSquareQrInRegion(regPt)
+          const toQCanvas = (r: { x: number; y: number; width: number; height: number }): ElemState => ({
+            x: r.x * curScale,
+            y: (qDim.h - r.y - r.height) * curScale,
+            w: r.width * curScale,
+            h: r.height * curScale,
+          })
+          setQrPage(clampedPage)
+          setQrState(toQCanvas(sqPt))
+          setTemplateQrBox(toQCanvas(regPt))
         }
 
         // Ngày ký chỉ vẽ ở bước PHÊ DUYỆT (ngày ban hành / bước cuối), Ghi chú chỉ vẽ ở lượt đóng dấu ĐẦU
@@ -1109,12 +1115,17 @@ function SignPlacementModal({
 
       const { w: cW, h: cH } = canvasCssSize(canvasRef.current)
 
-      // Set default positions based on canvas size (Chức danh ở TRÊN, Tên ở DƯỚI)
+      // Set default positions based on canvas size (Chức danh ở TRÊN, Tên ở DƯỚI — khung ôm sát text, QR mặc định 12 mm vuông)
+      const initScale = dims?.scale ?? 1.5
+      const snugCvDefault = computeSnugBoxSize(currentChucVuText || userChucVu, "chuc_vu", initScale)
+      const snugNameDefault = computeSnugBoxSize(userName || "Người ký", "name", initScale)
+      const snugPrefixDefault = computeSnugBoxSize("KT.", "prefix", initScale)
+      const qrDefaultPx = Math.round(QR_DEFAULT_PT * initScale)
       setSigState({ x: 60, y: cH - 150, w: 140, h: 60 })
-      setCvState({ x: 60, y: cH - 85, w: 140, h: 22 })
-      setNameState({ x: 60, y: cH - 57, w: 140, h: 24 })
-      setQrState({ x: cW - 100, y: 10, w: 80, h: 80 })
-      setPrefixState({ x: 220, y: cH - 85, w: 60, h: 24 })
+      setCvState({ x: 60 + Math.max(0, (140 - snugCvDefault.w) / 2), y: cH - 85, w: snugCvDefault.w, h: snugCvDefault.h })
+      setNameState({ x: 60 + Math.max(0, (140 - snugNameDefault.w) / 2), y: cH - 57, w: snugNameDefault.w, h: snugNameDefault.h })
+      setQrState({ x: Math.max(10, cW - qrDefaultPx - 20), y: 10, w: qrDefaultPx, h: qrDefaultPx })
+      setPrefixState({ x: 220, y: cH - 85, w: snugPrefixDefault.w, h: snugPrefixDefault.h })
       setCurrentPage(1)
       setMainBoxPage(1)
       setQrPage(1)
@@ -1257,7 +1268,7 @@ function SignPlacementModal({
     if (showCanvas && isFirstStep) {
       const dim = pdfPageDimsRef.current[qrPage]
       const q = toPdfOn(qrPage, qrState.x, qrState.y, qrState.w, qrState.h)
-      const inside = !!dim && q.width >= 20 && q.x >= -1 && q.y >= -1 && q.x + q.width <= dim.w + 1 && q.y + q.height <= dim.h + 1
+      const inside = !!dim && q.width >= QR_MIN_PT - 0.5 && q.x >= -1 && q.y >= -1 && q.x + q.width <= dim.w + 1 && q.y + q.height <= dim.h + 1
       if (!inside) {
         goToPage(qrPage)
         setConfirmError(`Mã QR ở Trang ${qrPage} nằm ngoài trang hoặc quá nhỏ. Kéo mã QR vào trong trang rồi bấm Ký lại.`)
@@ -1817,45 +1828,33 @@ function SignPlacementModal({
                   )
                 })()}
 
-                {/* QR — chỉ bước đầu, đúng trang của khung QR trong mẫu */}
-                {currentPage === qrPage && isFirstStep && (
-                  <Draggable
-                    scale={zoom}
-                    nodeRef={qrNodeRef as RefObject<HTMLElement>}
-                    position={{ x: qrState.x, y: qrState.y }}
-                    onStop={(_, d) => setQrState((p) => ({ ...p, x: d.x, y: d.y }))}
-                    bounds={boundsIn(templateQrBox, qrState.w, qrState.h)}
-                    cancel={`.${RESIZE_HANDLE_CLASS},button,button *,a,.no-drag`}
-                  >
-                    <div
-                      ref={qrNodeRef}
-                      className="absolute top-0 left-0 cursor-move"
-                      style={{ zIndex: 12 }}
-                    >
-                      <Resizable
-                        scale={zoom}
-                        size={{ width: qrState.w, height: qrState.h }}
-                        onResizeStop={(_, __, ___, delta) =>
-                          setQrState((p) => { const n = Math.min(p.w + delta.width, p.h + delta.height); return { ...p, w: n, h: n } })}
-                        enable={{ bottomRight: true }}
-                        lockAspectRatio
-                        minWidth={32} minHeight={32}
-                        {...maxSizeIn(templateQrBox, qrState)}
-                        handleComponent={{ bottomRight: <ResizeHandleIcon color="#7c3aed" title="Kéo để co giãn mã QR" /> }}
-                        handleClasses={{ bottomRight: RESIZE_HANDLE_CLASS }}
-                        handleStyles={{ bottomRight: RESIZE_HANDLE_STYLE }}
-                      >
-                        <div className="w-full h-full border-2 border-dashed border-blue-400 bg-white/80 rounded flex items-center justify-center select-none overflow-hidden p-0.5">
-                          <QRCodeSVG
-                            value={`${typeof window !== "undefined" ? window.location.origin : "https://qlsxkpt.vercel.app"}/dashboard/iso/forms/${instanceId}`}
-                            size={Math.max(24, qrState.h - 6)}
-                            level="L"
-                          />
-                        </div>
-                      </Resizable>
-                    </div>
-                  </Draggable>
-                )}
+                {/* QR — chỉ bước đầu, đúng trang của khung QR trong mẫu (dùng QrAdjustBox thống nhất ISO + Văn bản) */}
+                {currentPage === qrPage && isFirstStep && (() => {
+                  const dim = pdfPageDimsRef.current[qrPage] || { w: 595.28, h: pdfPageH }
+                  const qrRectPt = toPdfOn(qrPage, qrState.x, qrState.y, qrState.w, qrState.h)
+                  const regionPt = templateQrBox
+                    ? toPdfOn(qrPage, templateQrBox.x, templateQrBox.y, templateQrBox.w, templateQrBox.h)
+                    : null
+                  return (
+                    <QrAdjustBox
+                      rect={qrRectPt}
+                      region={regionPt}
+                      pageDim={dim}
+                      editable={true}
+                      qrValue={`${typeof window !== "undefined" ? window.location.origin : "https://qlsxkpt.vercel.app"}/dashboard/iso/forms/${instanceId}`}
+                      tone="sky"
+                      regionLabel={regionPt ? "Vùng QR" : undefined}
+                      onChange={(next) => {
+                        setQrState({
+                          x: next.x * pdfScale,
+                          y: (dim.h - next.y - next.height) * pdfScale,
+                          w: next.width * pdfScale,
+                          h: next.height * pdfScale,
+                        })
+                      }}
+                    />
+                  )
+                })()}
 
                 {/* Signature — strictly locked to mainBoxPage */}
                 {currentPage === mainBoxPage && (
@@ -1936,7 +1935,7 @@ function SignPlacementModal({
                           ) : (
                             <span className="text-[10px] text-slate-400">Ẩn tên</span>
                           )}
-                          <div className="absolute -top-3 -right-3 flex items-center gap-1" style={{ zIndex: 20 }}>
+                          <div className="absolute -top-3 -left-3 flex items-center gap-1" style={{ zIndex: 20 }}>
                             <button
                               type="button"
                               onMouseDown={(e) => e.stopPropagation()}
@@ -1994,7 +1993,7 @@ function SignPlacementModal({
                           ) : (
                             <span className="text-[10px] text-slate-400">Ẩn chức vụ</span>
                           )}
-                          <div className="absolute -top-3 -right-3 flex items-center gap-1" style={{ zIndex: 20 }}>
+                          <div className="absolute -top-3 -left-3 flex items-center gap-1" style={{ zIndex: 20 }}>
                             <button
                               type="button"
                               onMouseDown={(e) => e.stopPropagation()}
@@ -2130,7 +2129,7 @@ function SignPlacementModal({
                             ) : (
                               <span className="text-[10px] text-slate-400">Ẩn tên</span>
                             )}
-                            <div className="absolute -top-3 -right-3 flex items-center gap-1" style={{ zIndex: 20 }}>
+                            <div className="absolute -top-3 -left-3 flex items-center gap-1" style={{ zIndex: 20 }}>
                               <button
                                 type="button"
                                 onMouseDown={(e) => e.stopPropagation()}
@@ -2179,7 +2178,7 @@ function SignPlacementModal({
                             ) : (
                               <span className="text-[10px] text-slate-400">Ẩn chức vụ</span>
                             )}
-                            <div className="absolute -top-3 -right-3 flex items-center gap-1" style={{ zIndex: 20 }}>
+                            <div className="absolute -top-3 -left-3 flex items-center gap-1" style={{ zIndex: 20 }}>
                               <button
                                 type="button"
                                 onMouseDown={(e) => e.stopPropagation()}
@@ -2273,11 +2272,18 @@ export default function IsoFormInstancePage() {
   // chừng, hoặc mẫu do người khác vẽ từ hồ sơ khác của cùng biểu mẫu.
   // `null` = đang kiểm tra (chưa biết) → chưa chặn vội, tránh nháy nút.
   const [templateExists, setTemplateExists] = useState<boolean | null>(null)
-  // Mẫu vị trí ký đã có (người tạo / người khác đã cài) ⇒ người ký bước 1 ký & gửi NGAY, không bắt xem lại mẫu
-  // (bỏ cờ "đã xác nhận" chỉ sống trong 1 lần mở trang — 2026-12-06).
+  const [pendingAutoSignAfterSetup, setPendingAutoSignAfterSetup] = useState(false)
+  const autoSignAfterSetupTriedRef = useRef(false)
+  // Quay về từ màn "Cài đặt vị trí ký" (?confirmedSignTemplate=1): đánh dấu đã có vị trí,
+  // dọn query param và kích hoạt tự mở màn ký bước 1 nếu người cài vị trí chính là người ký bước 1.
   useEffect(() => {
-    if (searchParams?.get("confirmedSignTemplate") === "1") setTemplateExists(true)
-  }, [searchParams])
+    if (autoSignAfterSetupTriedRef.current) return
+    if (searchParams?.get("confirmedSignTemplate") !== "1") return
+    autoSignAfterSetupTriedRef.current = true
+    setTemplateExists(true)
+    setPendingAutoSignAfterSetup(true)
+    router.replace(`/dashboard/iso/forms/${instanceId}`)
+  }, [searchParams, instanceId, router])
   const [loading, setLoading] = useState(true)
   const [signatureUrl, setSignatureUrl] = useState<string | null>(null)
 
@@ -2992,6 +2998,24 @@ export default function IsoFormInstancePage() {
       sourceFileUrl: fileSrc,
     })
   }
+
+  // Đồng bộ Văn bản & ISO Bộ tài liệu (2026-12-09): sau khi xác nhận vị trí ở màn `mau-vi-tri`,
+  // nếu người đang đăng nhập trùng với người ký bước 1 của hồ sơ Thực hiện → vào thẳng màn ký.
+  useEffect(() => {
+    if (!pendingAutoSignAfterSetup || loading || !instance || !factoryId || !userId) return
+    setPendingAutoSignAfterSetup(false)
+    const editable = instance.trang_thai === "draft" || instance.trang_thai === "tra_ve"
+    const isNStepRec = (instance.so_buoc_tong ?? 0) > 0
+    const step0 = (isNStepRec && Array.isArray(instance.thu_tu_ky_json) && instance.thu_tu_ky_json.length > 0)
+      ? instance.thu_tu_ky_json[0]
+      : (steps.length > 0 ? steps[0] : null)
+    const step1Uid = (step0 ? stepSignerUserId(step0) : null) || instance.nguoi_tao
+    const mustSetup = needsPositionSetup(instance, templateExists)
+    if (editable && step1Uid === userId && !mustSetup && !!instance.draft_file_url) {
+      void openSendModal()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAutoSignAfterSetup, loading, instance, factoryId, userId, templateExists, steps])
 
   /** Lưu cấu hình TRƯỚC rồi mới sang màn cài đặt vị trí ký — xem cảnh báo ở `persistApprovalConfig`. */
   const goToTemplateSetup = async () => {

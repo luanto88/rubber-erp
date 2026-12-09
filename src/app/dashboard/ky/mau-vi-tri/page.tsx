@@ -61,6 +61,14 @@ import {
   SIGN_TEXT_FONT_FAMILY,
   SIGN_TEXT_FONT_SIZE_PT,
 } from "@/lib/signing/template-layout"
+import {
+  QR_DEFAULT_MM,
+  QR_MIN_PT,
+  defaultSquareQrPct,
+  normalizeSquareQrPct,
+  ptToMm,
+  resetSquareQrPctToDefault,
+} from "@/lib/signing/qr-layout"
 import { computeAutoFitFontSize } from "@/lib/signing/text-fit"
 import { ResizeHandleIcon } from "@/app/dashboard/_components/resize-handle-icon"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
@@ -567,8 +575,7 @@ function reconcileIsoRoles(
 // % tương ứng GRID_STEP_PX theo 1 trục cụ thể — trục ngang/dọc có tỉ lệ px/% khác nhau khi
 // container không vuông, nên phải tính riêng cho từng trục tại thời điểm kéo/resize (dùng
 // rectW/rectH đo thật lúc bắt đầu thao tác), không dùng 1 hằng số % chung cho cả 2 trục.
-/** Cạnh QR tối thiểu (point PDF) = 12 mm — vùng QR của mẫu không được nhỏ hơn. */
-const QR_MIN_PT = 34
+// Cạnh QR tối thiểu (8 mm = QR_MIN_PT) dùng chung từ `@/lib/signing/qr-layout`.
 
 function pctStepFor(axisPx: number): number {
   return axisPx > 0 ? (GRID_STEP_PX / axisPx) * 100 : 0
@@ -937,17 +944,22 @@ export default function SignTemplateEditorPage() {
     [],
   )
 
-  // Khung QR của mẫu là VÙNG CHO PHÉP (người soạn thảo đặt QR vuông 12–25 mm bên trong lúc ký).
-  // Vùng tối thiểu 12 mm mỗi chiều để chứa được QR nhỏ nhất (2026-12-06).
+  // Khung QR của mẫu luôn cố định HÌNH VUÔNG 1:1 (mặc định 12 mm, tối thiểu 8 mm) — tự nắn mẫu cũ chữ nhật về hình vuông (2026-12-09).
   const normalizeQrRole = useCallback(
     (r: EditorRole): EditorRole => {
       if (r.loai !== "qr" || !r.placed) return r
       const dim = pageDims[r.page] || pageDims[1]
       if (!dim || dim.w <= 0 || dim.h <= 0) return r
-      const wPct = Math.max(r.box.wPct, (QR_MIN_PT / dim.w) * 100)
-      const hPct = Math.max(r.box.hPct, (QR_MIN_PT / dim.h) * 100)
-      if (Math.abs(wPct - r.box.wPct) < 0.01 && Math.abs(hPct - r.box.hPct) < 0.01) return r
-      return { ...r, box: { ...r.box, wPct, hPct } }
+      const nextBox = normalizeSquareQrPct(r.box, dim)
+      if (
+        Math.abs(nextBox.xPct - r.box.xPct) < 0.05 &&
+        Math.abs(nextBox.yPct - r.box.yPct) < 0.05 &&
+        Math.abs(nextBox.wPct - r.box.wPct) < 0.05 &&
+        Math.abs(nextBox.hPct - r.box.hPct) < 0.05
+      ) {
+        return r
+      }
+      return { ...r, box: nextBox }
     },
     [pageDims],
   )
@@ -996,12 +1008,31 @@ export default function SignTemplateEditorPage() {
         const reconciled = canReconcileIso
           ? reconcileIsoRoles(list, isoSteps, isoTotalSteps, isExemptIsoDoc, cloneSeqRef)
           : list
-        // Mẫu cũ có vùng QR nhỏ hơn 12 mm ⇒ nới ra và để trạng thái "chưa lưu" để người dùng lưu lại.
-        const final = reconciled.map(normalizeQrRole)
-        const qrShrunk = final.some((r, i) => r !== reconciled[i])
+        // Khi nạp từ mẫu đã lưu trong DB: luôn khởi tạo lại kích thước khung QR về chuẩn 12 mm × 12 mm
+        // (giữ nguyên vị trí & neo trang của mẫu cũ) để tránh kế thừa khung quá to/nhỏ ở văn bản hoặc
+        // phụ lục ISO. Trong phiên làm việc hiện tại, người dùng vẫn kéo đổi cỡ (≥ 8 mm) bình thường.
+        const resetLoadedQr = (r: EditorRole): EditorRole => {
+          if (r.loai !== "qr" || !r.placed) return r
+          const dim = pageDims[r.page] || pageDims[1]
+          if (!dim || dim.w <= 0 || dim.h <= 0) return r
+          const nextBox = resetSquareQrPctToDefault(r.box, dim)
+          if (
+            Math.abs(nextBox.xPct - r.box.xPct) < 0.05 &&
+            Math.abs(nextBox.yPct - r.box.yPct) < 0.05 &&
+            Math.abs(nextBox.wPct - r.box.wPct) < 0.05 &&
+            Math.abs(nextBox.hPct - r.box.hPct) < 0.05
+          ) {
+            return r
+          }
+          return { ...r, box: nextBox }
+        }
+        const final = reconciled.map(resetLoadedQr)
+        const qrAdjusted = final.some((r, i) => r !== reconciled[i])
         setRoles(final)
-        setInitialSnapshot(JSON.stringify(qrShrunk ? reconciled : final))
-        if (qrShrunk) showToast("Vùng QR trong mẫu nhỏ hơn 12 mm — đã nới ra, kiểm tra rồi bấm Xác nhận để lưu lại.")
+        setInitialSnapshot(JSON.stringify(qrAdjusted ? reconciled : final))
+        if (qrAdjusted) {
+          showToast(`Khung QR đã được đặt về cỡ chuẩn ${QR_DEFAULT_MM} mm × ${QR_DEFAULT_MM} mm (giữ nguyên vị trí) — bạn có thể kéo đổi cỡ hoặc bấm Xác nhận để lưu.`)
+        }
         setTemplateExisted(existed)
         if (isIso && activeDocId) {
           setDocTemplateStatus((prev) => {
@@ -1875,13 +1906,20 @@ export default function SignTemplateEditorPage() {
     setRoles((prev) => {
       const next = prev.map((r) => {
         if (r.id !== armedRoleId) return r
-        const w = r.box.wPct
-        const h = r.box.hPct
+        const targetPage = armedAnchor === "cuoi" ? (numPages || 1) : currentPage
+        let w = r.box.wPct
+        let h = r.box.hPct
+        // Đặt mới khung QR: mặc định hình vuông 12 mm × 12 mm chuẩn theo khổ trang (áp dụng mọi module).
+        if (r.loai === "qr") {
+          const sq = defaultSquareQrPct(pageDims[targetPage] || pageDims[1] || { w: 595.28, h: 841.89 })
+          w = sq.wPct
+          h = sq.hPct
+        }
         return {
           ...r,
           placed: true,
           anchor: armedAnchor,
-          page: armedAnchor === "cuoi" ? (numPages || 1) : currentPage,
+          page: targetPage,
           box: {
             xPct: Math.max(0, Math.min(100 - w, xPct - w / 2)),
             yPct: Math.max(0, Math.min(100 - h, yPct - h / 2)),
@@ -2023,13 +2061,18 @@ export default function SignTemplateEditorPage() {
     if (!st || st.id !== role.id) return
     const dwPct = ((e.clientX - st.startX) / st.rectW) * 100
     const dhPct = ((e.clientY - st.startY) / st.rectH) * 100
-    // QR luôn VUÔNG theo pixel thật của trang (trang không vuông nên % 2 trục khác nhau).
+    // Khung QR luôn cố định HÌNH VUÔNG 1:1 theo pixel/point thật của trang, cạnh tối thiểu 8 mm (2026-12-09).
     if (role.loai === "qr") {
+      const dim = pageDims[role.page] || pageDims[1]
       const dx = e.clientX - st.startX
       const dy = e.clientY - st.startY
       const startPx = Math.min((st.startW / 100) * st.rectW, (st.startH / 100) * st.rectH)
-      const minPx = (MIN_BOX_PCT / 100) * Math.max(st.rectW, st.rectH)
-      const sizePx = Math.max(minPx, startPx + (Math.abs(dx) > Math.abs(dy) ? dx : dy))
+      const minPx =
+        dim && dim.w > 0
+          ? (QR_MIN_PT / dim.w) * st.rectW
+          : (MIN_BOX_PCT / 100) * Math.max(st.rectW, st.rectH)
+      const maxPx = Math.min(st.rectW, st.rectH)
+      const sizePx = Math.min(maxPx, Math.max(minPx, startPx + (Math.abs(dx) > Math.abs(dy) ? dx : dy)))
       const wPct = (sizePx / st.rectW) * 100
       const hPct = (sizePx / st.rectH) * 100
       setRoles((prev) => prev.map((r) => (r.id === role.id ? { ...r, box: { ...r.box, wPct, hPct } } : r)))
@@ -2731,6 +2774,27 @@ export default function SignTemplateEditorPage() {
                     </select>
                     {role.placed && (
                       <>
+                        {role.loai === "qr" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const dim = pageDims[role.page] || pageDims[1] || { w: 595.28, h: 841.89 }
+                              setRoles((prev) =>
+                                recomputeBounds(
+                                  prev.map((r) =>
+                                    r.id === role.id
+                                      ? { ...r, box: resetSquareQrPctToDefault(r.box, dim) }
+                                      : r,
+                                  ),
+                                ),
+                              )
+                            }}
+                            title={`Đặt lại cỡ QR chuẩn ${QR_DEFAULT_MM} mm × ${QR_DEFAULT_MM} mm`}
+                            className="px-1.5 py-1 rounded bg-violet-50 hover:bg-violet-100 text-violet-700 text-[10px] font-bold border border-violet-200"
+                          >
+                            {QR_DEFAULT_MM}mm
+                          </button>
+                        )}
                         <button onClick={() => duplicateRole(role.id)} title="Nhân bản" className="p-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600">
                           <Copy size={12} />
                         </button>
@@ -3253,7 +3317,9 @@ export default function SignTemplateEditorPage() {
                       className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-white pointer-events-none whitespace-nowrap"
                       style={{ color: role.outOfBounds ? "#dc2626" : color.fg }}
                     >
-                      {role.label}
+                      {role.loai === "qr"
+                        ? `QR · ${ptToMm((role.box.wPct / 100) * (pageDims[currentPage]?.w || pageDims[1]?.w || 595.28))} mm`
+                        : role.label}
                     </span>
                   )}
                   {!previewMode && (role.isClone || role.id.includes("__ban")) && (
