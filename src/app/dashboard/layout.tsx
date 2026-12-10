@@ -49,6 +49,7 @@ import { getModuleTasks, type ModuleTaskSummary } from "./_components/module-tas
 import { logoutWithConfirmQueueCheck } from "@/lib/confirm-logout"
 import { logDeviceActivity } from "@/lib/device-log-client"
 import { MyDevicesModal } from "./_components/my-devices-modal"
+import { DocAiAssistant, canUserUseErpAiAssistant } from "./_components/doc-ai-assistant"
 import {
   broadcastCustomerPortalLangChange,
   getStoredCustomerPortalLang,
@@ -1212,6 +1213,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <main className="flex-1 overflow-y-auto">
           <div className="p-6">{children}</div>
         </main>
+        {canUserUseErpAiAssistant(user) && !(pathname || "").includes("/print") && <DocAiAssistant />}
       </div>
     </div>
   )

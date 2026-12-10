@@ -13,14 +13,17 @@ import {
   Loader2,
   Mic,
   MicOff,
+  Minus,
   RotateCcw,
   Send,
   Sparkles,
   Square,
   Trash2,
   Volume2,
+  VolumeX,
   X,
 } from "lucide-react"
+import { hasPermission, type SessionUser } from "@/lib/auth"
 import { authFetch } from "@/lib/auth-fetch"
 import { fetchSecureUrl } from "@/app/dashboard/_components/secure-file-open"
 import { DocCodePill } from "@/app/dashboard/_components/doc-ui/doc-code-pill"
@@ -77,22 +80,225 @@ function isDetailRoute(pathname: string): boolean {
   if (/^\/dashboard\/documents\/[^/]+$/.test(pathname) && !pathname.endsWith("/new") && !pathname.endsWith("/my-tasks")) {
     return true
   }
+  if (/^\/dashboard\/maintenance\/records\/[^/]+$/.test(pathname)) return true
+  if (/^\/dashboard\/inventory\/document\/[^/]+\/[^/]+$/.test(pathname)) return true
+  if (/^\/dashboard\/purchase\/[^/]+$/.test(pathname) && !pathname.endsWith("/new")) return true
   return false
 }
 
-const ISO_PROMPT_CHIPS = [
-  "Tìm biểu mẫu để khắc phục điểm không phù hợp của đánh giá ISO",
-  "Tất cả mẫu F11 tháng này và tải ZIP về máy",
-  "Có bao nhiêu tài liệu NMCB đang hết hiệu lực?",
-  "Tài liệu phân phối cho tôi mà tôi chưa xem",
-]
+export function resolveAssistantModuleFromPath(pathname: string): AssistantModule {
+  const p = pathname || ""
+  if (p.startsWith("/dashboard/documents")) return "documents"
+  if (p.startsWith("/dashboard/iso")) return "iso"
+  if (p.startsWith("/dashboard/maintenance")) return "maintenance"
+  if (p.startsWith("/dashboard/inventory")) return "inventory"
+  if (p.startsWith("/dashboard/dispatch")) return "dispatch"
+  if (p.startsWith("/dashboard/purchase")) return "purchase"
+  if (p.startsWith("/dashboard/output")) return "output"
+  if (p.startsWith("/dashboard/storage")) return "storage"
+  if (p.startsWith("/dashboard/quality")) return "quality"
+  if (p.startsWith("/dashboard/process")) return "process"
+  if (p.startsWith("/dashboard/norms")) return "norms"
+  if (p.startsWith("/dashboard/attendance")) return "attendance"
+  if (p.startsWith("/dashboard/kpi")) return "kpi"
+  if (p.startsWith("/dashboard/eudr") || p.startsWith("/dashboard/map")) return "eudr"
+  if (p.startsWith("/dashboard/notes")) return "notes"
+  if (p.startsWith("/dashboard/warehouse")) return "warehouse"
+  if (p.startsWith("/dashboard/export")) return "export"
+  if (p.startsWith("/dashboard/product")) return "product"
+  return "iso"
+}
 
-const DOCS_PROMPT_CHIPS = [
-  "Các văn bản nội bộ đã phê duyệt trong quý này",
-  "Văn bản phân phối cho tôi mà tôi chưa xem",
-  "Văn bản nội bộ đang chờ tôi ký hoặc phê duyệt",
-  "Tải ZIP các văn bản đã phê duyệt tháng này",
-]
+const AI_SUPPORTED_PERMISSIONS = [
+  "iso.view",
+  "documents.view",
+  "maintenance.view",
+  "maintenance.qr_lookup",
+  "inventory.view",
+  "output.view",
+  "storage.view",
+  "product.view",
+  "warehouse.view",
+  "export.view",
+  "dispatch.view",
+  "purchase.view",
+  "quality.view",
+  "process.view",
+  "norms.view",
+  "attendance.view",
+  "kpi.view",
+  "notes.view",
+] as const
+
+export function canUserUseErpAiAssistant(user: SessionUser | null | undefined): boolean {
+  if (!user || user.role === "customer") return false
+  if (user.role === "admin") return true
+  return AI_SUPPORTED_PERMISSIONS.some((code) => hasPermission(user, code))
+}
+
+const MODULE_LABELS: Record<AssistantModule, string> = {
+  iso: "Module ISO",
+  documents: "Module Văn bản",
+  maintenance: "Module Bảo trì",
+  inventory: "Module Quản lý kho",
+  output: "Module Sản lượng",
+  storage: "Module Kho nguyên liệu",
+  product: "Module Thành phẩm",
+  warehouse: "Module Kho thành phẩm",
+  export: "Module Xuất hàng",
+  dispatch: "Module Điều xe",
+  purchase: "Module Đề nghị mua vật tư",
+  quality: "Module Chất lượng",
+  process: "Module Kiểm soát quá trình",
+  norms: "Module Định mức KTKT",
+  attendance: "Module Chấm công",
+  kpi: "Module Công việc & KPI",
+  eudr: "Module Bản đồ lô & EUDR",
+  notes: "Module Ghi chú nhanh",
+}
+
+const MODULE_PROMPT_CHIPS: Record<AssistantModule, string[]> = {
+  iso: [
+    "Tìm biểu mẫu để khắc phục điểm không phù hợp của đánh giá ISO",
+    "Tất cả mẫu F11 tháng này và tải ZIP về máy",
+    "Có bao nhiêu tài liệu NMCB đang hết hiệu lực?",
+    "Tài liệu phân phối cho tôi mà tôi chưa xem",
+  ],
+  documents: [
+    "Các văn bản nội bộ đã phê duyệt trong quý này",
+    "Văn bản phân phối cho tôi mà tôi chưa xem",
+    "Văn bản nội bộ đang chờ tôi ký hoặc phê duyệt",
+    "Tải ZIP các văn bản đã phê duyệt tháng này",
+  ],
+  maintenance: [
+    "Tạo file tổng hợp vật tư sửa chữa cho máy cán 3 trục 1 mã MC-3T1 năm nay",
+    "Danh sách biên bản bảo trì đang chờ duyệt trong tháng này",
+    "Tổng hợp chi phí bảo trì theo bộ phận tháng này và xuất Excel",
+    "Thống kê các biên bản sửa chữa lớn trong quý này",
+  ],
+  inventory: [
+    "Tổng hợp dầu sử dụng cho xe xúc sản xuất năm 2026 và xuất Excel",
+    "Kiểm tra các vật tư đang tồn dưới định mức tối thiểu",
+    "Liệt kê các lô hóa chất sắp hết hạn trong 60 ngày tới",
+    "Danh sách phiếu xuất kho đang chờ duyệt",
+  ],
+  output: [
+    "Sản lượng mủ đông chén hôm nay là bao nhiêu?",
+    "Tổng hợp sản lượng 5 loại mủ tháng này theo đội và xuất Excel",
+    "Sản lượng mủ nước tuần này và DRC bình quân là bao nhiêu?",
+    "Thống kê sản lượng thu mua (TM) trong tháng này",
+  ],
+  storage: [
+    "Danh sách ngăn nguyên liệu đang chờ sản xuất và đang sản xuất",
+    "Tồn nguyên liệu các hồ mủ nước hiện tại là bao nhiêu?",
+    "Đối chiếu tỷ lệ thành phẩm / nguyên liệu khô các ngăn đang sản xuất",
+    "Xuất Excel bảng tồn kho nguyên liệu hiện tại",
+  ],
+  product: [
+    "Tổng hợp lô thành phẩm tháng này theo chủng loại và xuất Excel",
+    "Các lô thành phẩm đã hoàn thành nhưng chưa có KQKN",
+    "Thống kê thành phẩm CSR10 sản xuất trong tuần này",
+    "Truy xuất nguồn gốc 360 độ lô thành phẩm theo mã lô",
+  ],
+  warehouse: [
+    "Tồn kho thành phẩm hiện tại theo chủng loại và xuất Excel",
+    "Kho thành phẩm 1 đang tồn bao nhiêu tấn?",
+    "Kiểm tra tồn kho thành phẩm CSR10 và CSR20 hiện tại",
+    "Danh sách lô đang xếp trong Kho thành phẩm 2",
+  ],
+  export: [
+    "Tổng hợp đơn hàng xuất kho tháng này theo khách hàng và xuất Excel",
+    "Các đơn hàng xuất kho đang chờ phê duyệt",
+    "Tổng sản lượng CSR10 đã xuất trong quý này là bao nhiêu tấn?",
+    "Danh sách đơn hàng xuất kho trong tuần này",
+  ],
+  dispatch: [
+    "Hôm nay có bao nhiêu chuyến xe điều đi nhận mủ và còn chuyến nào chưa có sản lượng?",
+    "Tổng hợp kế hoạch điều xe tuần này theo xe, tài xế và xuất Excel",
+    "Danh sách các phiếu điều xe đang chờ phê duyệt",
+    "Tra cứu danh sách xe vận chuyển và tài xế đang phụ trách",
+  ],
+  purchase: [
+    "Liệt kê các đề nghị mua vật tư đang mua nhưng chưa giao đủ hàng và xuất Excel",
+    "Các phiếu đề nghị mua vật tư đang chờ ký duyệt trong tháng này",
+    "Danh sách đề nghị mua vật tư của tôi chưa hoàn tất",
+    "Vật tư mua ngoài nào đang thiếu làm chậm biên bản bảo trì?",
+  ],
+  quality: [
+    "Tháng này tỷ lệ kiểm nghiệm đạt CSR10 là bao nhiêu phần trăm?",
+    "Chỉ tiêu kiểm nghiệm nào bị rớt nhiều nhất trong quý này?",
+    "Tra cứu chi tiết các chỉ tiêu kiểm nghiệm của lô gần nhất",
+    "Tổng hợp kết quả kiểm nghiệm tháng này theo chủng loại và xuất Excel",
+  ],
+  process: [
+    "Kiểm tra các điểm đo kiểm soát quá trình vượt ngưỡng chuẩn tuần này",
+    "Tổng hợp nhật ký đo sấy dây chuyền Mủ tạp trong tháng này",
+    "Các thông số kiểm soát quá trình chuẩn đang áp dụng là gì?",
+    "Xuất Excel bảng đo kiểm soát quá trình tuần này",
+  ],
+  norms: [
+    "So sánh định mức và tiêu hao thực tế Acid Formic tháng này",
+    "Đối chiếu định mức dầu DO và tiêu hao thực tế quý này và xuất Excel",
+    "Hạng mục vật tư nào đang vượt định mức KTKT tháng này?",
+    "Xem khung định mức KTKT đang áp dụng hiện tại",
+  ],
+  attendance: [
+    "Tháng này tôi đi làm bao nhiêu công và có bao nhiêu ca đêm?",
+    "Tôi còn lại bao nhiêu ngày phép năm và phép thưởng?",
+    "Tổng hợp chấm công của tôi tháng trước",
+    "Kiểm tra lịch sử nghỉ phép của tôi năm nay",
+  ],
+  kpi: [
+    "Những công việc KPI nào của tôi đang quá hạn trong tuần này?",
+    "Điểm KPI tháng trước của tôi là bao nhiêu?",
+    "Danh sách công việc KPI đang thực hiện và chờ nghiệm thu của tôi",
+    "Tổng hợp tiến độ công việc KPI tháng này và xuất Excel",
+  ],
+  eudr: [
+    "Thống kê tổng số lô vườn và tổng diện tích cao su theo từng đội",
+    "Tra cứu thông tin giống, năm trồng và số cây của các lô Đội 1",
+    "Truy xuất chuỗi EUDR cho đơn hàng xuất khẩu gần nhất",
+    "Xuất Excel danh sách lô vườn theo đội và năm trồng",
+  ],
+  notes: [
+    "Tìm các ghi chú vận hành của tôi trong tuần này",
+    "Liệt kê các ghi chú được chia sẻ với tôi gần đây",
+    "Tìm ghi chú liên quan đến bảo trì hoặc dây chuyền",
+    "Xem tất cả ghi chú nhanh trong tháng này",
+  ],
+}
+
+/** Làm sạch câu trả lời để đọc giọng nói tiếng Việt nhanh, tự nhiên, không đọc ký hiệu Markdown. */
+function prepareSpeechText(raw: string): string {
+  const cleaned = (raw || "")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[*_`#>~|]+/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\s*·\s*/g, ", ")
+    .replace(/\n+/g, ". ")
+    .replace(/\bkg\b/gi, "ki lô gam")
+    .replace(/\bDRC\b/g, "đê rờ xê")
+    .replace(/\s+/g, " ")
+    .trim()
+
+  if (cleaned.length <= 420) return cleaned
+  const cut = cleaned.slice(0, 420)
+  const lastSentence = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "))
+  return lastSentence > 180 ? cut.slice(0, lastSentence + 1) : `${cut}...`
+}
+
+function pickVietnameseVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null
+  const voices = window.speechSynthesis.getVoices() || []
+  const viVoices = voices.filter((v) => (v.lang || "").toLowerCase().startsWith("vi"))
+  if (viVoices.length === 0) return null
+  return (
+    viVoices.find((v) => /google|hoaimy|linh|natural|online/i.test(v.name)) ||
+    viVoices.find((v) => v.localService) ||
+    viVoices[0]
+  )
+}
 
 type ZipJobState = {
   status: "running" | "done" | "error"
@@ -125,17 +331,24 @@ function blobToBase64(blob: Blob): Promise<string> {
   })
 }
 
-export function DocAiAssistant({ module }: { module: AssistantModule }) {
+const CHAT_SESSION_STORAGE_KEY = "erp_ai_chat_session_v1"
+
+export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModule }) {
   const pathname = usePathname() || ""
+  const activeModule: AssistantModule = moduleProp || resolveAssistantModuleFromPath(pathname)
   const elevatedMobile = isDetailRoute(pathname)
 
   const [open, setOpen] = useState(false)
   const [messages, setMessages] = useState<AssistantChatMessage[]>([])
   const [input, setInput] = useState("")
   const [sending, setSending] = useState(false)
+  const sessionHydratedRef = useRef(false)
 
-  // Voice states
+  // Voice states (STT + TTS trả lời nhanh bằng giọng nói)
   const [speechSupported, setSpeechSupported] = useState(false)
+  const [ttsSupported, setTtsSupported] = useState(false)
+  const [autoSpeakOnVoice, setAutoSpeakOnVoice] = useState(true)
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null)
   const [useGeminiAudio, setUseGeminiAudio] = useState(false)
   const [autoSendVoice, setAutoSendVoice] = useState(true)
   const [listening, setListening] = useState(false)
@@ -158,7 +371,59 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
   const mediaTimerRef = useRef<number | null>(null)
   const mediaStopTimeoutRef = useRef<number | null>(null)
 
-  const promptChips = useMemo(() => (module === "iso" ? ISO_PROMPT_CHIPS : DOCS_PROMPT_CHIPS), [module])
+  const promptChips = useMemo(
+    () => MODULE_PROMPT_CHIPS[activeModule] || MODULE_PROMPT_CHIPS.iso,
+    [activeModule],
+  )
+
+  const stopSpeaking = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel()
+      } catch {
+        // ignore
+      }
+    }
+    setSpeakingMsgId(null)
+  }, [])
+
+  const speakMessage = useCallback(
+    (msgId: string, rawText: string) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) return
+      const spoken = prepareSpeechText(rawText)
+      if (!spoken) return
+      try {
+        window.speechSynthesis.cancel()
+        const utter = new SpeechSynthesisUtterance(spoken)
+        utter.lang = "vi-VN"
+        utter.rate = 1.12
+        utter.pitch = 1
+        const viVoice = pickVietnameseVoice()
+        if (viVoice) utter.voice = viVoice
+        utter.onstart = () => setSpeakingMsgId(msgId)
+        utter.onend = () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur))
+        utter.onerror = () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur))
+        setSpeakingMsgId(msgId)
+        window.speechSynthesis.speak(utter)
+      } catch {
+        setSpeakingMsgId(null)
+      }
+    },
+    [],
+  )
+
+  const toggleAutoSpeak = useCallback(() => {
+    setAutoSpeakOnVoice((prev) => {
+      const next = !prev
+      if (!next) stopSpeaking()
+      try {
+        localStorage.setItem("erp_ai_auto_speak", next ? "1" : "0")
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }, [stopSpeaking])
 
   useEffect(() => {
     let alive = true
@@ -167,11 +432,67 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
       const supported = Boolean(getSpeechRecognitionCtor())
       setSpeechSupported(supported)
       if (!supported) setUseGeminiAudio(true)
+
+      const hasTts = typeof window !== "undefined" && "speechSynthesis" in window
+      setTtsSupported(hasTts)
+      if (hasTts) {
+        // Kích hoạt nạp danh sách voice trình duyệt sớm
+        try {
+          window.speechSynthesis.getVoices()
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        const saved = localStorage.getItem("erp_ai_auto_speak")
+        if (saved === "0") setAutoSpeakOnVoice(false)
+      } catch {
+        // ignore
+      }
+      try {
+        const rawSession = sessionStorage.getItem(CHAT_SESSION_STORAGE_KEY)
+        if (rawSession) {
+          const parsed = JSON.parse(rawSession) as {
+            messages?: AssistantChatMessage[]
+            input?: string
+          }
+          if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
+            setMessages(parsed.messages.slice(-30))
+          }
+          if (typeof parsed.input === "string" && parsed.input) {
+            setInput(parsed.input)
+          }
+        }
+      } catch {
+        // ignore
+      } finally {
+        sessionHydratedRef.current = true
+      }
     })
     return () => {
       alive = false
     }
   }, [])
+
+  // Lưu hội thoại & câu đang gõ vào sessionStorage để di chuyển sang phân hệ khác không bao giờ mất dữ liệu
+  useEffect(() => {
+    if (!sessionHydratedRef.current) return
+    try {
+      if (messages.length === 0 && !input) {
+        sessionStorage.removeItem(CHAT_SESSION_STORAGE_KEY)
+      } else {
+        sessionStorage.setItem(
+          CHAT_SESSION_STORAGE_KEY,
+          JSON.stringify({
+            messages: messages.slice(-30),
+            input,
+          }),
+        )
+      }
+    } catch {
+      // ignore quota errors
+    }
+  }, [messages, input])
 
   useEffect(() => {
     if (open) {
@@ -215,8 +536,9 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
   useEffect(() => {
     return () => {
       stopVoiceCapture()
+      stopSpeaking()
     }
-  }, [stopVoiceCapture])
+  }, [stopSpeaking, stopVoiceCapture])
 
   // ─── ZIP Download Engine (PA2: tự chạy ngay khi nhận kết quả ≤ 200 file) ────
   const runZipDownload = useCallback(async (msgId: string, action: AssistantDownloadAction) => {
@@ -357,6 +679,7 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
       if (sending) return
 
       setVoiceError(null)
+      stopSpeaking()
       const userMsgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
       const userBubbleText = cleanText || "🎤 Đã gửi yêu cầu bằng giọng nói..."
 
@@ -387,7 +710,7 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
             audioBase64: opts.audioBase64 || undefined,
             audioMimeType: opts.audioMimeType || undefined,
             history,
-            context: { module, pathname },
+            context: { module: activeModule, pathname },
           }),
         })
         const json = (await res.json()) as DocAssistantResponse & { error?: string }
@@ -414,6 +737,10 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
           toolsUsed: json.toolsUsed || [],
         }
         setMessages((prev) => [...prev, aiMsg])
+
+        if (opts.viaVoice && autoSpeakOnVoice && ttsSupported && json.reply) {
+          speakMessage(aiMsgId, json.reply)
+        }
 
         if (
           json.downloadAction &&
@@ -449,7 +776,7 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
         setSending(false)
       }
     },
-    [messages, module, pathname, runExcelDownload, runZipDownload, sending],
+    [activeModule, autoSpeakOnVoice, messages, pathname, runExcelDownload, runZipDownload, sending, speakMessage, stopSpeaking, ttsSupported],
   )
 
   // ─── Voice Lớp 1: Web Speech API (vi-VN) ───────────────────────────────────
@@ -598,6 +925,7 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
   }, [submitQuery])
 
   const handleMicToggle = () => {
+    stopSpeaking()
     if (listening) {
       stopVoiceCapture()
       return
@@ -678,6 +1006,13 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
                   </div>
                   <div className="mt-0.5 line-clamp-2 text-xs font-semibold text-slate-800">{item.title}</div>
                   {item.subtitle && <div className="mt-0.5 text-[11px] text-slate-500">{item.subtitle}</div>}
+                  {item.extraBadges && item.extraBadges.length > 0 && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {item.extraBadges.map((b, bIdx) => (
+                        <StatusBadge key={bIdx} size="xs" label={b.label} tone={b.tone || "info"} />
+                      ))}
+                    </div>
+                  )}
                 </div>
                 {item.statusLabel && (
                   <StatusBadge size="xs" label={item.statusLabel} tone={item.statusTone || "draft"} />
@@ -861,18 +1196,36 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
 
   return (
     <>
-      {/* Nút nổi mở Trợ lý AI */}
+      {/* Nút nổi mở / khôi phục Trợ lý AI */}
       {!open && (
         <button
           type="button"
           onClick={() => setOpen(true)}
-          aria-label="Mở Trợ lý AI ISO và Văn bản"
+          aria-label="Mở Trợ lý AI ERP"
           className={`fixed right-4 z-40 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-brand-700 to-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg ring-1 ring-white/25 transition-all hover:scale-[1.02] hover:shadow-xl active:scale-95 sm:right-6 ${
             elevatedMobile ? "bottom-24 sm:bottom-6" : "bottom-5 sm:bottom-6"
           }`}
         >
-          <Sparkles size={16} className="shrink-0" />
-          <span>Trợ lý AI</span>
+          {sending ? (
+            <>
+              <Loader2 size={16} className="shrink-0 animate-spin" />
+              <span>AI đang xử lý...</span>
+            </>
+          ) : (
+            <>
+              <Sparkles size={16} className="shrink-0" />
+              <span>Trợ lý AI</span>
+              {input.trim() ? (
+                <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold leading-none">
+                  Đang soạn
+                </span>
+              ) : messages.length > 0 ? (
+                <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold leading-none">
+                  {messages.length}
+                </span>
+              ) : null}
+            </>
+          )}
         </button>
       )}
 
@@ -881,7 +1234,7 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
         <div
           className="fixed inset-x-3 bottom-3 top-16 z-50 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:inset-x-auto sm:bottom-6 sm:right-6 sm:top-auto sm:h-[640px] sm:max-h-[calc(100vh-3rem)] sm:w-[440px]"
           role="dialog"
-          aria-label="Trợ lý AI ISO và Văn bản"
+          aria-label="Trợ lý AI ERP"
         >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-gradient-to-r from-brand-700 to-emerald-700 px-4 py-3 text-white">
@@ -890,22 +1243,47 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
                 <Sparkles size={16} />
               </div>
               <div className="min-w-0">
-                <div className="truncate text-sm font-extrabold leading-tight">Trợ lý AI ISO & Văn bản</div>
+                <div className="truncate text-sm font-extrabold leading-tight">Trợ lý AI ERP</div>
                 <div className="truncate text-[11px] font-medium text-white/80">
-                  Giọng nói & Chat · Hybrid AI · Tải ZIP & Excel
+                  {MODULE_LABELS[activeModule]} · Giọng nói & Chat · ZIP & Excel
                 </div>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              {ttsSupported && (
+                <button
+                  type="button"
+                  onClick={toggleAutoSpeak}
+                  title={
+                    autoSpeakOnVoice
+                      ? "Đang bật đọc trả lời bằng giọng nói (bấm để tắt)"
+                      : "Đang tắt đọc trả lời bằng giọng nói (bấm để bật)"
+                  }
+                  className={`rounded-lg p-1.5 transition-colors ${
+                    autoSpeakOnVoice
+                      ? "bg-white/20 text-white hover:bg-white/30"
+                      : "text-white/65 hover:bg-white/15 hover:text-white"
+                  }`}
+                >
+                  {autoSpeakOnVoice ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                </button>
+              )}
               {messages.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
+                    stopSpeaking()
                     setMessages([])
+                    setInput("")
                     setZipJobs({})
                     setExcelJobs({})
                     setRemindStates({})
                     autoDownloadedIdsRef.current.clear()
+                    try {
+                      sessionStorage.removeItem(CHAT_SESSION_STORAGE_KEY)
+                    } catch {
+                      // ignore
+                    }
                   }}
                   title="Xóa hội thoại"
                   className="rounded-lg p-1.5 text-white/80 transition-colors hover:bg-white/15 hover:text-white"
@@ -915,11 +1293,22 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
               )}
               <button
                 type="button"
+                onClick={() => setOpen(false)}
+                title="Hạ khung chat (giữ nguyên hội thoại & câu đang nhập để lấy thông tin ở phân hệ khác)"
+                aria-label="Hạ khung chat"
+                className="rounded-lg p-1.5 text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+              >
+                <Minus size={16} />
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   stopVoiceCapture()
+                  stopSpeaking()
                   setOpen(false)
                 }}
-                title="Đóng"
+                title="Đóng tạm (vẫn giữ lịch sử hội thoại)"
+                aria-label="Đóng"
                 className="rounded-lg p-1.5 text-white/80 transition-colors hover:bg-white/15 hover:text-white"
               >
                 <X size={16} />
@@ -934,15 +1323,15 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
                 <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
                   <div className="text-xs font-extrabold text-slate-800">Xin chào! Tôi có thể giúp gì cho bạn?</div>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                    Bấm nút <strong>Micro</strong> để nói tiếng Việt hoặc gõ câu hỏi về tài liệu ISO, biểu mẫu theo tình
-                    huống nghiệp vụ, phiếu hệ thống (F01–F12), hồ sơ thực hiện, văn bản nội bộ và tiến độ phân phối. Hỗ
-                    trợ tự tải <strong>ZIP</strong> hoặc xuất bảng kê <strong>Excel (.xlsx)</strong>.
+                    Bấm nút <strong>Micro</strong> để hỏi nhanh bằng giọng nói (AI tự đọc trả lời) hoặc gõ câu hỏi về{" "}
+                    <strong>ISO, Văn bản, Bảo trì, Kho vật tư/dầu, Sản lượng, Kho NL, Thành phẩm, Kho TP & Xuất kho</strong>.
+                    Hỗ trợ tự tải <strong>ZIP</strong> hoặc xuất <strong>Excel (.xlsx)</strong>.
                   </p>
                 </div>
 
                 <div className="space-y-1.5">
                   <div className="px-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">
-                    Gợi ý nhanh ({module === "iso" ? "Module ISO" : "Module Văn bản"})
+                    Gợi ý nhanh ({MODULE_LABELS[activeModule]})
                   </div>
                   <div className="grid grid-cols-1 gap-1.5">
                     {promptChips.map((chip) => (
@@ -980,6 +1369,34 @@ export function DocAiAssistant({ module }: { module: AssistantModule }) {
                         </div>
                       )}
                       <div className="whitespace-pre-wrap">{msg.text}</div>
+                      {!isUser && !msg.isError && ttsSupported && (
+                        <div className="mt-1.5 flex items-center justify-end">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              speakingMsgId === msg.id ? stopSpeaking() : speakMessage(msg.id, msg.text)
+                            }
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10.5px] font-bold transition-colors ${
+                              speakingMsgId === msg.id
+                                ? "bg-brand-100 text-brand-800"
+                                : "text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                            }`}
+                            title={speakingMsgId === msg.id ? "Dừng đọc" : "Đọc câu trả lời bằng giọng nói"}
+                          >
+                            {speakingMsgId === msg.id ? (
+                              <>
+                                <VolumeX size={12} />
+                                <span>Dừng đọc</span>
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 size={12} />
+                                <span>Nghe</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {!isUser && msg.cards && msg.cards.length > 0 && (

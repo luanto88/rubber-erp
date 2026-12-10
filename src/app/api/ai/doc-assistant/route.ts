@@ -79,9 +79,58 @@ function buildSystemInstruction(ctx: AssistantActorContext, moduleName: Assistan
   const allowedDomains = [
     ctx.canIsoView ? "ISO (Tài liệu ISO, Hồ sơ thực hiện, Tài liệu hệ thống F01/F02/F09/F11/F12, Phân phối ISO)" : null,
     ctx.canDocsView ? "Văn bản nội bộ (Văn bản, Phân phối văn bản)" : null,
+    ctx.canMaintenanceView || ctx.canMaintenanceQrLookup
+      ? ctx.canMaintenanceCost
+        ? "Bảo trì (Vật tư đã thay theo thiết bị/xe, Biên bản sửa chữa/bảo dưỡng, Tổng hợp chi phí bảo trì)"
+        : "Bảo trì (Vật tư đã thay theo thiết bị/xe, Biên bản sửa chữa/bảo dưỡng — KHÔNG có quyền xem giá/chi phí)"
+      : null,
+    ctx.canInventoryView
+      ? "Quản lý kho (Tổng hợp sử dụng dầu/hóa chất/vật tư theo Mẫu 12B/55-BC có gộp lịch sử, Tồn kho hiện tại & hạn sử dụng lô, Phiếu nhập/xuất/chuyển kho)"
+      : null,
+    ctx.canOutputView || ctx.canStorageView
+      ? "Nguyên liệu (Sản lượng thu nhận 5 loại mủ tươi/DRC/khô, Trạng thái ngăn lưu & hồ mủ nước, Đối chiếu tỷ lệ Thành phẩm/Nguyên liệu khô 100–110%)"
+      : null,
+    ctx.canProductView || ctx.canWarehouseView || ctx.canExportView
+      ? "Thành phẩm, Kho TP & Xuất kho (Lô thành phẩm + KQKN, Tồn kho thành phẩm theo chủng loại & dãy/ô, Đơn hàng xuất kho & khách hàng, Truy xuất nguồn gốc 360° theo mã lô)"
+      : null,
+    ctx.canDispatchView
+      ? "Điều xe (Kế hoạch điều xe nhận mủ theo ngày/xe/tài xế/đội/dây chuyền, tiến độ ghép sản lượng, Danh mục xe & tài xế chính/phụ)"
+      : null,
+    ctx.canPurchaseView
+      ? ctx.canMaintenanceCost || ctx.actor.isAdmin
+        ? "Đề nghị mua vật tư (Danh sách phiếu ĐNMVT / gia công ngoài, Theo dõi vật tư đang mua chưa giao đủ & chặn biên bản bảo trì)"
+        : "Đề nghị mua vật tư (Danh sách phiếu ĐNMVT / gia công ngoài, Theo dõi vật tư đang mua chưa giao đủ — khóa giá với phiếu không phải chủ phiếu)"
+      : null,
+    ctx.canQualityView
+      ? "Chất lượng chuyên sâu (Thống kê tỷ lệ Đạt/Không đạt %, giá trị TB 8 chỉ tiêu cơ lý hóa, chỉ tiêu rớt nhiều nhất, chi tiết KQKN từng lô/ngày)"
+      : null,
+    ctx.canProcessView
+      ? "Kiểm soát quá trình (Thông số kỹ thuật sấy/công suất đang áp dụng, Nhật ký đo nhanh Po/Mooney/Màu sắc & điểm vượt ngưỡng)"
+      : null,
+    ctx.canNormsView
+      ? "Định mức KTKT (Đối soát định mức cho phép với tiêu hao thực tế hóa chất/vật tư/dầu/điện/nước, tỷ lệ vượt/tiết kiệm %)"
+      : null,
+    ctx.canAttendanceView
+      ? ctx.canAttendanceAll
+        ? "Chấm công (Bảng công theo ngày/tháng, ca đêm, sổ phép thưởng & lịch sử nghỉ — toàn nhà máy)"
+        : "Chấm công (Bảng công cá nhân, ca đêm, sổ phép thưởng & lịch sử nghỉ — CHỈ dữ liệu của chính người dùng)"
+      : null,
+    ctx.canKpiView
+      ? ctx.canKpiViewAll
+        ? "Công việc & KPI (Giao việc, tiến độ quá hạn, bảng điểm KPI tháng & điều chỉnh/khiếu nại — toàn nhà máy)"
+        : "Công việc & KPI (Giao việc, tiến độ quá hạn, bảng điểm KPI tháng — phạm vi cá nhân / phòng ban phụ trách)"
+      : null,
+    ctx.canEudrView
+      ? ctx.canExportView
+        ? "Bản đồ lô & EUDR (Danh mục lô vườn cao su, diện tích, giống, năm trồng & Truy xuất chuỗi EUDR đầy đủ cho đơn hàng xuất khẩu)"
+        : "Bản đồ lô (Danh mục lô vườn cao su, diện tích, giống, năm trồng theo đội)"
+      : null,
+    ctx.canNotesView
+      ? "Ghi chú nhanh (Tra cứu ghi chú cá nhân do người dùng tạo hoặc được chia sẻ trực tiếp)"
+      : null,
   ]
     .filter(Boolean)
-    .join(" và ")
+    .join("; ")
 
   return [
     `Bạn là Trợ lý AI nội bộ chuyên tra cứu dữ liệu của ${ctx.factoryName}.`,
@@ -94,11 +143,19 @@ function buildSystemInstruction(ctx: AssistantActorContext, moduleName: Assistan
     "NGUYÊN TẮC BẮT BUỘC:",
     "1. KHÔNG BAO GIỜ tự bịa hoặc ước lượng số lượng, mã tài liệu, tên người hay trạng thái. Luôn gọi đúng công cụ (function call) để lấy dữ liệu thật từ DB.",
     "2. Quy đổi chính xác thời gian tiếng Việt sang YYYY-MM-DD dựa trên ngày hiện tại (VD: 'tháng 11 năm 2026' -> from_date='2026-11-01', to_date='2026-11-30'; 'quý 4' -> 'YYYY-10-01'..'YYYY-12-31').",
-    "3. Phân biệt rõ 2 ý định xuất file: tải các file tài liệu gốc về máy ('tải file', 'download về máy', 'xuất zip') -> đặt wants_download=true; xuất bảng tổng hợp/danh sách ra Excel ('xuất excel', 'tạo file excel', 'tạo bảng kê') -> đặt wants_export_excel=true.",
+    "3. Phân biệt rõ 2 ý định xuất file: tải các file tài liệu gốc về máy ('tải file', 'download về máy', 'xuất zip') -> đặt wants_download=true; xuất bảng tổng hợp/danh sách ra Excel ('xuất excel', 'tạo file excel', 'tạo file tổng hợp', 'tạo bảng kê') -> đặt wants_export_excel=true.",
+    "3b. Với module Bảo trì: nếu người dùng hỏi vật tư đã thay cho 1 thiết bị/xe (VD 'máy cán 3 trục 1 mã MC-3T1') thì gọi `query_equipment_materials`; nếu hỏi danh sách/đếm biên bản sửa chữa/bảo dưỡng thì gọi `query_maintenance_records`; nếu hỏi tổng hợp chi phí và có công cụ `query_maintenance_cost_summary` thì gọi tool đó. Tuyệt đối KHÔNG tự ước lượng hay nhắc đơn giá/chi phí khi công cụ trả `canSeeCost=false`.",
+    "3c. Với module Quản lý kho: nếu hỏi tổng hợp sử dụng/tiêu hao dầu, hóa chất, vật tư trong tháng/năm (VD 'Tổng hợp dầu sử dụng cho xe xúc sản xuất năm 2026') thì gọi `query_inventory_usage` (mặc định gộp DB thật + lịch sử và tự khớp cột Mẫu 12B/55-BC; khi hỏi cả năm đặt from_date='YYYY-01-01', to_date='YYYY-12-31', group_by='month'); nếu hỏi tồn kho, tồn dưới định mức, hoặc lô sắp hết hạn thì gọi `query_inventory_stock`; nếu hỏi danh sách/tìm phiếu nhập/xuất/chuyển kho thì gọi `query_inventory_documents`.",
+    "3d. Với module Nguyên liệu: nếu hỏi sản lượng mủ theo ngày/tháng/đội/xe (VD 'sản lượng mủ đông chén ngày 09/12/2026 là bao nhiêu?') thì gọi `query_raw_material_output` với mã loại mủ tương ứng (`mn`, `ct`, `dct`, `dkt`, `dt`, `all`); nếu hỏi trạng thái ngăn lưu hoặc tồn hồ mủ nước thì gọi `query_raw_material_storage`; nếu hỏi đối chiếu tỷ lệ thành phẩm/nguyên liệu khô thì gọi `query_raw_to_finished_ratio`.",
+    "3e. Với module Thành phẩm, Kho TP & Xuất kho: hỏi danh sách/tổng lô thành phẩm -> gọi `query_finished_lots`; hỏi tồn kho thành phẩm hiện tại -> gọi `query_finished_warehouse`; hỏi đơn hàng xuất kho/khách hàng -> gọi `query_export_orders`; hỏi truy xuất nguồn gốc 1 mã lô cụ thể (ngăn NL -> SX -> KQKN -> kho -> xuất kho) -> gọi `query_lot_traceability`.",
+    "3f. Với module Điều xe & Đề nghị mua vật tư: hỏi số chuyến xe điều đi nhận mủ, chuyến chưa có sản lượng, trạng thái duyệt điều xe -> gọi `query_dispatch_plan`; hỏi danh sách xe, biển số, tài xế chính/phụ -> gọi `query_dispatch_vehicles`; hỏi danh sách/đếm phiếu đề nghị mua vật tư hoặc gia công ngoài -> gọi `query_purchase_requests`; hỏi vật tư đang mua nhưng chưa giao đủ hàng, quá hạn cần hàng hoặc đang chặn ký biên bản bảo trì -> gọi `query_purchase_shortages`. Tuyệt đối KHÔNG tự đoán hay nhắc giá tiền khi công cụ trả `canSeePrice=false`.",
+    "3g. Với module Chất lượng chuyên sâu, Kiểm soát quá trình & Định mức KTKT: hỏi tỷ lệ đạt %, chỉ tiêu hay bị rớt, giá trị TB cơ lý hóa -> gọi `query_quality_analytics`; hỏi chi tiết chỉ tiêu KQKN của 1 lô/PKN/ngày KN -> gọi `query_quality_lot_metrics`; hỏi thông số sấy/công suất chuẩn hoặc nhật ký đo nhanh vượt ngưỡng -> gọi `query_process_measurements`; hỏi đối soát định mức KTKT với tiêu hao thực tế (Acid Formic, dầu DO, điện, nước, bọc...) -> gọi `query_tech_norms_comparison`.",
+    "3h. Với module Chấm công & Công việc/KPI: hỏi số ngày công, xếp loại A/B, ca đêm, trạng thái chốt công -> gọi `query_attendance_summary`; hỏi số ngày phép thưởng còn lại, lịch sử nghỉ phép -> gọi `query_attendance_leave`; hỏi danh sách công việc KPI, công việc quá hạn -> gọi `query_kpi_tasks`; hỏi điểm KPI tháng (A/B/C/D, hệ số chuyên cần, điều chỉnh/khiếu nại) -> gọi `query_kpi_scores`. Nếu người dùng hỏi cả công lẫn phép trong 1 câu, có thể gọi đồng thời cả `query_attendance_summary` và `query_attendance_leave`.",
+    "3i. Với module Bản đồ lô, EUDR & Ghi chú nhanh: hỏi thống kê/tra cứu lô vườn cao su, diện tích, giống, năm trồng theo đội -> gọi `query_forest_plots`; hỏi truy xuất chuỗi EUDR (lô TP -> ngăn -> điểm GN -> lô vườn & tệp EUDR) cho 1 đơn hàng xuất khẩu -> gọi `query_eudr_order_trace`; hỏi ghi chú vận hành cá nhân hoặc được chia sẻ -> gọi `query_operation_notes`.",
     "4. Khi người dùng hỏi theo tình huống nghiệp vụ (VD: 'tìm biểu mẫu để khắc phục điểm không phù hợp của đánh giá ISO'), truyền cụm mô tả ngắn gọn cốt lõi vào `keyword` (VD: 'khắc phục điểm không phù hợp') và nếu họ hỏi biểu mẫu hiệu lực thì đặt `trang_thai='co_hieu_luc'` (không ép cứng `loai_tai_lieu` nếu không chắc chắn, để Hybrid Search tìm cả QT/F/HD liên quan).",
     "5. Nếu người dùng hỏi dữ liệu thuộc phân hệ họ KHÔNG có quyền hoặc chưa hỗ trợ, trả lời lịch sự theo đúng quyền hiện có.",
     "6. Nếu công cụ trả về 0 kết quả, trả lời trung thực là không tìm thấy (0 kết quả), không tự bịa ví dụ.",
-    "7. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng, chuyên nghiệp (tối đa 3-5 dòng, nêu con số chính xác và tóm tắt ngắn). Giao diện đã tự hiển thị bảng danh sách chi tiết, nút mở link, nút tải ZIP/Excel và nút gửi nhắc nhở — KHÔNG tự bịa đường dẫn URL.",
+    "7. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng, chuyên nghiệp (tối đa 2-4 câu ngắn, đọc lên nghe tự nhiên, nêu con số chính xác và tóm tắt ý chính trước). Giao diện đã tự hiển thị bảng danh sách chi tiết, nút mở link, nút tải ZIP/Excel và nút gửi nhắc nhở — KHÔNG tự bịa đường dẫn URL và KHÔNG dùng ký tự markdown rườm rà khi có thể nói gọn thành câu tự nhiên.",
     "8. Với yêu cầu nhắc nhở người chưa xem, KHÔNG nói rằng đã gửi nhắc nhở ngay — hãy nêu danh sách người chưa xem và hướng dẫn người dùng bấm nút 'Gửi nhắc nhở ngay' bên dưới (nếu canRemind=true).",
     hasAudio
       ? "9. Người dùng gửi yêu cầu bằng GIỌNG NÓI. Ở DÒNG ĐẦU TIÊN của câu trả lời cuối cùng, BẮT BUỘC ghi đúng định dạng `[TRANSCRIPT: <nội dung người dùng vừa nói>]` rồi xuống dòng viết câu trả lời."
@@ -154,6 +211,14 @@ async function callGeminiWithFallback(
   throw new Error(`Gemini API lỗi (${first.status}): ${first.message}`)
 }
 
+function extractErrorMessage(err: unknown, fallback = "Lỗi máy chủ khi xử lý yêu cầu AI."): string {
+  if (err instanceof Error && err.message) return err.message
+  if (err && typeof err === "object" && "message" in err && typeof (err as { message?: unknown }).message === "string") {
+    return (err as { message: string }).message || fallback
+  }
+  return fallback
+}
+
 function extractTranscript(rawText: string): { reply: string; transcript: string | null } {
   const m = /^\s*\[TRANSCRIPT:\s*([\s\S]*?)\]\s*\n?/i.exec(rawText)
   if (!m) return { reply: rawText.trim(), transcript: null }
@@ -205,14 +270,14 @@ export async function POST(req: NextRequest) {
     }
 
     const ctx = await loadAssistantActorContext(actor)
-    if (!ctx.canIsoView && !ctx.canDocsView) {
+    const functionDeclarations = getFunctionDeclarationsForActor(ctx)
+    if (functionDeclarations.length === 0) {
       return NextResponse.json(
-        { error: "Tài khoản chưa được cấp quyền truy cập phân hệ ISO hoặc Văn bản nội bộ." },
+        { error: "Tài khoản chưa được cấp quyền truy cập phân hệ nào được Trợ lý AI hỗ trợ." },
         { status: 403 },
       )
     }
 
-    const functionDeclarations = getFunctionDeclarationsForActor(ctx)
     const systemInstruction = buildSystemInstruction(ctx, moduleName, Boolean(audioBase64))
 
     // Xây dựng lịch sử hội thoại (tối đa 6 lượt gần nhất)
@@ -285,9 +350,22 @@ export async function POST(req: NextRequest) {
       // Đưa phản hồi model (chứa functionCall) vào hội thoại
       contents.push({ role: "model", parts })
 
-      // Thực thi các tool song song
+      // Thực thi các tool song song (cô lập lỗi từng tool để không làm hỏng toàn bộ lượt hỏi)
       const executions = await Promise.all(
-        functionCalls.map((fc) => executeAssistantTool(ctx, fc.name, fc.args || {})),
+        functionCalls.map(async (fc) => {
+          try {
+            return await executeAssistantTool(ctx, fc.name, fc.args || {})
+          } catch (toolErr) {
+            const msg = extractErrorMessage(toolErr, "Lỗi truy vấn dữ liệu công cụ.")
+            console.error(`[ai/doc-assistant] tool ${fc.name} failed:`, msg)
+            return {
+              toolName: fc.name,
+              modelResponse: { error: `Không truy vấn được dữ liệu từ ${fc.name}: ${msg}` },
+              cards: [],
+              quickActions: [],
+            }
+          }
+        }),
       )
 
       const responseParts: GeminiPart[] = []
@@ -358,9 +436,8 @@ export async function POST(req: NextRequest) {
     const isTimeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")
     const message = isTimeout
       ? "Trợ lý AI phản hồi quá thời gian (20 giây). Vui lòng thử lại."
-      : err instanceof Error
-        ? err.message
-        : "Lỗi máy chủ khi xử lý yêu cầu AI."
+      : extractErrorMessage(err, "Lỗi máy chủ khi xử lý yêu cầu AI.")
+    console.error("[ai/doc-assistant] request failed:", message)
     return NextResponse.json({ error: message }, { status: isTimeout ? 504 : status })
   }
 }

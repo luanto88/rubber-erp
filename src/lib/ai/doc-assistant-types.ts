@@ -13,6 +13,15 @@ export type AssistantModule =
   | "product"
   | "warehouse"
   | "export"
+  | "dispatch"
+  | "purchase"
+  | "quality"
+  | "process"
+  | "norms"
+  | "attendance"
+  | "kpi"
+  | "eudr"
+  | "notes"
 
 export type AssistantHistoryTurn = {
   role: "user" | "assistant"

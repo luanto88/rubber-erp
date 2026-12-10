@@ -1,5 +1,5 @@
 // Shared server-side helpers & Actor Context cho Trợ lý AI ERP Hợp nhất.
-// Dùng chung cho tất cả các giai đoạn (ISO/Văn bản, Bảo trì, Kho, Nguyên liệu, Thành phẩm, Xuất kho).
+// Dùng chung cho tất cả các giai đoạn (GĐ 1 → GĐ 9 — toàn bộ 17 phân hệ ERP).
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import type { IsoActor } from "@/app/api/iso/_lib/iso-actor"
@@ -21,6 +21,8 @@ export type ActiveDepartment = {
 
 export type AssistantActorContext = {
   actor: IsoActor
+  userFullName: string
+  userUsername: string
   factoryName: string
   permissions: Set<string>
   viewer: IsoViewerScope
@@ -50,6 +52,22 @@ export type AssistantActorContext = {
   canWarehouseView: boolean
   canQualityView: boolean
   canExportView: boolean
+  // GĐ 6 — Điều xe & Đề nghị mua vật tư
+  canDispatchView: boolean
+  canPurchaseView: boolean
+  canPurchaseViewAll: boolean
+  // GĐ 7 — Kiểm soát quá trình & Định mức KTKT
+  canProcessView: boolean
+  canNormsView: boolean
+  canNormsReport: boolean
+  // GĐ 8 — Chấm công & Công việc / KPI
+  canAttendanceView: boolean
+  canAttendanceAll: boolean
+  canKpiView: boolean
+  canKpiViewAll: boolean
+  // GĐ 9 — Bản đồ lô / EUDR & Ghi chú nhanh
+  canEudrView: boolean
+  canNotesView: boolean
 }
 
 export type ToolExecutionOutput = {
@@ -66,6 +84,7 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 
 export function normalizeVi(input: string): string {
   return (input || "")
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -351,17 +370,20 @@ async function fetchEffectivePermissions(actor: IsoActor): Promise<Set<string>> 
 
 export async function loadAssistantActorContext(actor: IsoActor): Promise<AssistantActorContext> {
   const sb = getSupabaseAdmin()
-  const [permissions, viewer, deptRes, factoryRes] = await Promise.all([
+  const [permissions, viewer, deptRes, factoryRes, profileRes] = await Promise.all([
     fetchEffectivePermissions(actor),
     resolveIsoViewerScope(actor),
     sb.from("departments").select("id, code, name").eq("is_active", true).order("name"),
     sb.from("factories").select("name").eq("id", actor.factoryId).maybeSingle(),
+    sb.from("profiles").select("full_name, username").eq("id", actor.userId).maybeSingle(),
   ])
   const isCustomer = actor.role === "customer"
   const has = (code: string) => !isCustomer && (actor.isAdmin || permissions.has(code))
 
   return {
     actor,
+    userFullName: ((profileRes.data?.full_name as string | null) || "").trim(),
+    userUsername: ((profileRes.data?.username as string | null) || "").trim(),
     factoryName: ((factoryRes.data?.name as string | null) || "Nhà máy").trim(),
     permissions,
     viewer,
@@ -386,5 +408,17 @@ export async function loadAssistantActorContext(actor: IsoActor): Promise<Assist
     canWarehouseView: has("warehouse.view"),
     canQualityView: has("quality.view"),
     canExportView: has("export.view"),
+    canDispatchView: has("dispatch.view"),
+    canPurchaseView: has("purchase.view"),
+    canPurchaseViewAll: has("purchase.view_all"),
+    canProcessView: has("process.view"),
+    canNormsView: has("norms.view"),
+    canNormsReport: has("norms.report"),
+    canAttendanceView: has("attendance.view"),
+    canAttendanceAll: has("attendance.mark_all") || has("attendance.audit") || has("attendance.approve"),
+    canKpiView: has("kpi.view"),
+    canKpiViewAll: has("kpi.view_all") || has("kpi.evaluate"),
+    canEudrView: !isCustomer,
+    canNotesView: has("notes.view"),
   }
 }

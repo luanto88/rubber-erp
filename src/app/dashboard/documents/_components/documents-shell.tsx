@@ -6,8 +6,7 @@ import { useEffect, useState } from "react"
 import { FileText, ClipboardList, type LucideIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { supabase } from "@/lib/supabase"
-import { getActiveFactoryId, getFreshAuthSession, hasPermission, type SessionUser } from "@/lib/auth"
-import { DocAiAssistant } from "@/app/dashboard/_components/doc-ai-assistant"
+import { getActiveFactoryId, getFreshAuthSession } from "@/lib/auth"
 import { canSignStep } from "./documents-types"
 
 type NavTab = {
@@ -70,25 +69,6 @@ export function DocumentsShell({ children }: DocumentsShellProps) {
   // Badge "Việc của tôi" — mirror IsoShell (pendingTaskCount), trước đây module Văn bản
   // hoàn toàn không có badge này dù trang my-tasks/chuông thông báo đã tính đúng.
   const [pendingTaskCount, setPendingTaskCount] = useState(0)
-  const [canUseAi, setCanUseAi] = useState(false)
-
-  useEffect(() => {
-    let alive = true
-    void Promise.resolve().then(() => {
-      if (!alive) return
-      try {
-        const raw = localStorage.getItem("erp_user")
-        if (!raw) return
-        const parsed = JSON.parse(raw) as SessionUser | null
-        if (parsed && hasPermission({ role: parsed.role, permissions: Array.isArray(parsed.permissions) ? parsed.permissions : [] }, "documents.view")) {
-          setCanUseAi(true)
-        }
-      } catch {
-        // ignore
-      }
-    })
-    return () => { alive = false }
-  }, [])
 
   useEffect(() => {
     let alive = true
@@ -180,7 +160,6 @@ export function DocumentsShell({ children }: DocumentsShellProps) {
         />
       </div>
       {children}
-      {canUseAi && <DocAiAssistant module="documents" />}
     </div>
   )
 }

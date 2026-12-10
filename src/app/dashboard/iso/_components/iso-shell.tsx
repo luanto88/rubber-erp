@@ -6,8 +6,7 @@ import { usePathname } from "next/navigation"
 import { FileText, LayoutDashboard, ClipboardCheck, FolderEdit, type LucideIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { supabase } from "@/lib/supabase"
-import { getActiveFactoryId, getFreshAuthSession, hasPermission } from "@/lib/auth"
-import { DocAiAssistant } from "@/app/dashboard/_components/doc-ai-assistant"
+import { getActiveFactoryId, getFreshAuthSession } from "@/lib/auth"
 import { stepSignerUserId, type ThuTuKyStep } from "@/app/dashboard/iso/_components/iso-types"
 import { canSeeIsoOverview, readCachedIsoUser } from "@/app/dashboard/iso/_components/iso-access"
 import type { SessionUser } from "@/lib/auth"
@@ -181,7 +180,6 @@ export function IsoShell({ children }: IsoShellProps) {
         />
       </div>
       {children}
-      {userLoaded && user && hasPermission(user, "iso.view") && <DocAiAssistant module="iso" />}
     </div>
   )
 }
