@@ -77,5 +77,9 @@ export type DistDocGroup = {
   trang_thai: string
   che_do_xem: string
   latest_distributed_at: string
+  /** true nếu người đang xem có quyền thao tác Phân phối thêm / Nhắc nhở / Thu hồi trên văn bản này (admin, documents.distribute, hoặc chính người phê duyệt). */
+  canManage?: boolean
+  /** true nếu chính người đang xem nằm trong danh sách người nhận của văn bản này. */
+  isMyReceipt?: boolean
   recipients: DistRecipientDetail[]
 }

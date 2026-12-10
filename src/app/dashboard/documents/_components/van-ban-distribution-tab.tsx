@@ -89,6 +89,7 @@ export function VanBanDistributionTab({
   const [filterDept, setFilterDept] = useState("")
   const [filterRole, setFilterRole] = useState<VanBanDistRole | "">("")
   const [filterStatus, setFilterStatus] = useState<"" | "unviewed" | "viewed" | "downloaded">("")
+  const [onlyMine, setOnlyMine] = useState(false)
 
   const [remindingKey, setRemindingKey] = useState<string | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
@@ -170,6 +171,7 @@ export function VanBanDistributionTab({
     const q = search.trim().toLowerCase()
     const out: DistDocGroup[] = []
     for (const g of groups) {
+      if (onlyMine && !g.isMyReceipt) continue
       const docMatchesQuery =
         !q ||
         (g.ma_van_ban || "").toLowerCase().includes(q) ||
@@ -196,7 +198,7 @@ export function VanBanDistributionTab({
       }
     }
     return out
-  }, [groups, docId, search, filterDept, filterRole, filterStatus])
+  }, [groups, docId, search, filterDept, filterRole, filterStatus, onlyMine])
 
   const handleRemind = async (recipientIds: string[], key: string) => {
     if (recipientIds.length === 0) return
@@ -314,8 +316,19 @@ export function VanBanDistributionTab({
             </div>
           </div>
 
-          <FilterBar activeCount={[search, filterDept, filterRole, filterStatus].filter(Boolean).length}>
+          <FilterBar activeCount={[search, filterDept, filterRole, filterStatus, onlyMine ? "mine" : ""].filter(Boolean).length}>
             <div className="flex w-full flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setOnlyMine((v) => !v)}
+                className={`rounded-xl border px-3 py-2 text-xs font-bold transition-all ${
+                  onlyMine
+                    ? "border-brand-700 bg-brand-700 text-white shadow-xs"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                Phân phối cho tôi
+              </button>
               <div className="relative min-w-[200px] flex-1">
                 <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
@@ -359,7 +372,7 @@ export function VanBanDistributionTab({
                 <option value="viewed">Đã xem</option>
                 <option value="downloaded">Đã tải xuống</option>
               </select>
-              {(search || filterDept || filterRole || filterStatus) && (
+              {(search || filterDept || filterRole || filterStatus || onlyMine) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -367,6 +380,7 @@ export function VanBanDistributionTab({
                     setFilterDept("")
                     setFilterRole("")
                     setFilterStatus("")
+                    setOnlyMine(false)
                   }}
                   className="rounded-xl px-3 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-700"
                 >
@@ -399,6 +413,7 @@ export function VanBanDistributionTab({
         <div className="space-y-3">
           {filteredGroups.map((g) => {
             const isExpanded = !!docId || expandedIds.has(g.docId)
+            const canManageGroup = canDistribute || !!g.canManage
             const viewedCount = g.recipients.filter((r) => !!r.first_viewed_at).length
             const unviewedRecs = g.recipients.filter((r) => !r.first_viewed_at)
             const downloadedCount = g.recipients.filter((r) => !!r.first_downloaded_at).length
@@ -464,7 +479,7 @@ export function VanBanDistributionTab({
                       {downloadedCount} đã tải
                     </span>
 
-                    {canDistribute && unviewedRecs.length > 0 && (
+                    {canManageGroup && unviewedRecs.length > 0 && (
                       <button
                         type="button"
                         disabled={remindingKey === bulkKey}
@@ -486,7 +501,7 @@ export function VanBanDistributionTab({
                       </button>
                     )}
 
-                    {canDistribute && onOpenDistribute && g.trang_thai === "da_phe_duyet" && (
+                    {canManageGroup && onOpenDistribute && g.trang_thai === "da_phe_duyet" && (
                       <button
                         type="button"
                         onClick={() =>
@@ -523,7 +538,7 @@ export function VanBanDistributionTab({
                         {g.recipients.map((r) => {
                           const overdue = isOverdue(r.han_xu_ly, r.first_viewed_at)
                           const canRevoke =
-                            canDistribute && (isAdmin || (!r.first_viewed_at && !r.first_downloaded_at))
+                            canManageGroup && (isAdmin || (!r.first_viewed_at && !r.first_downloaded_at))
                           return (
                             <tr key={r.id} className="hover:bg-slate-50/50">
                               <td className="px-4 py-2.5">
@@ -595,7 +610,7 @@ export function VanBanDistributionTab({
                               </td>
                               <td className="whitespace-nowrap px-3 py-2.5 text-right">
                                 <div className="inline-flex items-center gap-1.5">
-                                  {canDistribute && !r.first_viewed_at && (
+                                  {canManageGroup && !r.first_viewed_at && (
                                     <button
                                       type="button"
                                       disabled={remindingKey === r.id}

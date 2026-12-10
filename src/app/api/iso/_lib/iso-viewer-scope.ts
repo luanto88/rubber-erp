@@ -8,18 +8,27 @@ import { supabaseAdmin } from "@/app/api/account/_lib/security"
 import { resolveUserDeptCode } from "@/lib/documents-dept"
 import type { IsoActor } from "@/app/api/iso/_lib/iso-actor"
 
-const LEADER_TITLES = new Set([
+const BOARD_TITLES = new Set([
   "giám đốc",
   "phó giám đốc",
-  "trưởng phòng",
-  "phó phòng",
   "tổng giám đốc",
   "phó tổng giám đốc",
 ])
 
-const isLeaderTitle = (t: string | null | undefined) => !!t && LEADER_TITLES.has(t.trim().toLowerCase())
+const LEADER_TITLES = new Set([
+  ...BOARD_TITLES,
+  "trưởng phòng",
+  "phó phòng",
+])
 
-export type IsoViewerScope = { deptCode: string | null; leaderDeptCode: string | null }
+const isLeaderTitle = (t: string | null | undefined) => !!t && LEADER_TITLES.has(t.trim().toLowerCase())
+const isBoardTitle = (t: string | null | undefined) => !!t && BOARD_TITLES.has(t.trim().toLowerCase())
+
+export type IsoViewerScope = {
+  deptCode: string | null
+  leaderDeptCode: string | null
+  isBoardLeader: boolean
+}
 
 export async function resolveIsoViewerScope(actor: IsoActor): Promise<IsoViewerScope> {
   const [{ data: profile }, { data: staffRows }] = await Promise.all([
@@ -37,8 +46,12 @@ export async function resolveIsoViewerScope(actor: IsoActor): Promise<IsoViewerS
         department_id: (profile.department_id as string | null) ?? null,
       })
     : null
-  const isLeader = (staffRows || []).some(
+  const rows = staffRows || []
+  const isLeader = rows.some(
     (s) => isLeaderTitle(s.chuc_vu_chinh_quyen as string | null) || isLeaderTitle(s.chuc_vu as string | null),
   )
-  return { deptCode, leaderDeptCode: isLeader ? deptCode : null }
+  const isBoardLeader = rows.some(
+    (s) => isBoardTitle(s.chuc_vu_chinh_quyen as string | null) || isBoardTitle(s.chuc_vu as string | null),
+  )
+  return { deptCode, leaderDeptCode: isLeader ? deptCode : null, isBoardLeader }
 }

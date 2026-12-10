@@ -1339,9 +1339,9 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    const soanCreatedAt = (doc.soan_thao_at || doc.ngay_gui_duyet || doc.ngay_tao || doc.created_at) as string | undefined
-    const xemCreatedAt = (doc.xem_xet_at || doc.ngay_xem_xet) as string | undefined
-    const pheCreatedAt = (doc.phe_duyet_at || doc.ngay_ban_hanh || new Date().toISOString()) as string
+    const soanCreatedAt = (doc.ky_soan_thao_at || doc.created_at) as string | undefined
+    const xemCreatedAt = (doc.ky_xem_xet_at) as string | undefined
+    const pheCreatedAt = (doc.ky_phe_duyet_at || doc.ngay_hieu_luc || new Date().toISOString()) as string
 
     const allPlacements: Array<{ signerUserId: string | null; placement: SignPlacement | null; createdAt?: string }> = [
       {

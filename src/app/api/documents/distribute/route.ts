@@ -12,7 +12,7 @@ const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://qlsxkpt.vercel.app"
 const TG_TOKEN = process.env.ISO_TELEGRAM_BOT_TOKEN || ""
 const TG_CHAT = process.env.ISO_TELEGRAM_CHAT_ID || ""
 
-async function requireDistributePermission(req: NextRequest) {
+async function resolveDistributeCaller(req: NextRequest) {
   const authUser = await requireAuthUser(req)
   const { data: profile, error: profileErr } = await supabaseAdmin
     .from("profiles")
@@ -25,6 +25,7 @@ async function requireDistributePermission(req: NextRequest) {
 
   const role = (profile.role as string) || ""
   const isAdmin = role === "admin"
+  let hasGlobalDistribute = isAdmin
 
   if (!isAdmin) {
     const { data: explicitRows } = await supabaseAdmin
@@ -33,23 +34,45 @@ async function requireDistributePermission(req: NextRequest) {
       .eq("user_id", authUser.id)
       .eq("granted", true)
 
-    let allowed: boolean
     if (explicitRows && explicitRows.length > 0) {
-      allowed = explicitRows.some((r) => r.permission_code === "documents.distribute")
+      hasGlobalDistribute = explicitRows.some((r) => r.permission_code === "documents.distribute")
     } else {
       const { data: roleRows } = await supabaseAdmin
         .from("role_permissions")
         .select("permission_code")
         .eq("role", role)
         .eq("permission_code", "documents.distribute")
-      allowed = (roleRows?.length || 0) > 0
-    }
-    if (!allowed) {
-      throw new Error("Bạn không có quyền phân phối văn bản")
+      hasGlobalDistribute = (roleRows?.length || 0) > 0
     }
   }
 
-  return { userId: authUser.id, factoryId: (profile.factory_id as string | null), isAdmin }
+  return {
+    userId: authUser.id,
+    factoryId: profile.factory_id as string | null,
+    isAdmin,
+    hasGlobalDistribute,
+  }
+}
+
+async function assertCanDistributeDocs(
+  caller: { userId: string; factoryId: string | null; hasGlobalDistribute: boolean },
+  factoryId: string,
+  docIds: string[],
+) {
+  if (caller.hasGlobalDistribute) return
+  if (docIds.length === 0) {
+    throw new Error("Bạn không có quyền phân phối văn bản")
+  }
+  const { data: rows } = await supabaseAdmin
+    .from("van_ban_documents")
+    .select("id, phe_duyet_user_id")
+    .eq("factory_id", factoryId)
+    .in("id", docIds)
+  const list = (rows || []) as Array<{ id: string; phe_duyet_user_id: string | null }>
+  const isApproverOfAll = list.length === docIds.length && list.every((d) => d.phe_duyet_user_id === caller.userId)
+  if (!isApproverOfAll) {
+    throw new Error("Bạn không có quyền phân phối văn bản")
+  }
 }
 
 function errorStatus(msg: string): number {
@@ -71,7 +94,8 @@ function fmtDateVN(isoDate: string | null | undefined): string {
 // kèm trạng thái & vai trò đã nhận cho từng văn bản.
 export async function GET(req: NextRequest) {
   try {
-    const { factoryId: callerFactoryId } = await requireDistributePermission(req)
+    const caller = await resolveDistributeCaller(req)
+    const { factoryId: callerFactoryId } = caller
 
     const { searchParams } = new URL(req.url)
     const factoryId = searchParams.get("factoryId") || callerFactoryId
@@ -81,6 +105,7 @@ export async function GET(req: NextRequest) {
     if (factoryId !== callerFactoryId) {
       return NextResponse.json({ error: "Bạn không có quyền truy cập nhà máy này" }, { status: 403 })
     }
+    await assertCanDistributeDocs(caller, factoryId, docIds)
 
     const [profilesRes, deptsRes, existingRes] = await Promise.all([
       supabaseAdmin
@@ -163,7 +188,8 @@ export async function GET(req: NextRequest) {
 // POST: Tạo batch phân phối kèm vai trò eOffice (xu_ly_chinh / phoi_hop / xem_de_biet) & hạn xử lý
 export async function POST(req: NextRequest) {
   try {
-    const { userId, factoryId: callerFactoryId } = await requireDistributePermission(req)
+    const caller = await resolveDistributeCaller(req)
+    const { userId, factoryId: callerFactoryId } = caller
 
     const body = (await req.json()) as {
       factoryId?: string
@@ -196,6 +222,7 @@ export async function POST(req: NextRequest) {
     if (factoryId !== callerFactoryId) {
       return NextResponse.json({ error: "Bạn không có quyền truy cập nhà máy này" }, { status: 403 })
     }
+    await assertCanDistributeDocs(caller, factoryId, docIds)
 
     // Kiểm tra các văn bản đều thuộc nhà máy này và đã ở trạng thái Đã phê duyệt
     const { data: docRows, error: docErr } = await supabaseAdmin

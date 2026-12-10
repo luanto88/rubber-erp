@@ -1,6 +1,7 @@
 // GĐ5 (2026-12-07) — lõi dùng chung của các route /api/iso/generated-records/* (service role).
-// Quyền xem: admin | iso.forms.view_all | iso.view_library | người lập | người ký (như RLS 20261248) + lãnh đạo phòng ban
-// thấy mọi phiếu của PHÒNG MÌNH (sửa sau test GĐ5 — chỉ ở API service role, RLS không đổi).
+// Cập nhật 2026-12-10: Phiếu hệ thống là hồ sơ ISO công khai theo nhà máy / phòng ban:
+// - Admin | Ban Giám đốc (TGĐ/Phó TGĐ/GĐ/Phó GĐ) | iso.forms.view_all | iso.view_library: xem toàn nhà máy.
+// - Trưởng/Phó phòng & Nhân viên: xem toàn bộ phiếu công khai thuộc phòng ban mình + phiếu mình lập/ký/được phân phối.
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { isoActorHasPermission, type IsoActor } from "@/app/api/iso/_lib/iso-actor"
@@ -16,17 +17,54 @@ export async function actorSeesAllGenerated(actor: IsoActor): Promise<boolean> {
   return actor.isAdmin || (await isoActorHasPermission(actor, ["iso.forms.view_all", "iso.view_library"]))
 }
 
-export type GeneratedAccess = IsoViewerScope & { seeAll: boolean }
+export type GeneratedAccess = IsoViewerScope & {
+  seeAll: boolean
+  distributedIds: Set<string>
+}
 
 export async function resolveGeneratedAccess(actor: IsoActor, scope: "all" | "mine" = "all"): Promise<GeneratedAccess> {
-  const [seeAllPerm, viewer] = await Promise.all([actorSeesAllGenerated(actor), resolveIsoViewerScope(actor)])
-  if (scope === "mine") return { seeAll: false, deptCode: viewer.deptCode, leaderDeptCode: null }
-  return { seeAll: seeAllPerm, ...viewer }
+  const sb = getSupabaseAdmin()
+  const [seeAllPerm, viewer, distRes] = await Promise.all([
+    actorSeesAllGenerated(actor),
+    resolveIsoViewerScope(actor),
+    sb
+      .from("iso_distribution_recipients")
+      .select("iso_generated_record_id")
+      .eq("factory_id", actor.factoryId)
+      .eq("recipient_user_id", actor.userId)
+      .not("iso_generated_record_id", "is", null),
+  ])
+  const distributedIds = new Set<string>(
+    ((distRes.error ? [] : distRes.data || []) as Array<{ iso_generated_record_id: string | null }>)
+      .map((r) => r.iso_generated_record_id)
+      .filter((v): v is string => !!v),
+  )
+  if (scope === "mine") {
+    return { seeAll: false, deptCode: viewer.deptCode, leaderDeptCode: null, isBoardLeader: false, distributedIds }
+  }
+  return { seeAll: seeAllPerm || viewer.isBoardLeader, ...viewer, distributedIds }
 }
 
 export function canSeeGeneratedRow(row: GeneratedRecordRow, actor: IsoActor, access: GeneratedAccess): boolean {
   if (row.factory_id !== actor.factoryId) return false
   if (access.seeAll) return true
+  if (access.deptCode && row.phong_ban === access.deptCode) return true
+  if (access.leaderDeptCode && row.phong_ban === access.leaderDeptCode) return true
+  if (access.distributedIds.has(row.id)) return true
+  return row.nguoi_lap_id === actor.userId || (row.nguoi_ky_ids || []).includes(actor.userId)
+}
+
+/**
+ * Quyền chia sẻ / phân phối 1 phiếu hệ thống đã phê duyệt:
+ * Admin, user có `iso.distribute`, Ban GĐ, Trưởng/Phó phòng của phiếu đó, hoặc người lập/ký phiếu.
+ */
+export function canDistributeGeneratedRow(
+  row: GeneratedRecordRow,
+  actor: IsoActor,
+  access: GeneratedAccess,
+  isGlobalDistributor: boolean,
+): boolean {
+  if (actor.isAdmin || isGlobalDistributor || access.isBoardLeader) return true
   if (access.leaderDeptCode && row.phong_ban === access.leaderDeptCode) return true
   return row.nguoi_lap_id === actor.userId || (row.nguoi_ky_ids || []).includes(actor.userId)
 }
@@ -35,46 +73,71 @@ export function isMissingGeneratedTable(err: { code?: string; message?: string }
   return !!err && (err.code === "42P01" || err.code === "PGRST205" || /iso_generated_records/.test(err.message || ""))
 }
 
-/** Gắn tên người lập, cờ thiếu biểu mẫu (tự gắn lại khi kho ISO đã có), cờ tới lượt ký. */
+/** Gắn tên người lập, cờ thiếu biểu mẫu (chạy song song tối ưu tốc độ), cờ tới lượt ký. */
 export async function decorateGeneratedRows(rows: GeneratedRecordRow[], actor: IsoActor): Promise<GeneratedRecordView[]> {
+  if (rows.length === 0) return []
   const sb = getSupabaseAdmin()
 
-  // Biểu mẫu thiếu ⇒ thử gắn lại theo mã (biểu mẫu có thể được ban hành sau khi phiếu đã đẩy sang).
   const missingCodes = [...new Set(rows.filter((r) => !r.iso_document_id).map((r) => r.ma_tai_lieu))]
-  for (const ma of missingCodes) {
-    const tpl = await resolveIsoTemplate(actor.factoryId, ma)
-    if (!tpl) continue
-    const ids = rows.filter((r) => !r.iso_document_id && r.ma_tai_lieu === ma).map((r) => r.id)
-    if (ids.length === 0) continue
-    await sb.from(GENERATED_RECORD_TABLE).update({ iso_document_id: tpl.id }).in("id", ids)
-    for (const r of rows) if (ids.includes(r.id)) r.iso_document_id = tpl.id
-  }
-
   const userIds = [...new Set(rows.map((r) => r.nguoi_lap_id).filter((v): v is string => !!v))]
+  const ycIds = [
+    ...new Set(
+      rows
+        .filter((r) => r.yeu_cau_ky_id && (r.trang_thai === "cho_ky" || r.trang_thai === "tra_ve"))
+        .map((r) => r.yeu_cau_ky_id as string),
+    ),
+  ]
+
+  // Chạy song song 3 nhóm tra cứu (trước đây tuần tự gây trễ ~3 giây)
+  const [resolvedTemplates, profileChunks, kyChunks] = await Promise.all([
+    Promise.all(missingCodes.map(async (ma) => ({ ma, tpl: await resolveIsoTemplate(actor.factoryId, ma) }))),
+    Promise.all(
+      Array.from({ length: Math.ceil(userIds.length / 200) }, (_, idx) =>
+        sb
+          .from("profiles")
+          .select("id, full_name, username")
+          .in("id", userIds.slice(idx * 200, (idx + 1) * 200)),
+      ),
+    ),
+    Promise.all(
+      Array.from({ length: Math.ceil(ycIds.length / 200) }, (_, idx) =>
+        sb
+          .from("nguoi_ky")
+          .select("yeu_cau_id, user_id, thu_tu, trang_thai")
+          .in("yeu_cau_id", ycIds.slice(idx * 200, (idx + 1) * 200)),
+      ),
+    ),
+  ])
+
+  // Gắn lại iso_document_id cho biểu mẫu vừa mới ban hành (chạy song song)
+  await Promise.all(
+    resolvedTemplates
+      .filter((x): x is { ma: string; tpl: NonNullable<typeof x.tpl> } => !!x.tpl)
+      .map(async ({ ma, tpl }) => {
+        const ids = rows.filter((r) => !r.iso_document_id && r.ma_tai_lieu === ma).map((r) => r.id)
+        if (ids.length === 0) return
+        await sb.from(GENERATED_RECORD_TABLE).update({ iso_document_id: tpl.id }).in("id", ids)
+        for (const r of rows) if (ids.includes(r.id)) r.iso_document_id = tpl.id
+      }),
+  )
+
   const names = new Map<string, string>()
-  for (let i = 0; i < userIds.length; i += 200) {
-    const { data } = await sb.from("profiles").select("id, full_name, username").in("id", userIds.slice(i, i + 200))
-    for (const p of data || []) names.set(p.id as string, (p.full_name || p.username || "—") as string)
+  for (const res of profileChunks) {
+    for (const p of res.data || []) names.set(p.id as string, (p.full_name || p.username || "—") as string)
   }
 
-  // Tới lượt ký: bước của tôi đang "cho" và mọi bước trước đã ký (mirror guard signField).
-  const ycIds = [...new Set(rows.filter((r) => r.yeu_cau_ky_id && (r.trang_thai === "cho_ky" || r.trang_thai === "tra_ve")).map((r) => r.yeu_cau_ky_id as string))]
-  const myTurn = new Set<string>()
-  for (let i = 0; i < ycIds.length; i += 200) {
-    const { data } = await sb
-      .from("nguoi_ky")
-      .select("yeu_cau_id, user_id, thu_tu, trang_thai")
-      .in("yeu_cau_id", ycIds.slice(i, i + 200))
-    const byYc = new Map<string, { user_id: string; thu_tu: number; trang_thai: string }[]>()
-    for (const k of (data || []) as { yeu_cau_id: string; user_id: string; thu_tu: number; trang_thai: string }[]) {
+  const byYc = new Map<string, { user_id: string; thu_tu: number; trang_thai: string }[]>()
+  for (const res of kyChunks) {
+    for (const k of (res.data || []) as { yeu_cau_id: string; user_id: string; thu_tu: number; trang_thai: string }[]) {
       const arr = byYc.get(k.yeu_cau_id) || []
       arr.push(k)
       byYc.set(k.yeu_cau_id, arr)
     }
-    for (const [yc, ks] of byYc) {
-      const mine = ks.find((k) => k.user_id === actor.userId && k.trang_thai !== "da_ky")
-      if (mine && !ks.some((k) => k.thu_tu < mine.thu_tu && k.trang_thai !== "da_ky")) myTurn.add(yc)
-    }
+  }
+  const myTurn = new Set<string>()
+  for (const [yc, ks] of byYc) {
+    const mine = ks.find((k) => k.user_id === actor.userId && k.trang_thai !== "da_ky")
+    if (mine && !ks.some((k) => k.thu_tu < mine.thu_tu && k.trang_thai !== "da_ky")) myTurn.add(yc)
   }
 
   return rows.map((r) => ({

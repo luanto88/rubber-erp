@@ -43,8 +43,37 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (sp.get("view") === "1") {
       return NextResponse.json({ url: await mintFileViewUrl({ bucket, path, fileName }) })
     }
-    const url = await mintSignedUrlForPath(path, { bucket, downloadName: sp.get("download") === "1" ? fileName : undefined })
+    const isDownload = sp.get("download") === "1"
+    const url = await mintSignedUrlForPath(path, { bucket, downloadName: isDownload ? fileName : undefined })
     if (!url) return NextResponse.json({ error: "Không tạo được đường dẫn file" }, { status: 500 })
+
+    // Tự động ghi nhận mốc đã tải (và đã xem nếu chưa có) cho người nhận phân phối phiếu hệ thống.
+    if (isDownload) {
+      try {
+        const sb = getSupabaseAdmin()
+        const { data: rec } = await sb
+          .from("iso_distribution_recipients")
+          .select("id, first_viewed_at, first_downloaded_at")
+          .eq("iso_generated_record_id", id)
+          .eq("recipient_user_id", actor.userId)
+          .eq("factory_id", actor.factoryId)
+          .order("created_at", { ascending: true })
+          .limit(1)
+          .maybeSingle()
+        if (rec) {
+          const now = new Date().toISOString()
+          const patch: Record<string, string> = {}
+          if (!rec.first_downloaded_at) patch.first_downloaded_at = now
+          if (!rec.first_viewed_at) patch.first_viewed_at = now
+          if (Object.keys(patch).length > 0) {
+            await sb.from("iso_distribution_recipients").update(patch).eq("id", rec.id)
+          }
+        }
+      } catch {
+        /* best-effort tracking */
+      }
+    }
+
     return NextResponse.json({ url })
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "Lỗi server" }, { status: isoAuthErrorStatus(err) })

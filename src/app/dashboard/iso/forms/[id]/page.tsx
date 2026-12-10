@@ -49,6 +49,7 @@ import { computeSnugBoxSize } from "@/lib/signing/text-fit"
 import { IsoShell } from "../../_components/iso-shell"
 import { canSeeAllIsoForms, isFormInstanceRelated, readCachedIsoUser } from "../../_components/iso-access"
 import { DistributionModal } from "../../_components/distribution-modal"
+import { IsoDistributionTab } from "../../_components/iso-distribution-tab"
 import { ModalShell } from "../../../_components/modal-shell"
 import { ReasonConfirmDialog } from "../../../_components/reason-confirm-dialog"
 import { PinDialog } from "../../../_components/doc-ui/pin-dialog"
@@ -2340,7 +2341,27 @@ export default function IsoFormInstancePage() {
   } | null>(null)
   const [showReturnModal, setShowReturnModal] = useState(false)
   const [showDistributeModal, setShowDistributeModal] = useState(false)
+  const [distRefreshKey, setDistRefreshKey] = useState(0)
+  const [canDistributeGlobal, setCanDistributeGlobal] = useState(false)
+  const [isAdminUser, setIsAdminUser] = useState(false)
   const [signLoading, setSignLoading] = useState(false)
+
+  // Đọc quyền phân phối toàn cục & tự động ghi nhận mốc Đã xem khi người nhận mở hồ sơ
+  useEffect(() => {
+    const u = readCachedIsoUser()
+    const admin = u?.role === "admin"
+    setIsAdminUser(admin)
+    setCanDistributeGlobal(admin || (Array.isArray(u?.permissions) && u.permissions.includes("iso.distribute")))
+  }, [])
+
+  useEffect(() => {
+    if (!instanceId || !userId) return
+    void authFetch("/api/iso/distribute/track", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ docId: instanceId, action: "view", itemType: "form" }),
+    }).catch(() => {})
+  }, [instanceId, userId])
 
   // Bootstrap
   useEffect(() => {
@@ -3556,7 +3577,7 @@ export default function IsoFormInstancePage() {
                   onClick={() => void handleDownload()}
                 />
               )}
-              {isDone && (
+              {isDone && (canDistributeGlobal || (!!userId && (instance.phe_duyet_user_id === userId || (Array.isArray(instance.thu_tu_ky_json) && instance.thu_tu_ky_json.length > 0 && stepSignerUserId(instance.thu_tu_ky_json[instance.thu_tu_ky_json.length - 1]) === userId)))) && (
                 <HeaderButton
                   tone="brand"
                   icon={<Share2 size={15} />}
@@ -4208,6 +4229,33 @@ export default function IsoFormInstancePage() {
         />
       )}
 
+      {/* Theo dõi phân phối hồ sơ */}
+      {isDone && factoryId && (
+        <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <p className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-800">
+            <Share2 size={15} className="text-brand-600" />
+            Phân phối & Theo dõi tiếp nhận
+          </p>
+          <IsoDistributionTab
+            factoryId={factoryId}
+            scope="form"
+            docId={instanceId}
+            singleItemType="form"
+            canDistribute={
+              canDistributeGlobal ||
+              (!!userId &&
+                (instance.phe_duyet_user_id === userId ||
+                  (Array.isArray(instance.thu_tu_ky_json) &&
+                    instance.thu_tu_ky_json.length > 0 &&
+                    stepSignerUserId(instance.thu_tu_ky_json[instance.thu_tu_ky_json.length - 1]) === userId)))
+            }
+            isAdmin={isAdminUser}
+            refreshKey={distRefreshKey}
+            onOpenDistribute={() => setShowDistributeModal(true)}
+          />
+        </div>
+      )}
+
       {/* Distribution Modal */}
       {showDistributeModal && factoryId && userId && (
         <DistributionModal
@@ -4219,6 +4267,7 @@ export default function IsoFormInstancePage() {
           formCode={template?.ma_tai_lieu || undefined}
           onClose={() => setShowDistributeModal(false)}
           onSuccess={(distributed) => {
+            setDistRefreshKey((k) => k + 1)
             setActionSuccess(`Đã phân phối hồ sơ đến ${distributed} người nhận!`)
             setTimeout(() => setActionSuccess(null), 4000)
           }}

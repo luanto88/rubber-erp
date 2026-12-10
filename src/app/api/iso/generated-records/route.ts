@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
 import { resolveIsoActor, isoAuthErrorStatus } from "@/app/api/iso/_lib/iso-actor"
+import { isIsoGlobalDistributor } from "@/app/api/iso/distribute/_auth"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { GENERATED_RECORD_TABLE, type GeneratedRecordRow } from "@/lib/iso/generated-record-types"
 import {
+  canDistributeGeneratedRow,
   canSeeGeneratedRow,
   decorateGeneratedRows,
   isMissingGeneratedTable,
@@ -11,10 +13,10 @@ import {
 
 export const dynamic = "force-dynamic"
 
-// GET ?from=YYYY-MM-DD&to=YYYY-MM-DD&scope=all|mine&status=da_phe_duyet — Phiếu hệ thống (GĐ5) cho danh sách Thực hiện
-// hồ sơ ISO / Kho của tôi. Không có ngày ⇒ 500 phiếu mới nhất. Lọc phòng ban / mã làm ở trình duyệt (danh sách gộp với hồ sơ
-// upload tay). Quyền: admin | iso.forms.view_all | iso.view_library thấy cả nhà máy; lãnh đạo phòng thấy phiếu phòng mình;
-// còn lại chỉ phiếu mình lập / ký. Trả kèm `viewer` (phòng ban người gọi + phòng đang lãnh đạo) cho trang danh sách.
+// GET ?from=YYYY-MM-DD&to=YYYY-MM-DD&scope=all|mine&status=da_phe_duyet — Phiếu hệ thống (GĐ5).
+// Phạm vi xem công khai theo nhà máy / phòng ban:
+// - admin | Ban GĐ | iso.forms.view_all | iso.view_library: xem toàn nhà máy.
+// - Trưởng/Phó phòng & Nhân viên: xem toàn bộ phiếu công khai thuộc phòng ban mình + phiếu lập/ký/được phân phối.
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const PAGE = 1000
@@ -28,9 +30,18 @@ export async function GET(req: NextRequest) {
     const to = sp.get("to") || ""
     const scope = sp.get("scope") === "mine" ? "mine" : "all"
     const status = sp.get("status") || ""
-    const access = await resolveGeneratedAccess(actor, scope)
+    const [access, isGlobalDist] = await Promise.all([
+      resolveGeneratedAccess(actor, scope),
+      isIsoGlobalDistributor(actor),
+    ])
     const seeAll = access.seeAll
-    const viewer = { deptCode: access.deptCode, leaderDeptCode: access.leaderDeptCode, seeAll }
+    const viewer = {
+      deptCode: access.deptCode,
+      leaderDeptCode: access.leaderDeptCode,
+      isBoardLeader: access.isBoardLeader,
+      seeAll,
+      isGlobalDist,
+    }
     const hasRange = DAY.test(from) || DAY.test(to)
 
     const sb = getSupabaseAdmin()
@@ -48,7 +59,13 @@ export async function GET(req: NextRequest) {
       if (status) q = q.eq("trang_thai", status)
       if (!seeAll) {
         const conds = [`nguoi_lap_id.eq.${actor.userId}`, `nguoi_ky_ids.cs.{${actor.userId}}`]
-        if (access.leaderDeptCode && /^[A-Za-z0-9_]+$/.test(access.leaderDeptCode)) conds.push(`phong_ban.eq.${access.leaderDeptCode}`)
+        if (access.deptCode && /^[A-Za-z0-9_]+$/.test(access.deptCode)) conds.push(`phong_ban.eq.${access.deptCode}`)
+        if (access.leaderDeptCode && access.leaderDeptCode !== access.deptCode && /^[A-Za-z0-9_]+$/.test(access.leaderDeptCode)) {
+          conds.push(`phong_ban.eq.${access.leaderDeptCode}`)
+        }
+        if (access.distributedIds.size > 0) {
+          conds.push(`id.in.(${[...access.distributedIds].join(",")})`)
+        }
         q = q.or(conds.join(","))
       }
       const limit = hasRange ? PAGE : Math.min(PAGE, 500 - rows.length)
@@ -61,7 +78,12 @@ export async function GET(req: NextRequest) {
       if (!data || data.length < limit || (!hasRange && rows.length >= 500)) break
     }
     const visible = rows.filter((r) => canSeeGeneratedRow(r, actor, access))
-    return NextResponse.json({ rows: await decorateGeneratedRows(visible, actor), seeAll, viewer })
+    const decorated = await decorateGeneratedRows(visible, actor)
+    const withPerms = decorated.map((r) => ({
+      ...r,
+      can_distribute: r.trang_thai === "da_phe_duyet" && canDistributeGeneratedRow(r, actor, access, isGlobalDist),
+    }))
+    return NextResponse.json({ rows: withPerms, seeAll, viewer })
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "Lỗi server" }, { status: isoAuthErrorStatus(err) })
   }

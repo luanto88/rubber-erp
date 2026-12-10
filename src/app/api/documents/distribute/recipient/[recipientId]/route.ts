@@ -28,38 +28,47 @@ export async function DELETE(
     const role = (profile.role as string) || ""
     const isAdmin = role === "admin"
 
+    let hasGlobalDistribute = isAdmin
     if (!isAdmin) {
       const { data: explicitRows } = await supabaseAdmin
         .from("user_permissions")
         .select("permission_code")
         .eq("user_id", authUser.id)
         .eq("granted", true)
-      let allowed: boolean
       if (explicitRows && explicitRows.length > 0) {
-        allowed = explicitRows.some((r) => r.permission_code === "documents.distribute")
+        hasGlobalDistribute = explicitRows.some((r) => r.permission_code === "documents.distribute")
       } else {
         const { data: roleRows } = await supabaseAdmin
           .from("role_permissions")
           .select("permission_code")
           .eq("role", role)
           .eq("permission_code", "documents.distribute")
-        allowed = (roleRows?.length || 0) > 0
-      }
-      if (!allowed) {
-        return NextResponse.json({ error: "Bạn không có quyền thu hồi phân phối" }, { status: 403 })
+        hasGlobalDistribute = (roleRows?.length || 0) > 0
       }
     }
 
     const { recipientId } = await params
     const { data: row, error: rowErr } = await supabaseAdmin
       .from("van_ban_distribution_recipients")
-      .select("id, factory_id, first_viewed_at, first_downloaded_at")
+      .select("id, factory_id, van_ban_document_id, first_viewed_at, first_downloaded_at")
       .eq("id", recipientId)
       .maybeSingle()
 
     if (rowErr) return NextResponse.json({ error: rowErr.message }, { status: 500 })
     if (!row || row.factory_id !== factoryId) {
       return NextResponse.json({ error: "Không tìm thấy bản ghi phân phối" }, { status: 404 })
+    }
+
+    if (!hasGlobalDistribute) {
+      const { data: docRow } = await supabaseAdmin
+        .from("van_ban_documents")
+        .select("phe_duyet_user_id")
+        .eq("id", row.van_ban_document_id as string)
+        .eq("factory_id", factoryId)
+        .maybeSingle()
+      if ((docRow?.phe_duyet_user_id as string | null) !== authUser.id) {
+        return NextResponse.json({ error: "Bạn không có quyền thu hồi phân phối" }, { status: 403 })
+      }
     }
     if (!isAdmin && (row.first_viewed_at || row.first_downloaded_at)) {
       return NextResponse.json(

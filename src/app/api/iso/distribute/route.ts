@@ -1,8 +1,18 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 import nodemailer from "nodemailer"
-import { isoActorHasPermission, isoAuthErrorStatus, resolveIsoActor, type IsoActor } from "../_lib/iso-actor"
+import { isoAuthErrorStatus, resolveIsoActor } from "../_lib/iso-actor"
+import { canActorManageIsoItems } from "./_auth"
 import { getAllowedChannels } from "@/lib/notification-settings-server"
+import {
+  ISO_DIST_ROLE_LABEL,
+  normalizeDistRole,
+  type IsoDistItemType,
+  type IsoDistRole,
+} from "@/lib/iso-distribution"
+import { GENERATED_RECORD_TABLE } from "@/lib/iso/generated-record-types"
+
+export const dynamic = "force-dynamic"
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -11,281 +21,308 @@ const supabaseAdmin = createClient(
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://qlsxkpt.vercel.app"
 
-/**
- * Route chạy service role — trước 2026-10-02 KHÔNG xác thực gì: ai biết URL cũng phân phối
- * được tài liệu của mọi nhà máy và đọc danh sách nhân sự. Nay bắt buộc Bearer token, người gọi
- * phải có `iso.distribute` (hoặc admin) và chỉ thao tác trên đúng nhà máy của chính họ.
- */
-async function guardDistributor(
-  req: NextRequest,
-  factoryId: string | null | undefined,
-): Promise<{ actor: IsoActor } | { response: NextResponse }> {
-  try {
-    const actor = await resolveIsoActor(req)
-    if (factoryId && factoryId !== actor.factoryId) {
-      return { response: NextResponse.json({ error: "Không đúng nhà máy của bạn" }, { status: 403 }) }
-    }
-    if (!(await isoActorHasPermission(actor, ["iso.distribute"]))) {
-      return { response: NextResponse.json({ error: "Bạn không có quyền phân phối tài liệu ISO" }, { status: 403 }) }
-    }
-    return { actor }
-  } catch (err) {
-    return {
-      response: NextResponse.json(
-        { error: err instanceof Error ? err.message : "Phiên đăng nhập không hợp lệ" },
-        { status: isoAuthErrorStatus(err) },
-      ),
-    }
-  }
+function parseItemType(raw: unknown): IsoDistItemType {
+  if (raw === "form" || raw === "system") return raw
+  return "document"
 }
 
-// GET /api/iso/distribute?factoryId=xxx&docIds=id1,id2
-// Trả về danh sách active profiles + thông tin đã nhận trước đó
-// Dùng supabaseAdmin để bypass RLS (manager cần xem tất cả users trong factory)
+function fmtDateVN(isoDate: string | null | undefined): string {
+  if (!isoDate) return ""
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate)
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`
+  const d = new Date(isoDate)
+  if (isNaN(d.getTime())) return isoDate
+  return d.toLocaleDateString("vi-VN")
+}
+
+function itemDetailHref(itemType: IsoDistItemType, id: string): string {
+  if (itemType === "form") return `/dashboard/iso/forms/${id}`
+  if (itemType === "system") return `/dashboard/iso/forms/he-thong/${id}`
+  return `/dashboard/iso/documents/${id}`
+}
+
+function itemColumn(itemType: IsoDistItemType): "iso_document_id" | "iso_form_instance_id" | "iso_generated_record_id" {
+  if (itemType === "form") return "iso_form_instance_id"
+  if (itemType === "system") return "iso_generated_record_id"
+  return "iso_document_id"
+}
+
+// GET /api/iso/distribute?factoryId=xxx&docIds=id1,id2&itemType=document|form|system
+// Trả về danh sách phòng ban + nhân sự active + trạng thái & vai trò đã nhận phân phối.
 export async function GET(req: NextRequest) {
   try {
+    const actor = await resolveIsoActor(req)
     const { searchParams } = new URL(req.url)
+    const reqFactoryId = searchParams.get("factoryId")
+    if (reqFactoryId && reqFactoryId !== actor.factoryId) {
+      return NextResponse.json({ error: "Không đúng nhà máy của bạn" }, { status: 403 })
+    }
+    const factoryId = actor.factoryId
+    const itemType = parseItemType(searchParams.get("itemType"))
     const docIdsParam = searchParams.get("docIds")
-    const itemType = searchParams.get("itemType") || "document"
-
-    const guard = await guardDistributor(req, searchParams.get("factoryId"))
-    if ("response" in guard) return guard.response
-    const factoryId = guard.actor.factoryId
-
     const docIds = docIdsParam ? docIdsParam.split(",").filter(Boolean) : []
 
-    const isForm = itemType === "form"
+    const { allowed } = await canActorManageIsoItems(actor, itemType, docIds)
+    if (!allowed) {
+      return NextResponse.json({ error: "Bạn không có quyền phân phối tài liệu/hồ sơ ISO này" }, { status: 403 })
+    }
+
+    const col = itemColumn(itemType)
     const existingPromise = docIds.length > 0
-      ? isForm
-        ? supabaseAdmin
-            .from("iso_distribution_recipients")
-            .select("recipient_user_id, iso_form_instance_id")
-            .eq("factory_id", factoryId)
-            .in("iso_form_instance_id", docIds)
-        : supabaseAdmin
-            .from("iso_distribution_recipients")
-            .select("recipient_user_id, iso_document_id")
-            .eq("factory_id", factoryId)
-            .in("iso_document_id", docIds)
+      ? supabaseAdmin
+          .from("iso_distribution_recipients")
+          .select(`recipient_user_id, ${col}, vai_tro`)
+          .eq("factory_id", factoryId)
+          .in(col, docIds)
       : Promise.resolve({ data: [], error: null })
 
-    const [profilesRes, deptsRes, existingRes] = await Promise.all([
+    const [profilesRes, deptsRes, existingResRaw] = await Promise.all([
       supabaseAdmin
         .from("profiles")
-        .select("id, full_name, username, department")
+        .select("id, full_name, username, department, department_id, role")
         .eq("factory_id", factoryId)
         .eq("status", "active")
         .order("full_name"),
-      supabaseAdmin.from("departments").select("id, code, name").eq("is_active", true),
+      supabaseAdmin.from("departments").select("id, code, name").eq("is_active", true).order("name"),
       existingPromise,
     ])
+
+    // Fallback nếu DB chưa chạy migration 20261254 (chưa có cột vai_tro / iso_generated_record_id)
+    let existingRows = (existingResRaw.data || []) as Array<Record<string, unknown>>
+    if (existingResRaw.error && docIds.length > 0 && itemType !== "system") {
+      const fb = await supabaseAdmin
+        .from("iso_distribution_recipients")
+        .select(`recipient_user_id, ${col}`)
+        .eq("factory_id", factoryId)
+        .in(col, docIds)
+      existingRows = (fb.data || []) as Array<Record<string, unknown>>
+    }
 
     if (profilesRes.error) {
       return NextResponse.json({ error: profilesRes.error.message }, { status: 500 })
     }
 
     const depts = (deptsRes.data || []) as Array<{ id: string; code: string; name: string }>
-    const deptNameByCode = new Map(depts.map((d) => [d.code, d.name]))
-    const deptNameValues = new Set(depts.map((d) => d.name))
+    const deptById = new Map(depts.map((d) => [d.id, d]))
+    const deptByCode = new Map(depts.map((d) => [d.code.toUpperCase(), d]))
+    const deptByName = new Map(depts.map((d) => [d.name.trim().toLowerCase(), d]))
 
-    const existingSet = new Set(
-      ((existingRes.data || []) as Array<{ recipient_user_id: string }>).map(
-        (r) => r.recipient_user_id,
-      ),
-    )
+    const alreadyReceived: Record<string, string[]> = {}
+    const alreadyReceivedRoles: Record<string, Record<string, IsoDistRole>> = {}
 
-    const recipients = (
-      profilesRes.data as Array<{
+    for (const r of existingRows) {
+      const uid = r.recipient_user_id as string | null
+      const did = r[col] as string | null
+      if (!uid || !did) continue
+      if (!alreadyReceived[uid]) alreadyReceived[uid] = []
+      if (!alreadyReceived[uid].includes(did)) alreadyReceived[uid].push(did)
+      if (!alreadyReceivedRoles[uid]) alreadyReceivedRoles[uid] = {}
+      alreadyReceivedRoles[uid][did] = normalizeDistRole(r.vai_tro)
+    }
+
+    const users = (
+      (profilesRes.data || []) as Array<{
         id: string
         full_name: string | null
         username: string | null
         department: string | null
+        department_id: string | null
+        role: string | null
       }>
     ).map((p) => {
-      let deptName: string | null = null
-      if (p.department) {
-        deptName = deptNameValues.has(p.department)
-          ? p.department
-          : (deptNameByCode.get(p.department) ?? p.department)
-      }
+      const rawDept = (p.department || "").trim()
+      const matched =
+        (p.department_id ? deptById.get(p.department_id) : undefined) ||
+        (rawDept ? deptByName.get(rawDept.toLowerCase()) : undefined) ||
+        (rawDept ? deptByCode.get(rawDept.toUpperCase()) : undefined)
+      const receivedList = alreadyReceived[p.id] || []
       return {
         id: p.id,
-        full_name: p.full_name,
-        username: p.username,
-        department: deptName,
-        alreadyReceived: existingSet.has(p.id),
+        full_name: p.full_name || p.username || "",
+        username: p.username || "",
+        department: matched?.name || rawDept || "",
+        department_code: matched?.code || rawDept || "",
+        role: p.role || "user",
+        alreadyReceived: receivedList,
+        alreadyReceivedRoles: alreadyReceivedRoles[p.id] || {},
       }
     })
 
-    return NextResponse.json({ recipients, departments: depts })
+    // Backward-compatible `recipients` shape
+    const recipients = users.map((u) => ({
+      id: u.id,
+      full_name: u.full_name,
+      username: u.username,
+      department: u.department || null,
+      alreadyReceived: docIds.length > 0 && docIds.every((id) => u.alreadyReceived.includes(id)),
+    }))
+
+    return NextResponse.json({ users, recipients, departments: depts })
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Lỗi server" },
-      { status: 500 },
+      { status: isoAuthErrorStatus(err) },
     )
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await resolveIsoActor(req)
     const body = (await req.json()) as {
       factoryId?: string
       docIds: string[]
-      recipientUserIds: string[]
+      recipients?: Array<{ userId: string; vaiTro?: IsoDistRole }>
+      recipientUserIds?: string[]
+      hanXuLy?: string | null
       ghiChu?: string
-      itemType?: "document" | "form"
-    }
-    const { docIds, recipientUserIds, ghiChu, itemType = "document" } = body
-
-    const guard = await guardDistributor(req, body.factoryId)
-    if ("response" in guard) return guard.response
-    // Nhà máy và người phân phối lấy từ phiên đã xác thực — bỏ qua giá trị client gửi lên.
-    const factoryId = guard.actor.factoryId
-    const distributorUserId = guard.actor.userId
-
-    if (!docIds?.length || !recipientUserIds?.length) {
-      return NextResponse.json({ error: "Thiếu tham số" }, { status: 400 })
+      itemType?: IsoDistItemType
     }
 
-    const isForm = itemType === "form"
-
-    type ItemSummary = {
-      id: string
-      ma: string
-      ten: string
-      dateStr: string
+    if (body.factoryId && body.factoryId !== actor.factoryId) {
+      return NextResponse.json({ error: "Không đúng nhà máy của bạn" }, { status: 403 })
     }
+    const factoryId = actor.factoryId
+    const distributorUserId = actor.userId
+    const itemType = parseItemType(body.itemType)
+    const docIds = Array.isArray(body.docIds) ? body.docIds.filter(Boolean) : []
+    const ghiChu = body.ghiChu?.trim() || ""
+    const hanXuLy = body.hanXuLy && /^\d{4}-\d{2}-\d{2}$/.test(body.hanXuLy) ? body.hanXuLy : null
+
+    const recipientMap = new Map<string, IsoDistRole>()
+    if (Array.isArray(body.recipients) && body.recipients.length > 0) {
+      for (const r of body.recipients) {
+        if (r?.userId) recipientMap.set(r.userId, normalizeDistRole(r.vaiTro))
+      }
+    } else if (Array.isArray(body.recipientUserIds) && body.recipientUserIds.length > 0) {
+      for (const uid of body.recipientUserIds) {
+        if (uid) recipientMap.set(uid, "xem_de_biet")
+      }
+    }
+
+    if (!docIds.length || recipientMap.size === 0) {
+      return NextResponse.json({ error: "Thiếu tham số phân phối" }, { status: 400 })
+    }
+
+    const { allowed } = await canActorManageIsoItems(actor, itemType, docIds)
+    if (!allowed) {
+      return NextResponse.json({ error: "Bạn không có quyền phân phối tài liệu/hồ sơ ISO này" }, { status: 403 })
+    }
+
+    type ItemSummary = { id: string; ma: string; ten: string; dateStr: string }
     const itemSummaries: ItemSummary[] = []
 
-    if (isForm) {
-      // Validate form instances: thuộc factory và đã được phê duyệt (da_phe_duyet)
+    if (itemType === "form") {
       const { data: formRows, error: formErr } = await supabaseAdmin
         .from("iso_form_instances")
-        .select("id, tieu_de, trang_thai, template_doc_id, ky_phe_duyet_at, updated_at")
+        .select("id, tieu_de, trang_thai, template_doc_id, ky_phe_duyet_at")
         .eq("factory_id", factoryId)
         .in("id", docIds)
-
-      if (formErr) {
-        return NextResponse.json({ error: formErr.message }, { status: 500 })
-      }
-
-      const invalidForms = (formRows || []).filter(
-        (f) => (f.trang_thai as string) !== "da_phe_duyet",
-      )
+      if (formErr) return NextResponse.json({ error: formErr.message }, { status: 500 })
+      const invalidForms = (formRows || []).filter((f) => (f.trang_thai as string) !== "da_phe_duyet")
       if (invalidForms.length > 0) {
         return NextResponse.json(
-          {
-            error: `Chỉ phân phối hồ sơ đã phê duyệt hoàn tất. Hồ sơ chưa duyệt: ${invalidForms.map((f) => f.tieu_de || f.id).join(", ")}`,
-          },
+          { error: `Chỉ phân phối hồ sơ đã phê duyệt: ${invalidForms.map((f) => f.tieu_de || f.id).join(", ")}` },
           { status: 400 },
         )
       }
-
-      // Lấy thêm mã template nếu có
-      const templateIds = (formRows || [])
-        .map((f) => f.template_doc_id)
-        .filter(Boolean) as string[]
-      const { data: tmplDocs } = templateIds.length > 0
-        ? await supabaseAdmin
-            .from("iso_documents")
-            .select("id, ma_tai_lieu, ten_tai_lieu")
-            .in("id", templateIds)
+      const templateIds = (formRows || []).map((f) => f.template_doc_id).filter(Boolean) as string[]
+      const { data: tmplDocs } = templateIds.length
+        ? await supabaseAdmin.from("iso_documents").select("id, ma_tai_lieu, ten_tai_lieu").in("id", templateIds)
         : { data: [] }
-      const tmplMap = new Map((tmplDocs || []).map((t) => [t.id, t]))
-
+      const tmplMap = new Map((tmplDocs || []).map((t) => [t.id as string, t]))
       for (const f of formRows || []) {
-        const tmpl = f.template_doc_id ? tmplMap.get(f.template_doc_id) : null
+        const tmpl = f.template_doc_id ? tmplMap.get(f.template_doc_id as string) : null
         itemSummaries.push({
-          id: f.id,
-          ma: tmpl?.ma_tai_lieu || "Biểu mẫu",
-          ten: (f.tieu_de as string) || tmpl?.ten_tai_lieu || "Hồ sơ thực hiện",
-          dateStr: f.ky_phe_duyet_at ? new Date(f.ky_phe_duyet_at as string).toLocaleDateString("vi-VN") : "",
+          id: f.id as string,
+          ma: (tmpl?.ma_tai_lieu as string | null) || "Biểu mẫu",
+          ten: (f.tieu_de as string) || (tmpl?.ten_tai_lieu as string | null) || "Hồ sơ thực hiện",
+          dateStr: f.ky_phe_duyet_at ? fmtDateVN(f.ky_phe_duyet_at as string) : "",
+        })
+      }
+    } else if (itemType === "system") {
+      const { data: sysRows, error: sysErr } = await supabaseAdmin
+        .from(GENERATED_RECORD_TABLE)
+        .select("id, ma_tai_lieu, tieu_de, trang_thai, ngay, phe_duyet_luc")
+        .eq("factory_id", factoryId)
+        .in("id", docIds)
+      if (sysErr) return NextResponse.json({ error: sysErr.message }, { status: 500 })
+      const invalidSys = (sysRows || []).filter((r) => (r.trang_thai as string) !== "da_phe_duyet")
+      if (invalidSys.length > 0) {
+        return NextResponse.json(
+          { error: `Chỉ phân phối phiếu hệ thống đã phê duyệt: ${invalidSys.map((r) => r.tieu_de || r.id).join(", ")}` },
+          { status: 400 },
+        )
+      }
+      for (const r of sysRows || []) {
+        itemSummaries.push({
+          id: r.id as string,
+          ma: (r.ma_tai_lieu as string) || "",
+          ten: (r.tieu_de as string) || "",
+          dateStr: fmtDateVN((r.phe_duyet_luc as string | null) || (r.ngay as string | null)),
         })
       }
     } else {
-      // Validate docs đều co_hieu_luc và thuộc factory
       const { data: docs, error: docErr } = await supabaseAdmin
         .from("iso_documents")
-        .select(
-          "id, ma_tai_lieu, ten_tai_lieu, loai_tai_lieu, trang_thai, ngay_hieu_luc, lan_ban_hanh",
-        )
+        .select("id, ma_tai_lieu, ten_tai_lieu, trang_thai, ngay_hieu_luc")
         .eq("factory_id", factoryId)
         .in("id", docIds)
-
-      if (docErr) {
-        return NextResponse.json({ error: docErr.message }, { status: 500 })
-      }
-
-      const invalidDocs = (docs || []).filter(
-        (d) => (d.trang_thai as string) !== "co_hieu_luc",
-      )
+      if (docErr) return NextResponse.json({ error: docErr.message }, { status: 500 })
+      const invalidDocs = (docs || []).filter((d) => (d.trang_thai as string) !== "co_hieu_luc")
       if (invalidDocs.length > 0) {
         return NextResponse.json(
-          {
-            error: `Chỉ phân phối tài liệu đang có hiệu lực. Tài liệu không hợp lệ: ${invalidDocs.map((d) => d.ma_tai_lieu).join(", ")}`,
-          },
+          { error: `Chỉ phân phối tài liệu đang có hiệu lực: ${invalidDocs.map((d) => d.ma_tai_lieu).join(", ")}` },
           { status: 400 },
         )
       }
-
       for (const d of docs || []) {
         itemSummaries.push({
-          id: d.id,
+          id: d.id as string,
           ma: (d.ma_tai_lieu as string | null) || "",
           ten: (d.ten_tai_lieu as string) || "",
-          dateStr: (d.ngay_hieu_luc as string | null)
-            ? new Date(d.ngay_hieu_luc as string).toLocaleDateString("vi-VN")
-            : "",
+          dateStr: fmtDateVN(d.ngay_hieu_luc as string | null),
         })
       }
     }
 
-    // Kiểm tra duplicate: tìm tất cả (docId, userId) đã tồn tại
-    const pairs = docIds.flatMap((docId) =>
-      recipientUserIds.map((uid) => ({ docId, uid })),
-    )
+    if (itemSummaries.length === 0) {
+      return NextResponse.json({ error: "Không tìm thấy tài liệu/hồ sơ hợp lệ để phân phối" }, { status: 404 })
+    }
 
-    const existingQuery = isForm
-      ? supabaseAdmin
-          .from("iso_distribution_recipients")
-          .select("iso_form_instance_id, recipient_user_id")
-          .eq("factory_id", factoryId)
-          .in("iso_form_instance_id", docIds)
-          .in("recipient_user_id", recipientUserIds)
-      : supabaseAdmin
-          .from("iso_distribution_recipients")
-          .select("iso_document_id, recipient_user_id")
-          .eq("factory_id", factoryId)
-          .in("iso_document_id", docIds)
-          .in("recipient_user_id", recipientUserIds)
-
-    const { data: existingRows } = await existingQuery
+    const col = itemColumn(itemType)
+    const recipientUserIds = Array.from(recipientMap.keys())
+    const { data: existingRows } = await supabaseAdmin
+      .from("iso_distribution_recipients")
+      .select(`${col}, recipient_user_id`)
+      .eq("factory_id", factoryId)
+      .in(col, docIds)
+      .in("recipient_user_id", recipientUserIds)
 
     const existingSet = new Set(
-      (existingRows || []).map(
-        (r) =>
-          `${(isForm ? (r as Record<string, unknown>).iso_form_instance_id : (r as Record<string, unknown>).iso_document_id) as string}|${r.recipient_user_id as string}`,
+      ((existingRows || []) as Array<Record<string, unknown>>).map(
+        (r) => `${r[col] as string}|${r.recipient_user_id as string}`,
       ),
     )
 
-    const newPairs = pairs.filter(
-      (p) => !existingSet.has(`${p.docId}|${p.uid}`),
-    )
-    const skippedPairs = pairs.filter((p) =>
-      existingSet.has(`${p.docId}|${p.uid}`),
-    )
-
-    if (newPairs.length === 0) {
-      return NextResponse.json(
-        {
-          error: `Tất cả người được chọn đã nhận ${isForm ? "hồ sơ" : "tài liệu"} này rồi.`,
-          skipped: skippedPairs.length,
-        },
-        { status: 400 },
-      )
+    const newPairs: Array<{ docId: string; uid: string; vaiTro: IsoDistRole }> = []
+    let skipped = 0
+    for (const docId of docIds) {
+      for (const [uid, vaiTro] of recipientMap.entries()) {
+        if (existingSet.has(`${docId}|${uid}`)) skipped++
+        else newPairs.push({ docId, uid, vaiTro })
+      }
     }
 
-    // Tạo batch
+    if (newPairs.length === 0) {
+      return NextResponse.json({
+        ok: true,
+        distributed: 0,
+        skipped,
+        message: "Tất cả người được chọn đã nhận phân phối trước đó.",
+      })
+    }
+
     const { data: batch, error: batchErr } = await supabaseAdmin
       .from("iso_distribution_batches")
       .insert({
@@ -297,248 +334,163 @@ export async function POST(req: NextRequest) {
       .single()
 
     if (batchErr || !batch) {
-      return NextResponse.json(
-        { error: batchErr?.message || "Lỗi tạo batch" },
-        { status: 500 },
-      )
+      return NextResponse.json({ error: batchErr?.message || "Lỗi tạo batch" }, { status: 500 })
     }
 
-    // Insert recipients
-    const recipientRows = newPairs.map((p) => ({
+    const fullRows = newPairs.map((p) => ({
       batch_id: batch.id as string,
       factory_id: factoryId,
       recipient_user_id: p.uid,
-      item_type: isForm ? "form" : "document",
-      ...(isForm
-        ? { iso_form_instance_id: p.docId, iso_document_id: null }
-        : { iso_document_id: p.docId, iso_form_instance_id: null }),
+      item_type: itemType,
+      iso_document_id: itemType === "document" ? p.docId : null,
+      iso_form_instance_id: itemType === "form" ? p.docId : null,
+      iso_generated_record_id: itemType === "system" ? p.docId : null,
+      vai_tro: p.vaiTro,
+      han_xu_ly: hanXuLy,
     }))
 
-    const { error: recErr } = await supabaseAdmin
-      .from("iso_distribution_recipients")
-      .insert(recipientRows)
-
+    const { error: recErr } = await supabaseAdmin.from("iso_distribution_recipients").insert(fullRows)
     if (recErr) {
       return NextResponse.json({ error: recErr.message }, { status: 500 })
     }
 
     const errors: string[] = []
-
-    // Lấy profiles người nhận (kèm auth_email)
     const uniqueRecipientIds = [...new Set(newPairs.map((p) => p.uid))]
-    const { data: recipientProfiles } = await supabaseAdmin
-      .from("profiles")
-      .select("id, full_name, username, auth_email")
-      .in("id", uniqueRecipientIds)
-
-    // Lấy tên người phân phối
-    const { data: distributorProfile } = await supabaseAdmin
-      .from("profiles")
-      .select("full_name, username")
-      .eq("id", distributorUserId)
-      .single()
+    const [recipientProfilesRes, distributorProfileRes, factoryRes] = await Promise.all([
+      supabaseAdmin.from("profiles").select("id, full_name, username, auth_email").in("id", uniqueRecipientIds),
+      supabaseAdmin.from("profiles").select("full_name, username").eq("id", distributorUserId).single(),
+      supabaseAdmin.from("factories").select("name").eq("id", factoryId).single(),
+    ])
+    const recipientProfiles = (recipientProfilesRes.data || []) as Array<{
+      id: string
+      full_name: string | null
+      username: string | null
+      auth_email: string | null
+    }>
     const distributorName =
-      (distributorProfile?.full_name as string | null) ||
-      (distributorProfile?.username as string | null) ||
+      (distributorProfileRes.data?.full_name as string | null) ||
+      (distributorProfileRes.data?.username as string | null) ||
       "Hệ thống"
+    const factoryName = (factoryRes.data?.name as string | null) || "Nhà máy"
+    const summaryById = new Map(itemSummaries.map((s) => [s.id, s]))
+    const hanStr = hanXuLy ? ` · Hạn xử lý: ${fmtDateVN(hanXuLy)}` : ""
+    const itemNoun = itemType === "form" ? "Hồ sơ ISO" : itemType === "system" ? "Phiếu hệ thống ISO" : "Tài liệu ISO"
+    const notifDocType = itemType === "form" ? "iso_form" : itemType === "system" ? "iso_system" : "iso_document"
 
-    // Tóm tắt items được phân phối
-    const docSummary = itemSummaries
-      .map((d) => `${d.ma ? `${d.ma} — ` : ""}${d.ten}`)
-      .join(", ")
+    const allowedChannels = await getAllowedChannels(factoryId, "iso")
 
-    const allowed = await getAllowedChannels(factoryId, "iso")
-
-    // ── 1. In-app notifications ──────────────────────────────────────────────
-    if (allowed.bell) {
+    // 1. In-app notifications (trỏ thẳng trang chi tiết tài liệu/hồ sơ/phiếu)
+    if (allowedChannels.bell) {
       const notifRows = newPairs.map((p) => {
-        const itm = itemSummaries.find((d) => d.id === p.docId)
-        const ma = itm?.ma || ""
-        const ten = itm?.ten || ""
+        const itm = summaryById.get(p.docId)
+        const roleLabel = ISO_DIST_ROLE_LABEL[p.vaiTro]
+        const docTitle = itm?.ma ? `${itm.ma} — ${itm.ten}` : (itm?.ten || "")
         return {
           factory_id: factoryId,
           user_id: p.uid,
           type: "phan_phoi",
           doc_id: p.docId,
-          doc_type: isForm ? "iso_form" : "iso_document",
-          title: isForm
-            ? `Hồ sơ ISO ${ma ? `${ma} ` : ""}đã được phân phối đến bạn`
-            : `Tài liệu ${ma} đã được phân phối đến bạn`,
-          body: `"${ten}" đã được phân phối. Truy cập Kho của tôi để xem.`,
+          doc_type: notifDocType,
+          title: `[${roleLabel}] ${itemNoun} được phân phối: ${docTitle}`,
+          body: `${distributorName} phân phối (${roleLabel})${hanStr}${ghiChu ? ` · ${ghiChu}` : ""}`,
           is_read: false,
-          link: `${APP_URL}/dashboard/iso/kho`,
+          link: itemDetailHref(itemType, p.docId),
         }
       })
-
-      const { error: notifErr } = await supabaseAdmin
-        .from("notifications")
-        .insert(notifRows)
+      const { error: notifErr } = await supabaseAdmin.from("notifications").insert(notifRows)
       if (notifErr) errors.push(`In-app: ${notifErr.message}`)
     }
 
-    // ── 2. Telegram ──────────────────────────────────────────────────────────
+    // 2. Telegram
     const botToken = process.env.ISO_TELEGRAM_BOT_TOKEN
     const chatId = process.env.ISO_TELEGRAM_CHAT_ID
-
-    if (allowed.telegram && botToken && chatId) {
-      const recipientNames = (
-        recipientProfiles as Array<{
-          id: string
-          full_name: string | null
-          username: string | null
-        }>
-      )
-        .map((p) => p.full_name || p.username || "")
-        .filter(Boolean)
-        .join(", ")
-
-      const titleTg = isForm ? "Phân phối hồ sơ thực hiện ISO" : "Phân phối tài liệu ISO"
-      const itemLabel = isForm ? "Hồ sơ" : "Tài liệu"
-
+    if (allowedChannels.telegram && botToken && chatId) {
+      const docSummary = itemSummaries.map((d) => `${d.ma ? `${d.ma} — ` : ""}${d.ten}`).join(", ")
+      const roleCounts = new Map<IsoDistRole, number>()
+      for (const p of newPairs) roleCounts.set(p.vaiTro, (roleCounts.get(p.vaiTro) || 0) + 1)
+      const roleSummary = Array.from(roleCounts.entries())
+        .map(([r, cnt]) => `${ISO_DIST_ROLE_LABEL[r]}: ${cnt}`)
+        .join(" · ")
+      const firstHref = `${APP_URL}${itemDetailHref(itemType, itemSummaries[0].id)}`
       const tgMsg = [
-        `📤 <b>${titleTg}</b>`,
-        ``,
-        `📋 ${itemLabel}: ${docSummary}`,
+        `🏭 <b>${factoryName}</b>`,
+        `📤 <b>Phân phối ${itemNoun}</b>`,
+        `📋 ${itemNoun}: ${docSummary}`,
+        `👥 ${uniqueRecipientIds.length} người nhận (${roleSummary})`,
+        hanXuLy ? `⏰ Hạn xử lý: <b>${fmtDateVN(hanXuLy)}</b>` : null,
         `👤 Người phân phối: ${distributorName}`,
-        recipientNames ? `📬 Gửi đến (${uniqueRecipientIds.length} người): ${recipientNames}` : null,
         ghiChu ? `📝 Ghi chú: ${ghiChu}` : null,
-        skippedPairs.length > 0
-          ? `⚠️ Bỏ qua ${skippedPairs.length} người đã nhận trước đó`
-          : null,
-        ``,
-        `🔗 <a href="${APP_URL}/dashboard/iso/kho">Xem trong Kho của tôi</a>`,
+        `🔗 <a href="${firstHref}">Mở xem chi tiết</a>`,
       ]
-        .filter((l) => l !== null)
+        .filter((l): l is string => l !== null)
         .join("\n")
-
-      const tgRes = await fetch(
-        `https://api.telegram.org/bot${botToken}/sendMessage`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            chat_id: chatId,
-            text: tgMsg,
-            parse_mode: "HTML",
-          }),
-        },
-      )
-      if (!tgRes.ok) {
-        const err = await tgRes.json()
-        errors.push(
-          `Telegram: ${(err as { description?: string }).description || "Lỗi không xác định"}`,
-        )
-      }
+      await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text: tgMsg, parse_mode: "HTML" }),
+      }).catch((e: unknown) => errors.push(`Telegram: ${e instanceof Error ? e.message : String(e)}`))
     }
 
-    // ── 3. Email ─────────────────────────────────────────────────────────────
+    // 3. Email
     const gmailUser = process.env.GMAIL_USER
     const gmailPass = process.env.GMAIL_APP_PASSWORD
+    if (allowedChannels.email && gmailUser && gmailPass && uniqueRecipientIds.length > 0) {
+      const { data: staffRows } = await supabaseAdmin
+        .from("maintenance_staff")
+        .select("email, profile_id")
+        .eq("factory_id", factoryId)
+        .in("profile_id", uniqueRecipientIds)
 
-    if (allowed.email && gmailUser && gmailPass) {
-      const recipientFullNames = (
-        recipientProfiles as Array<{
-          full_name: string | null
-          username: string | null
-        }>
-      )
-        .map((p) => p.full_name || p.username)
-        .filter(Boolean) as string[]
+      const emailByUid = new Map<string, string>()
+      for (const s of (staffRows || []) as Array<{ email: string | null; profile_id: string | null }>) {
+        if (s.profile_id && s.email?.includes("@")) emailByUid.set(s.profile_id, s.email)
+      }
+      for (const p of recipientProfiles) {
+        if (!emailByUid.has(p.id) && p.auth_email?.includes("@")) emailByUid.set(p.id, p.auth_email)
+      }
 
-      if (recipientFullNames.length > 0) {
-        const [staffByProfileRes, staffByNameRes] = await Promise.all([
-          supabaseAdmin
-            .from("maintenance_staff")
-            .select("id, ten, email, profile_id")
-            .eq("factory_id", factoryId)
-            .in("profile_id", uniqueRecipientIds),
-          supabaseAdmin
-            .from("maintenance_staff")
-            .select("id, ten, email, profile_id")
-            .eq("factory_id", factoryId)
-            .in("ten", recipientFullNames),
-        ])
-
-        const emailSet = new Set<string>()
-        for (const row of [
-          ...(staffByProfileRes.data || []),
-          ...(staffByNameRes.data || []),
-        ] as Array<{ email: string | null }>) {
-          if (row.email && row.email.includes("@")) emailSet.add(row.email)
+      if (emailByUid.size > 0) {
+        const transporter = nodemailer.createTransport({
+          service: "gmail",
+          auth: { user: gmailUser, pass: gmailPass },
+        })
+        const emailsByRole = new Map<IsoDistRole, string[]>()
+        for (const uid of uniqueRecipientIds) {
+          const email = emailByUid.get(uid)
+          if (!email) continue
+          const role = recipientMap.get(uid) || "xem_de_biet"
+          emailsByRole.set(role, [...(emailsByRole.get(role) || []), email])
         }
+        const docListHtml = itemSummaries
+          .map(
+            (d) =>
+              `<li><a href="${APP_URL}${itemDetailHref(itemType, d.id)}">${d.ma ? `${d.ma} — ` : ""}${d.ten}</a></li>`,
+          )
+          .join("")
 
-        // Bổ sung auth_email từ bảng profiles nếu chưa có trong maintenance_staff
-        for (const p of (recipientProfiles || []) as Array<{ auth_email?: string | null }>) {
-          if (p.auth_email && p.auth_email.includes("@")) {
-            emailSet.add(p.auth_email)
-          }
-        }
-
-        if (emailSet.size > 0) {
-          const khoLink = `${APP_URL}/dashboard/iso/kho`
-          const subject = isForm
-            ? `[ISO] Hồ sơ thực hiện mới được phân phối đến bạn`
-            : `[ISO] Tài liệu mới được phân phối đến bạn`
-          const emailHeaderTitle = isForm
-            ? `📤 Hồ sơ thực hiện ISO mới được phân phối`
-            : `📤 Tài liệu ISO mới được phân phối`
-
-          const docListHtml = itemSummaries
-            .map(
-              (d) => `<tr>
-            <td style="padding:6px 8px;border:1px solid #e2e8f0">${d.ma || "—"}</td>
-            <td style="padding:6px 8px;border:1px solid #e2e8f0">${d.ten}</td>
-            <td style="padding:6px 8px;border:1px solid #e2e8f0">${d.dateStr || "—"}</td>
-          </tr>`,
-            )
-            .join("")
-
-          const htmlBody = `
-<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden">
-  <div style="background:#7c3aed;padding:16px 24px">
-    <h2 style="color:white;margin:0;font-size:16px">${emailHeaderTitle}</h2>
+        for (const [role, toList] of emailsByRole.entries()) {
+          const roleLabel = ISO_DIST_ROLE_LABEL[role]
+          const html = `
+<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
+  <div style="background:#0f5132;color:#fff;padding:16px 24px;border-radius:8px 8px 0 0">
+    <h2 style="margin:0;font-size:18px">[${roleLabel}] ${itemNoun} được phân phối đến bạn</h2>
+    <p style="margin:4px 0 0;opacity:.9;font-size:13px">${factoryName}</p>
   </div>
-  <div style="padding:24px;background:white">
-    <p style="color:#374151;font-size:14px;margin:0 0 16px 0">Bạn vừa nhận được ${docIds.length} ${isForm ? "hồ sơ" : "tài liệu"} từ <strong>${distributorName}</strong>:</p>
-    <table style="width:100%;border-collapse:collapse;font-size:13px">
-      <thead>
-        <tr style="background:#f8fafc">
-          <th style="padding:6px 8px;border:1px solid #e2e8f0;text-align:left">${isForm ? "Mã biểu mẫu" : "Mã tài liệu"}</th>
-          <th style="padding:6px 8px;border:1px solid #e2e8f0;text-align:left">${isForm ? "Tiêu đề hồ sơ" : "Tên tài liệu"}</th>
-          <th style="padding:6px 8px;border:1px solid #e2e8f0;text-align:left">${isForm ? "Ngày duyệt" : "Ngày hiệu lực"}</th>
-        </tr>
-      </thead>
-      <tbody>${docListHtml}</tbody>
-    </table>
-    ${ghiChu ? `<p style="color:#64748b;font-size:13px;margin:16px 0 0 0">📝 Ghi chú: ${ghiChu}</p>` : ""}
-    <div style="margin-top:24px">
-      <a href="${khoLink}" style="display:inline-block;padding:10px 20px;background:#7c3aed;color:white;text-decoration:none;border-radius:6px;font-weight:bold;font-size:14px">
-        Xem trong Kho của tôi →
-      </a>
-    </div>
-  </div>
-  <div style="padding:12px 24px;background:#f8fafc;font-size:12px;color:#94a3b8;border-top:1px solid #e2e8f0">
-    Hệ thống ISO — Nhà máy chế biến Phước Hòa KPT
+  <div style="background:#f8fafc;padding:20px 24px;border:1px solid #e2e8f0;border-top:none">
+    <p style="margin:0 0 8px;font-size:14px"><strong>${distributorName}</strong> đã phân phối với vai trò <strong>${roleLabel}</strong>:</p>
+    ${hanXuLy ? `<p style="margin:0 0 10px;font-size:13px;color:#b91c1c"><strong>Hạn xử lý:</strong> ${fmtDateVN(hanXuLy)}</p>` : ""}
+    <ul style="margin:0;padding-left:20px;font-size:14px">${docListHtml}</ul>
+    ${ghiChu ? `<p style="margin:12px 0 0;font-size:13px;color:#475569">Ghi chú: ${ghiChu}</p>` : ""}
   </div>
 </div>`
-
-          const transporter = nodemailer.createTransport({
-            service: "gmail",
-            auth: { user: gmailUser, pass: gmailPass },
-          })
-
-          try {
-            await transporter.sendMail({
+          await transporter
+            .sendMail({
               from: `"ISO Phước Hòa" <${gmailUser}>`,
-              to: [...emailSet].join(", "),
-              subject,
-              html: htmlBody,
+              to: toList.join(", "),
+              subject: `[ISO · ${roleLabel}] Phân phối ${itemNoun} từ ${distributorName}`,
+              html,
             })
-          } catch (emailErr) {
-            errors.push(
-              `Email: ${emailErr instanceof Error ? emailErr.message : "Lỗi gửi mail"}`,
-            )
-          }
+            .catch((e: unknown) => errors.push(`Email(${role}): ${e instanceof Error ? e.message : String(e)}`))
         }
       }
     }
@@ -548,7 +500,7 @@ export async function POST(req: NextRequest) {
         ok: true,
         batchId: batch.id as string,
         distributed: newPairs.length,
-        skipped: skippedPairs.length,
+        skipped,
         errors: errors.length > 0 ? errors : undefined,
       },
       { status: errors.length > 0 ? 207 : 200 },
@@ -556,7 +508,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Lỗi server" },
-      { status: 500 },
+      { status: isoAuthErrorStatus(err) },
     )
   }
 }

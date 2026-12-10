@@ -2457,7 +2457,9 @@ export default function DocumentDetailPage() {
     (doc.trang_thai === "cho_ky_phong_ban" && (canKyBuoc || isPheDuyetNguoi)) ||
     (doc.trang_thai === "cho_phe_duyet" && isPheDuyetNguoi)
 
-  const canDistribute = doc.trang_thai === "da_phe_duyet" && hasPermission(user, "documents.distribute")
+  const canDistribute =
+    doc.trang_thai === "da_phe_duyet" &&
+    (isAdmin || hasPermission(user, "documents.distribute") || isPheDuyetNguoi)
 
   // Đổi người ký bước đang chờ — chỉ người soạn thảo/admin, chỉ đúng bước buoc_hien_tai và
   // chỉ khi bước đó CHƯA ai ký (đã ký thì file PDF đã đóng dấu, không đổi ngược được).

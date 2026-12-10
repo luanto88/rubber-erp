@@ -182,11 +182,38 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "Tài liệu chưa có file" }, { status: 404 })
     }
 
-    const downloadName = req.nextUrl.searchParams.get("download") === "1" ? doc.ma_tai_lieu || doc.ten_tai_lieu : undefined
+    const isDownload = req.nextUrl.searchParams.get("download") === "1"
+    const downloadName = isDownload ? doc.ma_tai_lieu || doc.ten_tai_lieu : undefined
 
     const url = await mintSignedFileUrl(sourceUrl, { bucket: BUCKET, downloadName })
     if (!url) {
       return NextResponse.json({ error: "Không tạo được đường dẫn file — file có thể đã bị xoá khỏi kho lưu trữ" }, { status: 500 })
+    }
+
+    // Tự động ghi nhận mốc đã tải (và đã xem nếu chưa có) cho người nhận phân phối tài liệu ISO.
+    if (isDownload && variant === "main") {
+      try {
+        const { data: rec } = await admin
+          .from("iso_distribution_recipients")
+          .select("id, first_viewed_at, first_downloaded_at")
+          .eq("iso_document_id", id)
+          .eq("recipient_user_id", authUser.id)
+          .eq("factory_id", profile.factory_id)
+          .order("created_at", { ascending: true })
+          .limit(1)
+          .maybeSingle()
+        if (rec) {
+          const now = new Date().toISOString()
+          const patch: Record<string, string> = {}
+          if (!rec.first_downloaded_at) patch.first_downloaded_at = now
+          if (!rec.first_viewed_at) patch.first_viewed_at = now
+          if (Object.keys(patch).length > 0) {
+            await admin.from("iso_distribution_recipients").update(patch).eq("id", rec.id)
+          }
+        }
+      } catch {
+        /* best-effort tracking */
+      }
     }
 
     return NextResponse.json({ url })

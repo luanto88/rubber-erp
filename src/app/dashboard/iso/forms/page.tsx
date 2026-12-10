@@ -3,20 +3,41 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import {
-  Search, Plus, FolderOpen, AlertTriangle,
-  FileText, Loader2, Sparkles, RefreshCw, ClipboardList,
-  Eye, Pencil, Trash2, Download, BadgeCheck, Share2,
-  ClipboardCheck, Clock, CheckCircle2, RotateCcw, X,
+  Search,
+  Plus,
+  FolderOpen,
+  AlertTriangle,
+  FileText,
+  Loader2,
+  Sparkles,
+  RefreshCw,
+  ClipboardList,
+  Eye,
+  Pencil,
+  Trash2,
+  Download,
+  Share2,
+  ClipboardCheck,
+  X,
+  BarChart2,
+  Database,
 } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { getActiveFactoryId, getFreshAuthSession } from "@/lib/auth"
 import { IsoShell } from "../_components/iso-shell"
 import { ModalShell } from "../../_components/modal-shell"
 import { DistributionModal } from "../_components/distribution-modal"
+import { IsoDistributionTab } from "../_components/iso-distribution-tab"
+import { IsoFormsStats } from "../_components/iso-stats-views"
+import {
+  SystemRecordsTab,
+  type SystemRecordRowWithPerm,
+  type SystemRecordsInitialFilters,
+} from "./_components/system-records-tab"
 import { ResponsiveTableWrapper } from "../../_components/responsive-table-wrapper"
 import { PageHeaderBanner } from "../../_components/page-header-banner"
 import { PageBackgroundMotif } from "../../_components/page-background-motif"
-import { openSecureFile } from "../../_components/secure-file-open"
+import { fetchSecureUrl, openSecureFile } from "../../_components/secure-file-open"
 import { authFetch } from "@/lib/auth-fetch"
 import {
   canCreateIsoDocument,
@@ -29,47 +50,42 @@ import {
   fmtDate,
   FORM_INSTANCE_STATUS_LABEL,
   LOAI_TAI_LIEU_LABEL,
+  stepSignerUserId,
   type IsoFormInstance,
   type IsoFormInstanceStatus,
   type TemplateSearchResult,
+  type ThuTuKyStep,
 } from "../_components/iso-types"
 import { FormStatusBadge } from "../_components/form-status-badge"
 import { SegmentedTabs } from "../../_components/doc-ui/segmented-tabs"
 import { FilterBar } from "../../_components/filter-bar"
 import { FilterMultiSelect } from "../../_components/filter-multi-select"
-import { StatusBadge } from "../../_components/doc-ui/status-badge"
-import { fetchSecureUrl } from "../../_components/secure-file-open"
-import {
-  GENERATED_SOURCE_LABEL,
-  GENERATED_STATUS_LABEL,
-  GENERATED_STATUS_TONE,
-  formatIsoDayVN,
-  generatedFileBaseName,
-  type GeneratedRecordStatus,
-  type GeneratedRecordView,
-} from "@/lib/iso/generated-record-types"
+import { DocCodePill } from "../../_components/doc-ui/doc-code-pill"
+import { IconAction, IconActionGroup } from "../../_components/doc-ui/icon-action"
+import type { IsoDistItemType } from "@/lib/iso-distribution"
 
-// ─── GĐ5: danh sách gộp hồ sơ upload tay + phiếu hệ thống ──────────────────────
 type TemplateMeta = { ma: string | null; pb: string | null }
-type ListItem =
-  | { kind: "upload"; key: string; date: string; ma: string | null; pb: string | null; status: IsoFormInstanceStatus; inst: IsoFormInstance }
-  | { kind: "system"; key: string; date: string; ma: string | null; pb: string | null; status: IsoFormInstanceStatus | "het_hieu_luc"; row: GeneratedRecordView }
 
-// Trạng thái phiếu hệ thống quy về tab trạng thái của Thực hiện hồ sơ.
-const SYSTEM_TO_FORM_STATUS: Record<GeneratedRecordStatus, IsoFormInstanceStatus | "het_hieu_luc"> = {
-  chua_gui_ky: "draft",
-  cho_ky: "cho_phe_duyet",
-  tra_ve: "tra_ve",
-  da_phe_duyet: "da_phe_duyet",
-  het_hieu_luc: "het_hieu_luc",
-}
-
-/** Ngày (YYYY-MM-DD) của 1 mốc thời gian theo giờ nhà máy. */
 function factoryDayOf(ts: string | null | undefined): string {
   if (!ts) return ""
   const d = new Date(ts)
   if (Number.isNaN(d.getTime())) return ""
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(d)
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d)
+}
+
+function isApproverOfForm(inst: IsoFormInstance, uid: string | null): boolean {
+  if (!uid) return false
+  if (inst.phe_duyet_user_id === uid) return true
+  if ((inst.so_buoc_tong ?? 0) > 0 && Array.isArray(inst.thu_tu_ky_json) && inst.thu_tu_ky_json.length > 0) {
+    const last = inst.thu_tu_ky_json[inst.thu_tu_ky_json.length - 1] as ThuTuKyStep | undefined
+    if (last && stepSignerUserId(last) === uid) return true
+  }
+  return false
 }
 
 // ─── Clone dialog ────────────────────────────────────────────────────────────
@@ -91,7 +107,10 @@ function CloneDialog({
   const [error, setError] = useState<string | null>(null)
 
   const handleCreate = async () => {
-    if (!tieu_de.trim()) { setError("Vui lòng nhập tiêu đề"); return }
+    if (!tieu_de.trim()) {
+      setError("Vui lòng nhập tiêu đề")
+      return
+    }
     setSaving(true)
     setError(null)
     try {
@@ -100,15 +119,15 @@ function CloneDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ templateDocId: template.id, tieu_de: tieu_de.trim(), factoryId, userId }),
       })
-      const json = await res.json() as { instanceId?: string; isPdfOnly?: boolean; error?: string }
-      if (!res.ok) { setError(json.error ?? "Lỗi tạo hồ sơ"); return }
+      const json = (await res.json()) as { instanceId?: string; isPdfOnly?: boolean; error?: string }
+      if (!res.ok) {
+        setError(json.error ?? "Lỗi tạo hồ sơ")
+        return
+      }
       if (json.isPdfOnly) {
         setError("Template này chỉ có dạng PDF — bạn sẽ cần upload file Office sau khi tạo.")
-        // Vẫn cho phép tạo instance không có draft file
       }
-      if (json.instanceId) {
-        onCloned(json.instanceId)
-      }
+      if (json.instanceId) onCloned(json.instanceId)
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi không xác định")
     } finally {
@@ -123,13 +142,13 @@ function CloneDialog({
       maxWidth="md"
       footer={
         <>
-          <button onClick={onClose} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">
+          <button onClick={onClose} className="rounded-xl px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100">
             Hủy
           </button>
           <button
             onClick={handleCreate}
             disabled={saving || !tieu_de.trim()}
-            className="flex items-center gap-2 px-5 py-2 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl"
+            className="flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2 text-sm font-bold text-white hover:bg-brand-700 disabled:opacity-50"
           >
             {saving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
             Tạo hồ sơ
@@ -137,16 +156,16 @@ function CloneDialog({
         </>
       }
     >
-      <div className="mb-4 p-3 bg-brand-50 rounded-xl text-sm text-brand-800 border border-brand-100">
-        <div className="font-bold truncate">{template.ten_tai_lieu}</div>
-        <div className="text-xs mt-0.5 text-brand-700 font-medium">
+      <div className="mb-4 rounded-xl border border-brand-100 bg-brand-50 p-3 text-sm text-brand-800">
+        <div className="truncate font-bold">{template.ten_tai_lieu}</div>
+        <div className="mt-0.5 text-xs font-medium text-brand-700">
           {template.ma_tai_lieu} &middot; {LOAI_TAI_LIEU_LABEL[template.loai_tai_lieu ?? ""] ?? template.loai_tai_lieu} &middot; {template.phong_ban}
         </div>
       </div>
 
-      <label className="text-xs font-bold text-slate-600 block mb-1.5">Tiêu đề hồ sơ thực hiện</label>
+      <label className="mb-1.5 block text-xs font-bold text-slate-600">Tiêu đề hồ sơ thực hiện</label>
       <input
-        className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 mb-4"
+        className="mb-4 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500"
         value={tieu_de}
         onChange={(e) => setTieuDe(e.target.value)}
         placeholder="Nhập tiêu đề..."
@@ -154,7 +173,7 @@ function CloneDialog({
       />
 
       {error && (
-        <div className="mb-3 p-3 bg-red-50 text-red-700 rounded-xl text-xs flex items-start gap-2">
+        <div className="mb-3 flex items-start gap-2 rounded-xl bg-red-50 p-3 text-xs text-red-700">
           <AlertTriangle size={14} className="mt-0.5 shrink-0" />
           <span>{error}</span>
         </div>
@@ -164,35 +183,31 @@ function CloneDialog({
 }
 
 // ─── Template card ────────────────────────────────────────────────────────────
-function TemplateCard({
-  tmpl,
-  onSelect,
-}: {
-  tmpl: TemplateSearchResult
-  onSelect: () => void
-}) {
+function TemplateCard({ tmpl, onSelect }: { tmpl: TemplateSearchResult; onSelect: () => void }) {
   const pct = Math.round(tmpl.similarity * 100)
   const ext = tmpl.file_ext
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 hover:border-brand-300 hover:shadow-md transition-all">
-      <div className="flex items-start justify-between gap-2 mb-2">
-        <div className="flex-1 min-w-0">
-          <div className="font-bold text-slate-800 text-sm leading-snug line-clamp-2">{tmpl.ten_tai_lieu}</div>
-          <div className="text-xs text-slate-400 mt-0.5">{tmpl.ma_tai_lieu} &middot; {tmpl.phong_ban} &middot; LBH: {tmpl.lan_ban_hanh}</div>
+    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition-all hover:border-brand-300 hover:shadow-md">
+      <div className="mb-2 flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="line-clamp-2 text-sm font-bold leading-snug text-slate-800">{tmpl.ten_tai_lieu}</div>
+          <div className="mt-0.5 text-xs text-slate-400">
+            {tmpl.ma_tai_lieu} &middot; {tmpl.phong_ban} &middot; LBH: {tmpl.lan_ban_hanh}
+          </div>
         </div>
-        <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-brand-100 text-brand-800">
+        <span className="shrink-0 rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-extrabold text-brand-800">
           {pct}%
         </span>
       </div>
       <div className="flex items-center justify-between">
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-100 text-slate-600 text-[10px] font-bold rounded-md">
+        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
           <FileText size={10} />
           {ext.toUpperCase()}
         </span>
         <button
           onClick={onSelect}
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-lg"
+          className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-700"
         >
           <Plus size={12} />
           Tạo bản thực hiện
@@ -201,8 +216,6 @@ function TemplateCard({
     </div>
   )
 }
-
-// ─── Status badge ─────────────────────────────────────────────────────────────
 
 // ─── Lập hồ sơ quick dialog ──────────────────────────────────────────────────
 interface QuickDoc {
@@ -243,9 +256,7 @@ function LapHoSoDialog({
           .eq("trang_thai", "co_hieu_luc")
           .eq("phan_loai_tl", "con")
           .not("phong_ban", "is", null)
-        const unique = [...new Set((data ?? []).map((d) => d.phong_ban as string))]
-          .filter(Boolean)
-          .sort()
+        const unique = [...new Set((data ?? []).map((d) => d.phong_ban as string))].filter(Boolean).sort()
         setPhongBanList(unique)
       } finally {
         setLoadingPb(false)
@@ -255,7 +266,12 @@ function LapHoSoDialog({
   }, [factoryId])
 
   useEffect(() => {
-    if (!phongBan) { setDocs([]); setSelectedDocId(""); setTieuDe(""); return }
+    if (!phongBan) {
+      setDocs([])
+      setSelectedDocId("")
+      setTieuDe("")
+      return
+    }
     const load = async () => {
       setLoadingDocs(true)
       setSelectedDocId("")
@@ -284,7 +300,10 @@ function LapHoSoDialog({
   }
 
   const handleCreate = async () => {
-    if (!selectedDocId || !tieuDe.trim()) { setError("Vui lòng chọn biểu mẫu và nhập tiêu đề"); return }
+    if (!selectedDocId || !tieuDe.trim()) {
+      setError("Vui lòng chọn biểu mẫu và nhập tiêu đề")
+      return
+    }
     setSaving(true)
     setError(null)
     try {
@@ -293,8 +312,11 @@ function LapHoSoDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ templateDocId: selectedDocId, tieu_de: tieuDe.trim(), factoryId, userId }),
       })
-      const json = await res.json() as { instanceId?: string; isPdfOnly?: boolean; error?: string }
-      if (!res.ok) { setError(json.error ?? "Lỗi tạo hồ sơ"); return }
+      const json = (await res.json()) as { instanceId?: string; error?: string }
+      if (!res.ok) {
+        setError(json.error ?? "Lỗi tạo hồ sơ")
+        return
+      }
       if (json.instanceId) onCreated(json.instanceId)
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lỗi không xác định")
@@ -305,13 +327,13 @@ function LapHoSoDialog({
 
   const footer = (
     <>
-      <button onClick={onClose} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">
+      <button onClick={onClose} className="rounded-xl px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100">
         Hủy
       </button>
       <button
         onClick={handleCreate}
         disabled={saving || !selectedDocId || !tieuDe.trim()}
-        className="flex items-center gap-2 px-5 py-2 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl"
+        className="flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2 text-sm font-bold text-white hover:bg-brand-700 disabled:opacity-50"
       >
         {saving ? <Loader2 size={14} className="animate-spin" /> : <ClipboardList size={14} />}
         Lập hồ sơ ngay
@@ -331,69 +353,73 @@ function LapHoSoDialog({
       maxWidth="md"
       footer={footer}
     >
+      <div className="mb-4">
+        <label className="mb-1.5 block text-xs font-bold text-slate-600">Phòng ban</label>
+        {loadingPb ? (
+          <div className="flex items-center gap-2 py-2 text-sm text-slate-400">
+            <Loader2 size={14} className="animate-spin" /> Đang tải...
+          </div>
+        ) : (
+          <select
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500"
+            value={phongBan}
+            onChange={(e) => setPhongBan(e.target.value)}
+            autoFocus
+          >
+            <option value="">— Chọn phòng ban —</option>
+            {phongBanList.map((pb) => (
+              <option key={pb} value={pb}>
+                {pb}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {phongBan && (
         <div className="mb-4">
-          <label className="text-xs font-bold text-slate-600 block mb-1.5">Phòng ban</label>
-          {loadingPb ? (
-            <div className="flex items-center gap-2 text-sm text-slate-400 py-2">
+          <label className="mb-1.5 block text-xs font-bold text-slate-600">Biểu mẫu</label>
+          {loadingDocs ? (
+            <div className="flex items-center gap-2 py-2 text-sm text-slate-400">
               <Loader2 size={14} className="animate-spin" /> Đang tải...
             </div>
+          ) : docs.length === 0 ? (
+            <p className="py-2 text-sm text-slate-400">Không có biểu mẫu đang có hiệu lực</p>
           ) : (
             <select
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500"
-              value={phongBan}
-              onChange={(e) => setPhongBan(e.target.value)}
-              autoFocus
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500"
+              value={selectedDocId}
+              onChange={(e) => handleSelectDoc(e.target.value)}
             >
-              <option value="">— Chọn phòng ban —</option>
-              {phongBanList.map((pb) => (
-                <option key={pb} value={pb}>{pb}</option>
+              <option value="">— Chọn biểu mẫu —</option>
+              {docs.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.ma_tai_lieu} — {d.ten_tai_lieu}
+                </option>
               ))}
             </select>
           )}
         </div>
+      )}
 
-        {phongBan && (
-          <div className="mb-4">
-            <label className="text-xs font-bold text-slate-600 block mb-1.5">Biểu mẫu</label>
-            {loadingDocs ? (
-              <div className="flex items-center gap-2 text-sm text-slate-400 py-2">
-                <Loader2 size={14} className="animate-spin" /> Đang tải...
-              </div>
-            ) : docs.length === 0 ? (
-              <p className="text-sm text-slate-400 py-2">Không có biểu mẫu đang có hiệu lực</p>
-            ) : (
-              <select
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500"
-                value={selectedDocId}
-                onChange={(e) => handleSelectDoc(e.target.value)}
-              >
-                <option value="">— Chọn biểu mẫu —</option>
-                {docs.map((d) => (
-                  <option key={d.id} value={d.id}>{d.ma_tai_lieu} — {d.ten_tai_lieu}</option>
-                ))}
-              </select>
-            )}
-          </div>
-        )}
+      {selectedDocId && (
+        <div className="mb-4">
+          <label className="mb-1.5 block text-xs font-bold text-slate-600">Tiêu đề hồ sơ</label>
+          <input
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500"
+            value={tieuDe}
+            onChange={(e) => setTieuDe(e.target.value)}
+            placeholder="Nhập tiêu đề hồ sơ..."
+          />
+        </div>
+      )}
 
-        {selectedDocId && (
-          <div className="mb-4">
-            <label className="text-xs font-bold text-slate-600 block mb-1.5">Tiêu đề hồ sơ</label>
-            <input
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500"
-              value={tieuDe}
-              onChange={(e) => setTieuDe(e.target.value)}
-              placeholder="Nhập tiêu đề hồ sơ..."
-            />
-          </div>
-        )}
-
-        {error && (
-          <div className="mb-3 p-3 bg-red-50 text-red-700 rounded-xl text-xs flex items-start gap-2">
-            <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+      {error && (
+        <div className="mb-3 flex items-start gap-2 rounded-xl bg-red-50 p-3 text-xs text-red-700">
+          <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
     </ModalShell>
   )
 }
@@ -405,129 +431,196 @@ export default function IsoFormsPage() {
   const [userId, setUserId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
-  // Search state
+  // 4 tab con tách bạch: Hồ sơ thực hiện | Tài liệu hệ thống | Phân phối | Thống kê
+  const [activeTab, setActiveTab] = useState<"forms" | "system" | "distribution" | "stats">("forms")
+
+  // Search AI state
   const [searchQuery, setSearchQuery] = useState("")
   const [searchResults, setSearchResults] = useState<TemplateSearchResult[]>([])
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
   const [hasSearched, setHasSearched] = useState(false)
 
-  // Instances list
+  // Hồ sơ lập tay (iso_form_instances) — hoàn toàn tách biệt khỏi phiếu hệ thống
   const [instances, setInstances] = useState<IsoFormInstance[]>([])
   const [instLoading, setInstLoading] = useState(false)
-
-  // Clone dialog
-  const [cloneTemplate, setCloneTemplate] = useState<TemplateSearchResult | null>(null)
-
-  // Tab filter
-  const [filterStatus, setFilterStatus] = useState<"all" | IsoFormInstanceStatus>("all")
-
-  // Batch re-embed
-  const [reembedding, setReembedding] = useState(false)
-  const [reembedMsg, setReembedMsg] = useState<string | null>(null)
-
-  // Lập hồ sơ quick dialog
-  const [lapHoSoOpen, setLapHoSoOpen] = useState(false)
-
-  // Role & delete
-  const [userRole, setUserRole] = useState("")
-  // GĐ3 phân quyền: nút/khối tạo hồ sơ và phạm vi danh sách theo quyền.
-  const [canLapHoSo, setCanLapHoSo] = useState(false)
-  const [canReembed, setCanReembed] = useState(false)
-  const [seeAllForms, setSeeAllForms] = useState(false)
-  const [delConfirm, setDelConfirm] = useState<string | null>(null)
-  const [distributeForm, setDistributeForm] = useState<{ id: string; title: string; code?: string } | null>(null)
-
-  const searchInputRef = useRef<HTMLInputElement>(null)
-
-  // GĐ5: phiếu hệ thống + bộ lọc chung + tải ZIP
-  const [sysRows, setSysRows] = useState<GeneratedRecordView[]>([])
-  const [sysError, setSysError] = useState<string | null>(null)
   const [templateMeta, setTemplateMeta] = useState<Record<string, TemplateMeta>>({})
-  const [filterSource, setFilterSource] = useState<"all" | "upload" | "system">("all")
+  const [filterStatus, setFilterStatus] = useState<"all" | IsoFormInstanceStatus>("all")
+  const [formSearch, setFormSearch] = useState("")
   const [filterPb, setFilterPb] = useState<string[]>([])
   const [filterMa, setFilterMa] = useState<string[]>([])
   const [fromDate, setFromDate] = useState("")
   const [toDate, setToDate] = useState("")
-  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
-  const [zipping, setZipping] = useState<string | null>(null)
-  // Sửa sau test GĐ5: ô tick chỉ hiện khi người dùng bấm "Tải ZIP" (chế độ chọn).
   const [selectMode, setSelectMode] = useState(false)
-  // Phòng ban của người xem + phòng đang lãnh đạo (do API phiếu hệ thống tính ở máy chủ — 1 nguồn sự thật).
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [zipping, setZipping] = useState<string | null>(null)
+
+  // Tài liệu hệ thống (iso_generated_records) — tab con riêng, không làm giật bảng Hồ sơ thực hiện
+  const [sysRows, setSysRows] = useState<SystemRecordRowWithPerm[]>([])
+  const [sysLoading, setSysLoading] = useState(false)
+  const [sysLoaded, setSysLoaded] = useState(false)
+  const [sysError, setSysError] = useState<string | null>(null)
+  const [sysFromDate, setSysFromDate] = useState("")
+  const [sysToDate, setSysToDate] = useState("")
+  const [sysInitialFilters, setSysInitialFilters] = useState<SystemRecordsInitialFilters | null>(null)
   const [viewer, setViewer] = useState<{ deptCode: string | null; leaderDeptCode: string | null } | null>(null)
   const [viewerReady, setViewerReady] = useState(false)
-  const pbDefaultAppliedRef = useRef(false)
+
+  // Dialogs & permissions
+  const [cloneTemplate, setCloneTemplate] = useState<TemplateSearchResult | null>(null)
+  const [reembedding, setReembedding] = useState(false)
+  const [reembedMsg, setReembedMsg] = useState<string | null>(null)
+  const [lapHoSoOpen, setLapHoSoOpen] = useState(false)
+  const [userRole, setUserRole] = useState("")
+  const [canLapHoSo, setCanLapHoSo] = useState(false)
+  const [canReembed, setCanReembed] = useState(false)
+  const [canDistributeGlobal, setCanDistributeGlobal] = useState(false)
+  const [seeAllForms, setSeeAllForms] = useState(false)
+  const [delConfirm, setDelConfirm] = useState<string | null>(null)
+
+  // Distribution modal + toast (dùng chung cho cả Hồ sơ thực hiện & Tài liệu hệ thống)
+  const [distributeTarget, setDistributeTarget] = useState<{
+    id: string
+    itemType: IsoDistItemType
+    title: string
+    code?: string
+  } | null>(null)
+  const [distRefreshKey, setDistRefreshKey] = useState(0)
+  const [distToast, setDistToast] = useState<string | null>(null)
+
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const instancesLoadedOnceRef = useRef(false)
+
+  const applyUrlQueryParams = useCallback((searchStr: string) => {
+    const sp = new URLSearchParams(searchStr)
+    const tabParam = sp.get("tab")
+    if (tabParam === "forms" || tabParam === "system" || tabParam === "distribution" || tabParam === "stats") {
+      setActiveTab(tabParam)
+    }
+    const ma = sp.get("ma") || ""
+    const pb = sp.get("pb") || ""
+    const from = sp.get("from") || ""
+    const to = sp.get("to") || ""
+    const status = sp.get("status") || ""
+    const modun = sp.get("modun") || ""
+    const q = sp.get("q") || ""
+
+    if (tabParam === "system") {
+      if (from) setSysFromDate(from)
+      if (to) setSysToDate(to)
+      if (ma || pb || status || modun || q) {
+        setSysInitialFilters({ ma, pb, status, modun, q, nonce: Date.now() })
+      }
+    } else if (tabParam === "forms" || (!tabParam && (ma || pb || from || to || status || q))) {
+      if (from) setFromDate(from)
+      if (to) setToDate(to)
+      if (pb) setFilterPb([pb])
+      if (ma) setFilterMa([ma])
+      if (q) setFormSearch(q)
+      if (
+        status === "draft" ||
+        status === "cho_xem_xet" ||
+        status === "cho_phe_duyet" ||
+        status === "da_phe_duyet" ||
+        status === "tra_ve" ||
+        status === "tu_choi"
+      ) {
+        setFilterStatus(status)
+      }
+    }
+  }, [])
 
   // Bootstrap
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      applyUrlQueryParams(window.location.search)
+    }
+    const onAiQuery = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ href?: string }>).detail
+      if (!detail?.href) return
+      const u = new URL(detail.href, window.location.origin)
+      if (u.pathname === window.location.pathname) applyUrlQueryParams(u.search)
+    }
+    window.addEventListener("doc-ai:apply-query", onAiQuery)
+
     const bootstrap = async () => {
       try {
         const fid = await getActiveFactoryId()
-        if (!fid) { setLoading(false); return }
+        if (!fid) {
+          setLoading(false)
+          return
+        }
         const session = await getFreshAuthSession()
         const uid = session?.user?.id
-        if (!uid) { setLoading(false); return }
+        if (!uid) {
+          setLoading(false)
+          return
+        }
         const { data: prof } = await supabase.from("profiles").select("role").eq("id", uid).single()
         const accessUser = readCachedIsoUser()
+        const role = prof?.role || ""
         setCanLapHoSo(canCreateIsoForm(accessUser))
         setCanReembed(canCreateIsoDocument(accessUser))
         setSeeAllForms(canSeeAllIsoForms(accessUser))
+        setCanDistributeGlobal(
+          role === "admin" || (Array.isArray(accessUser?.permissions) && accessUser.permissions.includes("iso.distribute")),
+        )
         setFactoryId(fid)
         setUserId(uid)
-        setUserRole(prof?.role || "")
+        setUserRole(role)
       } finally {
         setLoading(false)
       }
     }
     void bootstrap()
-  }, [])
+    return () => {
+      window.removeEventListener("doc-ai:apply-query", onAiQuery)
+    }
+  }, [applyUrlQueryParams])
 
   const loadInstances = useCallback(async (fid: string, uid: string | null, seeAll: boolean, leaderDept: string | null) => {
     setInstLoading(true)
     try {
-      const baseQuery = () => supabase
-        .from("iso_form_instances")
-        .select("*")
-        .eq("factory_id", fid)
-        .order("created_at", { ascending: false })
-        .limit(100)
+      const baseQuery = () =>
+        supabase
+          .from("iso_form_instances")
+          .select("*")
+          .eq("factory_id", fid)
+          .order("created_at", { ascending: false })
+          .limit(100)
       if (seeAll) {
         const { data } = await baseQuery()
         setInstances((data ?? []) as IsoFormInstance[])
         return
       }
-      // GĐ3: không có iso.forms.view_all → chỉ hồ sơ mình liên quan. Lọc NGAY trong câu truy vấn
-      // (lọc sau .limit(100) sẽ mất dòng). 2 truy vấn: theo cột người ký + theo bước trong
-      // thu_tu_ky_json (dùng .contains để supabase-js tự mã hoá JSON, không nhét vào chuỗi .or()).
-      // RLS SELECT vẫn mở toàn nhà máy — đây chỉ là chặn ở giao diện.
-      if (!uid) { setInstances([]); return }
+      if (!uid) {
+        setInstances([])
+        return
+      }
       const [byColumns, bySteps, shares, leaderTemplates] = await Promise.all([
         baseQuery().or(`nguoi_tao.eq.${uid},xem_xet_user_id.eq.${uid},phe_duyet_user_id.eq.${uid}`),
-        // ⚠️ Phải truyền CHUỖI JSON: truyền mảng object thì supabase-js mã hoá thành cú pháp
-        // mảng Postgres `{...}` → PostgREST lỗi 22P02 và trả data = null âm thầm.
         baseQuery().contains("thu_tu_ky_json", JSON.stringify([{ user_id: uid }])),
-        // Sửa sau test GĐ5: hồ sơ được chia sẻ (phân phối) cho tôi.
         supabase
           .from("iso_distribution_recipients")
           .select("iso_form_instance_id")
           .eq("factory_id", fid)
           .eq("recipient_user_id", uid)
           .not("iso_form_instance_id", "is", null),
-        // Lãnh đạo phòng ban: biểu mẫu của phòng mình ⇒ mọi hồ sơ lập từ các biểu mẫu đó.
         leaderDept
           ? supabase.from("iso_documents").select("id").eq("factory_id", fid).eq("phong_ban", leaderDept)
           : Promise.resolve({ data: [] as { id: string }[], error: null }),
       ])
-      if (byColumns.error) console.error("[iso/forms] lọc theo cột lỗi:", byColumns.error.message)
-      if (bySteps.error) console.error("[iso/forms] lọc theo bước ký lỗi:", bySteps.error.message)
-      if (shares.error) console.error("[iso/forms] hồ sơ được chia sẻ lỗi:", shares.error.message)
-      if (leaderTemplates.error) console.error("[iso/forms] biểu mẫu phòng ban lỗi:", leaderTemplates.error.message)
       const merged = new Map<string, IsoFormInstance>()
       for (const row of [...(byColumns.data ?? []), ...(bySteps.data ?? [])] as IsoFormInstance[]) {
         if (isFormInstanceRelated(row, uid)) merged.set(row.id, row)
       }
-      const sharedIds = [...new Set(((shares.data ?? []) as { iso_form_instance_id: string | null }[])
-        .map((r) => r.iso_form_instance_id).filter((v): v is string => !!v))]
+      const sharedIds = [
+        ...new Set(
+          ((shares.data ?? []) as { iso_form_instance_id: string | null }[])
+            .map((r) => r.iso_form_instance_id)
+            .filter((v): v is string => !!v),
+        ),
+      ]
       const templateIds = ((leaderTemplates.data ?? []) as { id: string }[]).map((r) => r.id)
       const extraChunks: Promise<{ data: unknown[] | null; error: { message: string } | null }>[] = []
       for (let i = 0; i < sharedIds.length; i += 200) {
@@ -537,13 +630,11 @@ export default function IsoFormsPage() {
         extraChunks.push(Promise.resolve(baseQuery().in("template_doc_id", templateIds.slice(i, i + 200))))
       }
       for (const res of await Promise.all(extraChunks)) {
-        if (res.error) { console.error("[iso/forms] tải hồ sơ chia sẻ / phòng ban lỗi:", res.error.message); continue }
+        if (res.error) continue
         for (const row of (res.data ?? []) as IsoFormInstance[]) merged.set(row.id, row)
       }
       setInstances(
-        [...merged.values()]
-          .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""))
-          .slice(0, 100),
+        [...merged.values()].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "")).slice(0, 100),
       )
     } finally {
       setInstLoading(false)
@@ -551,42 +642,62 @@ export default function IsoFormsPage() {
   }, [])
 
   const leaderDeptCode = viewer?.leaderDeptCode ?? null
+
+  // Sửa dứt điểm lỗi reload 2 lần sau 3 giây:
+  // Khi seeAllForms = true, tải Hồ sơ thực hiện ĐÚNG 1 LẦN, KHÔNG chờ và KHÔNG phụ thuộc viewerReady/leaderDeptCode.
   useEffect(() => {
-    // Không xem tất cả ⇒ chờ biết phòng đang lãnh đạo (API phiếu hệ thống) rồi mới tải.
-    if (factoryId && (seeAllForms || viewerReady)) void loadInstances(factoryId, userId, seeAllForms, leaderDeptCode)
+    if (!factoryId) return
+    if (seeAllForms) {
+      if (instancesLoadedOnceRef.current) return
+      instancesLoadedOnceRef.current = true
+      void loadInstances(factoryId, userId, true, null)
+      return
+    }
+    if (viewerReady) {
+      void loadInstances(factoryId, userId, false, leaderDeptCode)
+    }
   }, [factoryId, userId, seeAllForms, viewerReady, leaderDeptCode, loadInstances])
 
-  // GĐ5: phiếu hệ thống (F09/F11/F12/F01/F02) — phạm vi xem do máy chủ kiểm.
+  // Tải Tài liệu hệ thống độc lập — không ảnh hưởng state của tab Hồ sơ thực hiện
   const loadSystem = useCallback(async () => {
+    setSysLoading(true)
     setSysError(null)
     try {
       const qs = new URLSearchParams()
-      if (fromDate) qs.set("from", fromDate)
-      if (toDate) qs.set("to", toDate)
+      if (sysFromDate) qs.set("from", sysFromDate)
+      if (sysToDate) qs.set("to", sysToDate)
       const res = await authFetch(`/api/iso/generated-records?${qs.toString()}`)
       const json = (await res.json()) as {
-        rows?: GeneratedRecordView[]
+        rows?: SystemRecordRowWithPerm[]
         error?: string
         viewer?: { deptCode: string | null; leaderDeptCode: string | null }
       }
-      if (json.viewer) setViewer({ deptCode: json.viewer.deptCode ?? null, leaderDeptCode: json.viewer.leaderDeptCode ?? null })
-      if (!res.ok) throw new Error(json.error || "Không tải được phiếu hệ thống.")
+      if (json.viewer) {
+        setViewer({ deptCode: json.viewer.deptCode ?? null, leaderDeptCode: json.viewer.leaderDeptCode ?? null })
+      }
+      if (!res.ok) throw new Error(json.error || "Không tải được tài liệu hệ thống.")
       setSysRows(json.rows || [])
+      setSysLoaded(true)
     } catch (err) {
       setSysRows([])
-      setSysError(err instanceof Error ? err.message : "Không tải được phiếu hệ thống.")
+      setSysError(err instanceof Error ? err.message : "Không tải được tài liệu hệ thống.")
     } finally {
+      setSysLoading(false)
       setViewerReady(true)
     }
-  }, [fromDate, toDate])
+  }, [sysFromDate, sysToDate])
 
+  // Chỉ chạy loadSystem khi cần (đang ở tab system/stats, hoặc user không có seeAllForms cần biết leaderDeptCode, hoặc tải ngầm nhẹ lấy count)
   useEffect(() => {
-    if (factoryId) void loadSystem()
+    if (!factoryId) return
+    void loadSystem()
   }, [factoryId, loadSystem])
 
-  // Mã + phòng ban của biểu mẫu gốc của hồ sơ upload tay (để lọc chung với phiếu hệ thống).
+  // Mã + phòng ban của biểu mẫu gốc cho hồ sơ lập tay
   useEffect(() => {
-    const ids = [...new Set(instances.map((i) => i.template_doc_id).filter((v): v is string => !!v))].filter((id) => !templateMeta[id])
+    const ids = [...new Set(instances.map((i) => i.template_doc_id).filter((v): v is string => !!v))].filter(
+      (id) => !templateMeta[id],
+    )
     if (!ids.length) return
     let alive = true
     void (async () => {
@@ -604,72 +715,70 @@ export default function IsoFormsPage() {
     }
   }, [instances, templateMeta])
 
-  const allItems = useMemo<ListItem[]>(() => {
-    const ups: ListItem[] = instances.map((inst) => {
-      const meta = inst.template_doc_id ? templateMeta[inst.template_doc_id] : undefined
-      return {
-        kind: "upload",
-        key: `u:${inst.id}`,
-        date: factoryDayOf(inst.created_at),
-        ma: meta?.ma ?? null,
-        pb: meta?.pb ?? null,
-        status: inst.trang_thai,
-        inst,
-      }
-    })
-    const sys: ListItem[] = sysRows.map((row) => ({
-      kind: "system",
-      key: `s:${row.id}`,
-      date: row.ngay,
-      ma: row.ma_tai_lieu,
-      pb: row.phong_ban,
-      status: SYSTEM_TO_FORM_STATUS[row.trang_thai],
-      row,
-    }))
-    return [...ups, ...sys].sort((a, b) => b.date.localeCompare(a.date))
-  }, [instances, sysRows, templateMeta])
-
-  // Lọc chung (trừ tab trạng thái — tab đếm trên tập này).
-  const scopedItems = useMemo(
+  const enrichedForms = useMemo(
     () =>
-      allItems.filter((it) => {
-        if (filterSource === "upload" && it.kind !== "upload") return false
-        if (filterSource === "system" && it.kind !== "system") return false
-        if (filterPb.length && !(it.pb && filterPb.includes(it.pb))) return false
-        if (filterMa.length && !(it.ma && filterMa.includes(it.ma))) return false
-        if (fromDate && it.date && it.date < fromDate) return false
-        if (toDate && it.date && it.date > toDate) return false
-        return true
+      instances.map((inst) => {
+        const meta = inst.template_doc_id ? templateMeta[inst.template_doc_id] : undefined
+        return {
+          inst,
+          date: factoryDayOf(inst.created_at),
+          ma: meta?.ma ?? null,
+          pb: meta?.pb ?? null,
+        }
       }),
-    [allItems, filterSource, filterPb, filterMa, fromDate, toDate],
+    [instances, templateMeta],
   )
-  const pbOptions = useMemo(
-    () => [...new Set([...allItems.map((i) => i.pb), viewer?.deptCode].filter((v): v is string => !!v))].sort(),
-    [allItems, viewer],
-  )
-  // Bộ lọc Phòng ban mặc định = phòng ban của người đăng nhập (đặt 1 lần; "Xóa lọc" bỏ được).
-  useEffect(() => {
-    if (pbDefaultAppliedRef.current || !viewer) return
-    pbDefaultAppliedRef.current = true
-    if (viewer.deptCode) setFilterPb([viewer.deptCode])
-  }, [viewer])
-  // Đổi bộ lọc / tab trạng thái ⇒ bỏ chọn (tránh tải nhầm phiếu đã khuất).
-  useEffect(() => {
-    setSelectedKeys(new Set())
-  }, [filterSource, filterPb, filterMa, fromDate, toDate, filterStatus])
-  const maOptions = useMemo(() => [...new Set(allItems.map((i) => i.ma).filter((v): v is string => !!v))].sort(), [allItems])
-  const activeFilterCount = (filterSource !== "all" ? 1 : 0) + (filterPb.length ? 1 : 0) + (filterMa.length ? 1 : 0) + (fromDate ? 1 : 0) + (toDate ? 1 : 0)
 
-  const toggleSelect = (key: string) =>
-    setSelectedKeys((prev) => {
+  const pbOptions = useMemo(
+    () => [...new Set(enrichedForms.map((i) => i.pb).filter((v): v is string => !!v))].sort(),
+    [enrichedForms],
+  )
+  const maOptions = useMemo(
+    () => [...new Set(enrichedForms.map((i) => i.ma).filter((v): v is string => !!v))].sort(),
+    [enrichedForms],
+  )
+
+  const scopedForms = useMemo(() => {
+    const q = formSearch.trim().toLowerCase()
+    return enrichedForms.filter((it) => {
+      if (filterPb.length && !(it.pb && filterPb.includes(it.pb))) return false
+      if (filterMa.length && !(it.ma && filterMa.includes(it.ma))) return false
+      if (fromDate && it.date && it.date < fromDate) return false
+      if (toDate && it.date && it.date > toDate) return false
+      if (q) {
+        const hay = `${it.ma || ""} ${it.inst.tieu_de || ""} ${it.pb || ""}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [enrichedForms, filterPb, filterMa, fromDate, toDate, formSearch])
+
+  const filteredForms = useMemo(
+    () => (filterStatus === "all" ? scopedForms : scopedForms.filter((i) => i.inst.trang_thai === filterStatus)),
+    [scopedForms, filterStatus],
+  )
+
+  useEffect(() => {
+    setSelectedIds(new Set())
+  }, [filterPb, filterMa, fromDate, toDate, formSearch, filterStatus])
+
+  const selectedForms = useMemo(
+    () => filteredForms.filter((f) => selectedIds.has(f.inst.id)),
+    [filteredForms, selectedIds],
+  )
+
+  const activeFormFilterCount =
+    (formSearch ? 1 : 0) + (filterPb.length ? 1 : 0) + (filterMa.length ? 1 : 0) + (fromDate ? 1 : 0) + (toDate ? 1 : 0)
+
+  const toggleSelectForm = (id: string) =>
+    setSelectedIds((prev) => {
       const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
       return next
     })
 
-  // Tải nhiều phiếu thành 1 file ZIP (đánh giá ISO lấy nhanh theo bộ lọc).
-  const handleZip = async (items: ListItem[]) => {
+  const handleZipForms = async (items: typeof filteredForms) => {
     if (!items.length) return
     setZipping(`0/${items.length}`)
     try {
@@ -680,35 +789,39 @@ export default function IsoFormsPage() {
       for (let i = 0; i < items.length; i++) {
         const it = items[i]
         setZipping(`${i + 1}/${items.length}`)
-        const endpoint = it.kind === "system"
-          ? `/api/iso/generated-records/${it.row.id}/file-url?download=1`
-          : `/api/iso/forms/${it.inst.id}/file-url?download=1`
-        const r = await fetchSecureUrl(endpoint)
-        const label = it.kind === "system" ? generatedFileBaseName(it.row) : (it.inst.tieu_de || "Ho so")
-        if (!r.ok) { errors.push(`${label}: ${r.error}`); continue }
+        const r = await fetchSecureUrl(`/api/iso/forms/${it.inst.id}/file-url?download=1`)
+        const label = (it.inst.tieu_de || "Ho so").replace(/[\\/:*?"<>|]+/g, "-").trim()
+        if (!r.ok) {
+          errors.push(`${label}: ${r.error}`)
+          continue
+        }
         try {
           const res = await fetch(r.url)
           if (!res.ok) throw new Error(`HTTP ${res.status}`)
           const ext = (new URL(r.url, window.location.origin).pathname.match(/\.([a-z0-9]{2,5})$/i)?.[1] || "pdf").toLowerCase()
-          let name = `${label.replace(/[\\/:*?"<>|]+/g, "-").trim()}.${ext}`
+          const folder = (it.ma || "Ho_so").replace(/[\\/:*?"<>|]+/g, "-").trim()
+          let name = `${folder}/${label}.${ext}`
           let n = 2
-          while (used.has(name)) name = `${label} (${n++}).${ext}`
+          while (used.has(name)) name = `${folder}/${label} (${n++}).${ext}`
           used.add(name)
           zip.file(name, await res.blob())
         } catch (err) {
           errors.push(`${label}: ${err instanceof Error ? err.message : "lỗi tải"}`)
         }
       }
-      if (used.size === 0) { window.alert(`Không tải được phiếu nào.\n${errors.join("\n")}`); return }
+      if (used.size === 0) {
+        window.alert(`Không tải được hồ sơ nào.\n${errors.join("\n")}`)
+        return
+      }
       const blob = await zip.generateAsync({ type: "blob" })
       const a = document.createElement("a")
       a.href = URL.createObjectURL(blob)
-      a.download = `Ho so ISO ${new Date().toISOString().slice(0, 10)}.zip`
+      a.download = `Ho_so_thuc_hien_ISO_${new Date().toISOString().slice(0, 10)}.zip`
       a.click()
       window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
-      if (errors.length) window.alert(`Đã tải ${used.size} phiếu. Lỗi ${errors.length} phiếu:\n${errors.join("\n")}`)
+      if (errors.length) window.alert(`Đã tải ${used.size} hồ sơ. Lỗi ${errors.length} hồ sơ:\n${errors.join("\n")}`)
       setSelectMode(false)
-      setSelectedKeys(new Set())
+      setSelectedIds(new Set())
     } finally {
       setZipping(null)
     }
@@ -729,25 +842,26 @@ export default function IsoFormsPage() {
     try {
       const session = await getFreshAuthSession()
       const token = session?.access_token
-      if (!token) { setSearchError("Phiên đăng nhập đã hết hạn, vui lòng tải lại trang."); return }
+      if (!token) {
+        setSearchError("Phiên đăng nhập đã hết hạn, vui lòng tải lại trang.")
+        return
+      }
       const res = await fetch("/api/iso/forms/search", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ query: searchQuery.trim() }),
       })
-      const json = await res.json() as { results?: TemplateSearchResult[]; error?: string }
-      if (!res.ok) { setSearchError(json.error ?? "Lỗi tìm kiếm"); return }
+      const json = (await res.json()) as { results?: TemplateSearchResult[]; error?: string }
+      if (!res.ok) {
+        setSearchError(json.error ?? "Lỗi tìm kiếm")
+        return
+      }
       setSearchResults(json.results ?? [])
     } catch (e) {
       setSearchError(e instanceof Error ? e.message : "Lỗi không xác định")
     } finally {
       setSearching(false)
     }
-  }
-
-  const handleCloned = (instanceId: string) => {
-    setCloneTemplate(null)
-    router.push(`/dashboard/iso/forms/${instanceId}`)
   }
 
   const handleReembed = async () => {
@@ -760,9 +874,15 @@ export default function IsoFormsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ factoryId }),
       })
-      const json = await res.json() as { processed?: number; failed?: number; total?: number; message?: string; error?: string }
-      if (!res.ok) { setReembedMsg(`Lỗi: ${json.error ?? "Không xác định"}`); return }
-      if (json.message) { setReembedMsg(json.message); return }
+      const json = (await res.json()) as { processed?: number; failed?: number; total?: number; message?: string; error?: string }
+      if (!res.ok) {
+        setReembedMsg(`Lỗi: ${json.error ?? "Không xác định"}`)
+        return
+      }
+      if (json.message) {
+        setReembedMsg(json.message)
+        return
+      }
       setReembedMsg(`Đã cập nhật ${json.processed}/${json.total} tài liệu${json.failed ? `, ${json.failed} lỗi` : ""}`)
     } catch (e) {
       setReembedMsg(e instanceof Error ? e.message : "Lỗi không xác định")
@@ -771,24 +891,13 @@ export default function IsoFormsPage() {
     }
   }
 
-  const statCounts = useMemo(() => {
-    const total = scopedItems.length
-    const inProgress = scopedItems.filter((i) => i.status === "draft" || i.status === "cho_xem_xet" || i.status === "cho_phe_duyet").length
-    const completed = scopedItems.filter((i) => i.status === "da_phe_duyet").length
-    const returned = scopedItems.filter((i) => i.status === "tra_ve").length
-    return { total, inProgress, completed, returned }
-  }, [scopedItems])
-
-  const filteredItems = filterStatus === "all"
-    ? scopedItems
-    : scopedItems.filter((i) => i.status === filterStatus)
-  const selectedItems = filteredItems.filter((i) => selectedKeys.has(i.key))
+  const isAdmin = userRole === "admin"
 
   if (loading) {
     return (
       <IsoShell>
         <div className="p-12 text-center text-slate-400">
-          <Loader2 size={32} className="animate-spin mx-auto mb-3 opacity-50" />
+          <Loader2 size={32} className="mx-auto mb-3 animate-spin opacity-50" />
           <p>Đang tải...</p>
         </div>
       </IsoShell>
@@ -797,230 +906,59 @@ export default function IsoFormsPage() {
 
   return (
     <IsoShell>
-      <div className="space-y-6">
-
+      <div className="space-y-4">
         <PageBackgroundMotif theme="rubber" />
         <PageHeaderBanner
           title="Thực hiện hồ sơ ISO"
-          subtitle="Tìm biểu mẫu bằng AI, tạo bản thực hiện và gửi phê duyệt"
+          subtitle="Hồ sơ lập từ biểu mẫu, tài liệu hệ thống vận hành, phân phối và thống kê"
           theme="rubber"
           icon={ClipboardCheck}
           collapsible={true}
           storageKey="banner_collapsed_iso_forms"
           action={
-            <div className="flex flex-col sm:items-end gap-1">
+            <div className="flex flex-col gap-1 sm:items-end">
               <div className="flex flex-wrap items-center gap-2">
                 {canReembed && (
-                <button
-                  onClick={handleReembed}
-                  disabled={reembedding || !factoryId}
-                  title="Cập nhật chỉ mục AI cho các tài liệu chưa được index"
-                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-white/15 hover:bg-white/25 disabled:opacity-50 rounded-xl border border-white/40 transition-all active:scale-95"
-                >
-                  {reembedding ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-                  Cập nhật chỉ mục AI
-                </button>
+                  <button
+                    onClick={handleReembed}
+                    disabled={reembedding || !factoryId}
+                    title="Cập nhật chỉ mục AI cho các tài liệu chưa được index"
+                    className="flex items-center gap-1.5 rounded-xl border border-white/40 bg-white/15 px-3 py-2 text-xs font-bold text-white transition-all hover:bg-white/25 active:scale-95 disabled:opacity-50"
+                  >
+                    {reembedding ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+                    Cập nhật chỉ mục AI
+                  </button>
                 )}
                 {canLapHoSo && (
-                <button
-                  onClick={() => setLapHoSoOpen(true)}
-                  disabled={!factoryId}
-                  className="flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-brand-800 bg-white hover:bg-brand-50 disabled:opacity-50 rounded-xl shadow-md transition-all active:scale-95"
-                >
-                  <ClipboardList size={15} />
-                  Lập hồ sơ
-                </button>
+                  <button
+                    onClick={() => setLapHoSoOpen(true)}
+                    disabled={!factoryId}
+                    className="flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-sm font-bold text-brand-800 shadow-md transition-all hover:bg-brand-50 active:scale-95 disabled:opacity-50"
+                  >
+                    <ClipboardList size={15} />
+                    Lập hồ sơ
+                  </button>
                 )}
               </div>
-              {reembedMsg && (
-                <span className="text-[11px] text-white/80">{reembedMsg}</span>
-              )}
+              {reembedMsg && <span className="text-[11px] text-white/80">{reembedMsg}</span>}
             </div>
           }
         />
 
-        {/* ── AI Search ── (chỉ phục vụ lập hồ sơ qua CloneDialog → gate iso.forms.create) */}
-        {canLapHoSo && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
-          <div className="flex items-center gap-2 mb-3">
-            <Sparkles size={16} className="text-brand-600" />
-            <span className="text-sm font-bold text-slate-700">Tìm kiếm biểu mẫu bằng AI</span>
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input
-              ref={searchInputRef}
-              className="flex-1 min-w-0 px-4 py-2.5 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 transition-colors"
-              placeholder="Ví dụ: biểu mẫu mục tiêu chất lượng, phiếu kiểm tra sản phẩm..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && void handleSearch()}
-            />
-            <button
-              onClick={handleSearch}
-              disabled={searching || !searchQuery.trim() || !factoryId}
-              className="flex items-center justify-center gap-2 w-full sm:w-auto px-5 py-2.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-all shadow-sm"
-            >
-              {searching ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
-              Tìm kiếm
-            </button>
-          </div>
-
-          {searchError && (
-            <div className="mt-3 p-3 bg-red-50 text-red-700 rounded-xl text-sm flex items-center gap-2">
-              <AlertTriangle size={14} />
-              {searchError}
-              {searchError.includes("GEMINI_API_KEY") && (
-                <span className="ml-1 text-xs text-red-500">(Chưa cấu hình GEMINI_API_KEY)</span>
-              )}
-            </div>
-          )}
-
-          {/* Search results */}
-          {hasSearched && !searching && (
-            <div className="mt-4">
-              {searchResults.length === 0 ? (
-                <div className="text-center py-6 text-slate-400 text-sm">
-                  <FolderOpen size={32} className="mx-auto mb-2 opacity-30" />
-                  <p>Không tìm thấy biểu mẫu phù hợp</p>
-                  <p className="text-xs mt-1 text-slate-300">Thử từ khóa khác hoặc kiểm tra GEMINI_API_KEY</p>
-                </div>
-              ) : (
-                <>
-                  <p className="text-xs text-slate-400 mb-3">
-                    Tìm thấy {searchResults.length} biểu mẫu phù hợp nhất
-                  </p>
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                    {searchResults.map((tmpl) => (
-                      <TemplateCard
-                        key={tmpl.id}
-                        tmpl={tmpl}
-                        onSelect={() => setCloneTemplate(tmpl)}
-                      />
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-        )}
-
-        {/* Thẻ trạng thái quy trình (Process Stats Cards) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 grid place-items-center shrink-0">
-              <FileText size={18} />
-            </span>
-            <div className="min-w-0">
-              <p className="text-xs text-slate-400 font-medium truncate">Tổng hồ sơ</p>
-              <p className="text-lg sm:text-xl font-extrabold text-slate-800">{statCounts.total}</p>
-            </div>
-          </div>
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 grid place-items-center shrink-0">
-              <Clock size={18} />
-            </span>
-            <div className="min-w-0">
-              <p className="text-xs text-slate-400 font-medium truncate">Đang thực hiện</p>
-              <p className="text-lg sm:text-xl font-extrabold text-amber-600">{statCounts.inProgress}</p>
-            </div>
-          </div>
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 grid place-items-center shrink-0">
-              <CheckCircle2 size={18} />
-            </span>
-            <div className="min-w-0">
-              <p className="text-xs text-slate-400 font-medium truncate">Đã hoàn thành</p>
-              <p className="text-lg sm:text-xl font-extrabold text-brand-600">{statCounts.completed}</p>
-            </div>
-          </div>
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 grid place-items-center shrink-0">
-              <RotateCcw size={18} />
-            </span>
-            <div className="min-w-0">
-              <p className="text-xs text-slate-400 font-medium truncate">Trả về / Cần sửa</p>
-              <p className="text-lg sm:text-xl font-extrabold text-rose-600">{statCounts.returned}</p>
-            </div>
-          </div>
-        </div>
-
-        {/* ── GĐ5: bộ lọc chung (hồ sơ upload tay + phiếu hệ thống) ── */}
-        <FilterBar layout="grid" activeCount={activeFilterCount} className="!mb-0">
-          <label className="block">
-            <span className="mb-1 block text-xs font-bold text-slate-500">Nguồn</span>
-            <select
-              value={filterSource}
-              onChange={(e) => setFilterSource(e.target.value as "all" | "upload" | "system")}
-              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none focus:border-brand-500"
-            >
-              <option value="all">Tất cả</option>
-              <option value="upload">Hồ sơ lập tay</option>
-              <option value="system">Phiếu hệ thống</option>
-            </select>
-          </label>
-          <div>
-            <span className="mb-1 block text-xs font-bold text-slate-500">Phòng ban</span>
-            <FilterMultiSelect fullWidth options={pbOptions} selected={filterPb} onChange={setFilterPb} placeholder="Tất cả phòng ban" searchPlaceholder="Tìm phòng ban..." />
-          </div>
-          <div>
-            <span className="mb-1 block text-xs font-bold text-slate-500">Mã hồ sơ</span>
-            <FilterMultiSelect fullWidth options={maOptions} selected={filterMa} onChange={setFilterMa} placeholder="Tất cả mã" searchPlaceholder="Tìm mã..." />
-          </div>
-          <label className="block">
-            <span className="mb-1 block text-xs font-bold text-slate-500">Từ ngày</span>
-            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-brand-500" />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-xs font-bold text-slate-500">Đến ngày</span>
-            <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-brand-500" />
-          </label>
-          <div className="flex items-end gap-2">
-            <button
-              type="button"
-              disabled={activeFilterCount === 0}
-              onClick={() => { setFilterSource("all"); setFilterPb([]); setFilterMa([]); setFromDate(""); setToDate("") }}
-              className="h-10 rounded-xl px-3 text-sm font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40"
-            >
-              Xóa lọc
-            </button>
-            <button
-              type="button"
-              disabled={!!zipping || (!selectMode && filteredItems.length === 0)}
-              onClick={() => {
-                if (selectMode) { setSelectMode(false); setSelectedKeys(new Set()) }
-                else setSelectMode(true)
-              }}
-              title={selectMode ? "Thoát chế độ chọn" : "Chọn phiếu trong danh sách để tải thành 1 file ZIP"}
-              className={`flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-sm font-bold disabled:opacity-50 ${
-                selectMode ? "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" : "bg-brand-700 text-white hover:bg-brand-800"
-              }`}
-            >
-              {selectMode ? <X size={14} /> : <Download size={14} />}
-              {selectMode ? "Hủy chọn" : "Tải ZIP"}
-            </button>
-          </div>
-        </FilterBar>
-        {sysError && (
-          <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-800">
-            <AlertTriangle size={14} /> Phiếu hệ thống: {sysError}
-          </div>
-        )}
-
-        {/* ── Instances list ── */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-slate-100">
-            <div>
-              <h2 className="text-sm font-extrabold text-slate-700">{seeAllForms ? "Hồ sơ thực hiện" : "Hồ sơ của tôi"}</h2>
-              {!seeAllForms && (
-                <p className="text-[11px] text-slate-400">
-                  {leaderDeptCode
-                    ? `Hồ sơ của phòng ${leaderDeptCode} + hồ sơ bạn lập, có tên trong luồng ký hoặc được chia sẻ`
-                    : "Đang hiển thị hồ sơ bạn lập, có tên trong luồng ký hoặc được chia sẻ"}
-                </p>
-              )}
-            </div>
-            {/* Status filter — Doc-UI SegmentedTabs */}
+        {/* 4 tab con chuẩn hóa đồng bộ với Văn bản & Tài liệu ISO */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SegmentedTabs
+            ariaLabel="Chế độ xem Thực hiện hồ sơ ISO"
+            value={activeTab}
+            onChange={(k) => setActiveTab(k)}
+            items={[
+              { key: "forms", label: "Hồ sơ thực hiện", icon: FileText, count: instances.length },
+              { key: "system", label: "Tài liệu hệ thống", icon: Database, count: sysLoaded ? sysRows.length : undefined },
+              { key: "distribution", label: "Phân phối", icon: Share2 },
+              { key: "stats", label: "Thống kê", icon: BarChart2 },
+            ]}
+          />
+          {activeTab === "forms" && (
             <SegmentedTabs
               size="sm"
               ariaLabel="Lọc theo trạng thái"
@@ -1029,245 +967,392 @@ export default function IsoFormsPage() {
               items={(["all", "draft", "cho_xem_xet", "cho_phe_duyet", "da_phe_duyet", "tra_ve"] as const).map((s) => ({
                 key: s,
                 label: s === "all" ? "Tất cả" : (FORM_INSTANCE_STATUS_LABEL[s as IsoFormInstanceStatus] ?? s),
-                count: s === "all" ? scopedItems.length : scopedItems.filter((x) => x.status === s).length,
+                count: s === "all" ? scopedForms.length : scopedForms.filter((x) => x.inst.trang_thai === s).length,
               }))}
             />
-          </div>
-
-          {selectMode && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-100 bg-brand-50 px-5 py-2.5">
-              <span className="text-xs font-semibold text-brand-800">
-                Chọn phiếu cần tải (ô tiêu đề = chọn tất cả {filteredItems.length} phiếu đang lọc) · Đã chọn {selectedItems.length}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => { setSelectMode(false); setSelectedKeys(new Set()) }}
-                  className="h-9 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="button"
-                  disabled={!!zipping || selectedItems.length === 0}
-                  onClick={() => void handleZip(selectedItems)}
-                  className="flex h-9 items-center gap-1.5 rounded-xl bg-brand-700 px-3 text-xs font-bold text-white hover:bg-brand-800 disabled:opacity-50"
-                >
-                  {zipping ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
-                  {zipping ? `Đang tải ${zipping}` : `Tải ${selectedItems.length} phiếu (ZIP)`}
-                </button>
-              </div>
-            </div>
-          )}
-          {instLoading ? (
-            <div className="p-8 text-center text-slate-400 text-sm">
-              <Loader2 size={24} className="animate-spin mx-auto mb-2 opacity-40" />
-              Đang tải...
-            </div>
-          ) : filteredItems.length === 0 ? (
-            <div className="p-12 text-center text-slate-400">
-              <FolderOpen size={36} className="mx-auto mb-3 opacity-30" />
-              <p className="text-sm">Chưa có hồ sơ nào</p>
-              {canLapHoSo && <p className="text-xs mt-1">Tìm biểu mẫu phía trên để bắt đầu</p>}
-            </div>
-          ) : (
-            <ResponsiveTableWrapper className="rounded-none border-0 shadow-none">
-            <table className="enterprise-table">
-              <thead>
-                <tr>
-                  {selectMode && (
-                    <th className="w-8">
-                      <input
-                        type="checkbox"
-                        aria-label="Chọn tất cả để tải ZIP"
-                        checked={filteredItems.length > 0 && filteredItems.every((i) => selectedKeys.has(i.key))}
-                        onChange={(e) => setSelectedKeys(e.target.checked ? new Set(filteredItems.map((i) => i.key)) : new Set())}
-                      />
-                    </th>
-                  )}
-                  <th className="max-w-[220px]">Tiêu đề</th>
-                  <th>Trạng thái</th>
-                  <th>Ngày</th>
-                  <th>Luồng ký</th>
-                  <th className="w-32 !text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredItems.map((item) => {
-                  if (item.kind === "system") {
-                    const r = item.row
-                    return (
-                      <tr key={item.key} onClick={() => router.push(`/dashboard/iso/forms/he-thong/${r.id}`)} className="cursor-pointer">
-                        {selectMode && (
-                          <td className="px-2 py-3" onClick={(e) => e.stopPropagation()}>
-                            <input type="checkbox" aria-label="Chọn để tải ZIP" checked={selectedKeys.has(item.key)} onChange={() => toggleSelect(item.key)} />
-                          </td>
-                        )}
-                        <td className="px-4 py-3 max-w-[260px]">
-                          <div className="font-semibold text-slate-800 truncate">{r.tieu_de}</div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                            <span className="font-mono">{r.ma_tai_lieu}</span>
-                            <StatusBadge tone="accent" label={GENERATED_SOURCE_LABEL[r.modun]} size="xs" />
-                            {r.mau_thieu && <span className="text-amber-600" title="Chưa có biểu mẫu hiệu lực trong kho ISO">⚠ chưa có biểu mẫu</span>}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <StatusBadge tone={GENERATED_STATUS_TONE[r.trang_thai]} label={GENERATED_STATUS_LABEL[r.trang_thai]} size="xs" />
-                          {r.nguoi_phe_duyet_ten && r.trang_thai === "da_phe_duyet" && (
-                            <div className="text-[10px] text-slate-400 mt-0.5 truncate">{r.nguoi_phe_duyet_ten}</div>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-500">{formatIsoDayVN(r.ngay)}</td>
-                        <td className="px-4 py-3">
-                          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
-                            {r.loai === "F11" || r.loai === "F12" ? "2 bước" : "Dấu duyệt"}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                            {r.toi_luot_ky && r.yeu_cau_ky_id && (
-                              <button
-                                type="button"
-                                onClick={() => router.push(`/dashboard/ky/${r.yeu_cau_ky_id}`)}
-                                className="rounded-lg bg-brand-700 px-2.5 py-1 text-xs font-bold text-white hover:bg-brand-800"
-                              >
-                                Ký ngay
-                              </button>
-                            )}
-                            <button
-                              title="Xem chi tiết"
-                              onClick={() => router.push(`/dashboard/iso/forms/he-thong/${r.id}`)}
-                              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors"
-                            >
-                              <Eye size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              title="Tải xuống"
-                              onClick={() => void openSecureFile(`/api/iso/generated-records/${r.id}/file-url?download=1`)}
-                              className="p-1.5 rounded-lg hover:bg-brand-100 text-slate-400 hover:text-brand-600 transition-colors"
-                            >
-                              <Download size={14} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  }
-                  const inst = item.inst
-                  const isAdmin = userRole === "admin"
-                  const isCreator = inst.nguoi_tao === userId
-                  const isDrafter = (inst.thu_tu_ky_json as Array<{ user_id?: string }>)?.[0]?.user_id === userId
-                  const canEditInst = (inst.trang_thai === "draft" && (isCreator || isDrafter)) || isAdmin
-                  const canDeleteInst = (inst.trang_thai === "draft" && isCreator) || isAdmin
-                  const drafterName = (inst.thu_tu_ky_json as Array<{ ten?: string }>)?.[0]?.ten || inst.soan_thao || ""
-                  const approverName = (inst.thu_tu_ky_json as Array<{ ten?: string }>)?.[((inst.so_buoc_tong ?? 2) - 1)]?.ten || inst.phe_duyet || ""
-                  return (
-                    <tr
-                      key={inst.id}
-                      onClick={() => router.push(`/dashboard/iso/forms/${inst.id}`)}
-                      className="cursor-pointer"
-                    >
-                      {selectMode && (
-                        <td className="px-2 py-3" onClick={(e) => e.stopPropagation()}>
-                          <input type="checkbox" aria-label="Chọn để tải ZIP" checked={selectedKeys.has(item.key)} onChange={() => toggleSelect(item.key)} />
-                        </td>
-                      )}
-                      <td className="px-4 py-3 max-w-[260px]">
-                        <div className="font-semibold text-slate-800 truncate">{inst.tieu_de}</div>
-                        {item.ma && <div className="font-mono text-[11px] text-slate-400 truncate">{item.ma}</div>}
-                        {(drafterName || approverName) && (
-                          <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                            {drafterName && <span>Lập: {drafterName}</span>}
-                            {drafterName && approverName && <span> &middot; </span>}
-                            {approverName && <span>Duyệt: {approverName}</span>}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <FormStatusBadge status={inst.trang_thai} inst={inst} />
-                        {inst.trang_thai === "tra_ve" && inst.ly_do_tra_ve && (
-                          <div className="text-[10px] text-rose-500 mt-0.5 line-clamp-1">{inst.ly_do_tra_ve}</div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-500">{fmtDate(inst.created_at)}</td>
-                      <td className="px-4 py-3">
-                        <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
-                          {(inst.so_buoc_tong ?? 0) > 0 ? `${inst.so_buoc_tong} bước` : inst.cap_tl || "—"}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
-                        {(() => {
-                          // Vá bảo mật 2026-09-20: mint Signed URL qua route xác thực thay vì
-                          // build link tải từ URL public thô (bucket iso-documents sẽ private).
-                          const hasFile = !!(inst.final_pdf_url || inst.final_office_url || inst.soan_thao_signed_url || inst.draft_file_url)
-                          return (
-                            <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                              <button
-                                title="Xem chi tiết"
-                                onClick={() => router.push(`/dashboard/iso/forms/${inst.id}`)}
-                                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors"
-                              >
-                                <Eye size={14} />
-                              </button>
-                              {hasFile && (
-                                <button
-                                  type="button"
-                                  title="Tải xuống nhanh"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    void openSecureFile(`/api/iso/forms/${inst.id}/file-url?download=1`)
-                                  }}
-                                  className="p-1.5 rounded-lg hover:bg-brand-100 text-slate-400 hover:text-brand-600 transition-colors"
-                                >
-                                  <Download size={14} />
-                                </button>
-                              )}
-                              {inst.trang_thai === "da_phe_duyet" && (
-                                <button
-                                  title="Phân phối hồ sơ này"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    setDistributeForm({
-                                      id: inst.id,
-                                      title: inst.tieu_de || "Hồ sơ ISO",
-                                    })
-                                  }}
-                                  className="p-1.5 rounded-lg hover:bg-brand-100 text-slate-400 hover:text-brand-700 transition-colors"
-                                >
-                                  <Share2 size={14} />
-                                </button>
-                              )}
-                              {canEditInst && (
-                                <button
-                                  title="Sửa"
-                                  onClick={() => router.push(`/dashboard/iso/forms/${inst.id}`)}
-                                  className="p-1.5 rounded-lg hover:bg-brand-100 text-slate-400 hover:text-brand-700 transition-colors"
-                                >
-                                  <Pencil size={14} />
-                                </button>
-                              )}
-                              {canDeleteInst && (
-                                <button
-                                  title="Xóa"
-                                  onClick={() => setDelConfirm(inst.id)}
-                                  className="p-1.5 rounded-lg hover:bg-red-100 text-slate-400 hover:text-red-600 transition-colors"
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              )}
-                            </div>
-                          )
-                        })()}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-            </ResponsiveTableWrapper>
           )}
         </div>
+
+        {distToast && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800">
+            {distToast}
+          </div>
+        )}
+
+        {/* TAB 2: Tài liệu hệ thống (riêng biệt — tối ưu đánh giá ISO) */}
+        {activeTab === "system" && (
+          <SystemRecordsTab
+            rows={sysRows}
+            loading={sysLoading && !sysLoaded}
+            error={sysError}
+            fromDate={sysFromDate}
+            toDate={sysToDate}
+            onFromDateChange={setSysFromDate}
+            onToDateChange={setSysToDate}
+            onRefresh={() => void loadSystem()}
+            viewerDeptCode={viewer?.deptCode ?? null}
+            initialFilters={sysInitialFilters}
+            onDistribute={(row) =>
+              setDistributeTarget({
+                id: row.id,
+                itemType: "system",
+                code: row.ma_tai_lieu,
+                title: row.tieu_de,
+              })
+            }
+          />
+        )}
+
+        {/* TAB 3: Phân phối & Theo dõi (hồ sơ thực hiện + tài liệu hệ thống) */}
+        {activeTab === "distribution" && factoryId && (
+          <IsoDistributionTab
+            factoryId={factoryId}
+            scope="form"
+            canDistribute={canDistributeGlobal}
+            isAdmin={isAdmin}
+            refreshKey={distRefreshKey}
+            onOpenDistribute={(item) =>
+              setDistributeTarget({
+                id: item.id,
+                itemType: item.itemType,
+                code: item.ma_tai_lieu || undefined,
+                title: item.ten_tai_lieu,
+              })
+            }
+          />
+        )}
+
+        {/* TAB 4: Thống kê */}
+        {activeTab === "stats" && (
+          <IsoFormsStats
+            instances={instances}
+            sysRows={sysRows}
+            templateMeta={templateMeta}
+            loading={instLoading && !sysLoaded}
+          />
+        )}
+
+        {/* TAB 1: Hồ sơ thực hiện (lập tay từ biểu mẫu ISO — không bị trộn hay reload sau 3s) */}
+        {activeTab === "forms" && (
+          <div className="space-y-4">
+            {canLapHoSo && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="mb-2.5 flex items-center gap-2">
+                  <Sparkles size={15} className="text-brand-600" />
+                  <span className="text-sm font-bold text-slate-700">Tìm kiếm biểu mẫu bằng AI</span>
+                </div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    ref={searchInputRef}
+                    className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none transition-colors focus:border-brand-500"
+                    placeholder="Ví dụ: biểu mẫu mục tiêu chất lượng, phiếu kiểm tra sản phẩm..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && void handleSearch()}
+                  />
+                  <button
+                    onClick={handleSearch}
+                    disabled={searching || !searchQuery.trim() || !factoryId}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-5 py-2 text-sm font-bold text-white shadow-sm transition-all hover:bg-brand-800 disabled:opacity-50 sm:w-auto"
+                  >
+                    {searching ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
+                    Tìm kiếm
+                  </button>
+                </div>
+
+                {searchError && (
+                  <div className="mt-3 flex items-center gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-700">
+                    <AlertTriangle size={14} />
+                    {searchError}
+                  </div>
+                )}
+
+                {hasSearched && !searching && (
+                  <div className="mt-4">
+                    {searchResults.length === 0 ? (
+                      <div className="py-5 text-center text-sm text-slate-400">
+                        <FolderOpen size={28} className="mx-auto mb-1.5 opacity-30" />
+                        <p>Không tìm thấy biểu mẫu phù hợp</p>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="mb-2.5 text-xs text-slate-400">Tìm thấy {searchResults.length} biểu mẫu phù hợp nhất</p>
+                        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                          {searchResults.map((tmpl) => (
+                            <TemplateCard key={tmpl.id} tmpl={tmpl} onSelect={() => setCloneTemplate(tmpl)} />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <FilterBar layout="grid" activeCount={activeFormFilterCount} className="!mb-0">
+              <div className="block">
+                <span className="mb-1 block text-xs font-bold text-slate-500">Tìm kiếm</span>
+                <div className="relative">
+                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={formSearch}
+                    onChange={(e) => setFormSearch(e.target.value)}
+                    placeholder="Tên hồ sơ, mã biểu mẫu..."
+                    className="h-10 w-full rounded-xl border border-slate-300 pl-8 pr-3 text-sm outline-none focus:border-brand-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <span className="mb-1 block text-xs font-bold text-slate-500">Phòng ban</span>
+                <FilterMultiSelect
+                  fullWidth
+                  options={pbOptions}
+                  selected={filterPb}
+                  onChange={setFilterPb}
+                  placeholder="Tất cả phòng ban"
+                  searchPlaceholder="Tìm phòng ban..."
+                />
+              </div>
+              <div>
+                <span className="mb-1 block text-xs font-bold text-slate-500">Mã biểu mẫu</span>
+                <FilterMultiSelect
+                  fullWidth
+                  options={maOptions}
+                  selected={filterMa}
+                  onChange={setFilterMa}
+                  placeholder="Tất cả mã"
+                  searchPlaceholder="Tìm mã..."
+                />
+              </div>
+              <label className="block">
+                <span className="mb-1 block text-xs font-bold text-slate-500">Từ ngày</span>
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-brand-500"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-bold text-slate-500">Đến ngày</span>
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-brand-500"
+                />
+              </label>
+              <div className="flex items-end gap-2">
+                <button
+                  type="button"
+                  disabled={activeFormFilterCount === 0}
+                  onClick={() => {
+                    setFormSearch("")
+                    setFilterPb([])
+                    setFilterMa([])
+                    setFromDate("")
+                    setToDate("")
+                  }}
+                  className="h-10 rounded-xl px-3 text-sm font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  Xóa lọc
+                </button>
+                <button
+                  type="button"
+                  disabled={!!zipping || (!selectMode && filteredForms.length === 0)}
+                  onClick={() => {
+                    if (selectMode) {
+                      setSelectMode(false)
+                      setSelectedIds(new Set())
+                    } else {
+                      setSelectMode(true)
+                    }
+                  }}
+                  className={`flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-sm font-bold disabled:opacity-50 ${
+                    selectMode
+                      ? "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                      : "bg-brand-700 text-white hover:bg-brand-800"
+                  }`}
+                >
+                  {selectMode ? <X size={14} /> : <Download size={14} />}
+                  {selectMode ? "Hủy chọn" : "Tải ZIP"}
+                </button>
+              </div>
+            </FilterBar>
+
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              {selectMode && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-100 bg-brand-50 px-5 py-2.5">
+                  <span className="text-xs font-semibold text-brand-800">
+                    Chọn hồ sơ cần tải (ô tiêu đề = chọn tất cả {filteredForms.length}) · Đã chọn {selectedForms.length}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectMode(false)
+                        setSelectedIds(new Set())
+                      }}
+                      className="h-9 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!!zipping || selectedForms.length === 0}
+                      onClick={() => void handleZipForms(selectedForms)}
+                      className="flex h-9 items-center gap-1.5 rounded-xl bg-brand-700 px-3 text-xs font-bold text-white hover:bg-brand-800 disabled:opacity-50"
+                    >
+                      {zipping ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                      {zipping ? `Đang tải ${zipping}` : `Tải ${selectedForms.length} hồ sơ (ZIP)`}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {instLoading ? (
+                <div className="p-10 text-center text-sm text-slate-400">
+                  <Loader2 size={24} className="mx-auto mb-2 animate-spin opacity-40" />
+                  Đang tải hồ sơ thực hiện...
+                </div>
+              ) : filteredForms.length === 0 ? (
+                <div className="p-12 text-center text-slate-400">
+                  <FolderOpen size={36} className="mx-auto mb-3 opacity-30" />
+                  <p className="text-sm">Chưa có hồ sơ thực hiện nào</p>
+                  {canLapHoSo && <p className="mt-1 text-xs">Tìm biểu mẫu phía trên hoặc bấm “Lập hồ sơ” để bắt đầu</p>}
+                </div>
+              ) : (
+                <ResponsiveTableWrapper className="rounded-none border-0 shadow-none">
+                  <table className="enterprise-table">
+                    <thead>
+                      <tr>
+                        {selectMode && (
+                          <th className="w-8">
+                            <input
+                              type="checkbox"
+                              aria-label="Chọn tất cả để tải ZIP"
+                              checked={filteredForms.length > 0 && filteredForms.every((f) => selectedIds.has(f.inst.id))}
+                              onChange={(e) =>
+                                setSelectedIds(e.target.checked ? new Set(filteredForms.map((f) => f.inst.id)) : new Set())
+                              }
+                            />
+                          </th>
+                        )}
+                        <th>Mã biểu mẫu</th>
+                        <th>Tiêu đề hồ sơ</th>
+                        <th>Trạng thái</th>
+                        <th>Ngày lập</th>
+                        <th className="hidden md:table-cell">Luồng ký</th>
+                        <th className="!text-right">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredForms.map(({ inst, ma }) => {
+                        const isCreator = inst.nguoi_tao === userId
+                        const isDrafter = (inst.thu_tu_ky_json as Array<{ user_id?: string }>)?.[0]?.user_id === userId
+                        const canEditInst = (inst.trang_thai === "draft" && (isCreator || isDrafter)) || isAdmin
+                        const canDeleteInst = (inst.trang_thai === "draft" && isCreator) || isAdmin
+                        const canDistributeRow =
+                          inst.trang_thai === "da_phe_duyet" && (canDistributeGlobal || isApproverOfForm(inst, userId))
+                        const drafterName = (inst.thu_tu_ky_json as Array<{ ten?: string }>)?.[0]?.ten || inst.soan_thao || ""
+                        const approverName =
+                          (inst.thu_tu_ky_json as Array<{ ten?: string }>)?.[(inst.so_buoc_tong ?? 2) - 1]?.ten || inst.phe_duyet || ""
+                        const hasFile = !!(
+                          inst.final_pdf_url ||
+                          inst.final_office_url ||
+                          inst.soan_thao_signed_url ||
+                          inst.draft_file_url
+                        )
+
+                        return (
+                          <tr
+                            key={inst.id}
+                            onClick={() => router.push(`/dashboard/iso/forms/${inst.id}`)}
+                            className="cursor-pointer"
+                          >
+                            {selectMode && (
+                              <td className="px-2 py-3" onClick={(e) => e.stopPropagation()}>
+                                <input
+                                  type="checkbox"
+                                  aria-label="Chọn để tải ZIP"
+                                  checked={selectedIds.has(inst.id)}
+                                  onChange={() => toggleSelectForm(inst.id)}
+                                />
+                              </td>
+                            )}
+                            <td className="whitespace-nowrap px-4 py-3">
+                              <DocCodePill code={ma || "—"} muted={!ma} />
+                            </td>
+                            <td className="max-w-[280px] px-4 py-3">
+                              <div className="truncate font-semibold text-slate-800">{inst.tieu_de}</div>
+                              {(drafterName || approverName) && (
+                                <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                                  {drafterName && <span>Lập: {drafterName}</span>}
+                                  {drafterName && approverName && <span> &middot; </span>}
+                                  {approverName && <span>Duyệt: {approverName}</span>}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              <FormStatusBadge status={inst.trang_thai} inst={inst} />
+                              {inst.trang_thai === "tra_ve" && inst.ly_do_tra_ve && (
+                                <div className="mt-0.5 line-clamp-1 text-[10px] text-rose-500">{inst.ly_do_tra_ve}</div>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{fmtDate(inst.created_at)}</td>
+                            <td className="hidden whitespace-nowrap px-4 py-3 md:table-cell">
+                              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+                                {(inst.so_buoc_tong ?? 0) > 0 ? `${inst.so_buoc_tong} bước` : inst.cap_tl || "—"}
+                              </span>
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                              <IconActionGroup>
+                                <IconAction icon={Eye} label="Xem chi tiết hồ sơ" href={`/dashboard/iso/forms/${inst.id}`} />
+                                {canDistributeRow && (
+                                  <IconAction
+                                    icon={Share2}
+                                    label="Phân phối hồ sơ"
+                                    tone="sky"
+                                    onClick={() =>
+                                      setDistributeTarget({
+                                        id: inst.id,
+                                        itemType: "form",
+                                        code: ma || undefined,
+                                        title: inst.tieu_de || "Hồ sơ ISO",
+                                      })
+                                    }
+                                  />
+                                )}
+                                {hasFile && (
+                                  <IconAction
+                                    icon={Download}
+                                    label="Tải hồ sơ về máy"
+                                    onClick={() => void openSecureFile(`/api/iso/forms/${inst.id}/file-url?download=1`)}
+                                  />
+                                )}
+                                {canEditInst && (
+                                  <IconAction icon={Pencil} label="Sửa hồ sơ" tone="amber" href={`/dashboard/iso/forms/${inst.id}`} />
+                                )}
+                                {canDeleteInst && (
+                                  <IconAction icon={Trash2} label="Xóa hồ sơ" tone="danger" onClick={() => setDelConfirm(inst.id)} />
+                                )}
+                              </IconActionGroup>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </ResponsiveTableWrapper>
+              )}
+              {filteredForms.length > 0 && (
+                <div className="border-t border-slate-100 px-4 py-2.5 text-right text-xs text-slate-400">
+                  Hiển thị {filteredForms.length} / {instances.length} hồ sơ thực hiện
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Clone dialog (from AI search) */}
@@ -1277,7 +1362,10 @@ export default function IsoFormsPage() {
           factoryId={factoryId}
           userId={userId}
           onClose={() => setCloneTemplate(null)}
-          onCloned={handleCloned}
+          onCloned={(instanceId) => {
+            setCloneTemplate(null)
+            router.push(`/dashboard/iso/forms/${instanceId}`)
+          }}
         />
       )}
 
@@ -1299,7 +1387,9 @@ export default function IsoFormsPage() {
         <ModalShell
           title={
             <span className="flex items-center gap-3">
-              <span className="p-2 bg-red-100 rounded-xl"><Trash2 size={18} className="text-red-600" /></span>
+              <span className="rounded-xl bg-red-100 p-2">
+                <Trash2 size={18} className="text-red-600" />
+              </span>
               Xóa hồ sơ?
             </span>
           }
@@ -1307,12 +1397,12 @@ export default function IsoFormsPage() {
           maxWidth="sm"
           footer={
             <>
-              <button onClick={() => setDelConfirm(null)} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">
+              <button onClick={() => setDelConfirm(null)} className="rounded-xl px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100">
                 Hủy
               </button>
               <button
                 onClick={() => void handleDeleteInst(delConfirm)}
-                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-bold rounded-xl"
+                className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700"
               >
                 Xóa
               </button>
@@ -1323,19 +1413,27 @@ export default function IsoFormsPage() {
         </ModalShell>
       )}
 
-      {/* Distribution Modal */}
-      {distributeForm && factoryId && userId && (
+      {/* Distribution Modal chuẩn eOffice (dùng chung cho Hồ sơ thực hiện & Tài liệu hệ thống) */}
+      {distributeTarget && factoryId && (
         <DistributionModal
           factoryId={factoryId}
-          userId={userId}
-          initialDocIds={[distributeForm.id]}
-          itemType="form"
-          formTitle={distributeForm.title}
-          formCode={distributeForm.code}
-          onClose={() => setDistributeForm(null)}
+          userId={userId || undefined}
+          initialDocIds={[distributeTarget.id]}
+          itemType={distributeTarget.itemType}
+          formTitle={distributeTarget.title}
+          formCode={distributeTarget.code}
+          onClose={() => setDistributeTarget(null)}
+          onSuccess={(distributed, skipped) => {
+            setDistRefreshKey((k) => k + 1)
+            const msg =
+              distributed > 0
+                ? `Đã phân phối đến ${distributed} lượt nhận${skipped > 0 ? ` (bỏ qua ${skipped} người đã nhận trước đó)` : ""}.`
+                : "Tất cả người được chọn đã nhận phân phối trước đó."
+            setDistToast(msg)
+            setTimeout(() => setDistToast(null), 4000)
+          }}
         />
       )}
     </IsoShell>
   )
 }
-

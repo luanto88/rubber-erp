@@ -128,18 +128,18 @@ function resolveKyLuc(
     if (nk?.ky_at) return nk.ky_at
   }
 
-  // 2. Nếu có trong docRow (của iso_documents)
+  // 2. Nếu có trong docRow (của iso_documents / iso_form_instances legacy)
   if (docRow) {
     if (r.action === "soan_thao" || r.buoc_ky === 1) {
-      const at = (docRow.soan_thao_at || docRow.ngay_gui_duyet || docRow.ngay_tao) as string | undefined
+      const at = (docRow.ky_soan_thao_at || docRow.created_at) as string | undefined
       if (at) return at
     }
     if (r.action === "xem_xet" || r.buoc_ky === 2) {
-      const at = (docRow.xem_xet_at || docRow.ngay_xem_xet) as string | undefined
+      const at = (docRow.ky_xem_xet_at) as string | undefined
       if (at) return at
     }
     if (r.action === "phe_duyet") {
-      const at = (docRow.phe_duyet_at || docRow.ngay_ban_hanh) as string | undefined
+      const at = (docRow.ky_phe_duyet_at || docRow.ngay_hieu_luc) as string | undefined
       if (at) return at
     }
   }
@@ -185,45 +185,71 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ log
     let soBuocTong: number | null = null
 
     if (isIsoForm) {
-      const { data: formInst } = await supabase
+      const fullForm = await supabase
         .from("iso_form_instances")
-        .select("id, tieu_de, trang_thai, final_pdf_url, soan_thao_signed_url, draft_file_url, final_office_url, template_doc_id, thu_tu_ky_json, nguoi_ky, so_buoc_tong")
+        .select("id, tieu_de, trang_thai, final_pdf_url, soan_thao_signed_url, draft_file_url, final_office_url, template_doc_id, thu_tu_ky_json, nguoi_ky, so_buoc_tong, soan_thao, xem_xet, phe_duyet, ky_soan_thao_at, ky_xem_xet_at, ky_phe_duyet_at, created_at")
         .eq("id", log.doc_id)
         .maybeSingle()
+      let formInst = fullForm.data as Record<string, unknown> | null
+      if (fullForm.error) {
+        console.warn("[verify] iso_form_instances full select error, falling back:", fullForm.error.message)
+        const fallbackForm = await supabase
+          .from("iso_form_instances")
+          .select("id, tieu_de, trang_thai, final_pdf_url, soan_thao_signed_url, draft_file_url, final_office_url, template_doc_id, thu_tu_ky_json, nguoi_ky, so_buoc_tong")
+          .eq("id", log.doc_id)
+          .maybeSingle()
+        formInst = fallbackForm.data as Record<string, unknown> | null
+      }
 
       let tmplDoc: { ma_tai_lieu: string | null; ten_tai_lieu: string | null } | null = null
       if (formInst?.template_doc_id) {
         const { data: tmpl } = await supabase
           .from("iso_documents")
           .select("ma_tai_lieu, ten_tai_lieu")
-          .eq("id", formInst.template_doc_id)
+          .eq("id", formInst.template_doc_id as string)
           .maybeSingle()
         tmplDoc = tmpl
       }
-      docRow = (formInst ?? null) as Record<string, unknown> | null
-      trangThai = formInst?.trang_thai === "da_phe_duyet" ? "co_hieu_luc" : (formInst?.trang_thai || null)
-      maTaiLieu = tmplDoc?.ma_tai_lieu || formInst?.tieu_de || null
-      tenTaiLieu = tmplDoc?.ten_tai_lieu || formInst?.tieu_de || null
+      docRow = formInst
+      trangThai = formInst?.trang_thai === "da_phe_duyet" ? "co_hieu_luc" : ((formInst?.trang_thai as string | null) || null)
+      maTaiLieu = tmplDoc?.ma_tai_lieu || (formInst?.tieu_de as string | null) || null
+      tenTaiLieu = tmplDoc?.ten_tai_lieu || (formInst?.tieu_de as string | null) || null
       thuTuKy = (formInst?.thu_tu_ky_json as Array<{ ten?: string; user_id?: string }>) || null
       nguoiKyMap = (formInst?.nguoi_ky as Record<string, { ten?: string; ky_at?: string; user_id?: string }>) || null
       soBuocTong = (formInst?.so_buoc_tong as number) || null
+    } else if (isIso) {
+      // Cột thật của iso_documents dùng tiền tố ky_*_at và ngay_hieu_luc / created_at
+      // (trước 2026-12-10 select nhầm soan_thao_at/ngay_ban_hanh... làm PostgREST trả lỗi 42703 -> doc = null).
+      const fullIso = await supabase
+        .from("iso_documents")
+        .select("ma_tai_lieu, ten_tai_lieu, trang_thai, file_signed_pdf_url, file_de_nghi_soat_xet_signed_url, file_phieu_yeu_cau_thay_doi_signed_url, file_goc_url, file_signed_office_url, soan_thao, xem_xet, phe_duyet, soan_thao_user_id, xem_xet_user_id, phe_duyet_user_id, chon_quy_trinh, cap_tl, ky_soan_thao_at, ky_xem_xet_at, ky_phe_duyet_at, ngay_hieu_luc, created_at")
+        .eq("id", log.doc_id)
+        .maybeSingle()
+      let isoDoc = fullIso.data as Record<string, unknown> | null
+      if (fullIso.error) {
+        console.warn("[verify] iso_documents full select error, falling back:", fullIso.error.message)
+        const fallbackIso = await supabase
+          .from("iso_documents")
+          .select("ma_tai_lieu, ten_tai_lieu, trang_thai, file_signed_pdf_url, file_goc_url, soan_thao, xem_xet, phe_duyet, soan_thao_user_id, xem_xet_user_id, phe_duyet_user_id, chon_quy_trinh, cap_tl")
+          .eq("id", log.doc_id)
+          .maybeSingle()
+        isoDoc = fallbackIso.data as Record<string, unknown> | null
+      }
+      docRow = isoDoc
+      trangThai = (docRow?.trang_thai as string) || null
+      maTaiLieu = (docRow?.ma_tai_lieu as string) || null
+      tenTaiLieu = (docRow?.ten_tai_lieu as string) || null
     } else {
-      const { data: doc } = await (isIso
-        ? supabase
-            .from("iso_documents")
-            .select("ma_tai_lieu, ten_tai_lieu, trang_thai, file_signed_pdf_url, file_de_nghi_soat_xet_signed_url, file_phieu_yeu_cau_thay_doi_signed_url, file_goc_url, file_signed_office_url, soan_thao, xem_xet, phe_duyet, soan_thao_user_id, xem_xet_user_id, phe_duyet_user_id, chon_quy_trinh, cap_tl, soan_thao_at, xem_xet_at, phe_duyet_at, ngay_ban_hanh, ngay_gui_duyet, ngay_tao")
-            .eq("id", log.doc_id)
-            .maybeSingle()
-        : supabase
-            .from("van_ban_documents")
-            .select("ma_van_ban, ten_van_ban, trang_thai, file_signed_pdf_url")
-            .eq("id", log.doc_id)
-            .maybeSingle())
+      const { data: doc } = await supabase
+        .from("van_ban_documents")
+        .select("ma_van_ban, ten_van_ban, trang_thai, file_signed_pdf_url")
+        .eq("id", log.doc_id)
+        .maybeSingle()
 
       docRow = (doc ?? null) as Record<string, unknown> | null
       trangThai = (docRow?.trang_thai as string) || null
-      maTaiLieu = ((isIso ? docRow?.ma_tai_lieu : docRow?.ma_van_ban) as string) || null
-      tenTaiLieu = ((isIso ? docRow?.ten_tai_lieu : docRow?.ten_van_ban) as string) || null
+      maTaiLieu = (docRow?.ma_van_ban as string) || null
+      tenTaiLieu = (docRow?.ten_van_ban as string) || null
     }
 
     // Tập hợp danh sách URL ứng viên theo thứ tự ưu tiên

@@ -3,12 +3,13 @@
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { useEffect, useState } from "react"
 import { usePathname } from "next/navigation"
-import { FileText, LayoutDashboard, ClipboardCheck, FolderEdit, Archive, type LucideIcon } from "lucide-react"
+import { FileText, LayoutDashboard, ClipboardCheck, FolderEdit, type LucideIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { supabase } from "@/lib/supabase"
-import { getActiveFactoryId, getFreshAuthSession } from "@/lib/auth"
+import { getActiveFactoryId, getFreshAuthSession, hasPermission } from "@/lib/auth"
+import { DocAiAssistant } from "@/app/dashboard/_components/doc-ai-assistant"
 import { stepSignerUserId, type ThuTuKyStep } from "@/app/dashboard/iso/_components/iso-types"
-import { canSeeIsoOverview, canViewIsoLibrary, readCachedIsoUser } from "@/app/dashboard/iso/_components/iso-access"
+import { canSeeIsoOverview, readCachedIsoUser } from "@/app/dashboard/iso/_components/iso-access"
 import type { SessionUser } from "@/lib/auth"
 
 type NavTab = {
@@ -33,13 +34,6 @@ const tabs: NavTab[] = [
     label: "Tài liệu ISO",
     icon: FileText,
     matchPrefixes: ["/dashboard/iso/documents"],
-    visible: canViewIsoLibrary,
-  },
-  {
-    href: "/dashboard/iso/my-tasks",
-    label: "Việc của tôi",
-    icon: ClipboardCheck,
-    matchPrefixes: ["/dashboard/iso/my-tasks"],
   },
   {
     href: "/dashboard/iso/forms",
@@ -48,10 +42,10 @@ const tabs: NavTab[] = [
     matchPrefixes: ["/dashboard/iso/forms"],
   },
   {
-    href: "/dashboard/iso/kho",
-    label: "Kho của tôi",
-    icon: Archive,
-    matchPrefixes: ["/dashboard/iso/kho"],
+    href: "/dashboard/iso/my-tasks",
+    label: "Việc của tôi",
+    icon: ClipboardCheck,
+    matchPrefixes: ["/dashboard/iso/my-tasks"],
   },
 ]
 
@@ -187,6 +181,7 @@ export function IsoShell({ children }: IsoShellProps) {
         />
       </div>
       {children}
+      {userLoaded && user && hasPermission(user, "iso.view") && <DocAiAssistant module="iso" />}
     </div>
   )
 }

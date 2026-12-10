@@ -81,7 +81,7 @@ import { HeaderQr } from "@/app/dashboard/_components/doc-ui/header-qr"
 import { useIsDesktop } from "@/app/dashboard/_components/doc-ui/use-is-desktop"
 import { extFromStorageUrl } from "@/lib/storage-download"
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
-import { DistributionManagement } from "../../_components/distribution-management"
+import { IsoDistributionTab } from "../../_components/iso-distribution-tab"
 import { authFetch } from "@/lib/auth-fetch"
 import { canCreateIsoDocument, canViewIsoLibrary, readCachedIsoUser } from "../../_components/iso-access"
 
@@ -583,6 +583,7 @@ export default function IsoDocumentDetailPage() {
   const [canDistribute, setCanDistribute] = useState(false)
   const [showDistributeModal, setShowDistributeModal] = useState(false)
   const [showManagement, setShowManagement] = useState(false)
+  const [distRefreshKey, setDistRefreshKey] = useState(0)
   const [oldRecipientCount, setOldRecipientCount] = useState(0)
 
   // Success toast
@@ -902,6 +903,16 @@ export default function IsoDocumentDetailPage() {
     }
     void bootstrap()
   }, [isNew, docId, loadDoc, loadEffectiveDocs, loadMasterData, loadProfiles, router])
+
+  // Tự động ghi nhận mốc Đã xem khi người nhận phân phối mở trang chi tiết tài liệu ISO
+  useEffect(() => {
+    if (isNew || !doc?.id || !user?.id) return
+    void authFetch("/api/iso/distribute/track", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ docId: doc.id, action: "view", itemType: "document" }),
+    }).catch(() => {})
+  }, [isNew, doc?.id, user?.id])
 
   useEffect(() => {
     if (!standardsOpen) return
@@ -3801,7 +3812,7 @@ export default function IsoDocumentDetailPage() {
                 </button>
               ))}
 
-              {!isNew && canDistribute && doc?.trang_thai === "co_hieu_luc" && (
+              {!isNew && (canDistribute || (!!user?.id && doc?.phe_duyet_user_id === user.id)) && doc?.trang_thai === "co_hieu_luc" && (
                 <HeaderButton tone="brand" icon={<Share2 size={15} />} label="Phân phối" onClick={() => setShowDistributeModal(true)} />
               )}
 
@@ -4898,7 +4909,7 @@ export default function IsoDocumentDetailPage() {
         </div>
 
         {/* Quản lý phân phối tài liệu */}
-        {!isNew && canDistribute && factoryId && user?.id && (
+        {!isNew && (doc?.trang_thai === "co_hieu_luc" || doc?.trang_thai === "het_hieu_luc") && factoryId && user?.id && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
             <button
               onClick={() => setShowManagement((prev) => !prev)}
@@ -4906,17 +4917,21 @@ export default function IsoDocumentDetailPage() {
             >
               <span className="flex items-center gap-2 text-sm font-bold text-slate-700">
                 <Share2 size={14} className="text-emerald-600" />
-                Quản lý phân phối tài liệu
+                Phân phối & Theo dõi tiếp nhận
               </span>
               <ChevronUp size={14} className={`text-slate-400 transition-transform ${showManagement ? "" : "rotate-180"}`} />
             </button>
             {showManagement && (
               <div className="border-t border-slate-100 p-4">
-                <DistributionManagement
+                <IsoDistributionTab
                   factoryId={factoryId}
-                  userId={user.id}
+                  scope="document"
                   docId={docId}
-                  canDistribute={canDistribute}
+                  singleItemType="document"
+                  canDistribute={canDistribute || doc?.phe_duyet_user_id === user.id}
+                  isAdmin={user.role === "admin"}
+                  refreshKey={distRefreshKey}
+                  onOpenDistribute={() => setShowDistributeModal(true)}
                 />
               </div>
             )}
@@ -4962,9 +4977,11 @@ export default function IsoDocumentDetailPage() {
           factoryId={factoryId}
           userId={user.id}
           initialDocIds={isNew ? [] : [docId]}
+          formTitle={doc?.ten_tai_lieu || undefined}
+          formCode={doc?.ma_tai_lieu || undefined}
           onClose={() => setShowDistributeModal(false)}
           onSuccess={() => {
-            setShowDistributeModal(false)
+            setDistRefreshKey((k) => k + 1)
             setShowManagement(true)
           }}
         />

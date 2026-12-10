@@ -10,7 +10,7 @@ const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://qlsxkpt.vercel.app"
 const TG_TOKEN = process.env.ISO_TELEGRAM_BOT_TOKEN || ""
 const TG_CHAT = process.env.ISO_TELEGRAM_CHAT_ID || ""
 
-async function requireDistributeOrAdmin(req: NextRequest) {
+async function resolveRemindCaller(req: NextRequest) {
   const authUser = await requireAuthUser(req)
   const { data: profile, error } = await supabaseAdmin
     .from("profiles")
@@ -22,31 +22,29 @@ async function requireDistributeOrAdmin(req: NextRequest) {
   }
   const role = (profile.role as string) || ""
   const isAdmin = role === "admin"
+  let hasGlobalDistribute = isAdmin
   if (!isAdmin) {
     const { data: explicitRows } = await supabaseAdmin
       .from("user_permissions")
       .select("permission_code")
       .eq("user_id", authUser.id)
       .eq("granted", true)
-    let allowed: boolean
     if (explicitRows && explicitRows.length > 0) {
-      allowed = explicitRows.some((r) => r.permission_code === "documents.distribute")
+      hasGlobalDistribute = explicitRows.some((r) => r.permission_code === "documents.distribute")
     } else {
       const { data: roleRows } = await supabaseAdmin
         .from("role_permissions")
         .select("permission_code")
         .eq("role", role)
         .eq("permission_code", "documents.distribute")
-      allowed = (roleRows?.length || 0) > 0
-    }
-    if (!allowed) {
-      throw new Error("Bạn không có quyền gửi nhắc nhở phân phối văn bản")
+      hasGlobalDistribute = (roleRows?.length || 0) > 0
     }
   }
   return {
     userId: authUser.id,
     factoryId: profile.factory_id as string,
     actorName: (profile.full_name as string) || (profile.username as string) || "Người dùng",
+    hasGlobalDistribute,
   }
 }
 
@@ -64,7 +62,7 @@ function fmtDateVN(isoDate: string | null | undefined): string {
  */
 export async function POST(req: NextRequest) {
   try {
-    const { factoryId, actorName } = await requireDistributeOrAdmin(req)
+    const { userId, factoryId, actorName, hasGlobalDistribute } = await resolveRemindCaller(req)
     const body = (await req.json()) as {
       recipientIds?: string[]
       note?: string
@@ -83,7 +81,7 @@ export async function POST(req: NextRequest) {
 
     if (recErr) return NextResponse.json({ error: recErr.message }, { status: 500 })
 
-    const unviewed = ((recRows || []) as Array<{
+    const allRecs = (recRows || []) as Array<{
       id: string
       van_ban_document_id: string
       recipient_user_id: string
@@ -91,7 +89,24 @@ export async function POST(req: NextRequest) {
       han_xu_ly?: string | null
       first_viewed_at: string | null
       remind_count?: number | null
-    }>).filter((r) => !r.first_viewed_at)
+    }>
+
+    if (!hasGlobalDistribute) {
+      const targetDocIds = Array.from(new Set(allRecs.map((r) => r.van_ban_document_id)))
+      const { data: docsCheck } = targetDocIds.length
+        ? await supabaseAdmin
+            .from("van_ban_documents")
+            .select("id, phe_duyet_user_id")
+            .eq("factory_id", factoryId)
+            .in("id", targetDocIds)
+        : { data: [] }
+      const okDocs = (docsCheck || []) as Array<{ id: string; phe_duyet_user_id: string | null }>
+      if (targetDocIds.length === 0 || okDocs.length !== targetDocIds.length || !okDocs.every((d) => d.phe_duyet_user_id === userId)) {
+        return NextResponse.json({ error: "Bạn không có quyền gửi nhắc nhở phân phối văn bản này" }, { status: 403 })
+      }
+    }
+
+    const unviewed = allRecs.filter((r) => !r.first_viewed_at)
 
     if (unviewed.length === 0) {
       return NextResponse.json({ ok: true, reminded: 0, message: "Tất cả người được chọn đã xem văn bản." })

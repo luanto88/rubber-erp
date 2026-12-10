@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useMemo } from "react"
 import {
   Send,
   ChevronRight,
@@ -8,40 +8,32 @@ import {
   Search,
   AlertTriangle,
   CheckCircle2,
+  Building2,
+  Calendar,
+  Loader2,
+  Trash2,
+  UserPlus,
+  Users,
 } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { authFetch } from "@/lib/auth-fetch"
 import type { IsoDocument } from "./iso-types"
 import { ModalShell } from "../../_components/modal-shell"
-
-type RecipientOption = {
-  id: string
-  full_name: string | null
-  username: string | null
-  department: string | null
-  displayName: string
-  alreadyReceived?: boolean
-}
-
-type RecipientApiItem = {
-  id: string
-  full_name: string | null
-  username: string | null
-  department: string | null
-  alreadyReceived: boolean
-}
-
-type DepartmentItem = {
-  id: string
-  code: string
-  name: string
-}
+import {
+  ISO_DIST_ROLES,
+  ISO_DIST_ROLE_BADGE,
+  ISO_DIST_ROLE_LABEL,
+  type IsoDistDepartmentItem,
+  type IsoDistItemType,
+  type IsoDistRole,
+  type IsoDistUserOption,
+} from "@/lib/iso-distribution"
 
 type Props = {
   factoryId: string
-  userId: string
-  initialDocIds?: string[] // pre-filled từ trang chi tiết
-  itemType?: "document" | "form"
+  userId?: string
+  initialDocIds?: string[]
+  itemType?: IsoDistItemType
   formTitle?: string
   formCode?: string
   onClose: () => void
@@ -50,7 +42,6 @@ type Props = {
 
 export function DistributionModal({
   factoryId,
-  userId,
   initialDocIds,
   itemType = "document",
   formTitle,
@@ -58,39 +49,37 @@ export function DistributionModal({
   onClose,
   onSuccess,
 }: Props) {
-  const isForm = itemType === "form"
-  const [step, setStep] = useState<1 | 2>(isForm && (initialDocIds?.length ?? 0) > 0 ? 2 : 1)
+  const hasInitial = (initialDocIds?.length ?? 0) > 0
+  const isDocMultiPicker = itemType === "document" && !hasInitial
+  const [step, setStep] = useState<1 | 2>(isDocMultiPicker ? 1 : 2)
 
-  // Bước 1: chọn tài liệu
+  // Bước 1 (chọn nhiều tài liệu ISO khi bấm từ nút Header)
   const [docs, setDocs] = useState<IsoDocument[]>([])
-  const [loadingDocs, setLoadingDocs] = useState(true)
+  const [loadingDocs, setLoadingDocs] = useState(isDocMultiPicker)
   const [docFilterLoai, setDocFilterLoai] = useState<string[]>([])
   const [docSearch, setDocSearch] = useState("")
-  const [selectedDocIds, setSelectedDocIds] = useState<string[]>(
-    initialDocIds || [],
-  )
+  const [selectedDocIds, setSelectedDocIds] = useState<string[]>(initialDocIds || [])
 
-  // Bước 2: chọn người nhận
-  const [recipients, setRecipients] = useState<RecipientOption[]>([])
-  const [departments, setDepartments] = useState<DepartmentItem[]>([])
+  // Bước 2 (chuẩn eOffice: Phòng ban → Nhân sự → Vai trò + Hạn xử lý)
+  const [users, setUsers] = useState<IsoDistUserOption[]>([])
+  const [departments, setDepartments] = useState<IsoDistDepartmentItem[]>([])
   const [loadingRecipients, setLoadingRecipients] = useState(false)
   const [recipientsError, setRecipientsError] = useState<string | null>(null)
-  const [deptFilter, setDeptFilter] = useState<string[]>([])
-  const [recipientSearch, setRecipientSearch] = useState("")
-  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([])
+
+  const [selectedDept, setSelectedDept] = useState("")
+  const [userSearch, setUserSearch] = useState("")
+  const [defaultRole, setDefaultRole] = useState<IsoDistRole>("xu_ly_chinh")
+  const [assignments, setAssignments] = useState<Record<string, IsoDistRole>>({})
+  const [hanXuLy, setHanXuLy] = useState("")
   const [ghiChu, setGhiChu] = useState("")
 
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saveSuccess, setSaveSuccess] = useState(false)
-  const [result, setResult] = useState<{
-    distributed: number
-    skipped: number
-  } | null>(null)
+  const [result, setResult] = useState<{ distributed: number; skipped: number } | null>(null)
 
-  // Load docs có hiệu lực (chỉ khi không phải form instance)
   useEffect(() => {
-    if (isForm) {
+    if (!isDocMultiPicker) {
       setLoadingDocs(false)
       return
     }
@@ -98,11 +87,7 @@ export function DistributionModal({
       setLoadingDocs(true)
       const { data } = await supabase
         .from("iso_documents")
-        .select(
-          // Vá bảo mật 2026-09-20: bỏ 3 cột file_*_url (URL public thật, không dùng render ở
-          // đây) — không cần thiết cho việc chọn tài liệu/phòng ban để phân phối.
-          "id, ma_tai_lieu, ten_tai_lieu, loai_tai_lieu, trang_thai, ngay_hieu_luc, lan_ban_hanh",
-        )
+        .select("id, ma_tai_lieu, ten_tai_lieu, loai_tai_lieu, trang_thai, ngay_hieu_luc, lan_ban_hanh")
         .eq("factory_id", factoryId)
         .eq("trang_thai", "co_hieu_luc")
         .order("ma_tai_lieu")
@@ -110,10 +95,8 @@ export function DistributionModal({
       setLoadingDocs(false)
     }
     void loadDocs()
-  }, [factoryId, isForm])
+  }, [factoryId, isDocMultiPicker])
 
-  // Load người nhận khi vào bước 2
-  // Dùng API thay vì query trực tiếp để bypass RLS (profiles chỉ cho admin đọc tất cả)
   const loadRecipients = useCallback(async () => {
     if (selectedDocIds.length === 0) return
     setLoadingRecipients(true)
@@ -126,35 +109,26 @@ export function DistributionModal({
       })
       const res = await authFetch(`/api/iso/distribute?${params.toString()}`)
       const json = (await res.json()) as {
-        recipients?: RecipientApiItem[]
-        departments?: DepartmentItem[]
+        users?: IsoDistUserOption[]
+        departments?: IsoDistDepartmentItem[]
         error?: string
       }
       if (!res.ok) {
-        setRecipientsError(json.error || "Lỗi tải danh sách người dùng")
-        setRecipients([])
+        setRecipientsError(json.error || "Lỗi tải danh sách nhân sự")
+        setUsers([])
         setDepartments([])
         return
       }
       setDepartments(json.departments || [])
-      setRecipients(
-        (json.recipients || []).map((r) => ({
-          id: r.id,
-          full_name: r.full_name,
-          username: r.username,
-          department: r.department,
-          displayName: `${r.full_name || r.username || "Không rõ"}${r.department ? ` — ${r.department}` : ""}`,
-          alreadyReceived: r.alreadyReceived,
-        })),
-      )
+      setUsers(json.users || [])
     } catch (err) {
-      setRecipientsError(err instanceof Error ? err.message : "Lỗi tải danh sách người dùng")
-      setRecipients([])
+      setRecipientsError(err instanceof Error ? err.message : "Lỗi kết nối")
+      setUsers([])
       setDepartments([])
     } finally {
       setLoadingRecipients(false)
     }
-  }, [factoryId, selectedDocIds])
+  }, [factoryId, selectedDocIds, itemType])
 
   useEffect(() => {
     if (step === 2) void loadRecipients()
@@ -162,49 +136,77 @@ export function DistributionModal({
 
   const allLoaiTl = [...new Set(docs.map((d) => d.loai_tai_lieu).filter(Boolean))]
   const filteredDocs = docs.filter((d) => {
-    if (docFilterLoai.length > 0 && !docFilterLoai.includes(d.loai_tai_lieu || ""))
-      return false
-    if (
-      docSearch &&
-      !`${d.ma_tai_lieu} ${d.ten_tai_lieu}`
-        .toLowerCase()
-        .includes(docSearch.toLowerCase())
-    )
-      return false
+    if (docFilterLoai.length > 0 && !docFilterLoai.includes(d.loai_tai_lieu || "")) return false
+    if (docSearch && !`${d.ma_tai_lieu} ${d.ten_tai_lieu}`.toLowerCase().includes(docSearch.toLowerCase())) return false
     return true
   })
 
-  // Ưu tiên dùng departments từ DB; fallback sang từ recipients nếu chưa load
-  const allDepts: string[] =
-    departments.length > 0
-      ? departments.map((d) => d.name)
-      : ([...new Set(recipients.map((r) => r.department).filter(Boolean))] as string[])
+  const deptOptions = useMemo(() => {
+    const map = new Map<string, { code: string; name: string; count: number }>()
+    for (const d of departments) {
+      map.set(d.name, { code: d.code, name: d.name, count: 0 })
+    }
+    for (const u of users) {
+      const key = u.department || "Khác"
+      const cur = map.get(key)
+      if (cur) cur.count++
+      else map.set(key, { code: u.department_code || key, name: key, count: 1 })
+    }
+    return Array.from(map.values())
+      .filter((d) => d.count > 0)
+      .sort((a, b) => a.name.localeCompare(b.name, "vi"))
+  }, [departments, users])
 
-  const filteredRecipients = recipients.filter((r) => {
-    if (deptFilter.length > 0 && !deptFilter.includes(r.department || ""))
-      return false
-    if (
-      recipientSearch &&
-      !r.displayName.toLowerCase().includes(recipientSearch.toLowerCase())
-    )
-      return false
-    return true
-  })
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase()
+    return users.filter((u) => {
+      if (selectedDept && (u.department || "Khác") !== selectedDept) return false
+      if (q) {
+        const hay = `${u.full_name} ${u.username} ${u.department} ${u.department_code}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [users, selectedDept, userSearch])
 
-  const newRecipients = filteredRecipients.filter((r) => !r.alreadyReceived)
-  const alreadyReceivedInView = filteredRecipients.filter((r) => r.alreadyReceived)
+  const isAlreadyReceivedAll = (u: IsoDistUserOption) =>
+    selectedDocIds.length > 0 && selectedDocIds.every((id) => u.alreadyReceived.includes(id))
 
-  const handleSelectAllDept = () => {
-    const ids = newRecipients.map((r) => r.id)
-    setSelectedUserIds((prev) => {
-      const existing = new Set(prev)
-      ids.forEach((id) => existing.add(id))
-      return [...existing]
+  const selectedEntries = useMemo(() => {
+    const userById = new Map(users.map((u) => [u.id, u]))
+    return Object.entries(assignments)
+      .map(([uid, vaiTro]) => ({ user: userById.get(uid), vaiTro, uid }))
+      .filter((x): x is { user: IsoDistUserOption; vaiTro: IsoDistRole; uid: string } => !!x.user)
+  }, [assignments, users])
+
+  const toggleUser = (u: IsoDistUserOption) => {
+    if (isAlreadyReceivedAll(u)) return
+    setAssignments((prev) => {
+      const next = { ...prev }
+      if (next[u.id]) delete next[u.id]
+      else next[u.id] = defaultRole
+      return next
+    })
+  }
+
+  const updateUserRole = (uid: string, vaiTro: IsoDistRole) => {
+    setAssignments((prev) => ({ ...prev, [uid]: vaiTro }))
+  }
+
+  const addAllInCurrentDept = () => {
+    setAssignments((prev) => {
+      const next = { ...prev }
+      for (const u of filteredUsers) {
+        if (!isAlreadyReceivedAll(u) && !next[u.id]) {
+          next[u.id] = defaultRole
+        }
+      }
+      return next
     })
   }
 
   const handleSubmit = async () => {
-    if (selectedDocIds.length === 0 || selectedUserIds.length === 0) return
+    if (selectedDocIds.length === 0 || selectedEntries.length === 0) return
     setSaving(true)
     setSaveError(null)
     try {
@@ -214,10 +216,10 @@ export function DistributionModal({
         body: JSON.stringify({
           factoryId,
           docIds: selectedDocIds,
-          recipientUserIds: selectedUserIds,
-          ghiChu: ghiChu || undefined,
-          distributorUserId: userId,
           itemType,
+          recipients: selectedEntries.map((e) => ({ userId: e.uid, vaiTro: e.vaiTro })),
+          hanXuLy: hanXuLy || null,
+          ghiChu: ghiChu.trim() || undefined,
         }),
       })
       const json = (await res.json()) as {
@@ -227,44 +229,61 @@ export function DistributionModal({
         skipped?: number
       }
       if (!res.ok && !json.ok) {
-        setSaveError(json.error || "Lỗi phân phối")
+        setSaveError(json.error || "Phân phối thất bại")
         return
       }
-      setResult({
-        distributed: json.distributed || 0,
-        skipped: json.skipped || 0,
-      })
+      const dist = json.distributed || 0
+      const skip = json.skipped || 0
+      setResult({ distributed: dist, skipped: skip })
       setSaveSuccess(true)
-      onSuccess?.(json.distributed || 0, json.skipped || 0)
+      onSuccess?.(dist, skip)
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Lỗi không xác định")
+      setSaveError(err instanceof Error ? err.message : "Lỗi kết nối")
     } finally {
       setSaving(false)
     }
   }
 
+  const itemNoun = itemType === "form" ? "hồ sơ" : itemType === "system" ? "phiếu hệ thống" : "tài liệu"
+  const modalTitle =
+    itemType === "form"
+      ? "Phân phối hồ sơ thực hiện ISO"
+      : itemType === "system"
+        ? "Chia sẻ / Phân phối tài liệu hệ thống"
+        : "Phân phối tài liệu ISO"
+
   const modalFooter = !saveSuccess ? (
-    <div className="flex w-full items-center justify-between">
+    <div className="flex w-full items-center justify-between gap-2">
       <div className="text-xs text-slate-500">
         {step === 1
-          ? `${selectedDocIds.length} ${isForm ? "hồ sơ" : "tài liệu"} đã chọn`
-          : `${selectedUserIds.length} người đã chọn`}
+          ? `${selectedDocIds.length} tài liệu đã chọn`
+          : `Đã chọn ${selectedEntries.length} nhân sự`}
       </div>
       <div className="flex gap-2">
-        {step === 2 && !isForm && (
+        {step === 2 && isDocMultiPicker && (
           <button
+            type="button"
             onClick={() => setStep(1)}
-            className="flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl"
+            className="flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100"
           >
             <ChevronLeft size={14} />
             Quay lại
           </button>
         )}
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={saving}
+          className="rounded-xl px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100"
+        >
+          Hủy
+        </button>
         {step === 1 && (
           <button
+            type="button"
             onClick={() => setStep(2)}
             disabled={selectedDocIds.length === 0}
-            className="flex items-center gap-1.5 px-5 py-2 bg-brand-700 hover:bg-brand-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold rounded-xl text-sm transition-all"
+            className="flex items-center gap-1.5 rounded-xl bg-brand-700 px-5 py-2 text-sm font-bold text-white hover:bg-brand-800 disabled:bg-slate-200 disabled:text-slate-400"
           >
             Tiếp theo
             <ChevronRight size={14} />
@@ -272,18 +291,13 @@ export function DistributionModal({
         )}
         {step === 2 && (
           <button
-            onClick={handleSubmit}
-            disabled={saving || selectedUserIds.length === 0}
-            className="flex items-center gap-1.5 px-5 py-2 bg-brand-700 hover:bg-brand-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold rounded-xl text-sm transition-all"
+            type="button"
+            onClick={() => void handleSubmit()}
+            disabled={saving || selectedEntries.length === 0}
+            className="flex items-center gap-1.5 rounded-xl bg-brand-700 px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-brand-800 disabled:bg-slate-200 disabled:text-slate-400"
           >
-            {saving ? (
-              "Đang phân phối..."
-            ) : (
-              <>
-                <Send size={14} />
-                Phân phối ngay
-              </>
-            )}
+            {saving ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+            {saving ? "Đang gửi..." : `Xác nhận phân phối (${selectedEntries.length})`}
           </button>
         )}
       </div>
@@ -291,324 +305,336 @@ export function DistributionModal({
   ) : undefined
 
   return (
-    <ModalShell
-      title={isForm ? "Phân phối hồ sơ thực hiện ISO" : "Phân phối tài liệu ISO"}
-      onClose={onClose}
-      maxWidth="2xl"
-      footer={modalFooter}
-    >
-        {!saveSuccess && (
-          <p className="text-xs text-slate-500 -mt-2 mb-4">
-            {isForm ? (
-              formTitle ? (
-                <span className="inline-block py-1 px-2.5 rounded-lg bg-brand-50 text-brand-800 border border-brand-200 font-semibold">
-                  📋 Hồ sơ: {formCode ? `[${formCode}] ` : ""}{formTitle}
-                </span>
-              ) : "Chọn người hoặc phòng ban nhận phân phối hồ sơ"
-            ) : (
-              `Bước ${step}/2 — ${step === 1 ? "Chọn tài liệu" : "Chọn người nhận"}`
-            )}
-          </p>
-        )}
-          {/* ─── Thành công ─── */}
-          {saveSuccess && result && (
-            <div className="flex flex-col items-center py-8 gap-4">
-              <CheckCircle2 size={48} className="text-brand-500" />
-              <div className="text-center">
-                <p className="text-base font-bold text-slate-800">
-                  Đã phân phối thành công!
-                </p>
-                <p className="text-sm text-slate-500 mt-1">
-                  Đã gửi cho{" "}
-                  <span className="font-bold text-brand-700">
-                    {result.distributed}
-                  </span>{" "}
-                  người
-                  {result.skipped > 0 && (
-                    <>, bỏ qua {result.skipped} người đã nhận trước đó</>
-                  )}
-                  .
-                </p>
-              </div>
-              <button
-                onClick={onClose}
-                className="px-5 py-2 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl text-sm"
-              >
-                Đóng
-              </button>
-            </div>
+    <ModalShell title={modalTitle} onClose={onClose} maxWidth="2xl" footer={modalFooter}>
+      {!saveSuccess && (
+        <div className="mb-3 rounded-xl border border-brand-200 bg-brand-50/70 px-3.5 py-2 text-xs text-brand-900">
+          {formTitle ? (
+            <>
+              {formCode && <span className="mr-1.5 font-mono font-bold text-brand-700">{formCode}</span>}
+              <span className="font-semibold">{formTitle}</span>
+            </>
+          ) : (
+            <span className="font-semibold">
+              {isDocMultiPicker
+                ? `Bước ${step}/2 — ${step === 1 ? "Chọn tài liệu ISO có hiệu lực" : `Chọn phòng ban, nhân sự & vai trò (${selectedDocIds.length} tài liệu)`}`
+                : `Chọn phòng ban → nhân sự và gán vai trò xử lý cho ${selectedDocIds.length} ${itemNoun}`}
+            </span>
           )}
+        </div>
+      )}
 
-          {/* ─── Bước 1: Chọn tài liệu ─── */}
-          {!saveSuccess && step === 1 && (
-            <div className="space-y-4">
-              {/* Filter loại tài liệu */}
-              <div className="flex flex-wrap gap-2">
-                {allLoaiTl.map((loai) => (
-                  <button
-                    key={loai}
-                    onClick={() =>
-                      setDocFilterLoai((prev) =>
-                        prev.includes(loai!)
-                          ? prev.filter((x) => x !== loai)
-                          : [...prev, loai!],
+      {saveSuccess && result && (
+        <div className="flex flex-col items-center gap-4 py-8">
+          <CheckCircle2 size={48} className="text-brand-500" />
+          <div className="text-center">
+            <p className="text-base font-bold text-slate-800">Đã phân phối thành công!</p>
+            <p className="mt-1 text-sm text-slate-500">
+              Đã gửi cho <span className="font-bold text-brand-700">{result.distributed}</span> lượt nhận
+              {result.skipped > 0 && <>, bỏ qua {result.skipped} người đã nhận trước đó</>}.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl bg-brand-700 px-5 py-2 text-sm font-bold text-white hover:bg-brand-800"
+          >
+            Đóng
+          </button>
+        </div>
+      )}
+
+      {/* Bước 1: Chọn tài liệu ISO */}
+      {!saveSuccess && step === 1 && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {allLoaiTl.map((loai) => (
+              <button
+                key={loai}
+                type="button"
+                onClick={() =>
+                  setDocFilterLoai((prev) =>
+                    prev.includes(loai!) ? prev.filter((x) => x !== loai) : [...prev, loai!],
+                  )
+                }
+                className={
+                  "rounded-full border px-3 py-1 text-xs font-bold transition-all " +
+                  (docFilterLoai.includes(loai!)
+                    ? "border-brand-700 bg-brand-700 text-white"
+                    : "border-slate-300 bg-white text-slate-600 hover:border-brand-400")
+                }
+              >
+                {loai}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative">
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              value={docSearch}
+              onChange={(e) => setDocSearch(e.target.value)}
+              placeholder="Tìm mã hoặc tên tài liệu..."
+              className="w-full rounded-xl border border-slate-300 py-2 pl-8 pr-3 text-sm outline-none focus:border-brand-500"
+            />
+          </div>
+
+          {loadingDocs ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-400">
+              <Loader2 size={15} className="animate-spin" /> Đang tải tài liệu...
+            </div>
+          ) : filteredDocs.length === 0 ? (
+            <p className="py-6 text-center text-sm text-slate-400">Không có tài liệu hiệu lực nào</p>
+          ) : (
+            <div className="max-h-80 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2">
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-slate-50">
+                <input
+                  type="checkbox"
+                  checked={filteredDocs.length > 0 && filteredDocs.every((d) => selectedDocIds.includes(d.id))}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      setSelectedDocIds((prev) => [...new Set([...prev, ...filteredDocs.map((d) => d.id)])])
+                    } else {
+                      const set = new Set(filteredDocs.map((d) => d.id))
+                      setSelectedDocIds((prev) => prev.filter((id) => !set.has(id)))
+                    }
+                  }}
+                  className="accent-brand-600"
+                />
+                <span className="text-xs font-bold text-slate-500">Chọn tất cả ({filteredDocs.length})</span>
+              </label>
+              {filteredDocs.map((doc) => (
+                <label key={doc.id} className="flex cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 hover:bg-slate-50">
+                  <input
+                    type="checkbox"
+                    checked={selectedDocIds.includes(doc.id)}
+                    onChange={(e) =>
+                      setSelectedDocIds((prev) =>
+                        e.target.checked ? [...prev, doc.id] : prev.filter((id) => id !== doc.id),
                       )
                     }
-                    className={
-                      "px-3 py-1 rounded-full text-xs font-bold border transition-all " +
-                      (docFilterLoai.includes(loai!)
-                        ? "bg-brand-700 text-white border-brand-700"
-                        : "bg-white text-slate-600 border-slate-300 hover:border-brand-400")
-                    }
-                  >
-                    {loai}
-                  </button>
-                ))}
-              </div>
+                    className="mt-0.5 accent-brand-600"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold text-slate-800">{doc.ma_tai_lieu}</p>
+                    <p className="truncate text-xs text-slate-500">{doc.ten_tai_lieu}</p>
+                  </div>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
-              {/* Search */}
-              <div className="relative">
-                <Search
-                  size={14}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  value={docSearch}
-                  onChange={(e) => setDocSearch(e.target.value)}
-                  placeholder="Tìm mã hoặc tên tài liệu..."
-                  className="w-full pl-8 pr-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500"
-                />
-              </div>
-
-              {/* Doc list */}
-              {loadingDocs ? (
-                <p className="text-sm text-slate-400 text-center py-6">
-                  Đang tải...
-                </p>
-              ) : filteredDocs.length === 0 ? (
-                <p className="text-sm text-slate-400 text-center py-6">
-                  Không có tài liệu nào
-                </p>
-              ) : (
-                <div className="space-y-1 max-h-96 overflow-y-auto">
-                  <label className="flex items-center gap-2 px-3 py-2 hover:bg-slate-50 rounded-lg cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={
-                        filteredDocs.length > 0 &&
-                        filteredDocs.every((d) =>
-                          selectedDocIds.includes(d.id),
-                        )
-                      }
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setSelectedDocIds((prev) => {
-                            const s = new Set(prev)
-                            filteredDocs.forEach((d) => s.add(d.id))
-                            return [...s]
-                          })
-                        } else {
-                          setSelectedDocIds((prev) =>
-                            prev.filter(
-                              (id) => !filteredDocs.find((d) => d.id === id),
-                            ),
-                          )
-                        }
-                      }}
-                      className="accent-brand-600"
-                    />
-                    <span className="text-xs font-bold text-slate-500">
-                      Chọn tất cả ({filteredDocs.length})
-                    </span>
-                  </label>
-                  {filteredDocs.map((doc) => (
-                    <label
-                      key={doc.id}
-                      className="flex items-start gap-2 px-3 py-2 hover:bg-slate-50 rounded-lg cursor-pointer"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedDocIds.includes(doc.id)}
-                        onChange={(e) =>
-                          setSelectedDocIds((prev) =>
-                            e.target.checked
-                              ? [...prev, doc.id]
-                              : prev.filter((id) => id !== doc.id),
-                          )
-                        }
-                        className="mt-0.5 accent-brand-600"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-bold text-slate-800 truncate">
-                          {doc.ma_tai_lieu}
-                        </p>
-                        <p className="text-xs text-slate-500 truncate">
-                          {doc.ten_tai_lieu}
-                        </p>
-                        <p className="text-[10px] text-slate-400">
-                          {doc.loai_tai_lieu}
-                          {doc.ngay_hieu_luc
-                            ? ` • Hiệu lực: ${new Date(doc.ngay_hieu_luc).toLocaleDateString("vi-VN")}`
-                            : ""}
-                        </p>
-                      </div>
-                    </label>
-                  ))}
-                </div>
-              )}
+      {/* Bước 2: Chọn phòng ban -> nhân sự -> vai trò chuẩn eOffice */}
+      {!saveSuccess && step === 2 && (
+        <div className="space-y-4">
+          {recipientsError && (
+            <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              <AlertTriangle size={14} className="shrink-0" />
+              <span>{recipientsError}</span>
+            </div>
+          )}
+          {saveError && (
+            <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              <AlertTriangle size={14} className="shrink-0" />
+              <span>{saveError}</span>
             </div>
           )}
 
-          {/* ─── Bước 2: Chọn người nhận ─── */}
-          {!saveSuccess && step === 2 && (
-            <div className="space-y-4">
-              {/* Filter phòng ban */}
-              <div>
-                <p className="text-xs font-bold text-slate-600 mb-2">
-                  Phòng ban
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {allDepts.map((dept) => (
-                    <button
-                      key={dept}
-                      onClick={() =>
-                        setDeptFilter((prev) =>
-                          prev.includes(dept)
-                            ? prev.filter((x) => x !== dept)
-                            : [...prev, dept],
-                        )
-                      }
-                      className={
-                        "px-3 py-1 rounded-full text-xs font-bold border transition-all " +
-                        (deptFilter.includes(dept)
-                          ? "bg-brand-700 text-white border-brand-700"
-                          : "bg-white text-slate-600 border-slate-300 hover:border-brand-400")
-                      }
-                    >
-                      {dept}
-                    </button>
-                  ))}
+          {loadingRecipients ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-400">
+              <Loader2 size={16} className="animate-spin" /> Đang tải danh sách phòng ban & nhân sự...
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-600">
+                    <Building2 size={12} /> Lọc theo phòng ban
+                  </label>
+                  <select
+                    value={selectedDept}
+                    onChange={(e) => setSelectedDept(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500"
+                  >
+                    <option value="">Tất cả phòng ban ({users.length} nhân sự)</option>
+                    {deptOptions.map((d) => (
+                      <option key={d.name} value={d.name}>
+                        {d.name} ({d.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">Vai trò mặc định khi chọn</label>
+                  <select
+                    value={defaultRole}
+                    onChange={(e) => setDefaultRole(e.target.value as IsoDistRole)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500"
+                  >
+                    {ISO_DIST_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {ISO_DIST_ROLE_LABEL[r]}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
-              {/* Search + chọn tất cả */}
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
                 <div className="relative flex-1">
-                  <Search
-                    size={14}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                  />
+                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
-                    value={recipientSearch}
-                    onChange={(e) => setRecipientSearch(e.target.value)}
-                    placeholder="Tìm tên hoặc phòng ban..."
-                    className="w-full pl-8 pr-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Tìm tên nhân sự, username hoặc mã phòng ban..."
+                    className="w-full rounded-xl border border-slate-300 py-2 pl-8 pr-3 text-sm outline-none focus:border-brand-500"
                   />
                 </div>
                 <button
-                  onClick={handleSelectAllDept}
-                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl whitespace-nowrap"
+                  type="button"
+                  onClick={addAllInCurrentDept}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
                 >
-                  Chọn tất cả ({newRecipients.length})
+                  <UserPlus size={13} /> Chọn cả nhóm
                 </button>
               </div>
 
-              {/* Recipient list */}
-              {loadingRecipients ? (
-                <p className="text-sm text-slate-400 text-center py-6">
-                  Đang tải...
-                </p>
-              ) : recipientsError ? (
-                <div className="flex items-center gap-2 px-3 py-3 bg-red-50 text-red-600 rounded-xl text-sm">
-                  <AlertTriangle size={14} className="shrink-0" />
-                  <span>{recipientsError}</span>
-                </div>
-              ) : (
-                <div className="space-y-1 max-h-72 overflow-y-auto">
-                  {filteredRecipients.length === 0 && (
-                    <p className="text-sm text-slate-400 text-center py-6">
-                      {deptFilter.length > 0 ? "Không có người dùng thuộc phòng ban đã chọn" : "Không có người dùng nào"}
-                    </p>
-                  )}
-                  {filteredRecipients.map((r) => (
-                    <label
-                      key={r.id}
-                      className={
-                        "flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer " +
-                        (r.alreadyReceived
-                          ? "opacity-60 bg-amber-50"
-                          : "hover:bg-slate-50")
-                      }
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedUserIds.includes(r.id)}
-                        disabled={r.alreadyReceived}
-                        onChange={(e) =>
-                          setSelectedUserIds((prev) =>
-                            e.target.checked
-                              ? [...prev, r.id]
-                              : prev.filter((id) => id !== r.id),
-                          )
-                        }
-                        className="accent-brand-600"
-                      />
-                      <span className="flex-1 text-sm text-slate-800">
-                        {r.displayName}
-                      </span>
-                      {r.alreadyReceived && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded">
-                          Đã nhận
-                        </span>
-                      )}
-                    </label>
-                  ))}
-                </div>
-              )}
-
-              {/* Preview summary */}
-              {selectedUserIds.length > 0 && (
-                <p className="text-xs text-slate-500 bg-brand-50 rounded-xl px-3 py-2 border border-brand-100">
-                  Sẽ phân phối{" "}
-                  <span className="font-bold text-brand-800">
-                    {selectedDocIds.length} {isForm ? "hồ sơ" : "tài liệu"}
-                  </span>{" "}
-                  cho{" "}
-                  <span className="font-bold text-brand-800">
-                    {selectedUserIds.length} người
-                  </span>
-                  {alreadyReceivedInView.length > 0 && (
-                    <>
-                      {" "}• bỏ qua {alreadyReceivedInView.length} người đã nhận
-                    </>
-                  )}
-                  .
-                </p>
-              )}
-
-              {/* Ghi chú */}
-              <div>
-                <label className="text-xs font-bold text-slate-600 block mb-1.5">
-                  Ghi chú (tùy chọn)
-                </label>
-                <textarea
-                  value={ghiChu}
-                  onChange={(e) => setGhiChu(e.target.value)}
-                  rows={2}
-                  placeholder="Ghi chú về đợt phân phối này..."
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 resize-none"
-                />
+              <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+                {filteredUsers.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-400">Không tìm thấy nhân sự phù hợp</p>
+                ) : (
+                  filteredUsers.map((u) => {
+                    const already = isAlreadyReceivedAll(u)
+                    const checked = !!assignments[u.id]
+                    const existingRole =
+                      selectedDocIds.length === 1 ? u.alreadyReceivedRoles[selectedDocIds[0]] : undefined
+                    return (
+                      <label
+                        key={u.id}
+                        className={`flex items-center justify-between gap-2 px-3 py-2 text-sm transition-colors ${
+                          already
+                            ? "cursor-not-allowed bg-slate-50/80 opacity-65"
+                            : checked
+                              ? "cursor-pointer bg-brand-50/70"
+                              : "cursor-pointer hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked || already}
+                            disabled={already}
+                            onChange={() => toggleUser(u)}
+                            className="h-4 w-4 rounded accent-brand-700"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-slate-800">{u.full_name}</p>
+                            <p className="truncate text-[11px] text-slate-500">
+                              {u.department || "Chưa gắn phòng ban"}
+                              {u.username ? ` · ${u.username}` : ""}
+                            </p>
+                          </div>
+                        </div>
+                        {already ? (
+                          <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700">
+                            Đã phân phối{existingRole ? ` · ${ISO_DIST_ROLE_LABEL[existingRole]}` : ""}
+                          </span>
+                        ) : checked ? (
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${ISO_DIST_ROLE_BADGE[assignments[u.id]]}`}
+                          >
+                            {ISO_DIST_ROLE_LABEL[assignments[u.id]]}
+                          </span>
+                        ) : null}
+                      </label>
+                    )
+                  })
+                )}
               </div>
 
-              {/* Error */}
-              {saveError && (
-                <div className="flex items-center gap-2 px-3 py-2 bg-red-50 text-red-600 rounded-xl text-sm">
-                  <AlertTriangle size={14} className="shrink-0" />
-                  <span>{saveError}</span>
+              {selectedEntries.length > 0 && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                      <Users size={13} className="text-brand-700" />
+                      Danh sách người nhận & vai trò ({selectedEntries.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAssignments({})}
+                      className="text-[11px] font-bold text-slate-400 hover:text-rose-600"
+                    >
+                      Bỏ chọn tất cả
+                    </button>
+                  </div>
+                  <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                    {selectedEntries.map(({ user: u, vaiTro, uid }) => (
+                      <div
+                        key={uid}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-slate-800">{u.full_name}</p>
+                          <p className="truncate text-[10.5px] text-slate-500">{u.department || "—"}</p>
+                        </div>
+                        <select
+                          value={vaiTro}
+                          onChange={(e) => updateUserRole(uid, e.target.value as IsoDistRole)}
+                          className={`rounded-lg px-2 py-1 text-xs font-bold outline-none ${ISO_DIST_ROLE_BADGE[vaiTro]}`}
+                        >
+                          {ISO_DIST_ROLES.map((r) => (
+                            <option key={r} value={r} className="bg-white text-slate-800">
+                              {ISO_DIST_ROLE_LABEL[r]}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAssignments((prev) => {
+                              const next = { ...prev }
+                              delete next[uid]
+                              return next
+                            })
+                          }
+                          className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          title="Xóa khỏi danh sách"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
-            </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 flex items-center gap-1 text-xs font-bold text-slate-600">
+                    <Calendar size={12} /> Hạn xử lý (tùy chọn)
+                  </label>
+                  <input
+                    type="date"
+                    value={hanXuLy}
+                    onChange={(e) => setHanXuLy(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">Ghi chú / Chỉ đạo (tùy chọn)</label>
+                  <input
+                    value={ghiChu}
+                    onChange={(e) => setGhiChu(e.target.value)}
+                    placeholder="VD: Triển khai áp dụng theo quy trình..."
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500"
+                  />
+                </div>
+              </div>
+            </>
           )}
+        </div>
+      )}
     </ModalShell>
   )
 }

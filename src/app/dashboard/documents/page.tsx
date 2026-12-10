@@ -140,7 +140,46 @@ export default function DocumentsPage() {
     }
   }, [])
 
+  const applyDocsQuery = useCallback((searchStr: string) => {
+    const sp = new URLSearchParams(searchStr)
+    const tabParam = sp.get("tab")
+    if (tabParam === "list" || tabParam === "distribution" || tabParam === "stats") {
+      setActiveTab(tabParam)
+    } else if (sp.get("pb") || sp.get("status") || sp.get("loai") || sp.get("q")) {
+      setActiveTab("list")
+    }
+    const pb = sp.get("pb")
+    if (pb !== null) setFilterPhongBan(pb)
+    const loai = sp.get("loai")
+    if (loai !== null) setFilterLoai(loai)
+    const q = sp.get("q")
+    if (q !== null) setSearch(q)
+    const st = sp.get("status")
+    if (
+      st === "draft" ||
+      st === "cho_ky_phong_ban" ||
+      st === "cho_phe_duyet" ||
+      st === "da_phe_duyet" ||
+      st === "tra_ve"
+    ) {
+      setFilterTrangThai(st)
+    } else if (st === "") {
+      setFilterTrangThai("")
+    }
+  }, [])
+
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      applyDocsQuery(window.location.search)
+    }
+    const onAiQuery = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ href?: string }>).detail
+      if (!detail?.href) return
+      const u = new URL(detail.href, window.location.origin)
+      if (u.pathname === window.location.pathname) applyDocsQuery(u.search)
+    }
+    window.addEventListener("doc-ai:apply-query", onAiQuery)
+
     const bootstrap = async () => {
       const fid = await getActiveFactoryId()
       if (!fid) { setLoading(false); return }
@@ -171,7 +210,10 @@ export default function DocumentsPage() {
       }
     }
     void bootstrap()
-  }, [])
+    return () => {
+      window.removeEventListener("doc-ai:apply-query", onAiQuery)
+    }
+  }, [applyDocsQuery])
 
   const isAdmin = user?.role === "admin"
   const canCreate = (user && hasPermission(user, "documents.create")) || isAdmin
@@ -608,7 +650,7 @@ export default function DocumentsPage() {
                             </Link>
                           )}
                           <IconAction icon={Eye} label="Xem chi tiết văn bản" href={`/dashboard/documents/${doc.id}`} />
-                          {doc.trang_thai === "da_phe_duyet" && canDistribute && (
+                          {doc.trang_thai === "da_phe_duyet" && (canDistribute || doc.phe_duyet_user_id === user?.id) && (
                             <IconAction
                               icon={Share2}
                               label="Phân phối văn bản"

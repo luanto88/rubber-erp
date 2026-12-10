@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { resolveIsoActor, isoAuthErrorStatus } from "@/app/api/iso/_lib/iso-actor"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
-import { canSeeGeneratedRow, resolveGeneratedAccess, decorateGeneratedRows, loadGeneratedRow } from "../_lib"
+import { canSeeGeneratedRow, resolveGeneratedAccess, decorateGeneratedRows, loadGeneratedRow, canDistributeGeneratedRow } from "../_lib"
+import { isIsoGlobalDistributor } from "@/app/api/iso/distribute/_auth"
 
 export const dynamic = "force-dynamic"
 
@@ -14,7 +15,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "Mã không hợp lệ" }, { status: 400 })
     const row = await loadGeneratedRow(id)
     if (!row || row.factory_id !== actor.factoryId) return NextResponse.json({ error: "Không tìm thấy phiếu" }, { status: 404 })
-    const access = await resolveGeneratedAccess(actor)
+    const [access, isGlobalDist] = await Promise.all([
+      resolveGeneratedAccess(actor),
+      isIsoGlobalDistributor(actor),
+    ])
     if (!canSeeGeneratedRow(row, actor, access)) {
       return NextResponse.json({ error: "Bạn không có quyền xem phiếu này" }, { status: 403 })
     }
@@ -35,7 +39,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       const { data } = await sb.from("yeu_cau_ky").select("file_hien_tai").eq("id", row.yeu_cau_ky_id).maybeSingle()
       fileKy = !!data?.file_hien_tai
     }
-    return NextResponse.json({ row: view, template, sheetId, fileKy })
+    const canDistribute = row.trang_thai === "da_phe_duyet" && canDistributeGeneratedRow(row, actor, access, isGlobalDist)
+    return NextResponse.json({ row: view, template, sheetId, fileKy, canDistribute, isAdmin: actor.isAdmin })
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "Lỗi server" }, { status: isoAuthErrorStatus(err) })
   }

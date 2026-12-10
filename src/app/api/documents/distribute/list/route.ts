@@ -268,6 +268,8 @@ export async function GET(req: NextRequest) {
         trang_thai: docMeta!.trang_thai,
         che_do_xem: docMeta!.che_do_xem,
         latest_distributed_at: recipients[0]?.created_at || "",
+        canManage: isAdmin || canDistribute || docMeta!.phe_duyet_user_id === authUser.id,
+        isMyReceipt: list.some((r) => r.recipient_user_id === authUser.id),
         recipients,
       })
     }

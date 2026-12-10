@@ -5,9 +5,11 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { useParams } from "next/navigation"
-import { AlertTriangle, BadgeCheck, Download, ExternalLink, FileText, PenLine, ShieldCheck } from "lucide-react"
+import { AlertTriangle, BadgeCheck, Download, ExternalLink, FileText, PenLine, Share2, ShieldCheck } from "lucide-react"
 import { authFetch } from "@/lib/auth-fetch"
 import { IsoShell } from "../../../_components/iso-shell"
+import { DistributionModal } from "../../../_components/distribution-modal"
+import { IsoDistributionTab } from "../../../_components/iso-distribution-tab"
 import { DetailSplitLayout } from "@/app/dashboard/_components/doc-ui/detail-split-layout"
 import { DetailPageHeader, HeaderButton } from "@/app/dashboard/_components/doc-ui/detail-page-header"
 import { DocViewer } from "@/app/dashboard/_components/doc-ui/doc-viewer"
@@ -32,6 +34,8 @@ type Detail = {
   template: { id: string; ma_tai_lieu: string | null; ten_tai_lieu: string | null } | null
   sheetId: string | null
   fileKy: boolean
+  canDistribute?: boolean
+  isAdmin?: boolean
 }
 
 const chip = "rounded-full bg-white/80 border border-slate-200 px-2.5 py-0.5 text-[12px] font-semibold text-slate-600"
@@ -45,6 +49,8 @@ export default function GeneratedRecordDetailPage() {
   const [error, setError] = useState<string | null>(null)
   const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
   const [toast, setToast] = useState<string | null>(null)
+  const [distModalOpen, setDistModalOpen] = useState(false)
+  const [distRefreshKey, setDistRefreshKey] = useState(0)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -64,6 +70,16 @@ export default function GeneratedRecordDetailPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  // Tự động ghi nhận mốc Đã xem nếu người dùng là người nhận phân phối phiếu hệ thống này
+  useEffect(() => {
+    if (!detail?.row?.id) return
+    void authFetch("/api/iso/distribute/track", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ docId: detail.row.id, action: "view", itemType: "system" }),
+    }).catch(() => {})
+  }, [detail?.row?.id])
 
   if (loading) return <IsoShell><ListState kind="loading" /></IsoShell>
   if (error || !detail) {
@@ -102,8 +118,8 @@ export default function GeneratedRecordDetailPage() {
         onMobileTabChange={setMobileTab}
         header={
           <DetailPageHeader
-            backHref="/dashboard/iso/forms"
-            backLabel="Quay lại Thực hiện hồ sơ"
+            backHref="/dashboard/iso/forms?tab=system"
+            backLabel="Quay lại Tài liệu hệ thống"
             eyebrow="Phiếu hệ thống"
             title={r.tieu_de}
             code={r.ma_tai_lieu}
@@ -114,7 +130,19 @@ export default function GeneratedRecordDetailPage() {
                 <StatusBadge tone="accent" label={GENERATED_SOURCE_LABEL[r.modun]} size="sm" />
               </>
             }
-            actions={<HeaderButton icon={<Download size={15} />} label="Tải PDF" onClick={() => void download()} />}
+            actions={
+              <>
+                {detail.canDistribute && (
+                  <HeaderButton
+                    tone="brand"
+                    icon={<Share2 size={15} />}
+                    label="Phân phối"
+                    onClick={() => setDistModalOpen(true)}
+                  />
+                )}
+                <HeaderButton icon={<Download size={15} />} label="Tải PDF" onClick={() => void download()} />
+              </>
+            }
           />
         }
         banners={
@@ -184,6 +212,35 @@ export default function GeneratedRecordDetailPage() {
           </>
         }
       />
+      {r.trang_thai === "da_phe_duyet" && (
+        <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <p className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-800">
+            <Share2 size={15} className="text-brand-600" />
+            Phân phối & Theo dõi tiếp nhận
+          </p>
+          <IsoDistributionTab
+            factoryId={r.factory_id}
+            scope="form"
+            docId={r.id}
+            singleItemType="system"
+            canDistribute={!!detail.canDistribute}
+            isAdmin={!!detail.isAdmin}
+            refreshKey={distRefreshKey}
+            onOpenDistribute={() => setDistModalOpen(true)}
+          />
+        </div>
+      )}
+      {distModalOpen && (
+        <DistributionModal
+          factoryId={r.factory_id}
+          initialDocIds={[r.id]}
+          itemType="system"
+          formCode={r.ma_tai_lieu}
+          formTitle={r.tieu_de}
+          onClose={() => setDistModalOpen(false)}
+          onSuccess={() => setDistRefreshKey((k) => k + 1)}
+        />
+      )}
     </IsoShell>
   )
 }
