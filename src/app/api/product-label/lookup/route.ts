@@ -17,13 +17,14 @@ export async function GET(req: NextRequest) {
     const factoryId = req.nextUrl.searchParams.get("f")?.trim() || ""
     const maLo = req.nextUrl.searchParams.get("lo")?.trim() || ""
     const kienParam = req.nextUrl.searchParams.get("kien")?.trim().toUpperCase() || ""
+    const csrParam = req.nextUrl.searchParams.get("csr")?.trim() || null
 
     if (!factoryId || !maLo || !(KIEN_LETTERS as string[]).includes(kienParam)) {
       return NextResponse.json({ error: "Thiếu hoặc sai tham số tra cứu." }, { status: 400 })
     }
 
     const admin = getSupabaseAdmin()
-    const result = await resolveProductLabelLookupTarget(factoryId, maLo, kienParam as KienLetter, admin)
+    const result = await resolveProductLabelLookupTarget(factoryId, maLo, kienParam as KienLetter, admin, csrParam)
 
     return NextResponse.json(result)
   } catch (err) {

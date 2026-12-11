@@ -543,6 +543,7 @@ export const DEFAULT_PERMISSION_CODES = [
   "storage.create",
   "storage.edit",
   "storage.delete",
+  "storage.latex_f04_approve",
   "inventory.view",
   "inventory.create",
   "inventory.edit",

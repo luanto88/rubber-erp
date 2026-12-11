@@ -44,7 +44,7 @@ import { RequiredNoteSelect } from "@/app/dashboard/_components/required-note-se
 import { KpiLinkPrompt } from "@/app/dashboard/_components/kpi-link-prompt"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
-import { Truck, Plus, ChevronRight, X, Search, Calendar, Pencil, Check, Weight, Info, Download, Map as MapIcon, Lock, Unlock, Upload, BarChart3, FileText, Copy, UserX, Loader2, Eye, ImageIcon, ArrowUp, ArrowDown, QrCode, Share2, Send, Undo2, CircleCheck } from "lucide-react"
+import { Truck, Plus, ChevronRight, X, Search, Calendar, Pencil, Check, Weight, Info, Download, Map as MapIcon, Lock, Unlock, Upload, BarChart3, FileText, Copy, UserX, Loader2, Eye, ImageIcon, ArrowUp, ArrowDown, QrCode, Share2, Send, Undo2, CircleCheck, Droplets, Layers } from "lucide-react"
 
 // html5-qrcode đụng navigator.mediaDevices ⇒ chỉ chạy ở client (mirror maintenance/history).
 const QrScanner = dynamic(
@@ -83,6 +83,8 @@ type DxRow = {
   kl_mn: string    // Mủ nước tươi (kg) — dây chuyền Mủ nước
   drc_mn: string   // DRC% mủ nước
   kl_mnk: string   // Mủ nước khô — AUTO-CALC
+  nh3_cap?: string   // Lượng NH3 cấp cho xe (lít/kg thực pha)
+  nh3_c_pct?: string // Nồng độ NH3 (%) cấp cho xe (vd 5%)
   ngan_ref: string[]
   ghi_chu?: string
   ghi_chu_tu_do?: string
@@ -338,6 +340,7 @@ const emptyRow = (): DxRow => ({
   kl_dkt: "", drc_dk: "", kl_dkk: "",
   kl_dt: "", drc_d: "65", kl_dk: "",
   kl_mn: "", drc_mn: "", kl_mnk: "",
+  nh3_cap: "", nh3_c_pct: "5",
   ngan_ref: [],
   ghi_chu: "",
   ghi_chu_tu_do: "",
@@ -750,6 +753,11 @@ export default function DispatchPage() {
   const [pendingEntryId, setPendingEntryId] = useState<string | null>(null)
   const pendingRetriedRef = useRef(false)
   const [listTab, setListTab] = useState<"list"|"stats">("list")
+  const [dayChuyenTab, setDayChuyenTab] = useState<"Mủ tạp"|"Mủ nước">("Mủ tạp")
+  const handleDayChuyenTabChange = (next: "Mủ tạp"|"Mủ nước") => {
+    setDayChuyenTab(next)
+    setFilterLoai([])
+  }
   const [statsDoi, setStatsDoi] = useState<string[]>([])
   const [statsVehicle, setStatsVehicle] = useState<string[]>([])
   const [statsDoiNho, setStatsDoiNho] = useState<string[]>([])
@@ -816,6 +824,7 @@ export default function DispatchPage() {
     if (found) {
       setPendingEntryId(null)
       pendingRetriedRef.current = false
+      setDayChuyenTab((found.day_chuyen || inferDayChuyenFromRows(found.rows)) === "Mủ nước" ? "Mủ nước" : "Mủ tạp")
       setSelected(found); setDetailDocTab("file"); setDetailMobileTab("doc"); setView("detail")
       try { window.history.replaceState(null, "", "/dashboard/dispatch") } catch { /* bỏ qua */ }
       return
@@ -862,16 +871,16 @@ export default function DispatchPage() {
   const driverOptions = drivers
   const handleAddRequiredNote = useCallback(async () => {
     if (!factoryId) return
-    const input = window.prompt("Nhập mã ký hiệu kỹ thuật mới (VD: T, Tr, TM, GCTBK, TL...)")
+    const input = window.prompt("Nhập mã nguồn gốc mới (VD: T, Tr, TM, GCTBK, TL...)")
     if (!input || !input.trim()) return
-    const moTa = window.prompt(`Nhập mô tả / ý nghĩa cho ký hiệu "${input.trim()}" (tùy chọn, VD: Mủ thêm)`) ?? undefined
+    const moTa = window.prompt(`Nhập mô tả / ý nghĩa cho mã nguồn gốc "${input.trim()}" (tùy chọn, VD: Mủ thêm)`) ?? undefined
     try {
       await createRequiredNote(supabase, factoryId, input, moTa)
       const rows = await loadRequiredNotes(supabase, factoryId)
       setRequiredNotes(rows.map((row) => row.content))
-      showToast("Đã thêm ký hiệu kỹ thuật mới")
+      showToast("Đã thêm mã nguồn gốc mới")
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Không thêm được ký hiệu kỹ thuật")
+      showToast(err instanceof Error ? err.message : "Không thêm được mã nguồn gốc")
     }
   }, [factoryId])
 
@@ -1114,17 +1123,27 @@ export default function DispatchPage() {
     })
   }, [filterGhiChu, filterLoai])
 
+  const entryLine = (e: DispatchEntry): "Mủ tạp" | "Mủ nước" =>
+    (e.day_chuyen || inferDayChuyenFromRows(e.rows)) === "Mủ nước" ? "Mủ nước" : "Mủ tạp"
+
+  const muTapCount = entries.filter((e) => entryLine(e) === "Mủ tạp").length
+  const muNuocCount = entries.filter((e) => entryLine(e) === "Mủ nước").length
+  const lineEntries = entries.filter((e) => entryLine(e) === dayChuyenTab)
+  const materialFilterOptions = dayChuyenTab === "Mủ nước"
+    ? (["Mủ nước"] as const)
+    : DISPATCH_MATERIAL_OPTIONS.filter((m) => m !== "Mủ nước")
+
   const exportableEntries = filterGhiChu.length > 0 || filterLoai.length > 0
-    ? entries
+    ? lineEntries
       .map((entry) => ({
         ...entry,
         rows: filterRowsByActiveFilters(entry.rows || []),
       }))
       .filter((entry) => (entry.rows?.length || 0) > 0)
-    : entries
+    : lineEntries
 
   // Filtered
-  const filtered = entries.filter(e =>
+  const filtered = lineEntries.filter(e =>
     (
       !search || e.ngay?.includes(search) ||
       (e.ma_dx || "").toLowerCase().includes(search.toLowerCase()) ||
@@ -1412,7 +1431,7 @@ export default function DispatchPage() {
     }))
   }, [resolveLoThuHoach])
 
-  // Open Add — luôn lấy phiếu gần nhất từ DB (bỏ qua filter ngày đang active)
+  // Open Add — luôn lấy phiếu gần nhất CÙNG DÂY CHUYỀN từ DB (bỏ qua filter ngày đang active)
   const openAdd = async () => {
     let recentFromDb: DispatchEntry[] = []
     if (factoryId) {
@@ -1421,12 +1440,14 @@ export default function DispatchPage() {
         .select("*")
         .eq("factory_id", factoryId)
         .order("created_at", { ascending: false })
-        .limit(5)
+        .limit(20)
       if (data?.length) {
-        recentFromDb = (data as DispatchEntry[]).map(e => ({
-          ...e,
-          day_chuyen: e.day_chuyen || inferDayChuyenFromRows(e.rows),
-        }))
+        recentFromDb = (data as DispatchEntry[])
+          .map(e => ({
+            ...e,
+            day_chuyen: e.day_chuyen || inferDayChuyenFromRows(e.rows),
+          }))
+          .filter(e => (e.day_chuyen === "Mủ nước" ? "Mủ nước" : "Mủ tạp") === dayChuyenTab)
       }
     }
     recentFromDb.sort((a, b) => toISO(b.ngay).localeCompare(toISO(a.ngay)))
@@ -1447,7 +1468,7 @@ export default function DispatchPage() {
       setClonedFrom(null)
     }
     setFormCN("PEFC CS")
-    setFormDayChuyen(latest?.day_chuyen || inferDayChuyenFromRows(latest?.rows))
+    setFormDayChuyen(dayChuyenTab)
     setEditId(null)
     setView("add")
   }
@@ -1458,7 +1479,7 @@ export default function DispatchPage() {
     setClonedFrom(null)
     setRecentEntries([])
     setFormCN("PEFC CS")
-    setFormDayChuyen("Mủ tạp")
+    setFormDayChuyen(dayChuyenTab)
     setEditId(null)
     setView("add")
   }
@@ -1592,6 +1613,7 @@ export default function DispatchPage() {
             uid: r.uid || `r_${i}_${Date.now()}`,
             _date: formNgay,
             day_chuyen: formDayChuyen,
+            ...(formDayChuyen === "Mủ nước" && (r.nh3_cap || "").trim() && !(r.nh3_c_pct || "").trim() ? { nh3_c_pct: "5" } : {}),
           })),
           deliveryPoints,
         })
@@ -1620,6 +1642,7 @@ export default function DispatchPage() {
             uid: r.uid || `r_${i}_${Date.now()}`,
             _date: formNgay,
             day_chuyen: formDayChuyen,
+            ...(formDayChuyen === "Mủ nước" && (r.nh3_cap || "").trim() && !(r.nh3_c_pct || "").trim() ? { nh3_c_pct: "5" } : {}),
           })),
           deliveryPoints,
         })
@@ -1629,6 +1652,7 @@ export default function DispatchPage() {
           recordLabel: `Bảng phân xe ngày ${formatDateDisplay(formNgay) || formNgay}`,
         })
       }
+      setDayChuyenTab(formDayChuyen === "Mủ nước" ? "Mủ nước" : "Mủ tạp")
       setView("list")
       setEditId(null)
       setFormRows([emptyRow()])
@@ -2024,21 +2048,32 @@ export default function DispatchPage() {
         }
       />
 
-      <div className="mb-4 flex items-center gap-2">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <SegmentedTabs
-          ariaLabel="Chọn chế độ xem điều xe"
-          value={listTab}
-          onChange={setListTab}
+          ariaLabel="Chọn dây chuyền điều xe"
+          value={dayChuyenTab}
+          onChange={handleDayChuyenTabChange}
           items={[
-            { key: "list", label: "Danh sách", icon: Truck },
-            { key: "stats", label: "Thống kê", icon: BarChart3 },
+            { key: "Mủ tạp", label: `Mủ tạp (${muTapCount})`, icon: Layers },
+            { key: "Mủ nước", label: `Mủ nước (${muNuocCount})`, icon: Droplets },
           ]}
         />
-        {loading && entriesLoaded && (
-          <span className="flex items-center px-2 text-slate-400" title="Đang tải lại dữ liệu...">
-            <Loader2 size={15} className="animate-spin"/>
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          <SegmentedTabs
+            ariaLabel="Chọn chế độ xem điều xe"
+            value={listTab}
+            onChange={setListTab}
+            items={[
+              { key: "list", label: "Danh sách", icon: Truck },
+              { key: "stats", label: "Thống kê", icon: BarChart3 },
+            ]}
+          />
+          {loading && entriesLoaded && (
+            <span className="flex items-center px-2 text-slate-400" title="Đang tải lại dữ liệu...">
+              <Loader2 size={15} className="animate-spin"/>
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Stats */}
@@ -2118,19 +2153,19 @@ export default function DispatchPage() {
           fullWidth
         />
         <FilterMultiSelect
-          options={DISPATCH_MATERIAL_OPTIONS}
+          options={[...materialFilterOptions]}
           selected={filterLoai}
           onChange={setFilterLoai}
-          placeholder="Tất cả loại nguyên liệu"
+          placeholder={dayChuyenTab === "Mủ nước" ? "Mủ nước" : "Tất cả loại nguyên liệu"}
           fullWidth
         />
         <FilterMultiSelect
           options={[EMPTY_NOTE_FILTER, ...requiredNotes]}
           selected={filterGhiChu}
           onChange={setFilterGhiChu}
-          labels={{ [EMPTY_NOTE_FILTER]: "Không có ghi chú" }}
-          placeholder="Tất cả ghi chú"
-          searchPlaceholder="Tìm ghi chú..."
+          labels={{ [EMPTY_NOTE_FILTER]: "Không có mã nguồn gốc" }}
+          placeholder="Tất cả mã nguồn gốc"
+          searchPlaceholder="Tìm mã nguồn gốc..."
           fullWidth
         />
         {((search||filterFrom||filterTo||filterGhiChu.length>0||filterLoai.length>0||statsDoi.length>0||statsDoiNho.length>0||statsVehicle.length>0) || listTab === "stats") && (
@@ -2516,7 +2551,7 @@ export default function DispatchPage() {
               <th className="text-right">KM</th>
               <th className="text-right">KL tươi</th>
               <th className="text-right">KL khô</th>
-              <th>Ký hiệu KT</th>
+              <th>Mã nguồn gốc</th>
               <th>Ghi chú</th>
               <th className="text-right">PDF</th>
             </tr>
@@ -2757,13 +2792,16 @@ export default function DispatchPage() {
           </button>
           <button onClick={() => void handleAddRequiredNote()}
             className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100 border border-amber-300 rounded-lg transition-colors">
-            <Plus size={12}/> Thêm ký hiệu KT
+            <Plus size={12}/> Thêm mã nguồn gốc
           </button>
           <button onClick={clearAllVehicles}
             className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-orange-600 hover:bg-orange-50 border border-orange-200 rounded-lg transition-colors">
             <UserX size={12}/> Xóa xe
           </button>
-          <button onClick={() => setFormRows(r => [...r, emptyRow()])}
+          <button onClick={() => setFormRows(r => {
+            const lastC = [...r].reverse().find(x => (x.nh3_c_pct || "").trim())?.nh3_c_pct || "5"
+            return [...r, { ...emptyRow(), nh3_c_pct: lastC }]
+          })}
             className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors">
             <Plus size={12}/> Thêm xe
           </button>
@@ -2775,7 +2813,10 @@ export default function DispatchPage() {
         <table className="w-full text-xs">
           <thead className="bg-slate-50 border-b border-slate-200">
             <tr>
-              {["Xe","Chuyến","Tài xế","Điểm GN","Đội lớn","Đội nhỏ","Phiên","Lô thu hoạch","Lộ trình","Km","Ghi chú","Ký hiệu KT",""].map(h => (
+              {(formDayChuyen === "Mủ nước"
+                ? ["Xe","Chuyến","Tài xế","Điểm GN","Đội lớn","Đội nhỏ","Phiên","Lô thu hoạch","Lộ trình","Km","NH3 cấp","C% NH3","Ghi chú","Mã nguồn gốc",""]
+                : ["Xe","Chuyến","Tài xế","Điểm GN","Đội lớn","Đội nhỏ","Phiên","Lô thu hoạch","Lộ trình","Km","Ghi chú","Mã nguồn gốc",""]
+              ).map(h => (
                 <th key={h} className="px-3 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wide whitespace-nowrap">{h}</th>
               ))}
             </tr>
@@ -2930,6 +2971,65 @@ export default function DispatchPage() {
                 <td className="px-2 py-1.5 text-center font-bold text-slate-700 whitespace-nowrap">
                   {row.so_km ? `${row.so_km} km` : "—"}
                 </td>
+
+                {/* NH3 cấp xe (chỉ Mủ nước) */}
+                {formDayChuyen === "Mủ nước" && (() => {
+                  const capNum = parseFloat(String(row.nh3_cap || "").replace(",", "."))
+                  const cNum = parseFloat(String((row.nh3_c_pct || "").trim() || "5").replace(",", "."))
+                  const std10 = Number.isFinite(capNum) && capNum > 0 && Number.isFinite(cNum) && cNum > 0
+                    ? Math.round(((capNum * cNum) / 10) * 100) / 100
+                    : null
+                  return (
+                    <>
+                      <td className="px-2 py-1.5 whitespace-nowrap">
+                        {row.locked ? (
+                          <span className="text-xs font-semibold text-slate-700">{row.nh3_cap || "—"}</span>
+                        ) : (
+                          <input
+                            inputMode="decimal"
+                            value={row.nh3_cap || ""}
+                            onChange={e => updateRow(idx, "nh3_cap", e.target.value)}
+                            placeholder="0"
+                            title="Lượng dung dịch NH3 cấp cho xe (vd 20)"
+                            className="w-16 px-2 py-1 border border-slate-300 rounded-lg text-xs text-right outline-none focus:border-blue-500"
+                          />
+                        )}
+                        {std10 != null && (
+                          <span className="block text-[10px] font-semibold text-blue-700">= {std10} (10%)</span>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 whitespace-nowrap">
+                        {row.locked ? (
+                          <span className="text-xs text-slate-600">{row.nh3_c_pct ? `${row.nh3_c_pct}%` : "—"}</span>
+                        ) : (
+                          <div>
+                            <input
+                              inputMode="decimal"
+                              value={row.nh3_c_pct ?? "5"}
+                              onChange={e => updateRow(idx, "nh3_c_pct", e.target.value)}
+                              placeholder="5"
+                              title="Nồng độ NH3 (%) cấp cho xe (vd 5)"
+                              className="w-14 px-2 py-1 border border-slate-300 rounded-lg text-xs text-right outline-none focus:border-blue-500"
+                            />
+                            {idx === 0 && formRows.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const val = (row.nh3_c_pct || "").trim() || "5"
+                                  setFormRows(prev => prev.map(x => (x.locked ? x : { ...x, nh3_c_pct: val })))
+                                }}
+                                className="mt-0.5 block text-[10px] font-bold text-blue-600 hover:underline"
+                                title="Áp cùng nồng độ C% này cho mọi xe chưa khoá"
+                              >
+                                Áp tất cả
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </>
+                  )
+                })()}
 
                 {/* Ghi chú tự do — gửi tài xế (in lên ảnh phiếu điều xe) */}
                 <td className="px-2 py-1.5 min-w-[150px]">

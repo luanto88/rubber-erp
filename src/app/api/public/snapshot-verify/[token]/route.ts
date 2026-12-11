@@ -17,7 +17,7 @@ import {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export type SnapshotVerifyResponse = {
-  loai: "F09" | "F01" | "F02" | "dispatch" | "output_day" | "export_order" | "inventory_receipt" | "inventory_issue" | "inventory_transfer"
+  loai: "F09" | "F01" | "F02" | "dispatch" | "output_day" | "export_order" | "inventory_receipt" | "inventory_issue" | "inventory_transfer" | "latex_f04"
   tenPhieu: string
   maTaiLieu: string
   nhaMay: string
@@ -173,15 +173,22 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
     } catch {
       hieuLuc = false
     }
-    const last = events.find((e) => e.kind === "duyet") || events[events.length - 1] || null
+    const last = events.find((e) => e.kind === "chot_can_doi") || events.find((e) => e.kind === "duyet") || events[events.length - 1] || null
     const body: SnapshotVerifyResponse = {
       loai,
       tenPhieu: APPROVAL_SNAPSHOT_LABEL[loai],
-      maTaiLieu: "—",
+      maTaiLieu: loai === "latex_f04" ? "NMCB-QT01-F04" : "—",
       nhaMay: await factoryName(apr.factory_id as string),
       ngay: (apr.ngay as string) || "",
       maPhieu: (apr.ma_phieu as string) || null,
-      xacNhanNhan: last?.kind === "ghi_so" ? "Phiếu được ghi sổ bởi" : "Phiếu được duyệt bởi",
+      xacNhanNhan:
+        last?.kind === "ghi_so"
+          ? "Phiếu được ghi sổ bởi"
+          : last?.kind === "chot_can_doi"
+            ? "Chốt cân đối bởi"
+            : last?.kind === "duyet_tiep_nhan"
+              ? "Duyệt tiếp nhận bởi"
+              : "Phiếu được duyệt bởi",
       nguoiXacNhan: last?.ten ?? null,
       xacNhanLuc: last?.luc ?? null,
       luuLuc: apr.created_at as string,

@@ -35,6 +35,7 @@ export const LOAI_TAI_LIEU_LABEL: Record<string, string> = {
   inventory_daily_dau_12b: "Báo cáo sử dụng dầu theo ngày (Mẫu 12B)",
   product_f11: "Báo cáo lô sản xuất (F11)",
   product_f12: "Báo cáo sản xuất hằng ngày (F12)",
+  latex_f14: "Sổ theo dõi hóa chất đánh đông (F14)",
 }
 
 export function modunLabel(modun: string): string {

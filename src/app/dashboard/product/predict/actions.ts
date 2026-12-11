@@ -9,6 +9,13 @@ import { getLoaiBanhConfig, kienWeightKg as calcKienWeightKg } from "@/lib/produ
 import { loadGradeConfigServer } from "@/lib/product-grade-server";
 import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import {
+  computeCarryOpenSlots,
+  computeLatex3TierBreakdown,
+  isLatexDayChuyen,
+  predictionCapRatioForLine,
+  type KienAllocationsMap,
+} from "@/lib/product-prediction-3tier";
+import {
   assertProductAccess,
   assertProductAdmin,
   resolveProductActor,
@@ -111,7 +118,9 @@ async function findRealContinuationForSeries(
     .from("lot_prediction_lots")
     .select("id")
     .eq("factory_id", factoryId)
+    .eq("loai_csr", loaiCsr)
     .eq("ma_lo", realLot.ma_lo)
+    .neq("trang_thai", "Hủy")
     .maybeSingle();
   if (existingBridge) return null;
 
@@ -151,7 +160,153 @@ export type PendingCarryLot = {
   kien_d_ngan_id: string | null;
   // Kiện đã có thật ngoài đời (không qua dự đoán) — không được tính vào số kiện "sẽ tiếp tục".
   unassignable_kien: string[];
+  kien_allocations?: KienAllocationsMap | null;
+  max_per_kien?: number | null;
+  carry_over_status?: string;
 };
+
+export type SeriesCarryState = {
+  /** Lô dở dang đang chờ nối tiếp (carry_over_status !== 'abandoned' và thực tế còn kiện/bành trống). */
+  pending: PendingCarryLot | null;
+  /** Các lô từng bị đánh dấu 'abandoned' nhưng thực tế vẫn còn kiện/bành trống — cho phép chọn nối lại thủ công. */
+  abandonedOpen: PendingCarryLot[];
+};
+
+function hasOpenKienOnPredRow(
+  row: {
+    kien_a_ngan_id: string | null;
+    kien_b_ngan_id: string | null;
+    kien_c_ngan_id: string | null;
+    kien_d_ngan_id: string | null;
+    unassignable_kien: string[] | null;
+    kien_allocations?: KienAllocationsMap | null;
+    max_per_kien?: number | null;
+  },
+  maxPerKien = 36,
+): boolean {
+  return computeCarryOpenSlots(row, maxPerKien).length > 0;
+}
+
+// Tìm trạng thái carry-over của series (loai_csr + loai_banh + suffix + year):
+// Dựa trên KIỆN / BÀNH THỰC TẾ CÒN TRỐNG (hỗ trợ cả kiện chia bành Mủ nước qua kien_allocations),
+// lọc bỏ kiện đã có bành thật (nếu lô đã gắn real_lot_id).
+export async function findSeriesCarryState(
+  token: Token,
+  factoryId: string,
+  loaiCsr: string,
+  loaiBanh: number,
+  suffix: string,
+  year: string,
+): Promise<SeriesCarryState> {
+  await viewer(token, factoryId);
+  const supabase = getSupabaseAdmin();
+  const cfg = getLoaiBanhConfig(loaiCsr, loaiBanh, await loadGradeConfigServer(factoryId));
+  const maxPerKien = cfg.max_per_kien;
+
+  const baseQuery = (cols: string) =>
+    supabase
+      .from("lot_prediction_lots")
+      .select(cols)
+      .eq("factory_id", factoryId)
+      .eq("loai_csr", loaiCsr)
+      .eq("loai_banh", loaiBanh)
+      .eq("suffix", suffix)
+      .eq("year", year)
+      .neq("trang_thai", "Hủy")
+      .or(
+        "kien_a_ngan_id.is.null,kien_b_ngan_id.is.null,kien_c_ngan_id.is.null,kien_d_ngan_id.is.null,carry_over_status.eq.pending",
+      )
+      .order("num", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(30);
+
+  let { data, error } = await baseQuery(
+    "id,ma_lo,num,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,unassignable_kien,kien_allocations,max_per_kien,carry_over_status,real_lot_id,created_at",
+  );
+  if (error && /kien_allocations|max_per_kien/i.test(error.message || "")) {
+    const fb = await baseQuery(
+      "id,ma_lo,num,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,unassignable_kien,carry_over_status,real_lot_id,created_at",
+    );
+    data = fb.data;
+    error = fb.error;
+  }
+  if (error) throw new Error(error.message);
+
+  type RawCarryRow = PendingCarryLot & {
+    carry_over_status: string;
+    real_lot_id: string | null;
+    created_at: string;
+  };
+  const candidates = ((data || []) as unknown as RawCarryRow[]).filter((r) => hasOpenKienOnPredRow(r, maxPerKien));
+  if (candidates.length === 0) return { pending: null, abandonedOpen: [] };
+
+  // Nếu lô dự kiến đã liên kết real_lot_id, trừ thêm các kiện thực tế đã đủ bành trong lot_transactions
+  const realLotIds = candidates.map((c) => c.real_lot_id).filter((id): id is string => !!id);
+  const realProducedByLot = new Map<string, Set<string>>();
+  if (realLotIds.length > 0) {
+    const { data: txRows, error: txErr } = await supabase
+      .from("lot_transactions")
+      .select("lot_id,kien_a,kien_b,kien_c,kien_d")
+      .in("lot_id", realLotIds);
+    if (txErr) throw new Error(txErr.message);
+    const sumByLot = new Map<string, { a: number; b: number; c: number; d: number }>();
+    for (const tx of txRows || []) {
+      const cur = sumByLot.get(tx.lot_id) || { a: 0, b: 0, c: 0, d: 0 };
+      cur.a += Number(tx.kien_a || 0);
+      cur.b += Number(tx.kien_b || 0);
+      cur.c += Number(tx.kien_c || 0);
+      cur.d += Number(tx.kien_d || 0);
+      sumByLot.set(tx.lot_id, cur);
+    }
+    for (const [lotId, sums] of sumByLot) {
+      const set = new Set<string>();
+      if (sums.a >= maxPerKien) set.add("a");
+      if (sums.b >= maxPerKien) set.add("b");
+      if (sums.c >= maxPerKien) set.add("c");
+      if (sums.d >= maxPerKien) set.add("d");
+      realProducedByLot.set(lotId, set);
+    }
+  }
+
+  const normalized: PendingCarryLot[] = [];
+  for (const row of candidates) {
+    const extraProduced = row.real_lot_id ? realProducedByLot.get(row.real_lot_id) : undefined;
+    const mergedUnassignable = Array.from(
+      new Set([
+        ...(row.unassignable_kien || []).map((x) => x.toLowerCase()),
+        ...(extraProduced ? [...extraProduced] : []),
+      ]),
+    );
+    const normRow: PendingCarryLot = {
+      id: row.id,
+      ma_lo: row.ma_lo,
+      num: row.num,
+      kien_a_ngan_id: row.kien_a_ngan_id,
+      kien_b_ngan_id: row.kien_b_ngan_id,
+      kien_c_ngan_id: row.kien_c_ngan_id,
+      kien_d_ngan_id: row.kien_d_ngan_id,
+      unassignable_kien: mergedUnassignable,
+      kien_allocations: row.kien_allocations ?? null,
+      max_per_kien: row.max_per_kien ?? maxPerKien,
+      carry_over_status: row.carry_over_status,
+    };
+    if (hasOpenKienOnPredRow(normRow, maxPerKien)) normalized.push(normRow);
+  }
+
+  const activeOpen = normalized
+    .filter((r) => r.carry_over_status !== "abandoned")
+    .sort((a, b) => {
+      const pa = a.carry_over_status === "pending" ? 0 : 1;
+      const pb = b.carry_over_status === "pending" ? 0 : 1;
+      return pa - pb || b.num - a.num;
+    });
+  const abandonedOpen = normalized.filter((r) => r.carry_over_status === "abandoned");
+
+  return {
+    pending: activeOpen[0] || null,
+    abandonedOpen,
+  };
+}
 
 export async function findPendingCarryLot(
   token: Token,
@@ -161,40 +316,33 @@ export async function findPendingCarryLot(
   suffix: string,
   year: string,
 ): Promise<PendingCarryLot | null> {
-  await viewer(token, factoryId);
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("lot_prediction_lots")
-    .select("id,ma_lo,num,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,unassignable_kien")
-    .eq("factory_id", factoryId)
-    .eq("loai_csr", loaiCsr)
-    .eq("loai_banh", loaiBanh)
-    .eq("suffix", suffix)
-    .eq("year", year)
-    .eq("carry_over_status", "pending")
-    .neq("trang_thai", "Hủy")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  return (data as PendingCarryLot) || null;
+  const state = await findSeriesCarryState(token, factoryId, loaiCsr, loaiBanh, suffix, year);
+  return state.pending;
 }
 
 export type PredictPreviewInput = {
   factoryId: string;
   nganId: string;
   tongKho: number;
+  dayChuyen?: string;
   loaiCsr: string;
   loaiBanh: number;
   // Số kiện sẽ được RPC gán cho ĐÚNG ngăn này nếu người dùng chọn "Tiếp tục lô dở dang" (chỉ ngăn đầu).
   continuationKienCount?: number;
+  // Khối lượng (kg) nối tiếp chính xác (bao gồm trường hợp nối kiện lẻ bành Mủ nước).
+  continuationKg?: number;
 };
 
 export type PredictPreview = {
   kienWeightKg: number;
   lotWeightKg: number;
+  maxPerKien: number;
+  loaiBanh: number;
+  capRatio: number;
   availableKg: number;
   suggestedLotCount: number;
+  suggestedTrailingKien: number;
+  suggestedTrailingBanh: number;
 };
 
 export async function previewLotPrediction(token: Token, input: PredictPreviewInput): Promise<PredictPreview> {
@@ -202,17 +350,34 @@ export async function previewLotPrediction(token: Token, input: PredictPreviewIn
   const cfg = getLoaiBanhConfig(input.loaiCsr, input.loaiBanh, await loadGradeConfigServer(input.factoryId));
   const kienW = calcKienWeightKg(cfg);
   const lotW = kienW * 4;
+  const capRatio = predictionCapRatioForLine(input.dayChuyen);
   const [existingRealKg, predictedMap, reservedKg] = await Promise.all([
     getExistingRealKg(input.factoryId, input.nganId),
     loadPredictedKgMap(input.factoryId),
     getNganReservedKg(input.factoryId, input.nganId),
   ]);
-  const capKg = Number(input.tongKho || 0) * 1.1;
-  const continuationKg = (input.continuationKienCount || 0) * kienW;
+  const capKg = Number(input.tongKho || 0) * capRatio;
+  const continuationKg =
+    input.continuationKg != null ? Number(input.continuationKg) : (input.continuationKienCount || 0) * kienW;
   const usedKg = existingRealKg + (predictedMap[input.nganId] || 0) + reservedKg + continuationKg;
   const availableKg = Math.max(0, capKg - usedKg);
-  const suggestedLotCount = Math.floor(availableKg / lotW);
-  return { kienWeightKg: kienW, lotWeightKg: lotW, availableKg, suggestedLotCount };
+  const breakdown = computeLatex3TierBreakdown({
+    availableKg,
+    loaiBanh: cfg.loai_banh,
+    maxPerKien: cfg.max_per_kien,
+    kienWeightKg: kienW,
+  });
+  return {
+    kienWeightKg: kienW,
+    lotWeightKg: lotW,
+    maxPerKien: cfg.max_per_kien,
+    loaiBanh: cfg.loai_banh,
+    capRatio,
+    availableKg,
+    suggestedLotCount: breakdown.maxFullLots,
+    suggestedTrailingKien: breakdown.maxTrailingKien,
+    suggestedTrailingBanh: isLatexDayChuyen(input.dayChuyen) ? breakdown.maxTrailingBanh : 0,
+  };
 }
 
 type CreateLotPredictionBatchInput = {
@@ -227,8 +392,11 @@ type CreateLotPredictionBatchInput = {
   year: string;
   requestedLotCount: number | null;
   carryResolution: "continue" | "skip" | null;
+  /** Chỉ định rõ lô dở dang cần nối tiếp (vd nối lại lô từng bị đánh dấu 'abandoned'). */
+  continueLotId?: string | null;
   createdBy: string | null;
   trailingKienCount: number | null;
+  trailingBanhCount?: number | null;
   closesNgan: boolean;
   overrideStartNum: number | null;
 };
@@ -256,7 +424,7 @@ async function createLotPredictionBatch(input: CreateLotPredictionBatchInput): P
     findRealContinuationForSeries(input.factoryId, input.loaiCsr, input.loaiBanh, input.suffix, input.year, cfg.max_per_kien),
   ]);
 
-  const { data, error } = await supabase.rpc("create_lot_prediction_batch", {
+  const rpcParams: Record<string, unknown> = {
     p_factory_id: input.factoryId,
     p_ngan_id: input.nganId,
     p_day_chuyen: input.dayChuyen,
@@ -278,7 +446,16 @@ async function createLotPredictionBatch(input: CreateLotPredictionBatchInput): P
     p_requested_trailing_kien: input.trailingKienCount,
     p_closes_ngan: input.closesNgan,
     p_override_start_num: input.overrideStartNum,
-  });
+  };
+  if (input.continueLotId) {
+    rpcParams.p_continue_lot_id = input.continueLotId;
+  }
+  if (isLatexDayChuyen(input.dayChuyen) || input.trailingBanhCount != null) {
+    rpcParams.p_requested_trailing_banh = input.trailingBanhCount ?? null;
+    rpcParams.p_max_per_kien = cfg.max_per_kien;
+  }
+
+  const { data, error } = await supabase.rpc("create_lot_prediction_batch", rpcParams);
 
   if (error) {
     const match = /CARRY_PENDING:([0-9a-fA-F-]+):(.+)/.exec(error.message || "");
@@ -358,6 +535,7 @@ export async function createLotPredictionBatchMulti(
       createdBy,
       requestedLotCount: remainingCap,
       carryResolution: isFirst ? input.carryResolution : "continue",
+      continueLotId: isFirst ? input.continueLotId : null,
       overrideStartNum: isFirst ? input.overrideStartNum : null,
     });
     if (!result.ok) {
@@ -415,6 +593,7 @@ export async function suggestNextLotNum(
       .eq("loai_banh", loaiBanh)
       .eq("suffix", suffix)
       .eq("year", year)
+      .neq("trang_thai", "Hủy")
       .order("num", { ascending: false })
       .limit(1)
       .maybeSingle(),
@@ -427,6 +606,7 @@ export async function suggestNextLotNum(
 export async function checkLotNumTaken(
   token: Token,
   factoryId: string,
+  loaiCsr: string,
   suffix: string,
   year: string,
   num: number,
@@ -434,9 +614,20 @@ export async function checkLotNumTaken(
   await viewer(token, factoryId);
   const maLo = suffix ? `${num}${suffix}/${year}` : `${num}/${year}`;
   const supabase = getSupabaseAdmin();
+  let lotsQuery = supabase.from("lots").select("id").eq("factory_id", factoryId).eq("ma_lo", maLo);
+  let predQuery = supabase
+    .from("lot_prediction_lots")
+    .select("id")
+    .eq("factory_id", factoryId)
+    .eq("ma_lo", maLo)
+    .neq("trang_thai", "Hủy");
+  if (loaiCsr) {
+    lotsQuery = lotsQuery.eq("loai_csr", loaiCsr);
+    predQuery = predQuery.eq("loai_csr", loaiCsr);
+  }
   const [lotsRes, predictionRes] = await Promise.all([
-    supabase.from("lots").select("id").eq("factory_id", factoryId).eq("ma_lo", maLo).maybeSingle(),
-    supabase.from("lot_prediction_lots").select("id").eq("factory_id", factoryId).eq("ma_lo", maLo).maybeSingle(),
+    lotsQuery.limit(1).maybeSingle(),
+    predQuery.limit(1).maybeSingle(),
   ]);
   return { taken: !!lotsRes.data || !!predictionRes.data, maLo };
 }
@@ -574,6 +765,8 @@ export type PredictionLotRow = {
   kien_c_batch_id: string | null;
   kien_d_batch_id: string | null;
   unassignable_kien: string[] | null;
+  kien_allocations?: KienAllocationsMap | null;
+  max_per_kien?: number | null;
   carry_over_status: string;
   trang_thai: string;
   real_lot_id: string | null;
@@ -581,6 +774,9 @@ export type PredictionLotRow = {
 };
 
 const PREDICTION_LOT_COLUMNS =
+  "id,ma_lo,num,suffix,year,loai_csr,loai_banh,boc,tham,kien_weight_kg,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,kien_a_batch_id,kien_b_batch_id,kien_c_batch_id,kien_d_batch_id,unassignable_kien,kien_allocations,max_per_kien,carry_over_status,trang_thai,real_lot_id,origin_batch_id";
+
+const PREDICTION_LOT_COLUMNS_LEGACY =
   "id,ma_lo,num,suffix,year,loai_csr,loai_banh,boc,tham,kien_weight_kg,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,kien_a_batch_id,kien_b_batch_id,kien_c_batch_id,kien_d_batch_id,unassignable_kien,carry_over_status,trang_thai,real_lot_id,origin_batch_id";
 
 async function loadLotsTouchingBatches(factoryId: string, batchIds: string[]): Promise<PredictionLotRow[]> {
@@ -589,20 +785,35 @@ async function loadLotsTouchingBatches(factoryId: string, batchIds: string[]): P
   const byId = new Map<string, PredictionLotRow>();
   for (const part of chunk(batchIds, 50)) {
     const idList = part.join(",");
-    const rows = await fetchAllPaginated<PredictionLotRow>((from, to) =>
-      supabase
-        .from("lot_prediction_lots")
-        .select(PREDICTION_LOT_COLUMNS)
-        .eq("factory_id", factoryId)
-        .or(
-          `origin_batch_id.in.(${idList}),kien_a_batch_id.in.(${idList}),kien_b_batch_id.in.(${idList}),kien_c_batch_id.in.(${idList}),kien_d_batch_id.in.(${idList})`,
-        )
-        .order("num", { ascending: true })
-        .order("id", { ascending: true })
-        .range(from, to),
-    ).catch((e) => {
-      throw new Error(errMsg(e, "Không tải được lô dự kiến."));
-    });
+    const orFilter = `origin_batch_id.in.(${idList}),last_batch_id.in.(${idList}),kien_a_batch_id.in.(${idList}),kien_b_batch_id.in.(${idList}),kien_c_batch_id.in.(${idList}),kien_d_batch_id.in.(${idList})`;
+    let rows: PredictionLotRow[];
+    try {
+      rows = await fetchAllPaginated<PredictionLotRow>((from, to) =>
+        supabase
+          .from("lot_prediction_lots")
+          .select(PREDICTION_LOT_COLUMNS)
+          .eq("factory_id", factoryId)
+          .or(orFilter)
+          .order("num", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to),
+      );
+    } catch (e) {
+      const msg = (e as { message?: string } | null)?.message || String(e);
+      if (!/kien_allocations|max_per_kien/i.test(msg)) throw new Error(errMsg(e, "Không tải được lô dự kiến."));
+      rows = await fetchAllPaginated<PredictionLotRow>((from, to) =>
+        supabase
+          .from("lot_prediction_lots")
+          .select(PREDICTION_LOT_COLUMNS_LEGACY)
+          .eq("factory_id", factoryId)
+          .or(orFilter)
+          .order("num", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to),
+      ).catch((err) => {
+        throw new Error(errMsg(err, "Không tải được lô dự kiến."));
+      });
+    }
     for (const r of rows) byId.set(r.id, r);
   }
   return [...byId.values()].sort((a, b) => a.num - b.num);
@@ -745,6 +956,361 @@ export async function reopenNganPrediction(token: Token, factoryId: string, ngan
   return { ok: true };
 }
 
+export type NganLabelFillLookup = {
+  id: string;
+  ma_ngan: string;
+  ten_ngan: string;
+  tongKho: number;
+  /** Map `${ma_lo}|${A|B|C|D}` -> tỷ lệ % lũy kế TOÀN CỤC của ngăn tại đúng kiện đó (theo thứ tự sản xuất). */
+  pctByMaLoKien: Record<string, number>;
+};
+
+const KIEN_UPPER_LIST = ["A", "B", "C", "D"] as const;
+const KIEN_ORDER_MAP: Record<string, number> = { A: 0, B: 1, C: 2, D: 3 };
+
+// Tính tỷ lệ % lũy kế TOÀN CỤC theo từng ngăn cho màn in nhãn QR:
+// Thay vì lấy "tổng mọi lô dự kiến khác của ngăn" làm baseline (gây lỗi in lại đợt cũ bị cộng
+// luôn các lô đứng sau như 2255cs… vào 2254cs → 102%/104%), hàm gom TOÀN BỘ kiện thật + dự kiến
+// của từng ngăn, sắp đúng thứ tự sản xuất (year, num, suffix, A→B→C→D) rồi cộng dồn từ 0.
+export async function loadNganLabelFillLookup(
+  token: Token,
+  factoryId: string,
+  nganIds: string[],
+): Promise<Record<string, NganLabelFillLookup>> {
+  await viewer(token, factoryId);
+  const uniqNganIds = Array.from(new Set(nganIds.filter(Boolean)));
+  if (uniqNganIds.length === 0) return {};
+
+  const supabase = getSupabaseAdmin();
+  const [ngans, grade] = await Promise.all([
+    loadNgansByIds(factoryId, uniqNganIds),
+    loadGradeConfigServer(factoryId),
+  ]);
+  const nganIdSet = new Set(uniqNganIds);
+
+  type TxJoinRow = {
+    id: string;
+    lot_id: string;
+    ngan_id: string | null;
+    kien_a: number;
+    kien_b: number;
+    kien_c: number;
+    kien_d: number;
+    so_kg: number;
+    ngay_nhap: string | null;
+    created_at: string | null;
+    lots: {
+      id: string;
+      factory_id: string;
+      ma_lo: string;
+      num: number;
+      suffix: string | null;
+      year: string | null;
+      loai_csr: string;
+      loai_banh: number;
+      trang_thai: string;
+    };
+  };
+
+  type PredNganRow = {
+    id: string;
+    ma_lo: string;
+    num: number;
+    suffix: string | null;
+    year: string | null;
+    kien_weight_kg: number;
+    kien_a_ngan_id: string | null;
+    kien_b_ngan_id: string | null;
+    kien_c_ngan_id: string | null;
+    kien_d_ngan_id: string | null;
+    unassignable_kien: string[] | null;
+    kien_allocations?: KienAllocationsMap | null;
+    real_lot_id: string | null;
+  };
+
+  const txRows: TxJoinRow[] = [];
+  const predById = new Map<string, PredNganRow>();
+  for (const part of chunk(uniqNganIds, 50)) {
+    const idList = part.join(",");
+    const fetchPred = async (withAllocs: boolean) =>
+      fetchAllPaginated<PredNganRow>((from, to) => {
+        const base = supabase.from("lot_prediction_lots");
+        const q = withAllocs
+          ? base.select(
+              "id,ma_lo,num,suffix,year,kien_weight_kg,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,unassignable_kien,kien_allocations,real_lot_id",
+            )
+          : base.select(
+              "id,ma_lo,num,suffix,year,kien_weight_kg,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,unassignable_kien,real_lot_id",
+            );
+        return q
+          .eq("factory_id", factoryId)
+          .neq("trang_thai", "Hủy")
+          .or(
+            `kien_a_ngan_id.in.(${idList}),kien_b_ngan_id.in.(${idList}),kien_c_ngan_id.in.(${idList}),kien_d_ngan_id.in.(${idList})`,
+          )
+          .order("id", { ascending: true })
+          .range(from, to);
+      });
+    const [txPart, predPart] = await Promise.all([
+      fetchAllPaginated<TxJoinRow>((from, to) =>
+        supabase
+          .from("lot_transactions")
+          .select(
+            "id,lot_id,ngan_id,kien_a,kien_b,kien_c,kien_d,so_kg,ngay_nhap,created_at,lots!inner(id,factory_id,ma_lo,num,suffix,year,loai_csr,loai_banh,trang_thai)",
+          )
+          .in("ngan_id", part)
+          .eq("lots.factory_id", factoryId)
+          .order("id", { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{ data: TxJoinRow[] | null; error: unknown }>,
+      ).catch((e) => {
+        throw new Error(errMsg(e, "Không tải được giao dịch ngăn."));
+      }),
+      fetchPred(true).catch((e) => {
+        const msg = (e as { message?: string } | null)?.message || String(e);
+        if (/kien_allocations/i.test(msg)) return fetchPred(false);
+        throw new Error(errMsg(e, "Không tải được dự đoán của ngăn."));
+      }),
+    ]);
+    txRows.push(...txPart);
+    for (const p of predPart) predById.set(p.id, p);
+  }
+
+  // Tải đủ giao dịch cho các lô liên quan (lô Dở dang + lô dự kiến đã có real_lot_id) để:
+  // (1) tính đúng KL giữ chỗ của kiện dở dang 1 phần; (2) biết kiện nào đã sản xuất thật ở ngăn khác.
+  const detailLotIds = Array.from(
+    new Set([
+      ...txRows.filter((t) => t.lots.trang_thai === "Dở dang").map((t) => t.lot_id),
+      ...[...predById.values()].map((p) => p.real_lot_id).filter((id): id is string => !!id),
+    ]),
+  );
+  type SimpleTx = {
+    id: string;
+    lot_id: string;
+    ngan_id: string | null;
+    kien_a: number;
+    kien_b: number;
+    kien_c: number;
+    kien_d: number;
+    ngay_nhap: string | null;
+    created_at: string | null;
+  };
+  const allTxByLotId = new Map<string, SimpleTx[]>();
+  for (const part of chunk(detailLotIds)) {
+    const rows = await fetchAllPaginated<SimpleTx>((from, to) =>
+      supabase
+        .from("lot_transactions")
+        .select("id,lot_id,ngan_id,kien_a,kien_b,kien_c,kien_d,ngay_nhap,created_at")
+        .in("lot_id", part)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ).catch((e) => {
+      throw new Error(errMsg(e, "Không tải được giao dịch lô."));
+    });
+    for (const r of rows) {
+      const arr = allTxByLotId.get(r.lot_id);
+      if (arr) arr.push(r);
+      else allTxByLotId.set(r.lot_id, [r]);
+    }
+  }
+
+  const cmpNullable = (a: string | null, b: string | null) => {
+    if (a === b) return 0;
+    if (a === null) return 1;
+    if (b === null) return -1;
+    return a < b ? -1 : 1;
+  };
+
+  // Kiện đã sản xuất thật trên BẤT KỲ ngăn nào (theo real_lot_id)
+  const producedAnywhere = new Map<string, Set<string>>();
+  for (const [lotId, list] of allTxByLotId.entries()) {
+    const set = new Set<string>();
+    for (const tx of list) {
+      if (Number(tx.kien_a || 0) > 0) set.add("A");
+      if (Number(tx.kien_b || 0) > 0) set.add("B");
+      if (Number(tx.kien_c || 0) > 0) set.add("C");
+      if (Number(tx.kien_d || 0) > 0) set.add("D");
+    }
+    producedAnywhere.set(lotId, set);
+  }
+
+  type TimelineEntry = {
+    maLo: string;
+    year: string;
+    num: number;
+    suffix: string;
+    kien: "A" | "B" | "C" | "D";
+    kg: number;
+  };
+  const entriesByNgan = new Map<string, Map<string, TimelineEntry>>();
+  const unallocatedKgByNgan = new Map<string, number>();
+  const ensureNganMap = (nid: string) => {
+    let m = entriesByNgan.get(nid);
+    if (!m) {
+      m = new Map<string, TimelineEntry>();
+      entriesByNgan.set(nid, m);
+    }
+    return m;
+  };
+
+  // Bước 1: giao dịch sản xuất thật theo từng ngăn
+  const dodangMetaById = new Map<string, TxJoinRow["lots"]>();
+  for (const tx of txRows) {
+    const nid = tx.ngan_id;
+    if (!nid || !nganIdSet.has(nid)) continue;
+    if (tx.lots.trang_thai === "Dở dang") dodangMetaById.set(tx.lot_id, tx.lots);
+    const counts = [
+      Number(tx.kien_a || 0),
+      Number(tx.kien_b || 0),
+      Number(tx.kien_c || 0),
+      Number(tx.kien_d || 0),
+    ];
+    const sumBanh = counts[0] + counts[1] + counts[2] + counts[3];
+    const soKg = Number(tx.so_kg || 0);
+    if (sumBanh <= 0) {
+      if (soKg > 0) unallocatedKgByNgan.set(nid, (unallocatedKgByNgan.get(nid) || 0) + soKg);
+      continue;
+    }
+    const nMap = ensureNganMap(nid);
+    KIEN_UPPER_LIST.forEach((L, idx) => {
+      const val = counts[idx];
+      if (val <= 0) return;
+      const partKg = soKg * (val / sumBanh);
+      const key = `${tx.lots.ma_lo}|${L}`;
+      const existing = nMap.get(key);
+      if (existing) {
+        existing.kg += partKg;
+      } else {
+        nMap.set(key, {
+          maLo: tx.lots.ma_lo,
+          year: tx.lots.year || "",
+          num: Number(tx.lots.num || 0),
+          suffix: tx.lots.suffix || "",
+          kien: L,
+          kg: partKg,
+        });
+      }
+    });
+  }
+
+  // Bước 2: cộng phần bành còn thiếu ("có chủ") của kiện dở dang 1 phần vào đúng ngăn gốc
+  for (const [lotId, lot] of dodangMetaById.entries()) {
+    const cfg = getLoaiBanhConfig(lot.loai_csr, lot.loai_banh, grade);
+    const txs = [...(allTxByLotId.get(lotId) || [])].sort(
+      (a, b) => cmpNullable(a.ngay_nhap, b.ngay_nhap) || cmpNullable(a.created_at, b.created_at),
+    );
+    KIEN_UPPER_LIST.forEach((L, idx) => {
+      const col = `kien_${KIEN_LETTERS_LOWER[idx]}` as "kien_a";
+      let sum = 0;
+      let originNganId: string | null = null;
+      for (const tx of txs) {
+        const val = Number(tx[col] || 0);
+        if (val > 0) {
+          sum += val;
+          originNganId = tx.ngan_id;
+        }
+      }
+      if (sum > 0 && sum < cfg.max_per_kien && originNganId && nganIdSet.has(originNganId)) {
+        const missingKg = (cfg.max_per_kien - sum) * Number(lot.loai_banh);
+        const nMap = ensureNganMap(originNganId);
+        const key = `${lot.ma_lo}|${L}`;
+        const existing = nMap.get(key);
+        if (existing) existing.kg += missingKg;
+        else {
+          nMap.set(key, {
+            maLo: lot.ma_lo,
+            year: lot.year || "",
+            num: Number(lot.num || 0),
+            suffix: lot.suffix || "",
+            kien: L,
+            kg: missingKg,
+          });
+        }
+      }
+    });
+  }
+
+  // Bước 3: toàn bộ kiện dự kiến còn hiệu lực của ngăn (chưa có bành thật) — hỗ trợ kiện chia bành (kien_allocations)
+  for (const pred of predById.values()) {
+    const unassignable = new Set((pred.unassignable_kien || []).map((x) => x.toUpperCase()));
+    const prodSet = pred.real_lot_id ? producedAnywhere.get(pred.real_lot_id) : undefined;
+    const w = Number(pred.kien_weight_kg || 0);
+    const allocs = pred.kien_allocations || {};
+    KIEN_UPPER_LIST.forEach((L, idx) => {
+      const lower = KIEN_LETTERS_LOWER[idx];
+      if (unassignable.has(L)) return;
+      if (prodSet?.has(L)) return;
+      const list = Array.isArray(allocs[lower]) ? allocs[lower]! : [];
+      if (list.length > 0) {
+        const kgByNgan = new Map<string, number>();
+        for (const e of list) {
+          if (e.ngan_id && nganIdSet.has(e.ngan_id) && Number(e.kg || 0) > 0) {
+            kgByNgan.set(e.ngan_id, (kgByNgan.get(e.ngan_id) || 0) + Number(e.kg));
+          }
+        }
+        for (const [nid, partialKg] of kgByNgan) {
+          const nMap = ensureNganMap(nid);
+          const key = `${pred.ma_lo}|${L}`;
+          if (nMap.has(key)) continue;
+          nMap.set(key, {
+            maLo: pred.ma_lo,
+            year: pred.year || "",
+            num: Number(pred.num || 0),
+            suffix: pred.suffix || "",
+            kien: L,
+            kg: partialKg,
+          });
+        }
+        return;
+      }
+      const nid = pred[`kien_${lower}_ngan_id` as "kien_a_ngan_id"];
+      if (!nid || !nganIdSet.has(nid)) return;
+      const nMap = ensureNganMap(nid);
+      const key = `${pred.ma_lo}|${L}`;
+      if (nMap.has(key)) return;
+      nMap.set(key, {
+        maLo: pred.ma_lo,
+        year: pred.year || "",
+        num: Number(pred.num || 0),
+        suffix: pred.suffix || "",
+        kien: L,
+        kg: w,
+      });
+    });
+  }
+
+  // Bước 4: sắp toàn cục từng ngăn theo (year, num, suffix, A→B→C→D) và tính % lũy kế
+  const result: Record<string, NganLabelFillLookup> = {};
+  for (const n of ngans) {
+    const tongKho = Number(n.tong_kho || 0);
+    const nMap = entriesByNgan.get(n.id);
+    const sorted = nMap
+      ? [...nMap.values()].sort(
+          (a, b) =>
+            a.year.localeCompare(b.year, undefined, { numeric: true }) ||
+            a.num - b.num ||
+            a.suffix.localeCompare(b.suffix) ||
+            KIEN_ORDER_MAP[a.kien] - KIEN_ORDER_MAP[b.kien],
+        )
+      : [];
+    let cumulativeKg = unallocatedKgByNgan.get(n.id) || 0;
+    const pctByMaLoKien: Record<string, number> = {};
+    for (const e of sorted) {
+      cumulativeKg += e.kg;
+      if (tongKho > 0) {
+        pctByMaLoKien[`${e.maLo}|${e.kien}`] = (cumulativeKg / tongKho) * 100;
+      }
+    }
+    result[n.id] = {
+      id: n.id,
+      ma_ngan: n.ma_ngan,
+      ten_ngan: n.ten_ngan,
+      tongKho,
+      pctByMaLoKien,
+    };
+  }
+  return result;
+}
+
 export type NganCumulativeBaseline = {
   id: string;
   ma_ngan: string;
@@ -819,7 +1385,7 @@ export async function deletePredictionBatch(token: Token, factoryId: string, bat
 
   const { data: batch, error: batchErr } = await supabase
     .from("lot_prediction_batches")
-    .select("id,transfer_group_id")
+    .select("id,transfer_group_id,carry_from_prediction_lot_id")
     .eq("id", batchId)
     .eq("factory_id", factoryId)
     .maybeSingle();
@@ -842,16 +1408,34 @@ export async function deletePredictionBatch(token: Token, factoryId: string, bat
     return { ok: false, message: "Đợt này có kiện đã được chuyển / nối tiếp sang đợt khác — không xoá được." };
   }
 
-  const { data: kienTouchedLots, error: kienTouchedErr } = await supabase
+  const kienTouchedQuery = await supabase
     .from("lot_prediction_lots")
     .select(
-      "id,real_lot_id,origin_batch_id,unassignable_kien,carry_over_status,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,kien_a_batch_id,kien_b_batch_id,kien_c_batch_id,kien_d_batch_id",
+      "id,real_lot_id,origin_batch_id,unassignable_kien,carry_over_status,kien_allocations,max_per_kien,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,kien_a_batch_id,kien_b_batch_id,kien_c_batch_id,kien_d_batch_id",
     )
     .eq("factory_id", factoryId)
     .neq("origin_batch_id", batchId)
     .or(
       `kien_a_batch_id.eq.${batchId},kien_b_batch_id.eq.${batchId},kien_c_batch_id.eq.${batchId},kien_d_batch_id.eq.${batchId}`,
     );
+  let kienTouchedLots: Record<string, unknown>[] | null = (kienTouchedQuery.data as Record<string, unknown>[] | null) ?? null;
+  let kienTouchedErr = kienTouchedQuery.error;
+  let hasAllocCol = true;
+  if (kienTouchedErr && /kien_allocations|max_per_kien/i.test(kienTouchedErr.message)) {
+    hasAllocCol = false;
+    const legacy = await supabase
+      .from("lot_prediction_lots")
+      .select(
+        "id,real_lot_id,origin_batch_id,unassignable_kien,carry_over_status,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,kien_a_batch_id,kien_b_batch_id,kien_c_batch_id,kien_d_batch_id",
+      )
+      .eq("factory_id", factoryId)
+      .neq("origin_batch_id", batchId)
+      .or(
+        `kien_a_batch_id.eq.${batchId},kien_b_batch_id.eq.${batchId},kien_c_batch_id.eq.${batchId},kien_d_batch_id.eq.${batchId}`,
+      );
+    kienTouchedLots = (legacy.data as Record<string, unknown>[] | null) ?? null;
+    kienTouchedErr = legacy.error;
+  }
   if (kienTouchedErr) return { ok: false, message: kienTouchedErr.message };
   if ((kienTouchedLots || []).some((l) => l.real_lot_id)) {
     return {
@@ -862,20 +1446,54 @@ export async function deletePredictionBatch(token: Token, factoryId: string, bat
 
   for (const lot of kienTouchedLots || []) {
     const revertPayload: Record<string, unknown> = { last_batch_id: lot.origin_batch_id };
-    const unassignable = new Set(((lot.unassignable_kien as string[] | null) || []).map((x) => x.toLowerCase()));
+    const existingAllocs: KienAllocationsMap = hasAllocCol && lot.kien_allocations
+      ? { ...(lot.kien_allocations as KienAllocationsMap) }
+      : {};
+    let allocChanged = false;
+
     KIEN_NGAN_KEYS.forEach((nganKey, i) => {
       const batchKey = KIEN_BATCH_KEYS[i];
-      if ((lot as Record<string, unknown>)[batchKey] === batchId) {
+      const letter = KIEN_LETTERS_LOWER[i];
+      const letterEntries = Array.isArray(existingAllocs[letter]) ? existingAllocs[letter]! : [];
+      if (letterEntries.length > 0 && letterEntries.some((e) => e.batch_id === batchId)) {
+        const remaining = letterEntries.filter((e) => e.batch_id !== batchId);
+        allocChanged = true;
+        if (remaining.length > 0) {
+          existingAllocs[letter] = remaining;
+          revertPayload[nganKey] = remaining[0].ngan_id;
+          revertPayload[batchKey] = remaining[remaining.length - 1].batch_id;
+        } else {
+          delete existingAllocs[letter];
+          revertPayload[nganKey] = null;
+          revertPayload[batchKey] = null;
+        }
+      } else if (lot[batchKey] === batchId) {
         revertPayload[nganKey] = null;
         revertPayload[batchKey] = null;
       }
     });
-    const allFilledAfterRevert = KIEN_NGAN_KEYS.every((nganKey, i) => {
-      const value = nganKey in revertPayload ? revertPayload[nganKey] : (lot as Record<string, unknown>)[nganKey];
-      return !!value || unassignable.has(KIEN_LETTERS_LOWER[i]);
-    });
-    revertPayload.carry_over_status = allFilledAfterRevert ? "none" : "pending";
-    const { error: revertErr } = await supabase.from("lot_prediction_lots").update(revertPayload).eq("id", lot.id);
+
+    if (hasAllocCol && allocChanged) {
+      revertPayload.kien_allocations = existingAllocs;
+    }
+
+    const openAfterRevert = computeCarryOpenSlots(
+      {
+        kien_a_ngan_id: ("kien_a_ngan_id" in revertPayload ? revertPayload.kien_a_ngan_id : lot.kien_a_ngan_id) as string | null,
+        kien_b_ngan_id: ("kien_b_ngan_id" in revertPayload ? revertPayload.kien_b_ngan_id : lot.kien_b_ngan_id) as string | null,
+        kien_c_ngan_id: ("kien_c_ngan_id" in revertPayload ? revertPayload.kien_c_ngan_id : lot.kien_c_ngan_id) as string | null,
+        kien_d_ngan_id: ("kien_d_ngan_id" in revertPayload ? revertPayload.kien_d_ngan_id : lot.kien_d_ngan_id) as string | null,
+        unassignable_kien: (lot.unassignable_kien as string[] | null) || null,
+        kien_allocations: hasAllocCol ? existingAllocs : null,
+        max_per_kien: (lot.max_per_kien as number | null) ?? null,
+      },
+      36,
+    );
+    revertPayload.carry_over_status = openAfterRevert.length === 0 ? "none" : "pending";
+    const { error: revertErr } = await supabase
+      .from("lot_prediction_lots")
+      .update(revertPayload)
+      .eq("id", String(lot.id));
     if (revertErr) return { ok: false, message: revertErr.message };
   }
 
@@ -900,6 +1518,53 @@ export async function deletePredictionBatch(token: Token, factoryId: string, bat
       .eq("factory_id", factoryId)
       .eq("origin_batch_id", batchId);
     if (delLotsErr) return { ok: false, message: delLotsErr.message };
+  }
+
+  // Nếu đợt bị xóa từng đánh dấu 'abandoned' cho lô dở dang trước đó (do chọn Bỏ qua) và lô
+  // đó vẫn còn kiện trống, khôi phục lại 'pending' để đợt tiếp theo có thể nối tiếp bình thường.
+  if (batch.carry_from_prediction_lot_id) {
+    const prevCarryQ = await supabase
+      .from("lot_prediction_lots")
+      .select(
+        "id,trang_thai,carry_over_status,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,unassignable_kien,kien_allocations,max_per_kien",
+      )
+      .eq("id", batch.carry_from_prediction_lot_id)
+      .eq("factory_id", factoryId)
+      .maybeSingle();
+    let prevCarry = prevCarryQ.data as {
+      id: string;
+      trang_thai: string;
+      carry_over_status: string;
+      kien_a_ngan_id: string | null;
+      kien_b_ngan_id: string | null;
+      kien_c_ngan_id: string | null;
+      kien_d_ngan_id: string | null;
+      unassignable_kien: string[] | null;
+      kien_allocations?: KienAllocationsMap | null;
+      max_per_kien?: number | null;
+    } | null;
+    if (prevCarryQ.error && /kien_allocations|max_per_kien/i.test(prevCarryQ.error.message)) {
+      const legacyPrev = await supabase
+        .from("lot_prediction_lots")
+        .select(
+          "id,trang_thai,carry_over_status,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,unassignable_kien",
+        )
+        .eq("id", batch.carry_from_prediction_lot_id)
+        .eq("factory_id", factoryId)
+        .maybeSingle();
+      prevCarry = legacyPrev.data as typeof prevCarry;
+    }
+    if (
+      prevCarry &&
+      prevCarry.trang_thai !== "Hủy" &&
+      prevCarry.carry_over_status === "abandoned" &&
+      hasOpenKienOnPredRow(prevCarry, Number(prevCarry.max_per_kien || 36))
+    ) {
+      await supabase
+        .from("lot_prediction_lots")
+        .update({ carry_over_status: "pending" })
+        .eq("id", prevCarry.id);
+    }
   }
 
   const { error: delBatchErr } = await supabase.from("lot_prediction_batches").delete().eq("id", batchId).eq("factory_id", factoryId);

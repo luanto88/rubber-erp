@@ -569,7 +569,7 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
                   label="Ngày xé"
                   value={ngan.xe_tu_ngay ? `${formatStorageDate(ngan.xe_tu_ngay)}${ngan.xe_den_ngay ? ` → ${formatStorageDate(ngan.xe_den_ngay)}` : ""}` : "—"}
                 />
-                {ngan.ghi_chu && <MetaRow label="Ký hiệu KT" value={ngan.ghi_chu} />}
+                {ngan.ghi_chu && <MetaRow label="Mã nguồn gốc" value={ngan.ghi_chu} />}
                 {ngan.ghi_chu_tu_do && <MetaRow label="Ghi chú" value={ngan.ghi_chu_tu_do} />}
               </MetaList>
             </InspectorCard>

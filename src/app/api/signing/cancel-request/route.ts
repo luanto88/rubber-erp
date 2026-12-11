@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { requireAuthUser, supabaseAdmin } from "@/app/api/account/_lib/security"
 import { cancelSigningRequest } from "@/lib/signing/requests"
 import { syncProductReportFromSigning } from "@/lib/product-report-sign/server"
+import { syncLatexF14FromSigning } from "@/lib/latex/f14-sign-server"
 
 export const dynamic = "force-dynamic"
 
@@ -38,6 +39,7 @@ export async function POST(req: NextRequest) {
       factoryId: force ? (profile?.factory_id as string | undefined) : undefined,
     })
     await syncProductReportFromSigning(yeuCauId)
+    await syncLatexF14FromSigning(yeuCauId)
     return NextResponse.json(result)
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "Lỗi server" }, { status: 400 })

@@ -8,6 +8,7 @@ export type ApprovalSnapshotKind =
   | "inventory_receipt"
   | "inventory_issue"
   | "inventory_transfer"
+  | "latex_f04"
 
 export const APPROVAL_SNAPSHOT_KINDS: ApprovalSnapshotKind[] = [
   "dispatch",
@@ -16,12 +17,13 @@ export const APPROVAL_SNAPSHOT_KINDS: ApprovalSnapshotKind[] = [
   "inventory_receipt",
   "inventory_issue",
   "inventory_transfer",
+  "latex_f04",
 ]
 
 export const APPROVAL_SNAPSHOT_BUCKET = "approval-snapshots"
 export const APPROVAL_SNAPSHOT_TABLE = "approval_snapshots"
 
-export type ApprovalEventKind = "ghi_so" | "duyet"
+export type ApprovalEventKind = "ghi_so" | "duyet" | "duyet_tiep_nhan" | "chot_can_doi"
 /** 1 thao tác đã thực hiện trên phiếu — in thành dấu bảo chứng. `luc` = ISO timestamp. */
 export type ApprovalEvent = { kind: ApprovalEventKind; ten: string; luc: string }
 
@@ -32,6 +34,7 @@ export const APPROVAL_SNAPSHOT_LABEL: Record<ApprovalSnapshotKind, string> = {
   inventory_receipt: "Phiếu nhập kho",
   inventory_issue: "Phiếu xuất kho",
   inventory_transfer: "Phiếu chuyển kho",
+  latex_f04: "Phiếu tiếp nhận đánh đông (F04)",
 }
 
 /** Quyền xem (và sinh bản cứng lần đầu) theo loại phiếu. */
@@ -42,11 +45,14 @@ export const APPROVAL_SNAPSHOT_VIEW_PERMISSIONS: Record<ApprovalSnapshotKind, st
   inventory_receipt: ["inventory.view"],
   inventory_issue: ["inventory.view"],
   inventory_transfer: ["inventory.view"],
+  latex_f04: ["storage.view", "storage.create", "storage.edit", "storage.latex_f04_approve", "iso.view_library", "iso.forms.view_all"],
 }
 
 export const APPROVAL_EVENT_VERB: Record<ApprovalEventKind, string> = {
   ghi_so: "đã ghi sổ vào lúc",
   duyet: "đã duyệt vào lúc",
+  duyet_tiep_nhan: "đã duyệt tiếp nhận vào lúc",
+  chot_can_doi: "đã chốt cân đối vào lúc",
 }
 
 export function isApprovalSnapshotKind(v: unknown): v is ApprovalSnapshotKind {

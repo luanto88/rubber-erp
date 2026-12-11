@@ -20,14 +20,14 @@ export type SystemSignRole = {
   vaiTro: "ky" | "phe_duyet"
 }
 
-export type SystemReportLoai = "product_f11" | "product_f12"
+export type SystemReportLoai = "product_f11" | "product_f12" | "latex_f14"
 
 export type SystemReportConfig = {
   loai: SystemReportLoai
   maTaiLieu: string
   tenPhieu: string
-  /** Bản cứng tương ứng (product_shift_report_snapshots.loai). */
-  snapshotKind: "F11" | "F12"
+  /** Bản cứng tương ứng. */
+  snapshotKind: "F11" | "F12" | "F14"
   /** Cột trái → phải trên phiếu. */
   roles: SystemSignRole[]
 }
@@ -37,6 +37,13 @@ const GIAM_DOC: SystemSignRole = {
   key: "giam_doc",
   nhan: "GIÁM ĐỐC NHÀ MÁY",
   nhanChon: "Giám đốc",
+  thuTu: 20,
+  vaiTro: "phe_duyet",
+}
+const BAN_GIAM_DOC: SystemSignRole = {
+  key: "giam_doc",
+  nhan: "BAN GIÁM ĐỐC",
+  nhanChon: "Ban giám đốc",
   thuTu: 20,
   vaiTro: "phe_duyet",
 }
@@ -55,6 +62,13 @@ export const SYSTEM_REPORTS: Record<SystemReportLoai, SystemReportConfig> = {
     tenPhieu: "Báo cáo sản xuất hằng ngày",
     snapshotKind: "F12",
     roles: [NGUOI_LAP, GIAM_DOC],
+  },
+  latex_f14: {
+    loai: "latex_f14",
+    maTaiLieu: "NMCB-QT01-F14",
+    tenPhieu: "Sổ theo dõi hóa chất đánh đông",
+    snapshotKind: "F14",
+    roles: [NGUOI_LAP, BAN_GIAM_DOC],
   },
 }
 

@@ -178,11 +178,15 @@ export async function saveLotTransaction(input: SaveLotTransactionInput) {
     const kienC = transaction.kien_c ?? 0;
     const kienD = transaction.kien_d ?? 0;
 
-    const { data: matchingLots, error: findLotError } = await supabase
+    let findLotQuery = supabase
       .from("lots")
       .select("id, factory_id, ma_lo, trang_thai, tong_banh, created_at, updated_at, loai_csr, loai_banh, boc")
       .eq("factory_id", lot.factory_id)
       .eq("ma_lo", maLo);
+    if (lot.loai_csr) {
+      findLotQuery = findLotQuery.eq("loai_csr", lot.loai_csr);
+    }
+    const { data: matchingLots, error: findLotError } = await findLotQuery;
 
     if (findLotError) throw new Error(`Khong tim duoc lo ${maLo}: ${findLotError.message}`);
 

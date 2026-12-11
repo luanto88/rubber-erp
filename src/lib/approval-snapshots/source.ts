@@ -104,6 +104,53 @@ export async function loadApprovalSourceState(
     }
   }
 
+  if (loai === "latex_f04") {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nguonId)) return EMPTY
+    const [{ data: appr, error: apprErr }, { data: tankRows, error: tankErr }] = await Promise.all([
+      sb
+        .from("latex_day_approvals")
+        .select("trang_thai, tiep_nhan_ten, tiep_nhan_luc, can_doi_ten, can_doi_luc")
+        .eq("factory_id", factoryId)
+        .eq("ngay", nguonId)
+        .maybeSingle(),
+      sb
+        .from("latex_tanks")
+        .select("id, ngan_id, ma_ho, csr_du_kien, nguon_goc, the_tich_lit, drc_ho_pct, c_formic_pct, ph_dau, ph_co_has, mooney_test_nhanh, thoi_gian_say, so_muong, ghi_chu, updated_at")
+        .eq("factory_id", factoryId)
+        .eq("ngay_danh_dong", nguonId)
+        .order("id"),
+    ])
+    if (tankErr) throw new Error(tankErr.message)
+    if (apprErr && !/latex_day_approvals|does not exist/i.test(apprErr.message)) throw new Error(apprErr.message)
+    const tanks = (tankRows || []) as { id: string; ngan_id: string }[]
+    const tankIds = tanks.map((t) => t.id)
+    const nganIds = tanks.map((t) => t.ngan_id)
+    const [chemRes, lpRes, txRes] = tankIds.length > 0
+      ? await Promise.all([
+          sb.from("latex_tank_chemicals").select("tank_id, slot_code, item_id, c_pct, su_dung_kg, do_ho_kg, lo_hc").in("tank_id", tankIds).order("id"),
+          sb.from("latex_tank_lp152").select("tank_id, chem_code, lp152_g_per_tan").in("tank_id", tankIds).order("tank_id"),
+          sb.from("lot_transactions").select("ngan_id, lot_id, so_kg").in("ngan_id", nganIds).order("id"),
+        ])
+      : [{ data: [] }, { data: [] }, { data: [] }]
+    const events: ApprovalEvent[] = []
+    if (appr?.tiep_nhan_luc) {
+      events.push({ kind: "duyet_tiep_nhan", ten: (appr.tiep_nhan_ten as string) || "Người duyệt", luc: appr.tiep_nhan_luc as string })
+    }
+    if (appr?.can_doi_luc) {
+      events.push({ kind: "chot_can_doi", ten: (appr.can_doi_ten as string) || "Người duyệt", luc: appr.can_doi_luc as string })
+    }
+    const [y, m, d] = nguonId.split("-")
+    return {
+      exists: tanks.length > 0 || events.length > 0,
+      eligible: events.length > 0,
+      events,
+      maPhieu: `F04-${d}${m}${y.slice(-2)}`,
+      ngay: nguonId,
+      // Sửa hồ / hóa chất / phát sinh thành phẩm sau duyệt ⇒ dấu vân tay đổi ⇒ báo tạo bản cứng mới / duyệt lại.
+      version: fingerprint([tanks, chemRes.data || [], lpRes.data || [], txRes.data || []]),
+    }
+  }
+
   if (loai === "export_order") {
     const { data, error } = await sb
       .from("export_orders")

@@ -487,7 +487,7 @@ export function OutputForm({ record, factoryId, initialDate, onSave, onClose }: 
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-bold text-slate-600 block mb-1.5">Ký hiệu kỹ thuật</label>
+              <label className="text-xs font-bold text-slate-600 block mb-1.5">Mã nguồn gốc</label>
               <RequiredNoteSelect
                 factoryId={factoryId}
                 value={form.ghi_chu}

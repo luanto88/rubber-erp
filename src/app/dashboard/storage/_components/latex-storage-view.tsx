@@ -1,8 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
-import { Clock, Droplets, Factory, FlaskConical, Lock, Plus, RefreshCw, Search, Truck } from "lucide-react"
+import { Activity, Beaker, CheckCircle2, ClipboardCheck, Clock, Droplets, Factory, FileText, FlaskConical, Lock, Plus, RefreshCw, Search, Truck } from "lucide-react"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { FilterBar } from "@/app/dashboard/_components/filter-bar"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
@@ -16,7 +16,7 @@ import { ExpandableRow, ExpandAllToggle, ExpandHeaderCell } from "@/app/dashboar
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { getFreshAuthSession, hasPermission, type SessionUser } from "@/lib/auth"
 import { supabase } from "@/lib/supabase"
-import { getFactoryTodayISO } from "@/lib/date-utils"
+import { getFactoryTodayISO, getPrevMonthStartToTodayISO } from "@/lib/date-utils"
 import { loadGradeConfig } from "@/lib/product-grade-client"
 import { resolveFactoryPrefix } from "@/lib/product-grade"
 import { getLoaiCSRByDayChuyen } from "@/lib/product-lot-config"
@@ -28,19 +28,25 @@ import {
   STORAGE_STATUS_RECEIVING,
 } from "@/lib/storage-status"
 import {
+  approveLatexF04CanDoi,
+  approveLatexF04TiepNhan,
   closeLatexTank,
   deleteLatexTank,
   LATEX_TANK_POSITIONS,
+  loadLatexDayApprovals,
   loadLatexTankRows,
   nguonGocLabel,
   promoteReadyLatexTanks,
   reopenLatexTank,
   type LatexTankRow,
 } from "@/lib/latex/tanks-client"
+import type { LatexDayApproval } from "@/lib/latex/f04-model"
 import { productionStartAt } from "@/lib/latex/schedule"
 import { LatexTankForm, fmtTime } from "./latex-tank-form"
 import { LatexLp152Stats } from "./latex-lp152-stats"
-import { syncLatexToProduction } from "../latex-actions"
+import { LatexMooneyDashboard } from "./latex-mooney-dashboard"
+import { LatexChemicalsLedger } from "./latex-chemicals-ledger"
+import { cancelLatexTankChemicals, syncLatexToProduction } from "../latex-actions"
 
 const fmtDate = (iso: string | null | undefined) => {
   const v = String(iso || "").slice(0, 10)
@@ -57,25 +63,38 @@ type Props = {
   currentUser: SessionUser | null
   /** Số chuyến Mủ nước chưa vào hồ (tái dùng unassignedSummary của trang) */
   unassignedTotal: number
+  /** Danh sách chứng nhận từ cấu hình nhà máy & hậu tố */
+  chungNhanOptions?: string[]
 }
 
-export function LatexStorageView({ factoryId, currentUser, unassignedTotal }: Props) {
+export function LatexStorageView({ factoryId, currentUser, unassignedTotal, chungNhanOptions }: Props) {
   const isAdmin = currentUser?.role === "admin"
   const canCreate = hasPermission(currentUser, "storage.create")
   const canEdit = canCreate || hasPermission(currentUser, "storage.edit")
   const canDelete = hasPermission(currentUser, "storage.delete")
   const canLp152 = isAdmin || hasPermission(currentUser, "latex.lp152")
-  const [tab, setTab] = useState<"ho" | "lp152">("ho")
+  const canApproveF04 = isAdmin || hasPermission(currentUser, "storage.latex_f04_approve")
+  const [tab, setTab] = useState<"ho" | "chemicals" | "mooney" | "lp152">("ho")
+
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search)
+    const t = sp.get("tab")
+    if (t === "chemicals" || t === "mooney" || (t === "lp152" && canLp152)) {
+      setTab(t)
+    }
+  }, [canLp152])
 
   const [rows, setRows] = useState<LatexTankRow[]>([])
+  const [dayApprovals, setDayApprovals] = useState<Map<string, LatexDayApproval>>(new Map())
+  const [f04BusyDay, setF04BusyDay] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [csrOptions, setCsrOptions] = useState<string[]>([])
   const [search, setSearch] = useState("")
   const [filterStatus, setFilterStatus] = useState("")
   const [filterCsr, setFilterCsr] = useState("")
-  const [from, setFrom] = useState("")
-  const [to, setTo] = useState("")
+  const [from, setFrom] = useState(() => getPrevMonthStartToTodayISO().from)
+  const [to, setTo] = useState(() => getPrevMonthStartToTodayISO().to)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [form, setForm] = useState<{ row: LatexTankRow | null } | null>(null)
   const [confirm, setConfirm] = useState<{ kind: "close" | "reopen" | "delete"; row: LatexTankRow } | null>(null)
@@ -88,7 +107,12 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal }: Pr
     setLoadError(null)
     try {
       await promoteReadyLatexTanks(factoryId)
-      setRows(await loadLatexTankRows(factoryId))
+      const [tankList, approvalsMap] = await Promise.all([
+        loadLatexTankRows(factoryId),
+        loadLatexDayApprovals(factoryId),
+      ])
+      setRows(tankList)
+      setDayApprovals(approvalsMap)
     } catch (e) {
       setLoadError((e as Error).message)
     } finally {
@@ -169,10 +193,11 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal }: Pr
       if (confirm.kind === "close") await closeLatexTank(id)
       else if (confirm.kind === "reopen") await reopenLatexTank(id)
       else {
+        const session = await getFreshAuthSession()
+        await cancelLatexTankChemicals(session?.access_token ?? null, factoryId, id, `Xoá hồ ${confirm.row.tank.ma_ho}`)
         await deleteLatexTank(id)
         const refs = confirm.row.trucks.map((t) => t.trip_ref)
         if (refs.length) {
-          const session = await getFreshAuthSession()
           const res = await syncLatexToProduction(session?.access_token ?? null, factoryId, refs).catch((e: Error) => ({ errors: [e.message] }))
           if (res.errors.length) {
             setToast({ ok: true, warn: true, text: `Đã xoá hồ — Sản lượng chưa cập nhật hết: ${res.errors.slice(0, 2).join("; ")}` })
@@ -208,6 +233,47 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal }: Pr
     }
   }
 
+  const quickApproveF04 = async (ngay: string, stage: "tiep_nhan" | "can_doi") => {
+    setF04BusyDay(ngay)
+    try {
+      if (stage === "tiep_nhan") await approveLatexF04TiepNhan(ngay)
+      else await approveLatexF04CanDoi(ngay)
+      setToast({
+        ok: true,
+        text: stage === "tiep_nhan"
+          ? `Đã duyệt tiếp nhận F04 ngày ${fmtDate(ngay)}. Mở Phiếu F04 để xem / lưu bản cứng ISO.`
+          : `Đã chốt cân đối F04 ngày ${fmtDate(ngay)}. Mở Phiếu F04 để cập nhật bản cứng ISO.`,
+      })
+      void load()
+    } catch (e) {
+      setToast({ ok: false, text: (e as Error).message })
+    } finally {
+      setF04BusyDay(null)
+    }
+  }
+
+  // Nhóm các hồ đang hiển thị theo ngày đánh đông (giảm dần) để gắn dải F04 theo ngày
+  const groupedByDay = useMemo(() => {
+    const map = new Map<string, LatexTankRow[]>()
+    for (const r of filtered) {
+      const day = String(r.tank?.ngay_danh_dong || r.ngan.ngay_bd || "").slice(0, 10) || "khac"
+      const list = map.get(day) || []
+      list.push(r)
+      map.set(day, list)
+    }
+    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]))
+  }, [filtered])
+
+  const tabItems = useMemo(() => {
+    const items: { key: "ho" | "chemicals" | "mooney" | "lp152"; label: string; icon: typeof Droplets }[] = [
+      { key: "ho", label: "Hồ", icon: Droplets },
+      { key: "chemicals", label: "Hóa chất", icon: Beaker },
+      { key: "mooney", label: "Độ nhớt CV", icon: Activity },
+    ]
+    if (canLp152) items.push({ key: "lp152", label: "Hóa chất cắt mạch", icon: FlaskConical })
+    return items
+  }, [canLp152])
+
   const activeFilters = [search, filterStatus, filterCsr, from, to].filter(Boolean).length
   const COLS = 8
 
@@ -229,12 +295,15 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal }: Pr
         ) : undefined}
       />
 
-      {canLp152 && (
-        <SegmentedTabs className="mb-4" value={tab} onChange={setTab}
-          items={[{ key: "ho", label: "Hồ", icon: Droplets }, { key: "lp152", label: "LP152", icon: FlaskConical }]} />
-      )}
+      <SegmentedTabs className="mb-4" value={tab} onChange={setTab} items={tabItems} />
 
-      {tab === "lp152" && canLp152 ? <LatexLp152Stats factoryId={factoryId} isAdmin={isAdmin} /> : <>
+      {tab === "lp152" && canLp152 ? (
+        <LatexLp152Stats factoryId={factoryId} isAdmin={isAdmin} userId={currentUser?.id ?? null} />
+      ) : tab === "chemicals" ? (
+        <LatexChemicalsLedger factoryId={factoryId} currentUser={currentUser} />
+      ) : tab === "mooney" ? (
+        <LatexMooneyDashboard factoryId={factoryId} />
+      ) : <>
       <StatGrid cols={4} className="mb-5">
         <StatCard icon={Truck} label="Xe chưa vào hồ" value={unassignedTotal} valueTone={unassignedTotal > 0 ? "warn" : "default"} />
         <StatCard icon={Droplets} label="Hồ đang nhận" value={stats.receiving} onClick={() => setFilterStatus(filterStatus === STORAGE_STATUS_RECEIVING ? "" : STORAGE_STATUS_RECEIVING)} active={filterStatus === STORAGE_STATUS_RECEIVING} />
@@ -245,7 +314,7 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal }: Pr
       <FilterBar className="mb-5" layout="grid" activeCount={activeFilters}>
         <div className="flex h-10 w-full min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 focus-within:border-mod-600">
           <Search size={15} className="shrink-0 text-slate-400" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm hồ, chủng loại, nguồn gốc..." className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm hồ, chủng loại, mã nguồn gốc..." className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
         </div>
         <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className={fieldCls}>
           <option value="">Mọi trạng thái</option>
@@ -280,13 +349,77 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal }: Pr
             <table className="enterprise-table dense min-w-[960px]">
               <thead>
                 <tr>
-                  <th>Hồ</th><th>Trạng thái</th><th>Chủng loại · Nguồn gốc</th>
+                  <th>Hồ</th><th>Trạng thái</th><th>Chủng loại · Mã nguồn gốc</th>
                   <th className="text-right">Tươi (kg)</th><th className="text-right">Quy khô (tấn)</th>
                   <th>Mương · Cán M1</th><th className="text-right">Thao tác</th><ExpandHeaderCell />
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((row) => {
+                {groupedByDay.map(([day, dayRows]) => {
+                  const isRealDay = /^\d{4}-\d{2}-\d{2}$/.test(day)
+                  const dayTanks = dayRows.filter((r) => r.tank)
+                  const allDayRows = isRealDay ? rows.filter((r) => r.tank?.ngay_danh_dong === day) : []
+                  const appr = isRealDay ? dayApprovals.get(day) : undefined
+                  const allClosed = allDayRows.length > 0 && allDayRows.every((r) => r.ngan.trang_thai !== STORAGE_STATUS_RECEIVING)
+                  const allProduced = allDayRows.length > 0 && allDayRows.every((r) => r.ngan.trang_thai === STORAGE_STATUS_PRODUCED)
+                  const dayQkKg = dayRows.reduce((s, r) => s + Number(r.ngan.tong_kho || 0), 0)
+                  const f04Status = appr?.trang_thai || "chua_duyet"
+                  return (
+                    <Fragment key={day}>
+                      {isRealDay && dayTanks.length > 0 && (
+                        <tr className="bg-amber-50/70">
+                          <td colSpan={COLS} className="!py-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="font-black text-slate-800">Ngày đánh đông {fmtDate(day)}</span>
+                                <span className="text-slate-500">· {dayTanks.length} hồ · {fmtTon(dayQkKg)} tấn QK</span>
+                                {f04Status === "da_chot_can_doi" ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                                    <CheckCircle2 size={12} /> F04: Đã chốt cân đối
+                                  </span>
+                                ) : f04Status === "da_duyet_tiep_nhan" ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+                                    <ClipboardCheck size={12} /> F04: Đã duyệt tiếp nhận
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                                    <Clock size={12} /> F04: Chưa duyệt
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Link
+                                  href={`/dashboard/storage/f04/${day}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:border-mod-600 hover:text-mod-800"
+                                >
+                                  <FileText size={12} /> Phiếu F04
+                                </Link>
+                                {canApproveF04 && f04Status === "chua_duyet" && allClosed && (
+                                  <button
+                                    type="button"
+                                    disabled={f04BusyDay === day}
+                                    onClick={() => void quickApproveF04(day, "tiep_nhan")}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+                                  >
+                                    <ClipboardCheck size={12} /> {f04BusyDay === day ? "Đang duyệt..." : "Duyệt tiếp nhận"}
+                                  </button>
+                                )}
+                                {canApproveF04 && f04Status === "da_duyet_tiep_nhan" && allProduced && (
+                                  <button
+                                    type="button"
+                                    disabled={f04BusyDay === day}
+                                    onClick={() => void quickApproveF04(day, "can_doi")}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                  >
+                                    <CheckCircle2 size={12} /> {f04BusyDay === day ? "Đang chốt..." : "Chốt cân đối"}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                      {dayRows.map((row) => {
                   const { ngan, tank } = row
                   const status = ngan.trang_thai
                   const editable = tank && (isAdmin || status === STORAGE_STATUS_RECEIVING) && canEdit
@@ -342,11 +475,14 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal }: Pr
                         <StatusBadge domain="storage" status={status} size="sm" />
                         {tank && status === STORAGE_STATUS_CLOSED && start && <span className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500"><Clock size={11} />SX lúc {fmtTime(start, true)}</span>}
                       </td>
-                      <td>{tank?.csr_du_kien || "—"}<span className="block text-xs text-slate-500">{tank ? nguonGocLabel(tank.nguon_goc) : ""}</span></td>
+                      <td>{tank?.csr_du_kien || "—"}<span className="block text-xs text-slate-500">{tank ? nguonGocLabel(tank.nguon_goc) : ""}{ngan.chung_nhan ? ` · ${ngan.chung_nhan}` : ""}</span></td>
                       <td className="text-right font-code">{Number(ngan.tong_tuoi || 0).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}</td>
                       <td className="text-right font-code">{fmtTon(ngan.tong_kho)}</td>
                       <td>{tank ? <>{tank.so_muong || "—"} mương<span className="block text-xs text-slate-500">{tank.gio_can_du_kien_1 ? `Cán ${fmtTime(tank.gio_can_du_kien_1, true)}` : ""}</span></> : "—"}</td>
                     </ExpandableRow>
+                  )
+                })}
+                    </Fragment>
                   )
                 })}
               </tbody>
@@ -359,9 +495,11 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal }: Pr
         <LatexTankForm
           factoryId={factoryId}
           csrOptions={csrOptions}
+          chungNhanOptions={chungNhanOptions}
           initial={form.row}
           suggestedPosition={suggestedPosition}
           canLp152={canLp152}
+          actorName={currentUser?.full_name || currentUser?.username || ""}
           onClose={() => setForm(null)}
           onSaved={(_id, warning) => {
             setForm(null)

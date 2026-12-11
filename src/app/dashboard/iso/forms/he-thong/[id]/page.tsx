@@ -102,7 +102,12 @@ export default function GeneratedRecordDetailPage() {
       : null
   const secondary: SignAction[] = [
     { key: "download", label: "Tải PDF", icon: <Download size={16} />, onClick: () => void download() },
-    { key: "source", label: r.modun === "product" ? "Mở ở Thành phẩm" : "Mở ở Chấm công", icon: <ExternalLink size={16} />, onClick: () => window.location.assign(sourceHref) },
+    {
+      key: "source",
+      label: r.modun === "product" ? "Mở ở Thành phẩm" : r.modun === "storage" ? "Mở ở Kho nguyên liệu" : "Mở ở Chấm công",
+      icon: <ExternalLink size={16} />,
+      onClick: () => window.location.assign(sourceHref),
+    },
   ]
   const verifyUrl = r.verify_token ? buildSnapshotVerifyUrl(r.verify_token) : null
   const statusBadge = <StatusBadge tone={GENERATED_STATUS_TONE[r.trang_thai]} label={GENERATED_STATUS_LABEL[r.trang_thai]} size="md" />

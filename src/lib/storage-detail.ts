@@ -51,6 +51,10 @@ export type StorageTripItem = {
   kl_dk: number
   kl_mn: number
   kl_mnk: number
+  /** Lượng NH3 cấp cho xe trên Điều xe Mủ nước (thực pha, vd 20) */
+  nh3_cap?: number
+  /** Nồng độ NH3 (%) cấp cho xe trên Điều xe Mủ nước (vd 5) */
+  nh3_c_pct?: number
   ghi_chu: string
   ghi_chu_tu_do?: string
   /** Dây chuyền của chuyến ("Mủ tạp" | "Mủ nước"), theo dòng rồi phiếu */
@@ -259,6 +263,8 @@ function mapTripRow(
     kl_dk: Number(row.kl_dk) || 0,
     kl_mn: Number(row.kl_mn) || 0,
     kl_mnk: Number(row.kl_mnk) || 0,
+    nh3_cap: Number(String(row.nh3_cap ?? "").replace(",", ".")) || 0,
+    nh3_c_pct: Number(String(row.nh3_c_pct ?? "").replace(",", ".")) || 0,
     ghi_chu: strOf(row.ghi_chu).trim(),
     ghi_chu_tu_do: strOf(row.ghi_chu_tu_do).trim(),
     day_chuyen: strOf(row.day_chuyen).trim() || String(dayChuyen || "").trim() || undefined,

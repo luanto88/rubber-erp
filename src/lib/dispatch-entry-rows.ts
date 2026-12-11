@@ -31,6 +31,8 @@ export type LegacyDispatchRow = {
   kl_mn?: string
   drc_mn?: string
   kl_mnk?: string
+  nh3_cap?: string
+  nh3_c_pct?: string
   ngan_ref?: string[]
   ghi_chu?: string
   ghi_chu_tu_do?: string
@@ -54,15 +56,16 @@ const NUM_FIELDS = [
   "kl_dkt", "drc_dk", "kl_dkk",
   "kl_dt", "drc_d", "kl_dk",
   "kl_mn", "drc_mn", "kl_mnk",
+  "nh3_cap", "nh3_c_pct",
 ] as const
 
 function parseNum(value: unknown) {
-  const n = Number.parseFloat(String(value ?? ""))
+  const n = Number.parseFloat(String(value ?? "").replace(",", "."))
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0
 }
 
 function stringifyNum(value: unknown) {
-  const n = Number.parseFloat(String(value ?? ""))
+  const n = Number.parseFloat(String(value ?? "").replace(",", "."))
   if (!Number.isFinite(n)) return ""
   return String(Math.round(n * 100) / 100)
 }

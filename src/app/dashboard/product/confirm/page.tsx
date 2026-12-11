@@ -200,7 +200,7 @@ function getDefaultNgaySx(d: Date): string {
 // Đọc QR đã quét: nội dung là URL đầy đủ dạng ".../product-label?f=...&lo=...&kien=..." (xem
 // buildProductLabelLookupUrl trong src/lib/product-label.ts) — chỉ cần phần query string, không
 // cần new URL() (tránh lỗi nếu html5-qrcode trả về chuỗi không phải URL tuyệt đối hợp lệ).
-function parseScannedQr(text: string): { lo: string; kien: KienLetter; f?: string } | null {
+function parseScannedQr(text: string): { lo: string; kien: KienLetter; f?: string; csr?: string } | null {
   const qIndex = text.indexOf("?");
   if (qIndex === -1) return null;
   const params = new URLSearchParams(text.substring(qIndex + 1));
@@ -209,7 +209,8 @@ function parseScannedQr(text: string): { lo: string; kien: KienLetter; f?: strin
   const kienRaw = (params.get("kien") || "A").toUpperCase();
   const kien: KienLetter = (KIEN_LETTERS as string[]).includes(kienRaw) ? (kienRaw as KienLetter) : "A";
   const f = params.get("f") || undefined;
-  return { lo, kien, f };
+  const csr = (params.get("csr") || "").trim() || undefined;
+  return { lo, kien, f, csr };
 }
 
 export default function ConfirmKienProductionPage() {
@@ -308,6 +309,7 @@ export default function ConfirmKienProductionPage() {
   const [scanError, setScanError] = useState<string | null>(null);
 
   const [maLo, setMaLo] = useState("");
+  const [qrCsr, setQrCsr] = useState<string | null>(null);
   const [kien, setKien] = useState<KienLetter>("A");
 
   const [lookup, setLookup] = useState<ConfirmKienLookup | null>(null);
@@ -554,7 +556,9 @@ export default function ConfirmKienProductionPage() {
       if (paramLo) {
         const kienParam = (searchParams.get("kien") || "").toUpperCase();
         const kienValue: KienLetter = (KIEN_LETTERS as string[]).includes(kienParam) ? (kienParam as KienLetter) : "A";
+        const paramCsr = (searchParams.get("csr") || "").trim() || null;
         setMaLo(paramLo);
+        setQrCsr(paramCsr);
         setKien(kienValue);
         setView("form");
       } else {
@@ -733,7 +737,7 @@ export default function ConfirmKienProductionPage() {
         let fromPack = false;
         if (navigator.onLine) {
           try {
-            result = await resolveKienForConfirm(factoryId, maLo, kien);
+            result = await resolveKienForConfirm(factoryId, maLo, kien, qrCsr);
           } catch {
             // Không tới được server (mạng chập chờn dù onLine=true) ⇒ tra bằng gói tải sẵn.
             result = buildOfflineLookup(maLo, kien);
@@ -800,7 +804,7 @@ export default function ConfirmKienProductionPage() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [factoryId, maLo, kien, view]);
+  }, [factoryId, maLo, kien, qrCsr, view]);
 
   const bocOptions = useMemo(() => {
     if (!lookup?.loaiCsr) return [];
@@ -877,6 +881,7 @@ export default function ConfirmKienProductionPage() {
       }
       setScanError(null);
       setMaLo(parsed.lo);
+      setQrCsr(parsed.csr ?? null);
       setKien(parsed.kien);
       setView("form");
     },
@@ -1961,7 +1966,7 @@ export default function ConfirmKienProductionPage() {
                     {/* Đổi ngăn chỉ làm ở màn tra cứu nhãn (dòng "Xem chi tiết ngăn nguồn gốc") — 1 lối vào duy nhất. */}
                     {factoryId && (lookup.status === "predicted" || lookup.status === "partial") && (
                       <a
-                        href={buildProductLabelLookupPath(factoryId, lookup.maLo, lookup.kien)}
+                        href={buildProductLabelLookupPath(factoryId, lookup.maLo, lookup.kien, lookup.loaiCsr)}
                         className="flex items-center gap-1.5 px-1 text-xs font-semibold text-emerald-700 hover:underline"
                       >
                         <ArrowLeftRight size={12} /> {tt("doiNganHuongDan")}

@@ -1046,7 +1046,7 @@ export default function OutputPage() {
                         />
                       </th>
                     )}
-                    {["Xe", "Chuyến", "Đội / Nguồn", "Tài xế", "Nguyên liệu", "KL tươi", "KL khô", "Cảnh báo", "Ký hiệu KT", "Ghi chú", "Người Upload"].map((header) => (
+                    {["Xe", "Chuyến", "Đội / Nguồn", "Tài xế", "Nguyên liệu", "KL tươi", "KL khô", "Cảnh báo", "Mã nguồn gốc", "Ghi chú", "Người Upload"].map((header) => (
                       <th key={header}>{header}</th>
                     ))}
                     {(isAdmin || canEdit || canDelete) && !isDayLocked(detailGroup.ngay) && <th className="text-right">Thao tác</th>}
@@ -1148,7 +1148,7 @@ export default function OutputPage() {
                   <tr>
                     <th>Ngày</th>
                     <th>Số xe / dòng</th>
-                    <th>Ký hiệu KT</th>
+                    <th>Mã nguồn gốc</th>
                     <th>Người Upload</th>
                     <th>Cảnh báo</th>
                     <th className="text-right">Tổng tươi</th>
@@ -1221,7 +1221,7 @@ export default function OutputPage() {
                                   <th className="text-right">KL tươi</th>
                                   <th className="text-right">KL khô</th>
                                   <th>Cảnh báo</th>
-                                  <th>Ký hiệu KT</th>
+                                  <th>Mã nguồn gốc</th>
                                   <th>Ghi chú</th>
                                   <th>Người Upload</th>
                                   {(isAdmin || canEdit || canDelete) && !isDayLocked(ngay) && <th className="text-right">Thao tác</th>}

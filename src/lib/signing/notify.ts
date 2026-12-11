@@ -6,6 +6,7 @@ import { getFactoryTodayISO } from "@/lib/date-utils"
 import { purchaseRequestKind, purchaseUrgency, type PurchaseRequestKind } from "@/lib/purchase/types"
 import { buildInventoryReportSummary } from "@/lib/inventory-daily-report/server"
 import { buildProductReportSummary } from "@/lib/product-report-sign/server"
+import { buildLatexF14Summary } from "@/lib/latex/f14-sign-server"
 import { getAllowedChannels } from "@/lib/notification-settings-server"
 import { signingDocLabel, isUuid, buildMaintenanceDocLabel, formatMaHoSoDisplay } from "./labels"
 
@@ -414,7 +415,9 @@ export async function sendSigningNotifications(plan: SigningNotifyPlan): Promise
         ? await buildInventoryReportSummary(yeuCau.ban_ghi_id as string).catch(() => null)
         : yeuCau.modun === "product" && yeuCau.ban_ghi_id
           ? await buildProductReportSummary(yeuCau.ban_ghi_id as string).catch(() => null)
-          : null
+          : yeuCau.modun === "storage" && yeuCau.loai_tai_lieu === "latex_f14" && yeuCau.ban_ghi_id
+            ? await buildLatexF14Summary(yeuCau.ban_ghi_id as string).catch(() => null)
+            : null
 
   const ctx: NotifyContext = {
     event: plan.event,

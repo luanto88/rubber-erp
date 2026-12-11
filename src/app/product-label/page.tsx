@@ -28,6 +28,7 @@ export default async function PublicProductLabelLookupPage(props: ProductLabelPa
   const factoryId = typeof searchParams.f === "string" ? searchParams.f : ""
   const maLo = typeof searchParams.lo === "string" ? searchParams.lo : ""
   const kienParam = typeof searchParams.kien === "string" ? searchParams.kien.toUpperCase() : ""
+  const loaiCsr = typeof searchParams.csr === "string" ? searchParams.csr : ""
   const kien: KienLetter = (VALID_KIEN as string[]).includes(kienParam) ? (kienParam as KienLetter) : "A"
 
   return (
@@ -42,7 +43,7 @@ export default async function PublicProductLabelLookupPage(props: ProductLabelPa
           {/* Tiêu đề + phụ đề đã chuyển vào ProductLabelClient (client component) để hỗ trợ đổi
               ngôn ngữ Việt/Khmer — page.tsx là Server Component nên không thể tự phản ứng theo
               state ngôn ngữ. */}
-          <ProductLabelClient factoryId={factoryId} maLo={maLo} kien={kien} />
+          <ProductLabelClient factoryId={factoryId} maLo={maLo} kien={kien} loaiCsr={loaiCsr || undefined} />
         </div>
       </div>
     </>

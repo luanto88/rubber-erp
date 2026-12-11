@@ -26,8 +26,8 @@ export function RequiredNoteSelect({
   value,
   onChange,
   allowEmpty = true,
-  emptyLabel = "Không có ký hiệu KT",
-  placeholder = "-- Chọn ký hiệu KT --",
+  emptyLabel = "Không có mã nguồn gốc",
+  placeholder = "-- Chọn mã nguồn gốc --",
   showQuickAdd = true,
   disabled = false,
   className = "",
@@ -149,7 +149,7 @@ export function RequiredNoteSelect({
 
   const handleQuickAdd = async () => {
     if (!factoryId) return
-    const input = window.prompt("Nhập mã ký hiệu kỹ thuật mới (VD: T, Tr, TM, GCTBK, TL...)")
+    const input = window.prompt("Nhập mã nguồn gốc mới (VD: T, Tr, TM, GCTBK, TL...)")
     if (!input || !input.trim()) return
     const moTa = window.prompt(`Nhập mô tả / ý nghĩa cho ký hiệu "${input.trim()}" (tùy chọn, VD: Mủ thêm)`) ?? undefined
     setAdding(true)
@@ -160,7 +160,7 @@ export function RequiredNoteSelect({
       setOpen(false)
       setSearch("")
     } catch (err) {
-      onError?.(err instanceof Error ? err.message : "Không thêm được ký hiệu kỹ thuật")
+      onError?.(err instanceof Error ? err.message : "Không thêm được mã nguồn gốc")
     } finally {
       setAdding(false)
     }
@@ -270,7 +270,7 @@ export function RequiredNoteSelect({
               className="fixed inset-x-0 bottom-0 z-[9999] flex max-h-[75dvh] flex-col rounded-t-2xl border border-slate-200 bg-white shadow-[0_-8px_30px_rgba(15,23,42,0.25)]"
             >
               <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-4 py-3">
-                <span className="text-sm font-bold text-slate-700">Chọn ký hiệu kỹ thuật</span>
+                <span className="text-sm font-bold text-slate-700">Chọn mã nguồn gốc</span>
                 <button type="button" onClick={closeAndReset} className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Đóng">
                   <X size={18} />
                 </button>

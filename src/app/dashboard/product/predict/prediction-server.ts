@@ -8,6 +8,11 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { getLoaiBanhConfig } from "@/lib/product-lot-config";
 import { loadGradeConfigServer } from "@/lib/product-grade-server";
 import { fetchAllPaginated } from "@/lib/supabase-helpers";
+import {
+  accumulatePredictionRowKgByNgan,
+  predictionCapRatioForLine,
+  type KienAllocationsMap,
+} from "@/lib/product-prediction-3tier";
 
 export type PredictAvailableNgan = {
   id: string;
@@ -134,31 +139,45 @@ type PredRow = {
   kien_c_ngan_id: string | null;
   kien_d_ngan_id: string | null;
   kien_weight_kg: number;
+  kien_allocations?: KienAllocationsMap | null;
 };
 
-// Kg dự kiến theo ngăn: kiện của lô dự kiến (Dự kiến, chưa thành lô thật). Đọc 1 lần cho mọi ngăn (P7).
+// Kg dự kiến theo ngăn: kiện của lô dự kiến (Dự kiến, chưa thành lô thật). Hỗ trợ cả kiện nguyên lẫn kiện chia bành (kien_allocations).
 export async function loadPredictedKgMap(factoryId: string, excludeIds: string[] = []): Promise<Record<string, number>> {
   const supabase = getSupabaseAdmin();
-  const rows = await fetchAllPaginated<PredRow>((from, to) =>
-    supabase
-      .from("lot_prediction_lots")
-      .select("id,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,kien_weight_kg")
-      .eq("factory_id", factoryId)
-      .eq("trang_thai", "Dự kiến")
-      .is("real_lot_id", null)
-      .order("id", { ascending: true })
-      .range(from, to),
-  ).catch((e) => {
-    throw toError(e);
-  });
+  let rows: PredRow[];
+  try {
+    rows = await fetchAllPaginated<PredRow>((from, to) =>
+      supabase
+        .from("lot_prediction_lots")
+        .select("id,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,kien_weight_kg,kien_allocations")
+        .eq("factory_id", factoryId)
+        .eq("trang_thai", "Dự kiến")
+        .is("real_lot_id", null)
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+  } catch (e) {
+    const msg = (e as { message?: string } | null)?.message || String(e);
+    if (!/kien_allocations/i.test(msg)) throw toError(e);
+    rows = await fetchAllPaginated<PredRow>((from, to) =>
+      supabase
+        .from("lot_prediction_lots")
+        .select("id,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,kien_weight_kg")
+        .eq("factory_id", factoryId)
+        .eq("trang_thai", "Dự kiến")
+        .is("real_lot_id", null)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ).catch((err) => {
+      throw toError(err);
+    });
+  }
   const exclude = new Set(excludeIds);
   const map: Record<string, number> = {};
   for (const r of rows) {
     if (exclude.has(r.id)) continue;
-    const w = Number(r.kien_weight_kg || 0);
-    for (const n of [r.kien_a_ngan_id, r.kien_b_ngan_id, r.kien_c_ngan_id, r.kien_d_ngan_id]) {
-      if (n) map[n] = (map[n] || 0) + w;
-    }
+    accumulatePredictionRowKgByNgan(r, map);
   }
   return map;
 }
@@ -289,8 +308,13 @@ export async function getNganReservedKg(factoryId: string, nganId: string): Prom
   return map[nganId] || 0;
 }
 
-// Sức chứa đã dùng / còn lại của từng ngăn — real + dự kiến + giữ chỗ, trần 110% tong_kho.
-export async function computeNganCapacities(factoryId: string, ngans: PredictAvailableNgan[]): Promise<NganCapacity[]> {
+// Sức chứa đã dùng / còn lại của từng ngăn — real + dự kiến + giữ chỗ.
+// useLinePredictCap = true (màn Dự đoán): Mủ nước dùng 100% QK hồ, Mủ tạp dùng 110%.
+export async function computeNganCapacities(
+  factoryId: string,
+  ngans: PredictAvailableNgan[],
+  opts?: { useLinePredictCap?: boolean },
+): Promise<NganCapacity[]> {
   if (ngans.length === 0) return [];
   const [reservedMap, predictedMap] = await Promise.all([
     getReservedKgForPartialKien(factoryId),
@@ -300,7 +324,8 @@ export async function computeNganCapacities(factoryId: string, ngans: PredictAva
     ngans.map(async (n) => {
       const realKg = await getExistingRealKg(factoryId, n.id);
       const usedKg = realKg + (predictedMap[n.id] || 0) + (reservedMap[n.id] || 0);
-      const capKg = Number(n.tong_kho || 0) * 1.1;
+      const ratio = opts?.useLinePredictCap ? predictionCapRatioForLine(dayChuyenFromLoaiNl(n.loai_nl)) : 1.1;
+      const capKg = Number(n.tong_kho || 0) * ratio;
       return { ngan: n, availableKg: capKg - usedKg, usedKg };
     }),
   );
@@ -312,6 +337,7 @@ export async function loadPredictNgansWithCapacity(factoryId: string): Promise<N
   return computeNganCapacities(
     factoryId,
     ngans.filter((n) => !closed.has(n.id)),
+    { useLinePredictCap: true },
   );
 }
 
@@ -327,14 +353,19 @@ export async function markLotPredictionRealized(
   factoryId: string,
   maLo: string,
   realLotId: string,
+  loaiCsr?: string | null,
 ): Promise<{ ok: boolean; message?: string }> {
   const supabase = getSupabaseAdmin();
-  const { error } = await supabase
+  let query = supabase
     .from("lot_prediction_lots")
     .update({ real_lot_id: realLotId, trang_thai: "Đã dùng" })
     .eq("factory_id", factoryId)
     .eq("ma_lo", maLo)
     .neq("trang_thai", "Hủy");
+  if (loaiCsr) {
+    query = query.eq("loai_csr", loaiCsr);
+  }
+  const { error } = await query;
   if (error) return { ok: false, message: error.message };
   return { ok: true };
 }

@@ -46,7 +46,7 @@ import { FilterBar } from "@/app/dashboard/_components/filter-bar"
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
-import { isDateInRange, normalizeDateInput } from "@/lib/date-utils"
+import { getPrevMonthStartToTodayISO, isDateInRange, normalizeDateInput } from "@/lib/date-utils"
 import {
   Warehouse, Plus, X, Search, History,
   Tag, MapPin, ShieldCheck, Weight, BarChart2, Activity, Droplets, Truck, FileText, QrCode,
@@ -225,13 +225,14 @@ export default function StoragePage() {
   const [nganTab, setNganTab]   = useState<"active" | "history" | "print">("active")
   const [filterGhiChu, setFilterGhiChu] = useState<string[]>([])
   const [dayChuyen, setDayChuyen] = useState<"Mủ tạp" | "Mủ nước">("Mủ tạp")
-  // ?ho=<id> (sửa hồ từ trang chi tiết) ⇒ mở thẳng dây chuyền Mủ nước
+  // ?ho=<id> hoặc ?line=mu_nuoc ⇒ mở thẳng dây chuyền Mủ nước
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("ho")) setDayChuyen("Mủ nước")
+    const p = new URLSearchParams(window.location.search)
+    if (p.get("ho") || p.get("line") === "mu_nuoc") setDayChuyen("Mủ nước")
   }, [])
   const [requiredNotes, setRequiredNotes] = useState<string[]>([])
-  const [reportFrom, setReportFrom] = useState("")
-  const [reportTo, setReportTo] = useState("")
+  const [reportFrom, setReportFrom] = useState(() => getPrevMonthStartToTodayISO().from)
+  const [reportTo, setReportTo] = useState(() => getPrevMonthStartToTodayISO().to)
   const [reportLoaiNL, setReportLoaiNL] = useState<string[]>([])
   const [suffixes, setSuffixes] = useState<SuffixOption[]>(DEFAULT_SUFFIXES)
   const [selectedSuffixCode, setSelectedSuffixCode] = useState<string>("")
@@ -476,22 +477,8 @@ export default function StoragePage() {
     })
   }, [lotStats, storageDebugEnabled])
 
-  useEffect(() => {
-    const candidates = ngans
-      .filter((ngan) => loaiNLByDC(dayChuyen, factoryCode).includes(ngan.loai_nl))
-      .filter((ngan) => ngan.ngay_bd && ngan.ngay_kt)
-    if (candidates.length === 0) return
-    if (reportFrom && reportTo) return
-    const from = candidates
-      .map((ngan) => ngan.ngay_bd.slice(0, 10))
-      .sort()[0]
-    const to = candidates
-      .map((ngan) => (ngan.ngay_kt || ngan.ngay_bd).slice(0, 10))
-      .sort()
-      .at(-1)
-    if (!reportFrom && from) setReportFrom(from)
-    if (!reportTo && to) setReportTo(to)
-  }, [ngans, dayChuyen, factoryCode, reportFrom, reportTo])
+  // Khoảng ngày mặc định khởi tạo 1 lần ở useState (đầu tháng trước → hôm nay theo giờ nhà máy),
+  // không tự ghi đè lại khi người dùng bấm "Xóa lọc" để xem toàn bộ lịch sử.
 
   // ── Fetch trips from dispatch (với 3 tầng lọc EUDR nghiêm ngặt) ───────────
   const fetchTrips = useCallback(async (
@@ -887,13 +874,14 @@ export default function StoragePage() {
     setSelectedTrips(new Set(n.trips || []))
     setLinkedTrips([])
     setAvailableTrips([])
-    setTripNoteFilter([])
+    const initNoteFilter = f.ghi_chu.trim() ? [f.ghi_chu.trim()] : []
+    setTripNoteFilter(initNoteFilter)
     autoNoteRef.current = null
     setModal("edit")
     if (!factoryId) return
     void (async () => {
-        const [storedTrips, tripsInRange] = await Promise.all([
-          (n.trips || []).length > 0
+      const [storedTrips, tripsInRange] = await Promise.all([
+        (n.trips || []).length > 0
           ? loadDispatchTripsByUids(factoryId, n.trips || [], {
               fromDate: n.ngay_bd || undefined,
               toDate: n.ngay_kt || n.ngay_bd || undefined,
@@ -905,6 +893,15 @@ export default function StoragePage() {
       ])
       setLinkedTrips(storedTrips)
       setAvailableTrips(tripsInRange)
+      if (storedTrips.length > 0) {
+        const storedNotes = [...new Set(storedTrips.map((t) => (t.ghi_chu || "").trim() || EMPTY_NOTE_FILTER))]
+        const allNotes = new Set([...storedTrips, ...tripsInRange].map((t) => (t.ghi_chu || "").trim() || EMPTY_NOTE_FILTER))
+        if (f.ghi_chu.trim()) {
+          setTripNoteFilter([...new Set([f.ghi_chu.trim(), ...storedNotes])])
+        } else if (storedNotes.length === 1 || storedNotes.length < allNotes.size || !storedNotes.includes(EMPTY_NOTE_FILTER)) {
+          setTripNoteFilter(storedNotes)
+        }
+      }
     })()
   }
 
@@ -1194,7 +1191,7 @@ export default function StoragePage() {
       </div>
 
       {dayChuyen === "Mủ nước" && factoryId && (
-        <LatexStorageView factoryId={factoryId} currentUser={currentUser} unassignedTotal={unassignedSummary.total} />
+        <LatexStorageView factoryId={factoryId} currentUser={currentUser} unassignedTotal={unassignedSummary.total} chungNhanOptions={chungNhanOpts} />
       )}
 
       {dayChuyen === "Mủ tạp" && (<>
@@ -1295,9 +1292,9 @@ export default function StoragePage() {
             options={[EMPTY_NOTE_FILTER, ...requiredNotes]}
             selected={filterGhiChu}
             onChange={setFilterGhiChu}
-            labels={{ [EMPTY_NOTE_FILTER]: "Không có ký hiệu KT" }}
-            placeholder="Tất cả ký hiệu KT"
-            searchPlaceholder="Tìm ký hiệu KT..."
+            labels={{ [EMPTY_NOTE_FILTER]: "Không có mã nguồn gốc" }}
+            placeholder="Tất cả mã nguồn gốc"
+            searchPlaceholder="Tìm mã nguồn gốc..."
             fullWidth
           />
           <FilterMultiSelect
@@ -1474,7 +1471,7 @@ export default function StoragePage() {
                             {n.ghi_chu && (
                               <div className="flex items-start gap-2">
                                 <Tag size={13} className="mt-0.5 shrink-0 text-amber-500" />
-                                <dt className="w-24 shrink-0 text-slate-500">Ký hiệu KT</dt>
+                                <dt className="w-24 shrink-0 text-slate-500">Mã nguồn gốc</dt>
                                 <dd>
                                   <span className="break-words rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-bold text-amber-700">
                                     {n.ghi_chu}
@@ -2022,9 +2019,9 @@ export default function StoragePage() {
                         options={tripNoteOptions}
                         selected={tripNoteFilter}
                         onChange={handleTripNoteFilterChange}
-                        labels={{ [EMPTY_NOTE_FILTER]: "Không có ký hiệu KT" }}
-                        placeholder="Tất cả ký hiệu KT"
-                        searchPlaceholder="Tìm ký hiệu KT..."
+                        labels={{ [EMPTY_NOTE_FILTER]: "Không có mã nguồn gốc" }}
+                        placeholder="Tất cả mã nguồn gốc"
+                        searchPlaceholder="Tìm mã nguồn gốc..."
                         className="min-w-48 relative z-30"
                       />
                       <button
@@ -2048,7 +2045,7 @@ export default function StoragePage() {
                     </div>
                   ) : noteFilteredTrips.length === 0 ? (
                     <div className="p-6 text-center text-slate-400 text-sm rounded-b-xl">
-                      Không có chuyến xe nào khớp bộ lọc Ký hiệu KT đang chọn
+                      Không có chuyến xe nào khớp bộ lọc Mã nguồn gốc đang chọn
                     </div>
                   ) : (
                     <div className="max-h-56 overflow-y-auto rounded-b-xl relative z-0">
@@ -2060,7 +2057,7 @@ export default function StoragePage() {
                             <th className="px-3 py-2 text-left text-slate-500 font-bold">Xe</th>
                             <th className="px-3 py-2 text-left text-slate-500 font-bold">Chuyến</th>
                             <th className="px-3 py-2 text-left text-slate-500 font-bold">Tài xế</th>
-                            <th className="px-3 py-2 text-left text-slate-500 font-bold">Ký hiệu KT</th>
+                            <th className="px-3 py-2 text-left text-slate-500 font-bold">Mã nguồn gốc</th>
                             <th className="px-3 py-2 text-right text-slate-500 font-bold">KL tươi</th>
                             <th className="px-3 py-2 text-right text-slate-500 font-bold">KL khô</th>
                           </tr>
@@ -2131,7 +2128,7 @@ export default function StoragePage() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 relative z-0">
                 <div>
                   <label className="text-xs font-bold text-slate-600 block mb-1.5">
-                    Ký hiệu kỹ thuật <span className="text-slate-400 font-normal">(VD: T, Tr, TM, GCTBK, TL...)</span>
+                    Mã nguồn gốc <span className="text-slate-400 font-normal">(VD: T, Tr, TM, GCTBK, TL...)</span>
                   </label>
                   <RequiredNoteSelect
                     factoryId={factoryId}

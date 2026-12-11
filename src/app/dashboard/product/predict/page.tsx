@@ -27,9 +27,11 @@ import { ModalShell } from "@/app/dashboard/_components/modal-shell";
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper";
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select";
 import {
+  getLoaiBanhConfig,
   getLoaiBanhOptions,
   getLoaiCSRByDayChuyen,
   getBocsForLoaiCSR,
+  kienWeightKg as calcKienWeightKg,
 } from "@/lib/product-lot-config";
 import { DEFAULT_PACKAGING, defaultTham, resolveThamOptions, type PackagingConfig } from "@/lib/product-packaging";
 import { loadPackagingConfig } from "@/lib/product-packaging-client";
@@ -40,17 +42,27 @@ import {
   downloadProductLabelSmallQrPdf,
   type ProductLabelItem,
 } from "@/lib/product-label-pdf";
-import { KIEN_LETTERS, type KienLetter } from "@/lib/product-label";
-import { countPendingCarryOpenKien } from "@/app/dashboard/product/predict/lot-prediction-utils";
+import { type KienLetter } from "@/lib/product-label";
+import {
+  countPendingCarryOpenKien,
+  getPendingCarryContinuationKg,
+  getPendingCarryOpenLabel,
+} from "@/app/dashboard/product/predict/lot-prediction-utils";
+import {
+  computeLatex3TierBreakdown,
+  format3TierSummary,
+  isLatexDayChuyen,
+  type KienLetterLower,
+} from "@/lib/product-prediction-3tier";
 import {
   loadPredictAvailableNgans,
   previewLotPrediction,
-  findPendingCarryLot,
+  findSeriesCarryState,
   createLotPredictionBatchMulti,
   loadPredictionBatches,
   loadPredictionLotsForBatch,
   loadPredictionLotsForPrint,
-  loadNganCumulativeBaselines,
+  loadNganLabelFillLookup,
   loadNgansByIdsRaw,
   updatePredictionLot,
   cancelPredictionLot,
@@ -61,6 +73,7 @@ import {
   checkLotNumTaken,
   updateBatchPdfUrl,
   type PredictAvailableNgan,
+  type PredictPreview,
   type PredictionBatchRow,
   type PredictionLotRow,
   type PendingCarryLot,
@@ -113,7 +126,77 @@ const KIEN_COLS: {
   { key: "kien_d_ngan_id", batchKey: "kien_d_batch_id", letter: "D" },
 ];
 
-type SuffixOption = { code: string; name: string };
+type SuffixOption = { code: string; name: string; nguon?: string | null };
+
+// Tự nhận diện hậu tố mã lô từ nguồn gốc ngăn / hồ (NT, Thu mua, Gia công, Thanh lý, Mủ nước).
+function detectSuffixForNgan(
+  ngan: PredictAvailableNgan,
+  suffixOptions: SuffixOption[],
+  overrideNguonGoc?: string | null,
+): string | null {
+  if (suffixOptions.length === 0) return null;
+  const nguon = (overrideNguonGoc || ngan.nguon_goc || "").trim().toUpperCase();
+  const ma = (ngan.ma_ngan || "").trim().toUpperCase();
+  const note = (ngan.ghi_chu || "").trim().toUpperCase();
+
+  // 1. Khớp trực tiếp theo cột suffixes.nguon hoặc suffixes.code (chính xác nhất cho Gia công: GCTPK/GCCPK/...)
+  if (nguon) {
+    const byNguon = suffixOptions.find((s) => (s.nguon || "").trim().toUpperCase() === nguon);
+    if (byNguon) return byNguon.code;
+    const byCode = suffixOptions.find((s) => s.code.trim().toUpperCase() === nguon);
+    if (byCode) return byCode.code;
+  }
+  if (note) {
+    const byNoteNguon = suffixOptions.find((s) => (s.nguon || "").trim().toUpperCase() === note);
+    if (byNoteNguon) return byNoteNguon.code;
+    const byNoteCode = suffixOptions.find((s) => s.code.trim().toUpperCase() === note);
+    if (byNoteCode) return byNoteCode.code;
+  }
+
+  // 2. Khớp theo mã ngăn cho các mã Gia công / Thanh lý (vd ...-GCTPK-..., ...-GCCPK-..., ...-TL-...)
+  const maTokens = ma.split(/[^A-Z0-9]+/).filter(Boolean);
+  for (const tok of maTokens) {
+    if (tok.startsWith("GC") || tok === "TL") {
+      const m = suffixOptions.find(
+        (s) => (s.nguon || "").trim().toUpperCase() === tok || s.code.trim().toUpperCase() === tok,
+      );
+      if (m) return m.code;
+    }
+  }
+
+  // 3. Nhóm Thu mua / Nông trường / Gia công chung / Thanh lý
+  const isThuMua = nguon === "M" || nguon === "TM" || ma.includes("-TM-") || ma.includes("-M-") || note === "TM";
+  if (isThuMua) {
+    const tm = suffixOptions.find(
+      (s) => ["M", "TM"].includes((s.nguon || "").trim().toUpperCase()) || s.code.trim().toLowerCase() === "m",
+    );
+    if (tm) return tm.code;
+  }
+  const isNongTruong = nguon === "NT" || nguon === "CS" || ma.includes("-NT-");
+  if (isNongTruong) {
+    const nt = suffixOptions.find(
+      (s) => ["NT", "CS"].includes((s.nguon || "").trim().toUpperCase()) || s.code.trim().toLowerCase() === "cs",
+    );
+    if (nt) return nt.code;
+  }
+  const isGiaCong = nguon.startsWith("GC") || note.startsWith("GC") || ma.includes("-GC");
+  if (isGiaCong) {
+    const gcMatches = suffixOptions.filter(
+      (s) =>
+        (s.nguon || "").trim().toUpperCase().startsWith("GC") || s.code.trim().toLowerCase().startsWith("gc"),
+    );
+    // Nếu chỉ có đúng 1 hậu tố gia công thì tự chọn; nếu có nhiều (gctpk/gccpk...) để user chọn rõ
+    if (gcMatches.length === 1) return gcMatches[0].code;
+  }
+  const isThanhLy = nguon === "TL" || note === "TL" || ma.includes("-TL-");
+  if (isThanhLy) {
+    const tl = suffixOptions.find(
+      (s) => (s.nguon || "").trim().toUpperCase() === "TL" || s.code.trim().toLowerCase() === "tl",
+    );
+    if (tl) return tl.code;
+  }
+  return null;
+}
 
 // Giá trị sentinel của option "-- Chọn hậu tố --" (không trùng được mã hậu tố thật nào).
 const SUFFIX_UNSET = "__unset__";
@@ -157,16 +240,18 @@ export default function ProductPredictPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [suffixOptions, setSuffixOptions] = useState<SuffixOption[]>([]);
   const [requestedLotCount, setRequestedLotCount] = useState<number | "">("");
-  // Số kiện lẻ (0-3) của lô "đuôi" — chỉ có ý nghĩa/hiển thị khi chọn đúng 1 ngăn; multi-ngăn
-  // luôn giữ "" (null khi gửi server → RPC tự auto-max như hành vi cũ).
+  // Số kiện lẻ (0-3) và số bành lẻ (0..maxPerKien-1, riêng Mủ nước) của lô "đuôi" — chỉ áp dụng khi chọn 1 ngăn/hồ.
   const [trailingKienCount, setTrailingKienCount] = useState<number | "">("");
+  const [trailingBanhCount, setTrailingBanhCount] = useState<number | "">("");
   // Checkbox "đánh dấu ngăn đã dự kiến xong" — mặc định tick theo yêu cầu nghiệp vụ; KHÔNG tick sẵn cho
   // ngăn vừa được "Mở lại" (P9 — trước đây ngăn vừa mở lại bị đóng ngay ở lần tạo kế tiếp).
   const [closesNganChecked, setClosesNganChecked] = useState(true);
   const [reopenedNganIds, setReopenedNganIds] = useState<Set<string>>(new Set());
-  const [preview, setPreview] = useState<{ kienWeightKg: number; lotWeightKg: number; availableKg: number; suggestedLotCount: number } | null>(null);
+  const [preview, setPreview] = useState<PredictPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [pendingCarry, setPendingCarry] = useState<PendingCarryLot | null>(null);
+  const [abandonedOpenLots, setAbandonedOpenLots] = useState<PendingCarryLot[]>([]);
+  const [carryRefreshTick, setCarryRefreshTick] = useState(0);
   const [carryResolution, setCarryResolution] = useState<"continue" | "skip" | null>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -272,43 +357,42 @@ export default function ProductPredictPage() {
   useEffect(() => {
     const hasNgan = selectedNganIds.length > 0;
     const justSelected = hasNgan && !prevHasNganRef.current;
+    const justCleared = !hasNgan && prevHasNganRef.current;
     prevHasNganRef.current = hasNgan;
+    if (justCleared) {
+      setSuffix(null);
+      return;
+    }
     if (justSelected && !loaiCsr && csrOptions.length > 0) {
       const defaultCsr = csrOptions[0];
       setLoaiCsr(defaultCsr);
       setLoaiBanh(getLoaiBanhOptions(defaultCsr, grade)[0] || 35);
-      // Hồ Mủ nước: gợi ý theo chủng loại dự kiến của hồ
+      // Hồ Mủ nước: gợi ý cả chủng loại dự kiến lẫn hậu tố theo nguồn gốc của hồ
       if (lineFilter === "Mủ nước" && selectedNganIds[0]) {
+        const firstNgan = selectedNgans[0];
         void supabase
           .from("latex_tanks")
-          .select("csr_du_kien")
+          .select("csr_du_kien,nguon_goc")
           .eq("ngan_id", selectedNganIds[0])
           .maybeSingle()
           .then(({ data }) => {
-            const c = (data as { csr_du_kien?: string | null } | null)?.csr_du_kien;
+            const row = data as { csr_du_kien?: string | null; nguon_goc?: string | null } | null;
+            const c = row?.csr_du_kien;
             if (c && csrOptions.includes(c)) {
               setLoaiCsr(c);
               setLoaiBanh(getLoaiBanhOptions(c, grade)[0] || 35);
             }
+            if (firstNgan && row?.nguon_goc) {
+              const detected = detectSuffixForNgan(firstNgan, suffixOptions, row.nguon_goc);
+              if (detected !== null) setSuffix((prev) => (prev === null ? detected : prev));
+            }
           });
       }
     }
-    // Tự động nhận diện hậu tố mã lô theo nguồn gốc ngăn đầu tiên
+    // Tự động nhận diện hậu tố mã lô theo nguồn gốc ngăn/hồ đầu tiên (NT, Thu mua, Gia công, Thanh lý)
     if (justSelected && suffix === null && selectedNgans[0]) {
-      const firstNgan = selectedNgans[0];
-      const nguon = (firstNgan.nguon_goc || "").toUpperCase();
-      const ma = (firstNgan.ma_ngan || "").toUpperCase();
-      const note = (firstNgan.ghi_chu || "").toUpperCase();
-      const isThuMua = nguon === "M" || nguon === "TM" || ma.includes("-TM-") || ma.includes("-M-") || note === "TM";
-      const isNongTruong = nguon === "NT" || ma.includes("-NT-");
-      if (isThuMua && suffixOptions.some((s) => s.code === "m")) {
-        setSuffix("m");
-      } else if (isNongTruong && suffixOptions.some((s) => s.code === "cs")) {
-        setSuffix("cs");
-      } else if (suffixOptions.length > 0) {
-        const matched = suffixOptions.find((s) => s.code.toLowerCase() === nguon.toLowerCase());
-        if (matched) setSuffix(matched.code);
-      }
+      const detected = detectSuffixForNgan(selectedNgans[0], suffixOptions);
+      if (detected !== null) setSuffix(detected);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedNganIds.length, csrOptions, selectedNgans, suffix, suffixOptions]);
@@ -334,7 +418,7 @@ export default function ProductPredictPage() {
       setFactoryPrefix(resolveFactoryPrefix(factory?.prefix, factory?.name));
       const { data: suffixRows } = await supabase
         .from("suffixes")
-        .select("code,name")
+        .select("code,name,nguon")
         .eq("factory_id", fid)
         .order("code");
       const suffixList = (suffixRows as SuffixOption[]) || [];
@@ -401,16 +485,28 @@ export default function ProductPredictPage() {
     void loadHistory(factoryId);
   }, [factoryId, loadHistory]);
 
-  // Số kiện sẽ được RPC gán cho ngăn tiêu thụ đầu tiên nếu người dùng chọn "Tiếp tục lô dở
-  // dang" — dùng cả trong preview effect (tính usedKg) lẫn banner hiển thị breakdown bên dưới.
+  const isLatexLine = isLatexDayChuyen(dayChuyen);
+  const activeGradeCfg = useMemo(
+    () => (loaiCsr ? getLoaiBanhConfig(loaiCsr, loaiBanh, grade) : null),
+    [loaiCsr, loaiBanh, grade],
+  );
+  const activeMaxPerKien = activeGradeCfg?.max_per_kien ?? 36;
+  const activeKienWeightKg = activeGradeCfg ? calcKienWeightKg(activeGradeCfg) : Math.round(loaiBanh * 36 * 100) / 100;
+
+  // Số kiện / khối lượng sẽ được RPC gán cho ngăn tiêu thụ đầu tiên nếu người dùng chọn "Tiếp tục lô dở dang".
   const continuationOpenKienCount = useMemo(
-    () => (pendingCarry && carryResolution === "continue" ? countPendingCarryOpenKien(pendingCarry) : 0),
-    [pendingCarry, carryResolution],
+    () => (pendingCarry && carryResolution === "continue" ? countPendingCarryOpenKien(pendingCarry, activeMaxPerKien) : 0),
+    [pendingCarry, carryResolution, activeMaxPerKien],
+  );
+  const continuationKg = useMemo(
+    () =>
+      pendingCarry && carryResolution === "continue"
+        ? getPendingCarryContinuationKg(pendingCarry, loaiBanh, activeMaxPerKien, activeKienWeightKg)
+        : 0,
+    [pendingCarry, carryResolution, loaiBanh, activeMaxPerKien, activeKienWeightKg],
   );
 
-  // Bước 2 → tính preview N_max (ước tính: tổng dung lượng khả dụng của TẤT CẢ ngăn đã
-  // chọn / KL 1 lô — kết quả thật có thể lệch chút do làm tròn từng ranh giới ngăn, nhưng
-  // đủ để tham khảo trước khi tạo dự đoán thật)
+  // Bước 2 → tính preview N_max (Mủ nước: 3 tầng lô/kiện/bành trên 100% QK hồ; Mủ tạp: 2 tầng trên 110%).
   useEffect(() => {
     if (!factoryId || selectedNgans.length === 0 || !loaiCsr || !loaiBanh) {
       setPreview(null);
@@ -418,11 +514,6 @@ export default function ProductPredictPage() {
     }
     let alive = true;
     setPreviewLoading(true);
-    // Ngăn tiêu thụ ĐẦU TIÊN (theo đúng thứ tự orderedNganIds mà createLotPredictionBatchMulti
-    // sẽ dùng) là ngăn duy nhất nhận continuation khi người dùng chọn "Tiếp tục lô dở dang" —
-    // cộng đúng KL đó vào preview của riêng ngăn này TRƯỚC khi tạo thật, tránh bug % hiển thị
-    // sai lúc chọn ngăn (chỉ đúng sau khi tạo xong, lúc in nhãn mới đọc lại trạng thái ngăn
-    // thật). Xem .claude/rules/06-module-production.md mục "Cập nhật 2026-07-21".
     const firstNganId = orderedNganIds[0];
     tok().then((token) => Promise.all(
       selectedNgans.map((n) =>
@@ -430,37 +521,54 @@ export default function ProductPredictPage() {
           factoryId,
           nganId: n.id,
           tongKho: n.tong_kho,
+          dayChuyen,
           loaiCsr,
           loaiBanh,
           continuationKienCount: n.id === firstNganId ? continuationOpenKienCount : 0,
+          continuationKg: n.id === firstNganId ? continuationKg : 0,
         }),
       ),
     ))
       .then((results) => {
         if (!alive || results.length === 0) return;
         const totalAvailableKg = results.reduce((sum, r) => sum + r.availableKg, 0);
-        const { kienWeightKg, lotWeightKg } = results[0];
-        setPreview({
-          kienWeightKg,
-          lotWeightKg,
+        const first = results[0];
+        const totalBd = computeLatex3TierBreakdown({
           availableKg: totalAvailableKg,
-          suggestedLotCount: Math.floor(totalAvailableKg / lotWeightKg),
+          loaiBanh: first.loaiBanh,
+          maxPerKien: first.maxPerKien,
+          kienWeightKg: first.kienWeightKg,
         });
-        // Mặc định nhắm ~102% (giữa khoảng 100-105% nghiệp vụ yêu cầu) — chỉ tính khi chọn
-        // đúng 1 ngăn; multi-ngăn giữ "" (auto-max 110%/ngăn như hành vi cũ, không đổi).
+        setPreview({
+          ...first,
+          availableKg: totalAvailableKg,
+          suggestedLotCount: totalBd.maxFullLots,
+          suggestedTrailingKien: totalBd.maxTrailingKien,
+          suggestedTrailingBanh: isLatexLine ? totalBd.maxTrailingBanh : 0,
+        });
         if (selectedNgans.length === 1) {
-          const tongKho = selectedNgans[0].tong_kho;
-          const capKg = tongKho * 1.1;
-          const usedKg = capKg - totalAvailableKg;
-          const targetRemainingKg = Math.max(0, Math.min(totalAvailableKg, tongKho * TARGET_FILL_RATIO - usedKg));
-          const targetFullLots = Math.floor(targetRemainingKg / lotWeightKg);
-          const remainderKg = targetRemainingKg - targetFullLots * lotWeightKg;
-          const targetTrailingKien = Math.min(3, Math.max(0, Math.floor(remainderKg / kienWeightKg)));
-          setRequestedLotCount(targetFullLots);
-          setTrailingKienCount(targetTrailingKien);
+          if (isLatexLine) {
+            // Mủ nước: tự đề xuất đủ 3 tầng (lô · kiện · bành) trên 100% QK hồ
+            setRequestedLotCount(totalBd.maxFullLots);
+            setTrailingKienCount(totalBd.maxTrailingKien);
+            setTrailingBanhCount(totalBd.maxTrailingBanh);
+          } else {
+            // Mủ tạp: giữ nguyên mục tiêu ~102% (2 tầng)
+            const tongKho = selectedNgans[0].tong_kho;
+            const capKg = tongKho * first.capRatio;
+            const usedKg = capKg - totalAvailableKg;
+            const targetRemainingKg = Math.max(0, Math.min(totalAvailableKg, tongKho * TARGET_FILL_RATIO - usedKg));
+            const targetFullLots = Math.floor(targetRemainingKg / first.lotWeightKg);
+            const remainderKg = targetRemainingKg - targetFullLots * first.lotWeightKg;
+            const targetTrailingKien = Math.min(3, Math.max(0, Math.floor(remainderKg / first.kienWeightKg)));
+            setRequestedLotCount(targetFullLots);
+            setTrailingKienCount(targetTrailingKien);
+            setTrailingBanhCount("");
+          }
         } else {
           setRequestedLotCount("");
           setTrailingKienCount("");
+          setTrailingBanhCount("");
         }
       })
       .catch((err) => {
@@ -473,26 +581,39 @@ export default function ProductPredictPage() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [factoryId, selectedNganIds, loaiCsr, loaiBanh, continuationOpenKienCount, orderedNganIds]);
+  }, [factoryId, selectedNganIds, dayChuyen, loaiCsr, loaiBanh, continuationOpenKienCount, continuationKg, orderedNganIds]);
 
   // Ngăn vừa mở lại ⇒ bỏ tick "đóng dự kiến" mặc định.
   useEffect(() => {
     if (selectedNganIds.some((id) => reopenedNganIds.has(id))) setClosesNganChecked(false);
   }, [selectedNganIds, reopenedNganIds]);
 
-  // Kiểm tra carry-over pending mỗi khi đổi series (CSR + bành + hậu tố)
+  // Kiểm tra carry-over còn kiện trống mỗi khi đổi series (CSR + bành + hậu tố) hoặc sau khi
+  // sửa/xóa/tạo đợt dự đoán — dùng withFreshTok + alive guard để không âm thầm rơi về "skip".
   useEffect(() => {
     if (!factoryId || !loaiCsr || !loaiBanh || suffix === null) {
       setPendingCarry(null);
+      setAbandonedOpenLots([]);
       setCarryResolution(null);
       return;
     }
+    let alive = true;
     const year = currentYear2();
-    void tok().then((token) => findPendingCarryLot(token, factoryId, loaiCsr, loaiBanh, suffix, year)).then((row) => {
-      setPendingCarry(row);
-      setCarryResolution(row ? null : "skip");
-    });
-  }, [factoryId, loaiCsr, loaiBanh, suffix]);
+    void withFreshTok((token) => findSeriesCarryState(token, factoryId, loaiCsr, loaiBanh, suffix, year))
+      .then((state) => {
+        if (!alive) return;
+        setPendingCarry(state.pending);
+        setAbandonedOpenLots(state.abandonedOpen);
+        setCarryResolution(state.pending ? null : "skip");
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setCreateError(err instanceof Error ? err.message : "Không kiểm tra được lô dở dang.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [factoryId, loaiCsr, loaiBanh, suffix, carryRefreshTick]);
 
   // Reset "Số lô bắt đầu" mỗi khi đổi series (CSR/bành/hậu tố) — tránh giữ số cũ không còn hợp lệ
   const overrideStartNumTouchedRef = useRef(false);
@@ -538,10 +659,13 @@ export default function ProductPredictPage() {
     let alive = true;
     setOverrideStartNumChecking(true);
     const timer = window.setTimeout(() => {
-      void tok().then((token) => checkLotNumTaken(token, factoryId, suffix ?? "", currentYear2(), num))
+      void withFreshTok((token) => checkLotNumTaken(token, factoryId, loaiCsr, suffix ?? "", currentYear2(), num))
         .then((res) => {
           if (!alive) return;
-          setOverrideStartNumError(res.taken ? `Mã lô ${res.maLo} đã tồn tại, vui lòng chọn số khác.` : null);
+          setOverrideStartNumError(res.taken ? `Mã lô ${res.maLo} (${loaiCsr}) đã tồn tại, vui lòng chọn số khác.` : null);
+        })
+        .catch(() => {
+          // lỗi mạng tạm thời — RPC sẽ kiểm tra lại lần cuối khi tạo
         })
         .finally(() => {
           if (alive) setOverrideStartNumChecking(false);
@@ -554,37 +678,57 @@ export default function ProductPredictPage() {
     };
   }, [factoryId, loaiCsr, loaiBanh, suffix, overrideStartNum, carryResolution]);
 
-  // "Hết dung lượng" nghĩa là không còn đủ chỗ cho dù chỉ 1 KIỆN (kienWeightKg) — không phải
-  // không còn đủ cho 1 LÔ đầy đủ (4 kiện). RPC vẫn có thể tạo hợp lệ 1 lô "dở dang" chỉ 1-3
-  // kiện khi dung lượng còn giữa 1 và 4 kienWeight (suggestedLotCount lúc đó = 0 nhưng vẫn
-  // tạo được — không được chặn nhầm case này, đúng nguyên nhân gây bug "Đề xuất 0 lô" rỗng
-  // là khi dung lượng còn LẠI KHÔNG ĐỦ CHO CẢ 1 KIỆN).
-  const outOfCapacity = !previewLoading && !!preview && preview.availableKg < preview.kienWeightKg;
+  // "Hết dung lượng": Mủ nước cần tối thiểu 1 bành (loaiBanh kg); Mủ tạp cần tối thiểu 1 kiện (kienWeightKg).
+  const minUnitKg = preview ? (isLatexLine ? preview.loaiBanh : preview.kienWeightKg) : 0;
+  const outOfCapacity =
+    !previewLoading && !!preview && continuationOpenKienCount === 0 && preview.availableKg < minUnitKg;
 
-  // Tính live % + kẹp số kiện lẻ cuối theo trần 110% — chỉ có ý nghĩa khi chọn đúng 1 ngăn.
-  // Tính trực tiếp trong render (không useMemo) vì chỉ là vài phép toán đơn giản.
+  // Tính live % + kẹp số kiện lẻ & bành lẻ (riêng Mủ nước) theo hạn mức dự đoán — chỉ khi chọn 1 ngăn/hồ.
   const singleNgan = selectedNgans.length === 1 ? selectedNgans[0] : null;
-  let liveCalc: { fullLots: number; maxTrailingKien: number; trailingKienClamped: number; livePct: number } | null = null;
+  let liveCalc: {
+    fullLots: number;
+    maxTrailingKien: number;
+    trailingKienClamped: number;
+    maxTrailingBanh: number;
+    trailingBanhClamped: number;
+    allocatedKg: number;
+    livePct: number;
+  } | null = null;
   if (singleNgan && preview) {
-    const capKg = singleNgan.tong_kho * 1.1;
+    const capKg = singleNgan.tong_kho * preview.capRatio;
     const usedKg = capKg - preview.availableKg;
-    // Kẹp trần theo preview.suggestedLotCount — trước đây đọc thẳng requestedLotCount không kẹp,
-    // nên gõ tay 1 số quá lớn vào ô "Số lô muốn in" làm banner xem trước hiện % vượt xa 110%
-    // (RPC vẫn tự kẹp đúng khi tạo thật, đây chỉ là bug hiển thị — xem rule "Cập nhật 2026-07-14").
     const fullLotsRaw = requestedLotCount === "" ? 0 : Number(requestedLotCount);
-    const fullLots = Math.min(Math.max(fullLotsRaw, 0), preview.suggestedLotCount);
-    const kgAfterFullLots = usedKg + fullLots * preview.lotWeightKg;
-    const remainingCapKg = capKg - kgAfterFullLots;
-    const maxTrailingKien = Math.min(3, Math.max(0, Math.floor(remainingCapKg / preview.kienWeightKg)));
     const trailingKienRaw = trailingKienCount === "" ? 0 : Number(trailingKienCount);
-    const trailingKienClamped = Math.min(Math.max(trailingKienRaw, 0), maxTrailingKien);
-    const livePct =
-      singleNgan.tong_kho > 0 ? ((kgAfterFullLots + trailingKienClamped * preview.kienWeightKg) / singleNgan.tong_kho) * 100 : 0;
-    liveCalc = { fullLots, maxTrailingKien, trailingKienClamped, livePct };
+    const trailingBanhRaw = isLatexLine ? (trailingBanhCount === "" ? 0 : Number(trailingBanhCount)) : 0;
+    const bd = computeLatex3TierBreakdown({
+      availableKg: preview.availableKg,
+      loaiBanh: preview.loaiBanh,
+      maxPerKien: preview.maxPerKien,
+      kienWeightKg: preview.kienWeightKg,
+      requestedLots: fullLotsRaw,
+      requestedKien: trailingKienRaw,
+      requestedBanh: isLatexLine ? trailingBanhRaw : 0,
+    });
+    const allocatedKg = isLatexLine
+      ? bd.allocatedKg
+      : bd.fullLots * preview.lotWeightKg + bd.trailingKien * preview.kienWeightKg;
+    const livePct = singleNgan.tong_kho > 0 ? ((usedKg + allocatedKg) / singleNgan.tong_kho) * 100 : 0;
+    liveCalc = {
+      fullLots: bd.fullLots,
+      maxTrailingKien: bd.maxTrailingKien,
+      trailingKienClamped: bd.trailingKien,
+      maxTrailingBanh: isLatexLine ? bd.maxTrailingBanh : 0,
+      trailingBanhClamped: isLatexLine ? bd.trailingBanh : 0,
+      allocatedKg,
+      livePct,
+    };
   }
-  // Người dùng tự chỉnh về 0 lô đầy đủ + 0 kiện lẻ — chặn sớm với message rõ ràng thay vì để
-  // lọt xuống lỗi "hết dung lượng" chung chung của createLotPredictionBatchMulti.
-  const singleNganZeroZero = !!liveCalc && liveCalc.fullLots === 0 && liveCalc.trailingKienClamped === 0;
+  const singleNganZeroZero =
+    !!liveCalc &&
+    continuationOpenKienCount === 0 &&
+    liveCalc.fullLots === 0 &&
+    liveCalc.trailingKienClamped === 0 &&
+    liveCalc.trailingBanhClamped === 0;
 
   const canCreate =
     !!factoryId &&
@@ -618,7 +762,9 @@ export default function ProductPredictPage() {
         year: currentYear2(),
         requestedLotCount: requestedLotCount === "" ? null : Number(requestedLotCount),
         carryResolution: pendingCarry ? carryResolution : null,
+        continueLotId: pendingCarry && carryResolution === "continue" ? pendingCarry.id : null,
         trailingKienCount: singleNgan && trailingKienCount !== "" ? Number(trailingKienCount) : null,
+        trailingBanhCount: singleNgan && isLatexLine && trailingBanhCount !== "" ? Number(trailingBanhCount) : null,
         closesNgan: closesNganChecked,
         overrideStartNum: carryResolution === "skip" && overrideStartNum !== "" ? Number(overrideStartNum) : null,
       });
@@ -647,6 +793,7 @@ export default function ProductPredictPage() {
         return;
       }
       setCreatedBatchIds(result.results.map((r) => r.batchId));
+      setCarryRefreshTick((t) => t + 1);
       void loadHistory(factoryId);
       void loadNgans(factoryId);
       void loadClosed(factoryId);
@@ -673,6 +820,29 @@ export default function ProductPredictPage() {
     const rawItems: RawItem[] = [];
     lots.forEach((lot) => {
       KIEN_COLS.forEach(({ key, batchKey, letter }) => {
+        const lower = letter.toLowerCase() as KienLetterLower;
+        const allocs = lot.kien_allocations?.[lower];
+        if (Array.isArray(allocs) && allocs.length > 0) {
+          const matchedNgans = new Set<string>();
+          for (const e of allocs) {
+            if (e.batch_id && targetBatchIds.has(e.batch_id) && e.ngan_id && !matchedNgans.has(e.ngan_id)) {
+              matchedNgans.add(e.ngan_id);
+              rawItems.push({
+                factoryId,
+                maLo: lot.ma_lo,
+                num: lot.num,
+                suffix: lot.suffix,
+                kien: letter,
+                loaiCsr: lot.loai_csr,
+                loaiBanh: lot.loai_banh,
+                boc: lot.boc || "",
+                nganId: e.ngan_id,
+                kienWeightKg: Number(e.kg || lot.kien_weight_kg),
+              });
+            }
+          }
+          return;
+        }
         const nganId = lot[key];
         const assigningBatchId = lot[batchKey];
         if (!nganId || !assigningBatchId || !targetBatchIds.has(assigningBatchId)) return;
@@ -690,31 +860,15 @@ export default function ProductPredictPage() {
         });
       });
     });
-    // Loại trừ chính các lô đang in khỏi phần "predicted" của baseline — nếu không, KL của
-    // chính các kiện đang in sẽ bị tính TRÙNG vào baseline lẫn vào phần cộng dồn bên dưới.
-    const lotIds = Array.from(new Set(lots.map((l) => l.id)));
-    const baselineMap = await loadNganCumulativeBaselines(token, factoryId, rawItems.map((i) => i.nganId), lotIds);
-
-    // Group theo ngăn, sort theo đúng thứ tự sản xuất (num tăng dần, rồi A→B→C→D), rồi cộng
-    // dồn từ baseline để mỗi kiện hiện đúng tỷ lệ LŨY KẾ tại vị trí của chính nó — khớp cách
-    // tính trong cung_cap_dl/goi_y.pdf (không phải 1 số cào bằng cho mọi kiện như bản cũ).
-    const byNgan = new Map<string, RawItem[]>();
+    // Tính % lũy kế TOÀN CỤC theo từng ngăn (xếp toàn bộ kiện thật + dự kiến của ngăn theo thứ tự
+    // sản xuất year/num/suffix/A→D rồi cộng dồn từ 0) — đảm bảo in lại đợt trước (hoặc sau khi
+    // sửa lô / chuyển ngăn) không bao giờ cộng nhầm các lô đứng sau của ngăn vào % của kiện trước.
+    const fillLookup = await loadNganLabelFillLookup(token, factoryId, rawItems.map((i) => i.nganId));
     rawItems.forEach((item) => {
-      const arr = byNgan.get(item.nganId);
-      if (arr) arr.push(item);
-      else byNgan.set(item.nganId, [item]);
-    });
-    byNgan.forEach((items, nganId) => {
-      const baseline = baselineMap[nganId];
-      let cumulativeKg = baseline?.baselineKg || 0;
-      [...items]
-        .sort((a, b) => a.num - b.num || KIEN_LETTERS.indexOf(a.kien) - KIEN_LETTERS.indexOf(b.kien))
-        .forEach((item) => {
-          cumulativeKg += item.kienWeightKg;
-          item.nganFillPercent = baseline && baseline.tongKho > 0 ? (cumulativeKg / baseline.tongKho) * 100 : undefined;
-          item.nganMa = baseline?.ma_ngan;
-          item.nganTen = baseline?.ten_ngan;
-        });
+      const info = fillLookup[item.nganId];
+      item.nganMa = info?.ma_ngan;
+      item.nganTen = info?.ten_ngan;
+      item.nganFillPercent = info?.pctByMaLoKien[`${item.maLo}|${item.kien}`];
     });
 
     return rawItems.map((item) => ({
@@ -897,6 +1051,8 @@ export default function ProductPredictPage() {
         return;
       }
       setEditingLot(null);
+      setCarryRefreshTick((t) => t + 1);
+      void loadNgans(factoryId);
       if (expandedBatchId) {
         const lots = await loadPredictionLotsForBatch(await tok(), factoryId, expandedBatchId);
         setBatchLots((prev) => ({ ...prev, [expandedBatchId]: lots }));
@@ -915,6 +1071,8 @@ export default function ProductPredictPage() {
       setPrintError(res.message || "Không hủy được.");
       return;
     }
+    setCarryRefreshTick((t) => t + 1);
+    void loadNgans(factoryId);
     if (expandedBatchId) {
       const lots = await loadPredictionLotsForBatch(token, factoryId, expandedBatchId);
       setBatchLots((prev) => ({ ...prev, [expandedBatchId]: lots }));
@@ -939,6 +1097,9 @@ export default function ProductPredictPage() {
       });
       if (expandedBatchId === deleteConfirmBatch.id) setExpandedBatchId(null);
       setDeleteConfirmBatch(null);
+      setCarryRefreshTick((t) => t + 1);
+      void loadNgans(factoryId);
+      void loadClosed(factoryId);
     } finally {
       setDeletingBatch(false);
     }
@@ -966,7 +1127,7 @@ export default function ProductPredictPage() {
   }
 
   return (
-    <div className={`mx-auto min-w-0 max-w-7xl overflow-x-hidden space-y-4 px-3 py-4 sm:px-4 sm:py-6 ${moduleThemeClass("forest")}`}>
+    <div className={`mx-auto min-w-0 max-w-7xl overflow-x-clip space-y-4 px-3 py-4 sm:px-4 sm:py-6 ${moduleThemeClass("forest")}`}>
       <PageHeaderBanner
         theme="forest"
         icon={ScanLine}
@@ -985,7 +1146,10 @@ export default function ProductPredictPage() {
       <div className="max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <SegmentedTabs
           value={tab}
-          onChange={(k) => setTab(k)}
+          onChange={(k) => {
+            setTab(k);
+            if (k === "create") setCarryRefreshTick((t) => t + 1);
+          }}
           items={[
             { key: "create", label: "Tạo dự đoán", icon: ScanLine },
             ...(canManage ? [{ key: "transfer" as const, label: "Chuyển ngăn dự kiến", icon: ArrowRightLeft }] : []),
@@ -1031,11 +1195,16 @@ export default function ProductPredictPage() {
                     setSelectedNganIds([]);
                     setLoaiCsr("");
                     setBoc("");
+                    setSuffix(null);
                     setTham(defaultTham(packaging));
                     setRequestedLotCount("");
                     setTrailingKienCount("");
                     setClosesNganChecked(true);
                     setOverrideStartNum("");
+                    setPendingCarry(null);
+                    setAbandonedOpenLots([]);
+                    setCarryResolution(null);
+                    setCarryRefreshTick((t) => t + 1);
                   }}
                   className="min-h-[44px] rounded-xl border border-slate-200 px-5 py-2.5 font-bold text-slate-600 hover:bg-slate-50"
                 >
@@ -1059,6 +1228,7 @@ export default function ProductPredictPage() {
                           setSelectedNganIds([]);
                           setLoaiCsr("");
                           setBoc("");
+                          setSuffix(null);
                         }}
                         className={`rounded-xl border-2 px-4 py-2 text-sm font-bold transition-colors ${
                           lineFilter === dc ? "border-mod-600 bg-mod-50 text-mod-800" : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"
@@ -1201,7 +1371,12 @@ export default function ProductPredictPage() {
                     {pendingCarry && (
                       <div className="rounded-xl border border-amber-300 bg-amber-50 p-4">
                         <div className="mb-2 text-sm font-bold text-amber-800">
-                          Có lô dở dang <span className="font-mono">{pendingCarry.ma_lo}</span> đang chờ nối tiếp cùng CSR/bành/năm này.
+                          Có lô dở dang <span className="font-mono">{pendingCarry.ma_lo}</span>{" "}
+                          {(() => {
+                            const openLabel = getPendingCarryOpenLabel(pendingCarry, activeMaxPerKien);
+                            return openLabel ? `(còn kiện ${openLabel}) ` : "";
+                          })()}
+                          đang chờ nối tiếp cùng CSR/bành/hậu tố/năm này.
                         </div>
                         <div className="flex flex-wrap gap-2">
                           <button
@@ -1216,6 +1391,32 @@ export default function ProductPredictPage() {
                           >
                             Bỏ qua, bắt đầu lô mới
                           </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {!pendingCarry && abandonedOpenLots.length > 0 && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs">
+                        <div className="mb-1.5 font-bold text-amber-800">
+                          Có lô cũ từng bỏ qua nhưng vẫn còn kiện trống cùng CSR/bành/hậu tố/năm:
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {abandonedOpenLots.slice(0, 5).map((lot) => {
+                            const openLabel = getPendingCarryOpenLabel(lot, activeMaxPerKien);
+                            return (
+                              <button
+                                key={lot.id}
+                                type="button"
+                                onClick={() => {
+                                  setPendingCarry(lot);
+                                  setCarryResolution("continue");
+                                }}
+                                className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-bold text-amber-800 hover:bg-amber-100"
+                              >
+                                Nối tiếp {lot.ma_lo} (còn {openLabel})
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -1256,21 +1457,27 @@ export default function ProductPredictPage() {
                       >
                         <div className={`font-bold ${outOfCapacity ? "text-red-700" : "text-emerald-800"}`}>
                           {outOfCapacity
-                            ? `Ngăn đã chọn không còn đủ dung lượng để tạo thêm dù chỉ 1 kiện (còn khả dụng ~${Math.round(preview.availableKg)} kg, cần tối thiểu ~${Math.round(preview.kienWeightKg)} kg/kiện).`
-                            : preview.suggestedLotCount > 0
-                              ? `Đề xuất tối đa (ước tính): ${preview.suggestedLotCount} lô (KL kiện ~${Math.round(preview.kienWeightKg)} kg, tổng khả dụng ~${Math.round(preview.availableKg)} kg qua ${selectedNgans.length} ngăn)`
-                              : `Chưa đủ dung lượng cho 1 lô đầy đủ (4 kiện), nhưng vẫn có thể tạo lô lẻ dưới 4 kiện (khả dụng ~${Math.round(preview.availableKg)} kg, ~${Math.round(preview.availableKg / preview.kienWeightKg)} kiện).`}
+                            ? isLatexLine
+                              ? `Hồ đã chọn không còn đủ quy khô để tạo thêm dù chỉ 1 bành (còn khả dụng ~${Math.round(preview.availableKg)} kg, cần tối thiểu ~${preview.loaiBanh} kg/bành).`
+                              : `Ngăn đã chọn không còn đủ dung lượng để tạo thêm dù chỉ 1 kiện (còn khả dụng ~${Math.round(preview.availableKg)} kg, cần tối thiểu ~${Math.round(preview.kienWeightKg)} kg/kiện).`
+                            : isLatexLine
+                              ? `Đề xuất tối đa (100% QK hồ): ${format3TierSummary(preview.suggestedLotCount, preview.suggestedTrailingKien, preview.suggestedTrailingBanh)} (KL kiện ${Math.round(preview.kienWeightKg).toLocaleString("vi-VN")} kg = ${preview.maxPerKien} bành × ${preview.loaiBanh} kg, khả dụng ${Math.round(preview.availableKg).toLocaleString("vi-VN")} kg qua ${selectedNgans.length} hồ)`
+                              : preview.suggestedLotCount > 0
+                                ? `Đề xuất tối đa (ước tính): ${preview.suggestedLotCount} lô (KL kiện ~${Math.round(preview.kienWeightKg)} kg, tổng khả dụng ~${Math.round(preview.availableKg)} kg qua ${selectedNgans.length} ngăn)`
+                                : `Chưa đủ dung lượng cho 1 lô đầy đủ (4 kiện), nhưng vẫn có thể tạo lô lẻ dưới 4 kiện (khả dụng ~${Math.round(preview.availableKg)} kg, ~${Math.round(preview.availableKg / preview.kienWeightKg)} kiện).`}
                         </div>
                         {!outOfCapacity && singleNgan && liveCalc && (
                           <div className="mt-1 text-xs font-bold text-emerald-700">
-                            Tỷ lệ ngăn sau khi tạo: ~{liveCalc.livePct.toFixed(1)}% (mục tiêu 100-105%)
+                            {isLatexLine
+                              ? `Tỷ lệ hồ sau khi tạo: ~${liveCalc.livePct.toFixed(1)}% (${Math.round(liveCalc.allocatedKg).toLocaleString("vi-VN")} kg · hạn mức dự đoán ≤ 100% QK hồ)`
+                              : `Tỷ lệ ngăn sau khi tạo: ~${liveCalc.livePct.toFixed(1)}% (mục tiêu 100-105%)`}
                           </div>
                         )}
                         {continuationOpenKienCount > 0 && pendingCarry && (
                           <div className="mt-1 text-xs font-semibold text-amber-700">
-                            Đã cộng ~{Math.round(continuationOpenKienCount * preview.kienWeightKg)} kg
-                            ({continuationOpenKienCount} kiện) tiếp tục lô dở dang{" "}
-                            <span className="font-mono">{pendingCarry.ma_lo}</span> vào ngăn{" "}
+                            Đã cộng ~{Math.round(continuationKg).toLocaleString("vi-VN")} kg
+                            ({getPendingCarryOpenLabel(pendingCarry, activeMaxPerKien) || `${continuationOpenKienCount} kiện`}) tiếp tục lô dở dang{" "}
+                            <span className="font-mono">{pendingCarry.ma_lo}</span> vào {isLatexLine ? "hồ" : "ngăn"}{" "}
                             <span className="font-mono">{ngansById.get(orderedNganIds[0])?.ma_ngan}</span> ở trên.
                           </div>
                         )}
@@ -1317,11 +1524,56 @@ export default function ProductPredictPage() {
                                 </div>
                               </div>
                             )}
+                            {singleNgan && isLatexLine && liveCalc && (
+                              <div>
+                                <label className="mb-1 block text-xs font-bold text-emerald-700">
+                                  Bành lẻ cuối (0–{preview.maxPerKien - 1})
+                                </label>
+                                <div className="flex min-h-[38px] items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setTrailingBanhCount(Math.max(0, liveCalc!.trailingBanhClamped - 1))}
+                                    disabled={liveCalc.trailingBanhClamped <= 0}
+                                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-300 bg-white font-bold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                                  >
+                                    −
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={liveCalc.maxTrailingBanh}
+                                    value={liveCalc.trailingBanhClamped}
+                                    onChange={(e) => {
+                                      const raw = e.target.value === "" ? 0 : Math.floor(Number(e.target.value));
+                                      setTrailingBanhCount(
+                                        Number.isFinite(raw) ? Math.max(0, Math.min(liveCalc!.maxTrailingBanh, raw)) : 0,
+                                      );
+                                    }}
+                                    className="w-16 min-h-[32px] rounded-lg border border-emerald-300 bg-white px-2 py-1 text-center font-mono text-sm font-bold text-slate-800 outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setTrailingBanhCount(Math.min(liveCalc!.maxTrailingBanh, liveCalc!.trailingBanhClamped + 1))
+                                    }
+                                    disabled={liveCalc.trailingBanhClamped >= liveCalc.maxTrailingBanh}
+                                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-300 bg-white font-bold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                                <div className="mt-0.5 text-[11px] text-emerald-700/80">
+                                  tối đa {liveCalc.maxTrailingBanh} bành (~{Math.round(liveCalc.trailingBanhClamped * preview.loaiBanh).toLocaleString("vi-VN")} kg)
+                                </div>
+                              </div>
+                            )}
                           </div>
                         )}
                         {singleNganZeroZero && (
                           <div className="mt-2 text-xs font-bold text-red-600">
-                            0 lô đầy đủ và 0 kiện lẻ — không có gì để tạo. Tăng &quot;Số lô muốn in&quot; hoặc &quot;Kiện lẻ cuối&quot;.
+                            {isLatexLine
+                              ? `0 lô, 0 kiện và 0 bành — không có gì để tạo. Tăng "Số lô muốn in", "Kiện lẻ cuối" hoặc "Bành lẻ cuối".`
+                              : `0 lô đầy đủ và 0 kiện lẻ — không có gì để tạo. Tăng "Số lô muốn in" hoặc "Kiện lẻ cuối".`}
                           </div>
                         )}
                       </div>
@@ -1384,6 +1636,7 @@ export default function ProductPredictPage() {
             factoryId={factoryId}
             onPrintBatches={(ids, size) => handleReprintBatch(ids, size)}
             onDone={() => {
+              setCarryRefreshTick((t) => t + 1);
               void loadHistory(factoryId);
               void loadNgans(factoryId);
               void loadClosed(factoryId);
@@ -1472,13 +1725,13 @@ export default function ProductPredictPage() {
                         />
                       </div>
                       <div className="min-w-0">
-                        <label className="mb-1 block text-[11px] font-bold text-slate-500">Ký hiệu KT</label>
+                        <label className="mb-1 block text-[11px] font-bold text-slate-500">Mã nguồn gốc</label>
                         <FilterMultiSelect
                           options={ghiChuOpts}
                           selected={closedGhiChu}
                           onChange={setClosedGhiChu}
-                          placeholder="Tất cả ký hiệu KT"
-                          searchPlaceholder="Tìm ký hiệu KT..."
+                          placeholder="Tất cả mã nguồn gốc"
+                          searchPlaceholder="Tìm mã nguồn gốc..."
                           fullWidth
                         />
                       </div>
@@ -1506,7 +1759,7 @@ export default function ProductPredictPage() {
                             <th>Ngăn</th>
                             <th>Từ – Đến ngày</th>
                             <th>Loại NL</th>
-                            <th>Ký hiệu KT</th>
+                            <th>Mã nguồn gốc</th>
                             <th>Trạng thái ngăn</th>
                             <th>Đóng dự kiến lúc</th>
                             <th className="text-right">Thao tác</th>
@@ -1716,6 +1969,25 @@ export default function ProductPredictPage() {
                                   <tr key={lot.id}>
                                     <td className="font-mono font-bold">{lot.ma_lo}</td>
                                     {KIEN_COLS.map(({ key, batchKey, letter }) => {
+                                      const lower = letter.toLowerCase() as "a" | "b" | "c" | "d";
+                                      const allocs = lot.kien_allocations?.[lower];
+                                      if (Array.isArray(allocs) && allocs.length > 0) {
+                                        return (
+                                          <td key={letter} className="text-center text-xs">
+                                            {allocs.map((entry, idx) => {
+                                              const isMine = entry.batch_id === batch.id;
+                                              return (
+                                                <span key={`${entry.ngan_id}-${idx}`}>
+                                                  {idx > 0 ? <span className="text-slate-400"> + </span> : null}
+                                                  <span className={isMine ? "font-bold text-slate-800" : "text-slate-400"}>
+                                                    {nganMaOf(entry.ngan_id)} ({entry.banh}b)
+                                                  </span>
+                                                </span>
+                                              );
+                                            })}
+                                          </td>
+                                        );
+                                      }
                                       const nid = lot[key];
                                       const mine = lot[batchKey] === batch.id;
                                       const ma = nid ? nganMaOf(nid) : null;
@@ -1836,10 +2108,20 @@ export default function ProductPredictPage() {
                 [
                   "Số lô",
                   requestedLotCount === ""
-                    ? `Tối đa theo đề xuất${preview ? ` (~${preview.suggestedLotCount} lô)` : ""}`
+                    ? isLatexLine && preview
+                      ? `Tối đa (${format3TierSummary(preview.suggestedLotCount, preview.suggestedTrailingKien, preview.suggestedTrailingBanh)})`
+                      : `Tối đa theo đề xuất${preview ? ` (~${preview.suggestedLotCount} lô)` : ""}`
                     : `${requestedLotCount} lô`,
                 ],
                 ...(singleNgan && liveCalc ? [["Kiện lẻ cuối", String(liveCalc.trailingKienClamped)]] : []),
+                ...(singleNgan && isLatexLine && liveCalc && preview
+                  ? [
+                      [
+                        "Bành lẻ cuối",
+                        `${liveCalc.trailingBanhClamped} bành (${Math.round(liveCalc.trailingBanhClamped * preview.loaiBanh).toLocaleString("vi-VN")} kg)`,
+                      ],
+                    ]
+                  : []),
                 ...(pendingCarry
                   ? [
                       [
@@ -1852,8 +2134,10 @@ export default function ProductPredictPage() {
                   : overrideStartNum
                     ? [["Số lô bắt đầu", overrideStartNum]]
                     : []),
-                ...(singleNgan && liveCalc ? [["Tỷ lệ ngăn sau khi tạo", `~${liveCalc.livePct.toFixed(1)}%`]] : []),
-                ["Đánh dấu ngăn đã dự kiến xong", closesNganChecked ? "Có" : "Không"],
+                ...(singleNgan && liveCalc
+                  ? [[`Tỷ lệ ${isLatexLine ? "hồ" : "ngăn"} sau khi tạo`, `~${liveCalc.livePct.toFixed(1)}%`]]
+                  : []),
+                [`Đánh dấu ${isLatexLine ? "hồ" : "ngăn"} đã dự kiến xong`, closesNganChecked ? "Có" : "Không"],
               ] as [string, string][]
             ).map(([label, value]) => (
               <div key={label} className="flex items-start justify-between gap-3 px-3 py-2">

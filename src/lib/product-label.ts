@@ -14,16 +14,28 @@ function normalizeLookupValue(value?: string | null) {
   return (value || "").trim()
 }
 
-export function buildProductLabelLookupPath(factoryId: string, maLo: string, kien: KienLetter) {
+export function buildProductLabelLookupPath(
+  factoryId: string,
+  maLo: string,
+  kien: KienLetter,
+  loaiCsr?: string | null,
+) {
   const params = new URLSearchParams()
   params.set("f", normalizeLookupValue(factoryId))
   params.set("lo", normalizeLookupValue(maLo))
   params.set("kien", kien)
+  const csr = normalizeLookupValue(loaiCsr)
+  if (csr) params.set("csr", csr)
   return `/product-label?${params.toString()}`
 }
 
-export function buildProductLabelLookupUrl(factoryId: string, maLo: string, kien: KienLetter) {
-  const path = buildProductLabelLookupPath(factoryId, maLo, kien)
+export function buildProductLabelLookupUrl(
+  factoryId: string,
+  maLo: string,
+  kien: KienLetter,
+  loaiCsr?: string | null,
+) {
+  const path = buildProductLabelLookupPath(factoryId, maLo, kien, loaiCsr)
   const origin = typeof window !== "undefined" ? window.location.origin : ""
   return origin ? `${origin}${path}` : path
 }
@@ -92,9 +104,11 @@ export async function resolveProductLabelLookupTarget(
   maLo: string,
   kien: KienLetter,
   client: SupabaseClient = supabase,
+  loaiCsr?: string | null,
 ): Promise<ProductLabelLookupResult> {
   const normalizedFactoryId = normalizeLookupValue(factoryId)
   const normalizedMaLo = normalizeLookupValue(maLo)
+  const normalizedCsr = normalizeLookupValue(loaiCsr)
   const kienKey = KIEN_LOWER[kien]
   // Quy cách chủng loại / loại bành của nhà máy (lỗi / chưa cấu hình ⇒ quy tắc cũ).
   const grade = normalizedFactoryId ? await loadGradeConfigWith(client, normalizedFactoryId) : null
@@ -124,14 +138,23 @@ export async function resolveProductLabelLookupTarget(
   }
 
   // Case 1 — lô thật (ưu tiên cao nhất, áp dụng cho mọi lô bất kể có qua dự đoán hay không)
-  const { data: lot } = await client
+  let lotQuery = client
     .from("lots")
     .select("id,ma_lo,loai_csr,loai_banh,boc,pallet,trang_thai,ngan_id,created_at")
     .eq("factory_id", normalizedFactoryId)
     .eq("ma_lo", normalizedMaLo)
-    .maybeSingle()
+  if (normalizedCsr) lotQuery = lotQuery.eq("loai_csr", normalizedCsr)
+  const { data: lot } = await lotQuery.order("created_at", { ascending: false }).limit(1).maybeSingle()
 
   if (lot) {
+    let plannedQuery = client
+      .from("lot_prediction_lots")
+      .select("kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id")
+      .eq("factory_id", normalizedFactoryId)
+      .eq("ma_lo", normalizedMaLo)
+      .neq("trang_thai", "Hủy")
+    if (lot.loai_csr) plannedQuery = plannedQuery.eq("loai_csr", lot.loai_csr)
+
     const [{ data: txRows }, { data: exportOrders }, { data: plannedRow }] = await Promise.all([
       client
         .from("lot_transactions")
@@ -147,13 +170,7 @@ export async function resolveProductLabelLookupTarget(
         .limit(100),
       // Ngăn KẾ HOẠCH của đúng kiện này — kiện chưa có bành thật phải hiện ngăn kế hoạch (kể cả
       // ngăn vừa được "Đổi ngăn"), không phải lots.ngan_id (= ngăn của kiện khác gửi gần nhất).
-      client
-        .from("lot_prediction_lots")
-        .select("kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id")
-        .eq("factory_id", normalizedFactoryId)
-        .eq("ma_lo", normalizedMaLo)
-        .neq("trang_thai", "Hủy")
-        .maybeSingle(),
+      plannedQuery.limit(1).maybeSingle(),
     ])
     const plannedNganId = plannedRow
       ? (((plannedRow as Record<string, unknown>)[`kien_${kienKey}_ngan_id`] as string | null) ?? null)
@@ -315,13 +332,14 @@ export async function resolveProductLabelLookupTarget(
   }
 
   // Case 2 — chưa có lô thật, fallback dự đoán
-  const { data: predicted } = await client
+  let predQuery = client
     .from("lot_prediction_lots")
     .select("ma_lo,loai_csr,loai_banh,boc,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id")
     .eq("factory_id", normalizedFactoryId)
     .eq("ma_lo", normalizedMaLo)
     .neq("trang_thai", "Hủy")
-    .maybeSingle()
+  if (normalizedCsr) predQuery = predQuery.eq("loai_csr", normalizedCsr)
+  const { data: predicted } = await predQuery.order("created_at", { ascending: false }).limit(1).maybeSingle()
 
   if (predicted) {
     const nganIdField = `kien_${kienKey}_ngan_id`
@@ -399,8 +417,11 @@ export async function fetchProductLabelLookupPublic(
   factoryId: string,
   maLo: string,
   kien: KienLetter,
+  loaiCsr?: string | null,
 ): Promise<ProductLabelLookupResult> {
   const search = new URLSearchParams({ f: factoryId, lo: maLo, kien })
+  const csr = normalizeLookupValue(loaiCsr)
+  if (csr) search.set("csr", csr)
   const res = await fetch(`/api/product-label/lookup?${search.toString()}`)
   const json = await res.json().catch(() => null)
   if (!res.ok) {

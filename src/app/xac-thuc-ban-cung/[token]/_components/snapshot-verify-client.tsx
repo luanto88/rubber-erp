@@ -98,7 +98,18 @@ export function SnapshotVerifyClient({ token }: { token: string }) {
         {data.ngay && <Row label="Ngày">{fmtDate(data.ngay)}</Row>}
         {data.suKien && data.suKien.length > 0 ? (
           data.suKien.map((ev, i) => (
-            <Row key={`${ev.kind}-${i}`} label={ev.kind === "ghi_so" ? "Ghi sổ" : "Duyệt"}>
+            <Row
+              key={`${ev.kind}-${i}`}
+              label={
+                ev.kind === "ghi_so"
+                  ? "Ghi sổ"
+                  : ev.kind === "duyet_tiep_nhan"
+                    ? "Duyệt tiếp nhận"
+                    : ev.kind === "chot_can_doi"
+                      ? "Chốt cân đối"
+                      : "Duyệt"
+              }
+            >
               <span className="inline-flex items-center gap-1.5">
                 {ev.kind === "ghi_so" ? (
                   <PenLine size={14} className="shrink-0 text-blue-600" />

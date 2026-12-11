@@ -195,3 +195,16 @@ export function getFirstDayOfMonthISO(dateISO?: string): string {
   if (!parts) return getTodayISODate()
   return `${parts.year}-${parts.month}-01`
 }
+
+// Khoảng ngày mặc định "ngày đầu tháng trước → hôm nay" theo múi giờ nhà máy (Asia/Ho_Chi_Minh).
+// Ví dụ hôm nay 11/12/2026 ⇒ { from: "2026-11-01", to: "2026-12-11" };
+// hôm nay 15/01/2026 ⇒ { from: "2025-12-01", to: "2026-01-15" }.
+export function getPrevMonthStartToTodayISO(d: Date = new Date()): { from: string; to: string } {
+  const to = getFactoryTodayISO(d)
+  const parts = getDateParts(to)
+  if (!parts) return { from: to, to }
+  const prevYear = parts.monthNumber === 1 ? parts.yearNumber - 1 : parts.yearNumber
+  const prevMonth = parts.monthNumber === 1 ? 12 : parts.monthNumber - 1
+  const from = `${String(prevYear).padStart(4, "0")}-${String(prevMonth).padStart(2, "0")}-01`
+  return { from, to }
+}

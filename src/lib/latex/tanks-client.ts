@@ -1,11 +1,32 @@
-// Hồ hỗn hợp Mủ nước — đọc / ghi phía trình duyệt. Ghi CHỈ qua RPC (migration 20261251 + 20261252).
+// Hồ hỗn hợp Mủ nước — đọc / ghi phía trình duyệt. Ghi CHỈ qua RPC (migration 20261251 + 20261252 + 20261255).
 import { supabase } from "@/lib/supabase"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { loadDispatchTripsByDateRange, type StorageTripItem } from "@/lib/storage-detail"
 import { loadLatestProcessParam, type LatestProcessParam } from "@/lib/process-latest"
+import { parseVehicleCode } from "@/app/dashboard/output/_components/output-types"
+import { normalizeLotCode, resolveEffectiveQcResults, type QcResultRow } from "@/lib/quality-stats"
 import { LINE_MU_NUOC } from "@/lib/storage-status"
-import type { TroughPlan } from "./schedule"
+import type { LatexDayApproval } from "./f04-model"
+import { isCvGrade, type TroughPlan } from "./schedule"
 import type { ParemFormicRow, ParemPhRow, ParemVersion } from "./parem"
+import {
+  DEFAULT_THRESHOLD_VERSION,
+  normalizeCsrCode,
+  type PhDauRuleRow,
+  type ThresholdVersion,
+} from "./settings-version"
+import { lp152CsrCode, lp152NguonCode, visChemCode, type Lp152CsrCode, type Lp152NguonCode, type VisChemCode } from "./regression"
+import {
+  convertNh3FromStandard,
+  convertNh3ToStandard,
+  DEFAULT_CHEMICAL_SLOTS,
+  round3,
+  SLOT_ORDER,
+  type ChemicalSlotCode,
+  type ChemicalSlotConfig,
+  type LatexChemicalConfig,
+  type TankChemicalRow,
+} from "./chemicals"
 
 export type LatexTank = {
   id: string
@@ -16,6 +37,7 @@ export type LatexTank = {
   ma_ho: string
   csr_du_kien: string | null
   nguon_goc: string
+  chung_nhan?: string | null
   the_tich_lit: number | null
   drc_ho_pct?: number | null
   c_formic_pct?: number | null
@@ -32,6 +54,7 @@ export type LatexTank = {
   so_muong: number
   gio_can_du_kien_1: string | null
   ghi_chu: string | null
+  chem_issue_doc_id?: string | null
   dong_luc: string | null
   hoan_tat_luc: string | null
   created_at: string
@@ -49,6 +72,8 @@ export type LatexTankTruck = {
   drc_nha_may_pct: number | null
   /** DRC QLCL nhập tại hồ — trả về Sản lượng (Mủ nước) */
   drc_qlcl_pct?: number | null
+  /** Lượng NH3 (quy 10%, kg) sử dụng cho xe này tại hồ — không vượt NH3 cấp trên Điều xe */
+  nh3_cap_xe_kg?: number
   quy_kho_nm_kg?: number | null
   quy_kho_qlcl_kg?: number | null
 }
@@ -67,6 +92,7 @@ export type LatexNgan = {
   ma_ngan: string
   ten_ngan: string
   loai_nl: string
+  chung_nhan?: string | null
   trang_thai: string
   ngay_bd: string | null
   ngay_kt: string | null
@@ -171,12 +197,20 @@ export async function loadLatexTankByNgan(factoryId: string, nganId: string): Pr
 
 export type AvailableTrip = {
   trip: StorageTripItem
-  /** KL tươi của chuyến (kg) */
+  /** KL tươi của chuyến (kg) — ưu tiên Sản lượng, fallback Điều xe */
   freshKg: number
   /** Đã đổ vào hồ khác (kg) */
   usedKg: number
-  /** DRC QLCL (%) suy từ KL khô / tươi của chuyến (Sản lượng ghi ngược) */
+  /** DRC QLCL (%) — ưu tiên Sản lượng, fallback KL khô / tươi trên Điều xe */
   drcQlcl: number | null
+  /** Lượng NH3 cấp thực pha trên Điều xe (vd 20 lít 5%) */
+  nh3CapRaw: number
+  /** Nồng độ NH3 (%) cấp trên Điều xe (vd 5%) */
+  nh3CPct: number
+  /** Lượng NH3 cấp quy về nồng độ chuẩn 10% (vd 10 kg/lít) */
+  nh3Cap10Kg: number
+  /** Lượng NH3 (quy 10%) của chuyến này đã dùng ở các hồ khác */
+  nh3UsedOtherKg: number
 }
 
 /** Chuyến thuộc dây chuyền Mủ nước (theo dòng / phiếu Điều xe, hoặc đã có KL mủ nước). */
@@ -184,28 +218,100 @@ export function isLatexTrip(t: StorageTripItem): boolean {
   return t.day_chuyen === LINE_MU_NUOC || (t.kl_mn || 0) > 0
 }
 
-/** Mọi chuyến Mủ nước của Điều xe trong ngày (kể cả chưa có KL), kèm phần đã đổ vào hồ khác. */
+export type ProductionMnValue = { mnTuoi: number; mnDrc: number | null; mnKho: number }
+
+/** Tải tổng KL tươi + DRC QLCL Mủ nước từ bảng Sản lượng (production_records) theo ngày, nhóm theo (xe, chuyến). */
+export async function loadProductionMnForDate(factoryId: string, ngay: string): Promise<Map<string, ProductionMnValue>> {
+  const out = new Map<string, ProductionMnValue>()
+  if (!ngay) return out
+  const { data, error } = await supabase
+    .from("production_records")
+    .select("so_xe,chuyen,mn_tuoi,mn_drc,mn_kho")
+    .eq("factory_id", factoryId)
+    .eq("ngay", ngay)
+  if (error || !data) return out
+  const agg = new Map<string, { tuoi: number; kho: number; weightedDrc: number; tuoiWithDrc: number }>()
+  for (const r of data as { so_xe: string | null; chuyen: number | null; mn_tuoi: number | null; mn_drc: number | null; mn_kho: number | null }[]) {
+    if (!r.so_xe) continue
+    const k = `${parseVehicleCode(r.so_xe).base_xe.toUpperCase()}|${Number(r.chuyen) || 1}`
+    const g = agg.get(k) || { tuoi: 0, kho: 0, weightedDrc: 0, tuoiWithDrc: 0 }
+    const tuoi = Number(r.mn_tuoi || 0)
+    const drc = Number(r.mn_drc || 0)
+    const kho = Number(r.mn_kho || 0)
+    g.tuoi += tuoi
+    g.kho += kho
+    if (tuoi > 0 && drc > 0 && drc <= 100) {
+      g.weightedDrc += tuoi * drc
+      g.tuoiWithDrc += tuoi
+    }
+    agg.set(k, g)
+  }
+  for (const [k, g] of agg.entries()) {
+    const drc = g.tuoiWithDrc > 0
+      ? Math.round((g.weightedDrc / g.tuoiWithDrc) * 100) / 100
+      : g.tuoi > 0 && g.kho > 0
+        ? Math.round((g.kho / g.tuoi) * 10000) / 100
+        : null
+    out.set(k, { mnTuoi: Math.round(g.tuoi * 100) / 100, mnDrc: drc, mnKho: Math.round(g.kho * 100) / 100 })
+  }
+  return out
+}
+
+/** Mọi chuyến Mủ nước của Điều xe trong ngày (kể cả chưa có KL), kèm KL tươi + DRC QLCL từ Sản lượng và phần đã đổ vào hồ khác. */
 export async function loadAvailableLatexTrips(factoryId: string, ngay: string, excludeTankId?: string | null): Promise<AvailableTrip[]> {
-  const trips = (await loadDispatchTripsByDateRange(factoryId, ngay, ngay)).filter(isLatexTrip)
+  const [rawTrips, prodMap] = await Promise.all([
+    loadDispatchTripsByDateRange(factoryId, ngay, ngay),
+    loadProductionMnForDate(factoryId, ngay),
+  ])
+  const trips = rawTrips.filter(isLatexTrip)
   if (trips.length === 0) return []
   const refs = trips.map((t) => t.ref)
   const used = new Map<string, number>()
+  const nh3UsedOther = new Map<string, number>()
   for (let i = 0; i < refs.length; i += 200) {
-    let q = supabase.from("latex_tank_trucks").select("trip_ref,khoi_luong_kg,tank_id").eq("factory_id", factoryId).in("trip_ref", refs.slice(i, i + 200))
+    let q = supabase.from("latex_tank_trucks").select("trip_ref,khoi_luong_kg,nh3_cap_xe_kg,tank_id").eq("factory_id", factoryId).in("trip_ref", refs.slice(i, i + 200))
     if (excludeTankId) q = q.neq("tank_id", excludeTankId)
     const { data, error } = await q
-    if (error) throw error
-    for (const r of (data || []) as { trip_ref: string; khoi_luong_kg: number }[]) {
+    if (error) {
+      // Fallback nếu chưa chạy migration 20261256 (chưa có cột nh3_cap_xe_kg)
+      let q2 = supabase.from("latex_tank_trucks").select("trip_ref,khoi_luong_kg,tank_id").eq("factory_id", factoryId).in("trip_ref", refs.slice(i, i + 200))
+      if (excludeTankId) q2 = q2.neq("tank_id", excludeTankId)
+      const fb = await q2
+      if (fb.error) throw fb.error
+      for (const r of (fb.data || []) as { trip_ref: string; khoi_luong_kg: number }[]) {
+        used.set(r.trip_ref, (used.get(r.trip_ref) || 0) + Number(r.khoi_luong_kg || 0))
+      }
+      continue
+    }
+    for (const r of (data || []) as { trip_ref: string; khoi_luong_kg: number; nh3_cap_xe_kg?: number | null }[]) {
       used.set(r.trip_ref, (used.get(r.trip_ref) || 0) + Number(r.khoi_luong_kg || 0))
+      nh3UsedOther.set(r.trip_ref, round3((nh3UsedOther.get(r.trip_ref) || 0) + Number(r.nh3_cap_xe_kg || 0)))
     }
   }
   return trips
-    .map((trip) => ({
-      trip,
-      freshKg: Number(trip.kl_mn || 0),
-      usedKg: used.get(trip.ref) || 0,
-      drcQlcl: trip.kl_mn > 0 && trip.kl_mnk > 0 ? Math.round((trip.kl_mnk / trip.kl_mn) * 10000) / 100 : null,
-    }))
+    .map((trip) => {
+      const pk = `${parseVehicleCode(trip.so_xe).base_xe.toUpperCase()}|${Number(trip.chuyen) || 1}`
+      const prod = prodMap.get(pk)
+      const freshKg = prod && prod.mnTuoi > 0 ? prod.mnTuoi : Number(trip.kl_mn || 0)
+      const drcQlcl = prod?.mnDrc != null
+        ? prod.mnDrc
+        : trip.kl_mn > 0 && trip.kl_mnk > 0
+          ? Math.round((trip.kl_mnk / trip.kl_mn) * 10000) / 100
+          : null
+      const nh3CapRaw = Number(trip.nh3_cap || 0)
+      const nh3CPct = Number(trip.nh3_c_pct || 0) > 0 ? Number(trip.nh3_c_pct) : 5
+      const nh3Cap10Kg = convertNh3ToStandard(nh3CapRaw, nh3CPct, 10)
+      return {
+        trip,
+        freshKg,
+        usedKg: used.get(trip.ref) || 0,
+        drcQlcl,
+        nh3CapRaw,
+        nh3CPct,
+        nh3Cap10Kg,
+        nh3UsedOtherKg: nh3UsedOther.get(trip.ref) || 0,
+      }
+    })
     .sort((a, b) => a.trip.so_xe.localeCompare(b.trip.so_xe, "vi", { numeric: true }) || a.trip.chuyen - b.trip.chuyen)
 }
 
@@ -219,6 +325,7 @@ export type SaveTankPayload = {
   vi_tri: string
   csr_du_kien: string | null
   nguon_goc: string
+  chung_nhan?: string | null
   the_tich_lit: number | null
   ph_dau: number | null
   ph_co_has: number | null
@@ -272,7 +379,7 @@ export async function loadLatexTankProgress(nganId: string): Promise<{ duKien: n
   return { duKien: Number(row?.du_kien || 0), daQuet: Number(row?.da_quet || 0), realKg: Number(r.data || 0) }
 }
 
-// ─────────────────────────── Cài đặt + Parem cấp 1 ───────────────────────────
+// ─────────────────────────── Cài đặt ngưỡng theo thời gian + Parem cấp 1 ───────────────────────────
 export type LatexLineSettings = {
   drc_lech_max: number
   he_so_lit_kg: number
@@ -281,21 +388,106 @@ export type LatexLineSettings = {
 }
 export const DEFAULT_LATEX_SETTINGS: LatexLineSettings = { drc_lech_max: 0.5, he_so_lit_kg: 0.882, qk_lech_pct: 5, lp152_dung_sai: 2 }
 
-/** Cài đặt ngưỡng của nhà máy; bảng chưa có / chưa có dòng ⇒ mặc định. */
-export async function loadLatexSettings(factoryId: string): Promise<LatexLineSettings> {
-  const { data, error } = await supabase.from("latex_line_settings").select("*").eq("factory_id", factoryId).maybeSingle()
-  if (error || !data) return DEFAULT_LATEX_SETTINGS
-  const r = data as Record<string, unknown>
-  const n = (k: keyof LatexLineSettings) => (r[k] != null && Number.isFinite(Number(r[k])) ? Number(r[k]) : DEFAULT_LATEX_SETTINGS[k])
-  return { drc_lech_max: n("drc_lech_max"), he_so_lit_kg: n("he_so_lit_kg"), qk_lech_pct: n("qk_lech_pct"), lp152_dung_sai: n("lp152_dung_sai") }
+/** Mọi phiên bản ngưỡng kiểm hồ (mới nhất trước) kèm bảng pH đầu. Bảng chưa có ⇒ [DEFAULT_THRESHOLD_VERSION]. */
+export async function loadThresholdVersions(factoryId: string): Promise<ThresholdVersion[]> {
+  const [v, ph] = await Promise.all([
+    supabase.from("latex_threshold_versions").select("*").eq("factory_id", factoryId).order("ap_dung_tu", { ascending: false }),
+    supabase.from("latex_ph_dau_rows").select("*").eq("factory_id", factoryId).order("sort_order"),
+  ])
+  if (v.error || ph.error) return [DEFAULT_THRESHOLD_VERSION]
+  const vList = (v.data || []) as Record<string, unknown>[]
+  if (vList.length === 0) return [DEFAULT_THRESHOLD_VERSION]
+  const phList = (ph.data || []) as Record<string, unknown>[]
+  return vList.map((r) => ({
+    id: String(r.id),
+    ap_dung_tu: String(r.ap_dung_tu),
+    ghi_chu: (r.ghi_chu as string) || null,
+    drc_lech_max: Number(r.drc_lech_max),
+    he_so_lit_kg: Number(r.he_so_lit_kg),
+    qk_lech_pct: Number(r.qk_lech_pct),
+    lp152_dung_sai: Number(r.lp152_dung_sai),
+    has_kg_per_tan: r.has_kg_per_tan == null ? 1.5 : Number(r.has_kg_per_tan),
+    ph_dau_rows: phList
+      .filter((x) => x.version_id === r.id)
+      .map((x) => ({
+        csr_codes: Array.isArray(x.csr_codes) ? (x.csr_codes as string[]).map(normalizeCsrCode).filter(Boolean) : [],
+        ph_min: Number(x.ph_min),
+        ph_sau_has_min: x.ph_sau_has_min == null ? null : Number(x.ph_sau_has_min),
+        cho_bo_sung_nh3: x.cho_bo_sung_nh3 !== false,
+        sort_order: Number(x.sort_order || 0),
+      })) as PhDauRuleRow[],
+  }))
 }
 
-export async function saveLatexSettings(factoryId: string, s: LatexLineSettings, userId: string | null): Promise<void> {
-  const { error } = await supabase.from("latex_line_settings").upsert(
-    { factory_id: factoryId, ...s, updated_by: userId, updated_at: new Date().toISOString() },
-    { onConflict: "factory_id" },
-  )
+/** Lưu 1 phiên bản ngưỡng kiểm hồ (tạo mới hoặc sửa bản hiện hành): ghi đầu phiên bản rồi thay bảng pH đầu. */
+export async function saveThresholdVersion(factoryId: string, v: ThresholdVersion, isNew: boolean, userId: string | null): Promise<string> {
+  const head = {
+    factory_id: factoryId,
+    ap_dung_tu: v.ap_dung_tu,
+    ghi_chu: v.ghi_chu,
+    drc_lech_max: v.drc_lech_max,
+    he_so_lit_kg: v.he_so_lit_kg,
+    qk_lech_pct: v.qk_lech_pct,
+    lp152_dung_sai: v.lp152_dung_sai,
+    has_kg_per_tan: v.has_kg_per_tan,
+  }
+  let id = v.id
+  if (isNew || id === "default") {
+    let { data, error } = await supabase.from("latex_threshold_versions").insert({ ...head, created_by: userId }).select("id").single()
+    if (error && /has_kg_per_tan/i.test(error.message)) {
+      const { has_kg_per_tan: _omit, ...fallbackHead } = head
+      void _omit
+      const fb = await supabase.from("latex_threshold_versions").insert({ ...fallbackHead, created_by: userId }).select("id").single()
+      data = fb.data
+      error = fb.error
+    }
+    if (error) throw new Error(error.message.includes("duplicate") ? "Đã có phiên bản ngưỡng áp dụng từ ngày này." : errMsg(error))
+    id = String((data as { id: string }).id)
+  } else {
+    let { error } = await supabase.from("latex_threshold_versions").update(head).eq("id", id).eq("factory_id", factoryId)
+    if (error && /has_kg_per_tan/i.test(error.message)) {
+      const { has_kg_per_tan: _omit, ...fallbackHead } = head
+      void _omit
+      const fb = await supabase.from("latex_threshold_versions").update(fallbackHead).eq("id", id).eq("factory_id", factoryId)
+      error = fb.error
+    }
+    if (error) throw new Error(errMsg(error))
+    const { error: delErr } = await supabase.from("latex_ph_dau_rows").delete().eq("version_id", id)
+    if (delErr) throw new Error(errMsg(delErr))
+  }
+  const rows = v.ph_dau_rows
+    .map((r, i) => ({
+      version_id: id,
+      factory_id: factoryId,
+      csr_codes: [...new Set(r.csr_codes.map(normalizeCsrCode).filter(Boolean))],
+      ph_min: r.ph_min,
+      ph_sau_has_min: r.ph_sau_has_min,
+      cho_bo_sung_nh3: r.cho_bo_sung_nh3,
+      sort_order: i + 1,
+    }))
+    .filter((r) => r.csr_codes.length > 0)
+  if (rows.length) {
+    const { error } = await supabase.from("latex_ph_dau_rows").insert(rows)
+    if (error) throw new Error(errMsg(error))
+  }
+  return id
+}
+
+export async function deleteThresholdVersion(factoryId: string, id: string): Promise<void> {
+  const { error } = await supabase.from("latex_threshold_versions").delete().eq("id", id).eq("factory_id", factoryId)
   if (error) throw new Error(errMsg(error))
+}
+
+/** @deprecated Dùng loadThresholdVersions + pickThresholdVersion (Đợt 2A). Giữ tương thích ngược. */
+export async function loadLatexSettings(factoryId: string): Promise<LatexLineSettings> {
+  const versions = await loadThresholdVersions(factoryId)
+  const latest = versions[0] || DEFAULT_THRESHOLD_VERSION
+  return {
+    drc_lech_max: latest.drc_lech_max,
+    he_so_lit_kg: latest.he_so_lit_kg,
+    qk_lech_pct: latest.qk_lech_pct,
+    lp152_dung_sai: latest.lp152_dung_sai,
+  }
 }
 
 /** Mọi phiên bản Parem cấp 1 (mới nhất trước) kèm 2 bảng. Bảng chưa có ⇒ []. */
@@ -360,52 +552,362 @@ export async function deleteParemVersion(factoryId: string, id: string): Promise
   if (error) throw new Error(errMsg(error))
 }
 
-// ─────────────────────────── LP152 (bí mật — quyền latex.lp152) ───────────────────────────
-export type LatexLp152Row = { tank_id: string; mooney: number | null; lp152_g_per_tan: number; updated_at: string }
+// ─────────────────────────── LP152 / PR0015 (bí mật — quyền latex.lp152) ───────────────────────────
+export type LatexLp152Row = { tank_id: string; chem_code: VisChemCode; mooney: number | null; lp152_g_per_tan: number; updated_at: string }
 
 export async function loadTankLp152(tankId: string): Promise<LatexLp152Row | null> {
-  const { data, error } = await supabase.from("latex_tank_lp152").select("tank_id,mooney,lp152_g_per_tan,updated_at").eq("tank_id", tankId).maybeSingle()
+  const { data, error } = await supabase.from("latex_tank_lp152").select("*").eq("tank_id", tankId).maybeSingle()
   if (error || !data) return null
-  const r = data as LatexLp152Row
-  return { ...r, mooney: r.mooney == null ? null : Number(r.mooney), lp152_g_per_tan: Number(r.lp152_g_per_tan) }
+  const r = data as Record<string, unknown>
+  return {
+    tank_id: String(r.tank_id),
+    chem_code: visChemCode(r.chem_code as string | null),
+    mooney: r.mooney == null ? null : Number(r.mooney),
+    lp152_g_per_tan: Number(r.lp152_g_per_tan),
+    updated_at: String(r.updated_at || ""),
+  }
 }
 
-export async function saveTankLp152(tankId: string, lp152: number | null): Promise<void> {
-  const { error } = await supabase.rpc("latex_tank_lp152_save", { p_tank_id: tankId, p_lp152: lp152 })
+export async function saveTankLp152(tankId: string, lp152: number | null, chemCode: VisChemCode = "LP152"): Promise<void> {
+  let { error } = await supabase.rpc("latex_tank_lp152_save", { p_tank_id: tankId, p_lp152: lp152, p_chem_code: chemCode })
+  if (error && /p_chem_code|function/i.test(error.message)) {
+    const fb = await supabase.rpc("latex_tank_lp152_save", { p_tank_id: tankId, p_lp152: lp152 })
+    error = fb.error
+  }
   if (error) throw new Error(errMsg(error))
 }
 
-export type Lp152Suggestion = { lp152: number; mooney: number; maHo: string; ngay: string }
-
-/** Liều gợi ý theo Mooney: lần gần nhất cùng Mooney, không có ⇒ Mooney gần nhất. */
-export async function suggestLp152(mooney: number | null, excludeTankId?: string | null): Promise<Lp152Suggestion | null> {
-  if (mooney == null) return null
-  const { data, error } = await supabase.rpc("latex_lp152_suggest", { p_mooney: mooney, p_exclude_tank: excludeTankId || null })
-  if (error) return null
-  const r = (Array.isArray(data) ? data[0] : data) as { lp152_g_per_tan: number; mooney: number; ma_ho: string; ngay_danh_dong: string } | null
-  if (!r) return null
-  return { lp152: Number(r.lp152_g_per_tan), mooney: Number(r.mooney), maHo: r.ma_ho, ngay: r.ngay_danh_dong }
+export type Lp152SuggestSource = "lich_su" | "tham_khao" | "hoi_quy" | "gan_nhat"
+export type Lp152Suggestion = {
+  lp152: number
+  mooney: number
+  maHo: string
+  ngay: string | null
+  nguonGoiY: Lp152SuggestSource
+  r2: number | null
 }
 
-/** Mọi lần nhập LP152 (thống kê). */
-export type Lp152StatRow = { tank_id: string; ma_ho: string; ngay_danh_dong: string; csr: string | null; mooney: number | null; lp152: number }
+/** Liều gợi ý theo chem_code (LP152 / PR0015) + CSR + nguồn (GC ⇒ NT) + Mooney. */
+export async function suggestLp152(
+  csr: string | null | undefined,
+  nguon: string | null | undefined,
+  mooney: number | null,
+  excludeTankId?: string | null,
+  chemCode: VisChemCode = "LP152",
+): Promise<Lp152Suggestion | null> {
+  if (mooney == null || !lp152CsrCode(csr)) return null
+  let { data, error } = await supabase.rpc("latex_lp152_suggest", {
+    p_csr: csr || "",
+    p_nguon: nguon || "",
+    p_mooney: mooney,
+    p_exclude_tank: excludeTankId || null,
+    p_chem_code: chemCode,
+  })
+  if (error && /p_chem_code|function/i.test(error.message)) {
+    const fb = await supabase.rpc("latex_lp152_suggest", {
+      p_csr: csr || "",
+      p_nguon: nguon || "",
+      p_mooney: mooney,
+      p_exclude_tank: excludeTankId || null,
+    })
+    data = fb.data
+    error = fb.error
+  }
+  if (error) return null
+  const r = (Array.isArray(data) ? data[0] : data) as {
+    lp152_g_per_tan: number
+    mooney: number
+    ma_ho: string
+    ngay_danh_dong: string | null
+    nguon_goi_y: Lp152SuggestSource
+    r2: number | null
+  } | null
+  if (!r) return null
+  return {
+    lp152: Number(r.lp152_g_per_tan),
+    mooney: Number(r.mooney),
+    maHo: r.ma_ho,
+    ngay: r.ngay_danh_dong || null,
+    nguonGoiY: r.nguon_goi_y || "gan_nhat",
+    r2: r.r2 == null ? null : Number(r.r2),
+  }
+}
+
+/** Mọi lần nhập LP152 / PR0015 (thống kê). */
+export type Lp152StatRow = {
+  tank_id: string
+  chem_code: VisChemCode
+  ma_ho: string
+  ngay_danh_dong: string
+  csr: string | null
+  csr_code: Lp152CsrCode | null
+  nguon_goc: string
+  nguon_code: Lp152NguonCode
+  mooney: number | null
+  lp152: number
+}
 export async function loadLp152History(factoryId: string): Promise<Lp152StatRow[]> {
-  const rows = await fetchAllPaginated<{ tank_id: string; mooney: number | null; lp152_g_per_tan: number }>((from, to) =>
-    supabase.from("latex_tank_lp152").select("tank_id,mooney,lp152_g_per_tan").eq("factory_id", factoryId).order("tank_id").range(from, to),
+  const rows = await fetchAllPaginated<{ tank_id: string; chem_code?: string | null; mooney: number | null; lp152_g_per_tan: number }>((from, to) =>
+    supabase.from("latex_tank_lp152").select("*").eq("factory_id", factoryId).order("tank_id").range(from, to),
   )
   if (rows.length === 0) return []
   const ids = rows.map((r) => r.tank_id)
-  const tanks = new Map<string, { ma_ho: string; ngay_danh_dong: string; csr_du_kien: string | null }>()
+  const tanks = new Map<string, { ma_ho: string; ngay_danh_dong: string; csr_du_kien: string | null; nguon_goc: string }>()
   for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await supabase.from("latex_tanks").select("id,ma_ho,ngay_danh_dong,csr_du_kien").in("id", ids.slice(i, i + 200))
+    const { data, error } = await supabase.from("latex_tanks").select("id,ma_ho,ngay_danh_dong,csr_du_kien,nguon_goc").in("id", ids.slice(i, i + 200))
     if (error) throw error
-    for (const t of (data || []) as { id: string; ma_ho: string; ngay_danh_dong: string; csr_du_kien: string | null }[]) tanks.set(t.id, t)
+    for (const t of (data || []) as { id: string; ma_ho: string; ngay_danh_dong: string; csr_du_kien: string | null; nguon_goc: string }[]) tanks.set(t.id, t)
   }
   return rows.map((r) => {
     const t = tanks.get(r.tank_id)
-    return { tank_id: r.tank_id, ma_ho: t?.ma_ho || "—", ngay_danh_dong: t?.ngay_danh_dong || "", csr: t?.csr_du_kien || null,
-      mooney: r.mooney == null ? null : Number(r.mooney), lp152: Number(r.lp152_g_per_tan) }
+    const csr = t?.csr_du_kien || null
+    const nguon = t?.nguon_goc || ""
+    return {
+      tank_id: r.tank_id,
+      chem_code: visChemCode(r.chem_code),
+      ma_ho: t?.ma_ho || "—",
+      ngay_danh_dong: t?.ngay_danh_dong || "",
+      csr,
+      csr_code: lp152CsrCode(csr),
+      nguon_goc: nguon,
+      nguon_code: lp152NguonCode(nguon),
+      mooney: r.mooney == null ? null : Number(r.mooney),
+      lp152: Number(r.lp152_g_per_tan),
+    }
   }).sort((a, b) => b.ngay_danh_dong.localeCompare(a.ngay_danh_dong))
+}
+
+export type Lp152RefRow = {
+  id: string
+  chem_code: VisChemCode
+  csr: Lp152CsrCode
+  nguon: Lp152NguonCode
+  mooney: number
+  lp152_g_per_tan: number
+  ghi_chu: string | null
+  updated_at: string
+}
+
+/** Bảng tham khảo LP152 / PR0015 theo (chem_code, CV50/CV60, NT/TM) — quyền latex.lp152. */
+export async function loadLp152References(factoryId: string): Promise<Lp152RefRow[]> {
+  const { data, error } = await supabase
+    .from("latex_lp152_reference")
+    .select("*")
+    .eq("factory_id", factoryId)
+    .order("csr")
+    .order("nguon")
+    .order("mooney", { ascending: true })
+  if (error || !data) return []
+  return (data as Record<string, unknown>[]).map((r) => ({
+    id: String(r.id),
+    chem_code: visChemCode(r.chem_code as string | null),
+    csr: r.csr as Lp152CsrCode,
+    nguon: r.nguon as Lp152NguonCode,
+    mooney: Number(r.mooney),
+    lp152_g_per_tan: Number(r.lp152_g_per_tan),
+    ghi_chu: (r.ghi_chu as string) || null,
+    updated_at: String(r.updated_at || ""),
+  }))
+}
+
+export async function saveLp152Reference(
+  factoryId: string,
+  row: { id?: string; chem_code?: VisChemCode; csr: Lp152CsrCode; nguon: Lp152NguonCode; mooney: number; lp152_g_per_tan: number; ghi_chu?: string | null },
+  userId: string | null,
+): Promise<void> {
+  const chem = row.chem_code || "LP152"
+  const payload = {
+    factory_id: factoryId,
+    chem_code: chem,
+    csr: row.csr,
+    nguon: row.nguon,
+    mooney: row.mooney,
+    lp152_g_per_tan: row.lp152_g_per_tan,
+    ghi_chu: row.ghi_chu?.trim() || null,
+    updated_by: userId,
+    updated_at: new Date().toISOString(),
+  }
+  if (row.id) {
+    const { error } = await supabase.from("latex_lp152_reference").update(payload).eq("id", row.id).eq("factory_id", factoryId)
+    if (error) throw new Error(error.message.includes("duplicate") ? "Đã có dòng với mức Mooney này." : errMsg(error))
+  } else {
+    const { error } = await supabase.from("latex_lp152_reference").upsert(payload, { onConflict: "factory_id,chem_code,csr,nguon,mooney" })
+    if (error) throw new Error(errMsg(error))
+  }
+}
+
+export async function deleteLp152Reference(factoryId: string, id: string): Promise<void> {
+  const { error } = await supabase.from("latex_lp152_reference").delete().eq("id", id).eq("factory_id", factoryId)
+  if (error) throw new Error(errMsg(error))
+}
+
+// ─────────────────────────── Độ nhớt CV: Mooney vào (hồ) vs Mooney ra (KQKN lô) ───────────────────────────
+export type LatexMooneyLotItem = {
+  lot_id: string
+  ma_lo: string
+  loai_csr: string
+  so_kg: number
+  ngay_kn: string | null
+  dat_hang: string | null
+  mooney_avg: number | null
+  mooney_min: number | null
+  mooney_max: number | null
+  sample_count: number
+}
+
+export type LatexMooneyTankRow = {
+  tank_id: string
+  ngan_id: string
+  ma_ho: string
+  ngay_danh_dong: string
+  csr: string
+  csr_code: Lp152CsrCode
+  nguon_goc: string
+  nguon_code: Lp152NguonCode
+  mooney_in: number | null
+  mooney_out: number | null
+  chenh: number | null
+  lots: LatexMooneyLotItem[]
+}
+
+function extractMooneyStats(qc: QcResultRow | undefined): { avg: number; min: number; max: number; count: number } | null {
+  const raw = qc?.samples?.mooney
+  if (!Array.isArray(raw)) return null
+  const nums: number[] = []
+  for (const v of raw) {
+    const n = typeof v === "number" ? v : Number(String(v ?? "").replace(",", "."))
+    if (Number.isFinite(n) && n > 0) nums.push(n)
+  }
+  if (nums.length === 0) return null
+  const avg = Math.round((nums.reduce((s, x) => s + x, 0) / nums.length) * 100) / 100
+  return { avg, min: Math.min(...nums), max: Math.max(...nums), count: nums.length }
+}
+
+/** Toàn bộ hồ CV50/CV60 kèm Mooney đầu vào (test nhanh) và Mooney đầu ra (TB mẫu KQKN mới nhất các lô từ hồ). */
+export async function loadLatexMooneyDashboard(factoryId: string): Promise<LatexMooneyTankRow[]> {
+  const allTanks = await fetchAllPaginated<{
+    id: string
+    ngan_id: string
+    ma_ho: string
+    ngay_danh_dong: string
+    csr_du_kien: string | null
+    nguon_goc: string | null
+    mooney_test_nhanh: number | null
+  }>((from, to) =>
+    supabase
+      .from("latex_tanks")
+      .select("id,ngan_id,ma_ho,ngay_danh_dong,csr_du_kien,nguon_goc,mooney_test_nhanh")
+      .eq("factory_id", factoryId)
+      .order("ngay_danh_dong", { ascending: false })
+      .order("id")
+      .range(from, to),
+  )
+
+  const cvTanks = allTanks.filter((t) => isCvGrade(t.csr_du_kien) && lp152CsrCode(t.csr_du_kien) != null)
+  if (cvTanks.length === 0) return []
+
+  const nganIds = [...new Set(cvTanks.map((t) => t.ngan_id))]
+  const txRows: { id: string; ngan_id: string; lot_id: string; so_kg: number | null }[] = []
+  for (let i = 0; i < nganIds.length; i += 200) {
+    const chunk = nganIds.slice(i, i + 200)
+    const part = await fetchAllPaginated<{ id: string; ngan_id: string; lot_id: string; so_kg: number | null }>((from, to) =>
+      supabase.from("lot_transactions").select("id,ngan_id,lot_id,so_kg").in("ngan_id", chunk).order("id").range(from, to),
+    )
+    txRows.push(...part)
+  }
+
+  const lotsByNgan = new Map<string, Map<string, number>>()
+  const allLotIds = new Set<string>()
+  for (const tx of txRows) {
+    if (!tx.ngan_id || !tx.lot_id) continue
+    allLotIds.add(tx.lot_id)
+    let m = lotsByNgan.get(tx.ngan_id)
+    if (!m) { m = new Map(); lotsByNgan.set(tx.ngan_id, m) }
+    m.set(tx.lot_id, (m.get(tx.lot_id) || 0) + Number(tx.so_kg || 0))
+  }
+
+  const lotInfo = new Map<string, { id: string; ma_lo: string; loai_csr: string }>()
+  const lotIdArr = [...allLotIds]
+  for (let i = 0; i < lotIdArr.length; i += 200) {
+    const { data, error } = await supabase
+      .from("lots")
+      .select("id,ma_lo,loai_csr")
+      .eq("factory_id", factoryId)
+      .in("id", lotIdArr.slice(i, i + 200))
+    if (error) throw error
+    for (const l of (data || []) as { id: string; ma_lo: string; loai_csr: string }[]) lotInfo.set(l.id, l)
+  }
+
+  const qcMap = new Map<string, QcResultRow>()
+  const qcCols = "id,factory_id,lot_id,ma_lo,ngay_kn,ngay_sx,loai_csr,chung_loai,tieu_chuan,samples,dat_hang,trang_thai,parent_id,lan,loai_kn,created_at"
+  for (let i = 0; i < lotIdArr.length; i += 100) {
+    const chunk = lotIdArr.slice(i, i + 100)
+    const part = await fetchAllPaginated<QcResultRow>((from, to) =>
+      supabase.from("qc_results").select(qcCols).eq("factory_id", factoryId).in("lot_id", chunk).order("id").range(from, to),
+    )
+    for (const r of part) qcMap.set(r.id, r)
+  }
+  const missingMaLo = [...lotInfo.values()]
+    .filter((l) => ![...qcMap.values()].some((q) => q.lot_id === l.id))
+    .map((l) => l.ma_lo)
+    .filter(Boolean)
+  for (let i = 0; i < missingMaLo.length; i += 100) {
+    const chunk = missingMaLo.slice(i, i + 100)
+    const part = await fetchAllPaginated<QcResultRow>((from, to) =>
+      supabase.from("qc_results").select(qcCols).eq("factory_id", factoryId).in("ma_lo", chunk).order("id").range(from, to),
+    )
+    for (const r of part) qcMap.set(r.id, r)
+  }
+
+  const effectiveQc = resolveEffectiveQcResults([...qcMap.values()])
+  const qcByLotId = new Map<string, QcResultRow>()
+  const qcByMaLo = new Map<string, QcResultRow>()
+  for (const q of effectiveQc) {
+    if (q.lot_id) qcByLotId.set(q.lot_id, q)
+    if (q.ma_lo) qcByMaLo.set(normalizeLotCode(q.ma_lo), q)
+  }
+
+  return cvTanks.map((t) => {
+    const lotKgMap = lotsByNgan.get(t.ngan_id) || new Map<string, number>()
+    const lots: LatexMooneyLotItem[] = []
+    for (const [lotId, soKg] of lotKgMap.entries()) {
+      const info = lotInfo.get(lotId)
+      if (!info) continue
+      const qc = qcByLotId.get(lotId) || qcByMaLo.get(normalizeLotCode(info.ma_lo))
+      const st = extractMooneyStats(qc)
+      lots.push({
+        lot_id: lotId,
+        ma_lo: info.ma_lo,
+        loai_csr: info.loai_csr,
+        so_kg: Math.round(soKg * 100) / 100,
+        ngay_kn: qc?.ngay_kn || null,
+        dat_hang: qc?.dat_hang || null,
+        mooney_avg: st?.avg ?? null,
+        mooney_min: st?.min ?? null,
+        mooney_max: st?.max ?? null,
+        sample_count: st?.count ?? 0,
+      })
+    }
+    lots.sort((a, b) => a.ma_lo.localeCompare(b.ma_lo, "vi", { numeric: true }))
+    const validOuts = lots.map((l) => l.mooney_avg).filter((v): v is number => v != null)
+    const mooneyIn = t.mooney_test_nhanh == null ? null : Number(t.mooney_test_nhanh)
+    const mooneyOut = validOuts.length > 0 ? Math.round((validOuts.reduce((s, v) => s + v, 0) / validOuts.length) * 100) / 100 : null
+    const chenh = mooneyIn != null && mooneyOut != null ? Math.round((mooneyOut - mooneyIn) * 100) / 100 : null
+    return {
+      tank_id: t.id,
+      ngan_id: t.ngan_id,
+      ma_ho: t.ma_ho,
+      ngay_danh_dong: t.ngay_danh_dong,
+      csr: t.csr_du_kien || "",
+      csr_code: lp152CsrCode(t.csr_du_kien)!,
+      nguon_goc: t.nguon_goc || "",
+      nguon_code: lp152NguonCode(t.nguon_goc),
+      mooney_in: mooneyIn,
+      mooney_out: mooneyOut,
+      chenh,
+      lots,
+    }
+  })
 }
 
 // ─────────────────────────── Sản lượng ↔ Hồ ───────────────────────────
@@ -431,4 +933,539 @@ export async function loadLatexTripLinks(factoryId: string, from: string, to: st
     out.set(k, link)
   }
   return out
+}
+
+// ─────────────────────────── Hóa chất tổ đánh đông (Đợt 2B) ───────────────────────────
+export type InvWarehouseLite = { id: string; code: string; name: string }
+export type InvItemLite = { id: string; code: string; name: string; unit: string; specification: string | null }
+
+export async function loadInventoryWarehousesAndItems(factoryId: string): Promise<{
+  warehouses: InvWarehouseLite[]
+  items: InvItemLite[]
+}> {
+  const [whRes, items] = await Promise.all([
+    supabase.from("inventory_warehouses").select("id,code,name").eq("factory_id", factoryId).order("code"),
+    fetchAllPaginated<InvItemLite>((from, to) =>
+      supabase.from("inventory_items").select("id,code,name,unit,specification").eq("factory_id", factoryId).order("code").range(from, to),
+    ),
+  ])
+  if (whRes.error) throw whRes.error
+  return { warehouses: (whRes.data || []) as InvWarehouseLite[], items }
+}
+
+/** Cấu hình kho tổ KDD + 5 khe hóa chất. Bảng chưa có ⇒ mặc định rỗng. */
+export async function loadLatexChemicalConfig(factoryId: string): Promise<LatexChemicalConfig> {
+  const [cfgRes, slotRes] = await Promise.all([
+    supabase.from("latex_chemical_config").select("chem_warehouse_id").eq("factory_id", factoryId).maybeSingle(),
+    supabase.from("latex_chemical_slots").select("*").eq("factory_id", factoryId).order("sort_order"),
+  ])
+  if (cfgRes.error || slotRes.error) {
+    return {
+      chem_warehouse_id: null,
+      slots: DEFAULT_CHEMICAL_SLOTS.map((s) => ({ ...s, id: s.slot_code })),
+    }
+  }
+  const byCode = new Map<ChemicalSlotCode, ChemicalSlotConfig>()
+  for (const r of (slotRes.data || []) as Record<string, unknown>[]) {
+    const code = r.slot_code as ChemicalSlotCode
+    byCode.set(code, {
+      id: String(r.id),
+      slot_code: code,
+      label: String(r.label || code),
+      default_item_id: (r.default_item_id as string) || null,
+      alt_item_ids: Array.isArray(r.alt_item_ids) ? (r.alt_item_ids as string[]) : [],
+      default_c_pct: r.default_c_pct == null ? null : Number(r.default_c_pct),
+      default_open: Boolean(r.default_open),
+      cv_only: Boolean(r.cv_only),
+      sort_order: Number(r.sort_order || 0),
+    })
+  }
+  const slots = SLOT_ORDER.map((code, i) => {
+    const found = byCode.get(code)
+    if (found) return found
+    const def = DEFAULT_CHEMICAL_SLOTS[i]
+    return { ...def, id: code }
+  })
+  return {
+    chem_warehouse_id: ((cfgRes.data as { chem_warehouse_id?: string | null } | null)?.chem_warehouse_id) ?? null,
+    slots,
+  }
+}
+
+export async function saveLatexChemicalConfig(
+  factoryId: string,
+  config: LatexChemicalConfig,
+  userId: string | null,
+): Promise<void> {
+  const now = new Date().toISOString()
+  const { error: cfgErr } = await supabase.from("latex_chemical_config").upsert(
+    { factory_id: factoryId, chem_warehouse_id: config.chem_warehouse_id || null, updated_by: userId, updated_at: now },
+    { onConflict: "factory_id" },
+  )
+  if (cfgErr) throw new Error(errMsg(cfgErr))
+  const rows = config.slots.map((s, idx) => ({
+    factory_id: factoryId,
+    slot_code: s.slot_code,
+    label: s.label.trim() || s.slot_code,
+    default_item_id: s.default_item_id || null,
+    alt_item_ids: [...new Set((s.alt_item_ids || []).filter((id) => id && id !== s.default_item_id))],
+    default_c_pct: s.default_c_pct,
+    default_open: Boolean(s.default_open),
+    cv_only: Boolean(s.cv_only),
+    sort_order: idx + 1,
+    updated_by: userId,
+    updated_at: now,
+  }))
+  const { error: slotErr } = await supabase.from("latex_chemical_slots").upsert(rows, { onConflict: "factory_id,slot_code" })
+  if (slotErr) throw new Error(errMsg(slotErr))
+}
+
+/** Danh sách hóa chất đã lưu của 1 hồ. */
+export async function loadTankChemicals(tankId: string): Promise<TankChemicalRow[]> {
+  const { data, error } = await supabase
+    .from("latex_tank_chemicals")
+    .select("*")
+    .eq("tank_id", tankId)
+    .order("sort_order")
+  if (error || !data) return []
+  return (data as Record<string, unknown>[]).map((r) => ({
+    id: String(r.id),
+    slot_code: r.slot_code as ChemicalSlotCode,
+    item_id: String(r.item_id),
+    c_pct: r.c_pct == null ? null : Number(r.c_pct),
+    su_dung_kg: Number(r.su_dung_kg || 0),
+    do_ho_kg: Number(r.do_ho_kg || 0),
+    cap_xe_kg: Number(r.cap_xe_kg || 0),
+    lo_hc: (r.lo_hc as string) || null,
+    issue_doc_id: (r.issue_doc_id as string) || null,
+    sort_order: Number(r.sort_order || 0),
+  }))
+}
+
+/** Tồn kho hiện tại tại kho tổ KDD theo item_id. */
+export async function loadKddStockBalances(factoryId: string, warehouseId: string | null): Promise<Map<string, number>> {
+  const out = new Map<string, number>()
+  if (!warehouseId) return out
+  const rows = await fetchAllPaginated<{ item_id: string; on_hand: number | null }>((from, to) =>
+    supabase
+      .from("inventory_stock_balances")
+      .select("item_id,on_hand")
+      .eq("factory_id", factoryId)
+      .eq("warehouse_id", warehouseId)
+      .order("item_id")
+      .range(from, to),
+  )
+  for (const r of rows) out.set(r.item_id, Number(r.on_hand || 0))
+  return out
+}
+
+export type KddLotStock = { lot_no: string; expiry_date: string | null; on_hand: number }
+
+/** Danh sách số lô còn tồn (> 0) tại kho tổ KDD theo từng item_id (ưu tiên inventory_lot_balances, fallback movements có lot_no). */
+export async function loadKddLotBalances(factoryId: string, warehouseId: string | null): Promise<Map<string, KddLotStock[]>> {
+  const out = new Map<string, KddLotStock[]>()
+  if (!warehouseId) return out
+
+  const lotRows = await fetchAllPaginated<{ item_id: string; lot_no: string; expiry_date: string | null; on_hand: number | null }>((from, to) =>
+    supabase
+      .from("inventory_lot_balances")
+      .select("item_id,lot_no,expiry_date,on_hand")
+      .eq("factory_id", factoryId)
+      .eq("warehouse_id", warehouseId)
+      .gt("on_hand", 0)
+      .order("expiry_date", { ascending: true, nullsFirst: false })
+      .order("lot_no", { ascending: true })
+      .range(from, to),
+  )
+
+  const byItemLot = new Map<string, Map<string, KddLotStock>>()
+  for (const r of lotRows) {
+    const lot = String(r.lot_no || "").trim()
+    if (!r.item_id || !lot) continue
+    let m = byItemLot.get(r.item_id)
+    if (!m) { m = new Map(); byItemLot.set(r.item_id, m) }
+    const prev = m.get(lot)
+    m.set(lot, {
+      lot_no: lot,
+      expiry_date: prev?.expiry_date || r.expiry_date || null,
+      on_hand: round3((prev?.on_hand || 0) + Number(r.on_hand || 0)),
+    })
+  }
+
+  // Fallback cho vật tư không bật manages_lot nhưng phiếu chuyển kho về KDD có ghi số lô (lot_no)
+  const mvRows = await fetchAllPaginated<{ id: string; item_id: string; lot_no: string | null; expiry_date: string | null; quantity_in: number | null; quantity_out: number | null }>((from, to) =>
+    supabase
+      .from("inventory_stock_movements")
+      .select("id,item_id,lot_no,expiry_date,quantity_in,quantity_out")
+      .eq("factory_id", factoryId)
+      .eq("warehouse_id", warehouseId)
+      .not("lot_no", "is", null)
+      .order("id", { ascending: true })
+      .range(from, to),
+  )
+  const mvAgg = new Map<string, Map<string, KddLotStock>>()
+  for (const m of mvRows) {
+    const lot = String(m.lot_no || "").trim()
+    if (!m.item_id || !lot || byItemLot.has(m.item_id)) continue
+    let itemMap = mvAgg.get(m.item_id)
+    if (!itemMap) { itemMap = new Map(); mvAgg.set(m.item_id, itemMap) }
+    const prev = itemMap.get(lot)
+    const chg = Number(m.quantity_in || 0) - Number(m.quantity_out || 0)
+    itemMap.set(lot, {
+      lot_no: lot,
+      expiry_date: prev?.expiry_date || m.expiry_date || null,
+      on_hand: round3((prev?.on_hand || 0) + chg),
+    })
+  }
+  for (const [itemId, lotMap] of mvAgg.entries()) {
+    const pos = [...lotMap.values()].filter((x) => x.on_hand > 0.0001)
+    if (pos.length) byItemLot.set(itemId, new Map(pos.map((x) => [x.lot_no, x])))
+  }
+
+  for (const [itemId, lotMap] of byItemLot.entries()) {
+    out.set(
+      itemId,
+      [...lotMap.values()].sort((a, b) => (a.expiry_date || "9999").localeCompare(b.expiry_date || "9999") || a.lot_no.localeCompare(b.lot_no, "vi", { numeric: true })),
+    )
+  }
+  return out
+}
+
+// ─────────────────────────── Sổ hóa chất KDD theo kỳ & Báo cáo NH3 cấp xe ───────────────────────────
+export type ChemLedgerItemSummary = {
+  item_id: string
+  item_code: string
+  item_name: string
+  unit: string
+  opening: number
+  received: number
+  issued: number
+  closing: number
+  avg_per_ton_qk: number | null
+}
+
+export type ChemTankUsageRow = {
+  tank_id: string
+  ngan_id: string
+  ma_ho: string
+  ngay_danh_dong: string
+  csr: string | null
+  nguon_goc: string
+  quy_kho_kg: number
+  issue_doc_code: string | null
+  items: {
+    slot_code: ChemicalSlotCode
+    item_code: string
+    item_name: string
+    c_pct: number | null
+    cap_xe_kg: number
+    do_ho_kg: number
+    su_dung_kg: number
+    lo_hc: string | null
+    avg_per_ton: number | null
+  }[]
+}
+
+export type LatexChemicalsLedgerData = {
+  warehouse: InvWarehouseLite | null
+  totalQkTon: number
+  summary: ChemLedgerItemSummary[]
+  tankUsages: ChemTankUsageRow[]
+}
+
+export async function loadLatexChemicalsLedger(
+  factoryId: string,
+  fromDate: string,
+  toDate: string,
+): Promise<LatexChemicalsLedgerData> {
+  const cfg = await loadLatexChemicalConfig(factoryId)
+  if (!cfg.chem_warehouse_id) {
+    return { warehouse: null, totalQkTon: 0, summary: [], tankUsages: [] }
+  }
+  const [{ data: wh }, allItems, balances, movements, tankRows] = await Promise.all([
+    supabase.from("inventory_warehouses").select("id,code,name").eq("id", cfg.chem_warehouse_id).maybeSingle(),
+    fetchAllPaginated<InvItemLite>((from, to) =>
+      supabase.from("inventory_items").select("id,code,name,unit,specification").eq("factory_id", factoryId).order("code").range(from, to),
+    ),
+    loadKddStockBalances(factoryId, cfg.chem_warehouse_id),
+    fetchAllPaginated<{
+      id: string
+      item_id: string
+      movement_type: string
+      quantity_in: number | null
+      quantity_out: number | null
+      movement_date: string
+      created_at: string
+    }>((from, to) =>
+      supabase
+        .from("inventory_stock_movements")
+        .select("id,item_id,movement_type,quantity_in,quantity_out,movement_date,created_at")
+        .eq("factory_id", factoryId)
+        .eq("warehouse_id", cfg.chem_warehouse_id!)
+        .order("movement_date", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllPaginated<{
+      id: string
+      ngan_id: string
+      ma_ho: string
+      ngay_danh_dong: string
+      csr_du_kien: string | null
+      nguon_goc: string | null
+      chem_issue_doc_id: string | null
+    }>((from, to) =>
+      supabase
+        .from("latex_tanks")
+        .select("id,ngan_id,ma_ho,ngay_danh_dong,csr_du_kien,nguon_goc,chem_issue_doc_id")
+        .eq("factory_id", factoryId)
+        .gte("ngay_danh_dong", fromDate)
+        .lte("ngay_danh_dong", toDate)
+        .order("ngay_danh_dong", { ascending: false })
+        .order("id")
+        .range(from, to),
+    ),
+  ])
+
+  const itemMap = new Map(allItems.map((i) => [i.id, i]))
+  const tankIds = tankRows.map((t) => t.id)
+  const nganIds = tankRows.map((t) => t.ngan_id)
+  const docIds = [...new Set(tankRows.map((t) => t.chem_issue_doc_id).filter((v): v is string => !!v))]
+
+  const tankChems: (TankChemicalRow & { tank_id: string })[] = []
+  const nganQk = new Map<string, number>()
+  const docCodeMap = new Map<string, string>()
+
+  for (let i = 0; i < tankIds.length; i += 200) {
+    const { data, error } = await supabase
+      .from("latex_tank_chemicals")
+      .select("*")
+      .in("tank_id", tankIds.slice(i, i + 200))
+      .order("sort_order")
+    if (!error && data) {
+      for (const r of data as Record<string, unknown>[]) {
+        tankChems.push({
+          id: String(r.id),
+          tank_id: String(r.tank_id),
+          slot_code: r.slot_code as ChemicalSlotCode,
+          item_id: String(r.item_id),
+          c_pct: r.c_pct == null ? null : Number(r.c_pct),
+          su_dung_kg: Number(r.su_dung_kg || 0),
+          do_ho_kg: Number(r.do_ho_kg || 0),
+          cap_xe_kg: Number(r.cap_xe_kg || 0),
+          lo_hc: (r.lo_hc as string) || null,
+          issue_doc_id: (r.issue_doc_id as string) || null,
+        })
+      }
+    }
+  }
+  for (let i = 0; i < nganIds.length; i += 200) {
+    const { data } = await supabase.from("ngans").select("id,tong_kho").in("id", nganIds.slice(i, i + 200))
+    for (const r of (data || []) as { id: string; tong_kho: number | null }[]) nganQk.set(r.id, Number(r.tong_kho || 0))
+  }
+  for (let i = 0; i < docIds.length; i += 200) {
+    const { data } = await supabase.from("inventory_documents").select("id,document_code").in("id", docIds.slice(i, i + 200))
+    for (const r of (data || []) as { id: string; document_code: string }[]) docCodeMap.set(r.id, r.document_code)
+  }
+
+  const totalQkKg = tankRows.reduce((s, t) => s + (nganQk.get(t.ngan_id) || 0), 0)
+  const totalQkTon = Math.round((totalQkKg / 1000) * 1000) / 1000
+
+  // Tính tồn đầu + ứng (vào KDD) − dùng (xuất từ KDD) = tồn cuối theo từng item có phát sinh / tồn / cấu hình
+  const configuredItemIds = new Set<string>()
+  for (const s of cfg.slots) {
+    if (s.default_item_id) configuredItemIds.add(s.default_item_id)
+    for (const a of s.alt_item_ids) configuredItemIds.add(a)
+  }
+  const relevantIds = new Set<string>([...configuredItemIds, ...balances.keys(), ...movements.map((m) => m.item_id)])
+  const byItem = new Map<string, { opening: number; received: number; issued: number; after: number }>()
+  for (const id of relevantIds) byItem.set(id, { opening: 0, received: 0, issued: 0, after: 0 })
+
+  for (const m of movements) {
+    const d = String(m.movement_date || m.created_at || "").slice(0, 10)
+    const qIn = Number(m.quantity_in || 0)
+    const qOut = Number(m.quantity_out || 0)
+    const chg = qIn - qOut
+    const agg = byItem.get(m.item_id)
+    if (!agg) continue
+    if (d < fromDate) {
+      agg.opening = round3(agg.opening + chg)
+    } else if (d <= toDate) {
+      if (qIn > 0) agg.received = round3(agg.received + qIn)
+      if (qOut > 0) agg.issued = round3(agg.issued + qOut)
+    } else {
+      agg.after = round3(agg.after + chg)
+    }
+  }
+
+  const summary: ChemLedgerItemSummary[] = []
+  for (const [itemId, agg] of byItem.entries()) {
+    const item = itemMap.get(itemId)
+    if (!item) continue
+    const closing = round3(agg.opening + agg.received - agg.issued)
+    if (agg.opening === 0 && agg.received === 0 && agg.issued === 0 && closing === 0 && !configuredItemIds.has(itemId)) continue
+    summary.push({
+      item_id: itemId,
+      item_code: item.code,
+      item_name: item.name,
+      unit: item.unit,
+      opening: agg.opening,
+      received: agg.received,
+      issued: agg.issued,
+      closing,
+      avg_per_ton_qk: totalQkTon > 0 && agg.issued > 0 ? round3(agg.issued / totalQkTon) : null,
+    })
+  }
+  summary.sort((a, b) => a.item_code.localeCompare(b.item_code, "vi", { numeric: true }))
+
+  const tankUsages: ChemTankUsageRow[] = tankRows
+    .map((t) => {
+      const qkKg = nganQk.get(t.ngan_id) || 0
+      const qkTon = qkKg / 1000
+      const list = tankChems.filter((c) => c.tank_id === t.id)
+      return {
+        tank_id: t.id,
+        ngan_id: t.ngan_id,
+        ma_ho: t.ma_ho,
+        ngay_danh_dong: t.ngay_danh_dong,
+        csr: t.csr_du_kien,
+        nguon_goc: t.nguon_goc || "",
+        quy_kho_kg: qkKg,
+        issue_doc_code: t.chem_issue_doc_id ? docCodeMap.get(t.chem_issue_doc_id) || null : null,
+        items: list.map((c) => {
+          const it = itemMap.get(c.item_id)
+          return {
+            slot_code: c.slot_code,
+            item_code: it?.code || "—",
+            item_name: it?.name || "—",
+            c_pct: c.c_pct,
+            cap_xe_kg: c.cap_xe_kg,
+            do_ho_kg: c.do_ho_kg,
+            su_dung_kg: c.su_dung_kg,
+            lo_hc: c.lo_hc,
+            avg_per_ton: qkTon > 0 && c.su_dung_kg > 0 ? round3(c.su_dung_kg / qkTon) : null,
+          }
+        }),
+      }
+    })
+    .filter((t) => t.items.length > 0)
+
+  return {
+    warehouse: (wh as InvWarehouseLite | null) ?? null,
+    totalQkTon,
+    summary,
+    tankUsages,
+  }
+}
+
+export type Nh3VehicleReportRow = {
+  trip_ref: string
+  ngay: string
+  so_xe: string
+  chuyen: number
+  tai_xe: string
+  nguon_goc: string
+  nh3_cap_raw: number
+  nh3_c_pct: number
+  nh3_cap_10_kg: number
+  nh3_su_dung_10_kg: number
+  nh3_tra_lai_10_kg: number
+  nh3_tra_lai_raw: number
+  ma_ho_list: string[]
+}
+
+/** Báo cáo NH3 cấp xe theo ngày: lượng cấp, nồng độ C%, quy 10%, lượng sử dụng tại hồ, lượng dư / trả lại. */
+export async function loadNh3VehicleReport(
+  factoryId: string,
+  fromDate: string,
+  toDate: string,
+): Promise<Nh3VehicleReportRow[]> {
+  const trips = (await loadDispatchTripsByDateRange(factoryId, fromDate, toDate)).filter(isLatexTrip)
+  if (trips.length === 0) return []
+  const refs = trips.map((t) => t.ref)
+  const usedMap = new Map<string, { kg: number; hos: Set<string> }>()
+  for (let i = 0; i < refs.length; i += 200) {
+    const { data, error } = await supabase
+      .from("latex_tank_trucks")
+      .select("trip_ref,nh3_cap_xe_kg,latex_tanks(ma_ho)")
+      .eq("factory_id", factoryId)
+      .in("trip_ref", refs.slice(i, i + 200))
+    if (error) break
+    for (const r of (data || []) as unknown as {
+      trip_ref: string
+      nh3_cap_xe_kg: number | null
+      latex_tanks: { ma_ho: string } | { ma_ho: string }[] | null
+    }[]) {
+      const cur = usedMap.get(r.trip_ref) || { kg: 0, hos: new Set<string>() }
+      cur.kg = round3(cur.kg + Number(r.nh3_cap_xe_kg || 0))
+      const t = Array.isArray(r.latex_tanks) ? r.latex_tanks[0] : r.latex_tanks
+      if (t?.ma_ho) cur.hos.add(t.ma_ho)
+      usedMap.set(r.trip_ref, cur)
+    }
+  }
+
+  return trips
+    .map((trip) => {
+      const raw = Number(trip.nh3_cap || 0)
+      const cPct = Number(trip.nh3_c_pct || 0) > 0 ? Number(trip.nh3_c_pct) : 5
+      const cap10 = convertNh3ToStandard(raw, cPct, 10)
+      const u = usedMap.get(trip.ref)
+      const used10 = u?.kg || 0
+      const remain10 = round3(Math.max(0, cap10 - used10))
+      const remainRaw = convertNh3FromStandard(remain10, cPct, 10)
+      return {
+        trip_ref: trip.ref,
+        ngay: trip._date,
+        so_xe: trip.so_xe,
+        chuyen: trip.chuyen,
+        tai_xe: trip.tai_xe || "",
+        nguon_goc: trip.ghi_chu || "",
+        nh3_cap_raw: raw,
+        nh3_c_pct: cPct,
+        nh3_cap_10_kg: cap10,
+        nh3_su_dung_10_kg: used10,
+        nh3_tra_lai_10_kg: remain10,
+        nh3_tra_lai_raw: remainRaw,
+        ma_ho_list: u ? [...u.hos].sort() : [],
+      }
+    })
+    .filter((r) => r.nh3_cap_raw > 0 || r.nh3_su_dung_10_kg > 0)
+    .sort((a, b) => b.ngay.localeCompare(a.ngay) || a.so_xe.localeCompare(b.so_xe, "vi", { numeric: true }) || a.chuyen - b.chuyen)
+}
+
+// ─────────────────────────── Duyệt 2 lần Phiếu F04 theo ngày đánh đông (Đợt 2C) ───────────────────────────
+
+export async function loadLatexDayApprovals(
+  factoryId: string,
+  fromDate?: string,
+  toDate?: string,
+): Promise<Map<string, LatexDayApproval>> {
+  const out = new Map<string, LatexDayApproval>()
+  let q = supabase.from("latex_day_approvals").select("*").eq("factory_id", factoryId)
+  if (fromDate) q = q.gte("ngay", fromDate)
+  if (toDate) q = q.lte("ngay", toDate)
+  const { data, error } = await q.order("ngay", { ascending: false }).limit(500)
+  if (error || !data) return out
+  for (const r of data as LatexDayApproval[]) {
+    out.set(String(r.ngay).slice(0, 10), r)
+  }
+  return out
+}
+
+export async function approveLatexF04TiepNhan(ngay: string): Promise<LatexDayApproval> {
+  const { data, error } = await supabase.rpc("latex_f04_approve_tiep_nhan", { p_ngay: ngay })
+  if (error) throw new Error(errMsg(error))
+  return data as LatexDayApproval
+}
+
+export async function approveLatexF04CanDoi(ngay: string): Promise<LatexDayApproval> {
+  const { data, error } = await supabase.rpc("latex_f04_approve_can_doi", { p_ngay: ngay })
+  if (error) throw new Error(errMsg(error))
+  return data as LatexDayApproval
+}
+
+export async function unapproveLatexF04(ngay: string, stage: "tiep_nhan" | "can_doi", lyDo: string): Promise<LatexDayApproval> {
+  const { data, error } = await supabase.rpc("latex_f04_unapprove", { p_ngay: ngay, p_stage: stage, p_ly_do: lyDo })
+  if (error) throw new Error(errMsg(error))
+  return data as LatexDayApproval
 }

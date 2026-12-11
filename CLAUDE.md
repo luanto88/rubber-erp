@@ -567,8 +567,15 @@ Vi du:
   (rule 32). Định mức tách nguồn NT/TM/GC + Mẫu 4b = Đợt 5 (cùng file kế hoạch; mẫu T11 `.claude/plans/dinh-muc-thu-mua-mau-t11-2026.md`).
   2026-12-09: Đợt 1b (sửa sau test: DRC "34,5" nhập file, ô DRC gõ dấu chấm, TGTT âm; QLCL nhập KL tươi + DRC QLCL tại hồ ⇒ trả về
   Sản lượng + Điều xe; DRC NM ↔ QLCL lệch > 0,50 chặn lưu; DRC hồ + hệ số 0,8820; số mương thực tế; Parem cấp 1; C% acid formic; LP152
-  bí mật quyền `latex.lp152`; Cài đặt "Dây chuyền Mủ nước") ĐÃ CODE, CHƯA commit — chạy `20261252_latex_tank_qc_parem.sql` sau 20261251,
-  TRƯỚC deploy, rồi test tay (rule 32 mục "Đợt 1b").
+  bí mật quyền `latex.lp152`; Cài đặt "Dây chuyền Mủ nước") test localhost PASS 1–10.
+  2026-12-10: Đợt 2A (ngưỡng kiểm hồ + pH đầu/HAS theo phiên bản ngày áp dụng, Cài đặt dạng danh sách dòng xổ, phím ↓/↑, bảng tham khảo
+  LP152 CV50/CV60 × NT/TM + hồi quy tuyến tính giữ điểm 0 + GC dùng bảng NT, mất mạng lấy lại KL+DRC từ Sản lượng, tab Độ nhớt CV vào vs
+  KQKN ra) test localhost PASS (2026-12-11).
+  2026-12-11: Sửa 4 góp ý 2A (pH 1–14, pH sau ≤ pH đầu, tự điền gợi ý LP152 vào ô & cho sửa, biểu đồ LP152/PR005 đủ bước 0,5 + phương
+  trình hồi quy) + Đợt 2B (NH3 cấp xe trên Điều xe Mủ nước + C% quy 10% → Hồ gợi ý & chặn vượt → báo cáo Excel lượng trả lại; Hóa chất
+  tổ đánh đông kho KDD + tự lập/huỷ phiếu xuất X-HO + chặn huỷ tay X-HO ở Kho + tab Hóa chất) ĐÃ CODE, CHƯA commit — chạy
+  `20261256_latex_tank_chemicals.sql` → `20261257_latex_2b_fixes_and_msds.sql` → `20261258_latex_2b_pr0015_lots.sql` → `20261260_latex_2b_chung_nhan_and_slots.sql` test localhost PASS.
+  2026-12-11 (2C + HAS): Đợt 2C (định mức HAS theo mùa `has_kg_per_tan = 1,5 kg/tấn` cho CV50/CV60 ở Ngưỡng kiểm hồ + tự điền form hồ; Phiếu F04 `NMCB-QT01-F04` A4 ngang theo mẫu `F04.png` + Cân đối thành phẩm + Duyệt 2 lần quyền `storage.latex_f04_approve` + Bản cứng `approval_snapshots` & đẩy ISO `iso_generated_records` + trang `/dashboard/storage/f04/[ngay]` + chuông thông báo) ĐÃ CODE, CHƯA commit — chạy `20261261_latex_f04.sql` TRƯỚC deploy, rồi test tay (rule 32 mục "Đợt 2C").
 
 ## Nhật ký các phiên cũ
 

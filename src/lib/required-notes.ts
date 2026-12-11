@@ -38,7 +38,7 @@ export async function createRequiredNote(
   moTa?: string,
 ) {
   const trimmed = content.trim()
-  if (isBlankNoteContent(trimmed)) throw new Error("Ký hiệu kỹ thuật không hợp lệ (không được để trống hoặc là số 0)")
+  if (isBlankNoteContent(trimmed)) throw new Error("Mã nguồn gốc không hợp lệ (không được để trống hoặc là số 0)")
 
   const { data: existing } = await supabase
     .from("required_notes")

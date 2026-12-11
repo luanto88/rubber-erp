@@ -492,7 +492,7 @@ export default function ProductLotDetailPage() {
                   return (
                     <a
                       key={k.label}
-                      href={buildProductLabelLookupPath(lot.factory_id, lot.ma_lo, k.label)}
+                      href={buildProductLabelLookupPath(lot.factory_id, lot.ma_lo, k.label, lot.loai_csr)}
                       target="_blank"
                       rel="noopener noreferrer"
                       title={`Tra cứu nhãn kiện ${k.label}`}
@@ -521,7 +521,7 @@ export default function ProductLotDetailPage() {
                 <MetaRow label="Ca" value={lot.ca ? `Ca ${lot.ca}` : "—"} />
                 <MetaRow label="Ngăn nguồn" value={nganLabel(lot.ngan_id)} />
                 {lot.chi_thi && <MetaRow label="Chỉ thị" value={lot.chi_thi} />}
-                {lot.ghi_chu && <MetaRow label="Ký hiệu KT" value={lot.ghi_chu} />}
+                {lot.ghi_chu && <MetaRow label="Mã nguồn gốc" value={lot.ghi_chu} />}
               </MetaList>
             </InspectorCard>
             <InspectorCard title="Kiểm nghiệm" icon={FlaskConical}>

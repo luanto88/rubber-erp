@@ -1,24 +1,40 @@
-// Helper thuần (KHÔNG "use server") tách riêng khỏi actions.ts — mọi export ở module "use server"
-// bắt buộc phải là async function (ràng buộc build-time của Next.js Server Actions), nên hàm đồng
-// bộ này phải sống ở file riêng để dùng được trực tiếp trong page.tsx (render/useMemo) mà không
-// tốn 1 round-trip server action cho một phép tính thuần client-side.
+// Helper thuần (KHÔNG "use server") tách riêng khỏi actions.ts — dùng trực tiếp trong page.tsx.
 
 import type { PendingCarryLot } from "@/app/dashboard/product/predict/actions";
+import {
+  computeCarryContinuationKg,
+  computeCarryOpenSlots,
+  formatCarryOpenSlotsLabel,
+  type CarryOpenSlot,
+} from "@/lib/product-prediction-3tier";
 
-type KienLetterLower = "a" | "b" | "c" | "d";
+export type { CarryOpenSlot };
 
-// Đếm số kiện của 1 lô "chờ tiếp tục" sẽ thực sự được RPC gán cho ngăn tiêu thụ đầu tiên khi
-// người dùng chọn "Tiếp tục lô dở dang" — mirror đúng điều kiện trong nhánh v_continue của
-// create_lot_prediction_batch (kien_X_ngan_id IS NULL AND kien X không nằm trong unassignable_kien).
-// Dùng để cộng đúng KL này vào preview % TRƯỚC khi tạo thật, tránh bug % hiển thị sai lúc chọn
-// ngăn rồi mới nhảy vọt đúng sau khi tạo xong (chỉ lúc đó mới đọc lại trạng thái ngăn thật). Xem
-// .claude/rules/06-module-production.md mục "Cập nhật 2026-07-21".
-export function countPendingCarryOpenKien(pending: PendingCarryLot): number {
-  const unassignable = new Set(pending.unassignable_kien || []);
-  const letters: KienLetterLower[] = ["a", "b", "c", "d"];
-  return letters.reduce((count, letter) => {
-    const nganId = (pending as unknown as Record<string, string | null>)[`kien_${letter}_ngan_id`];
-    if (!nganId && !unassignable.has(letter)) return count + 1;
-    return count;
-  }, 0);
+export function getPendingCarryOpenSlots(pending: PendingCarryLot, fallbackMaxPerKien = 36): CarryOpenSlot[] {
+  return computeCarryOpenSlots(pending, fallbackMaxPerKien);
+}
+
+export function getPendingCarryOpenKienLetters(
+  pending: PendingCarryLot,
+  fallbackMaxPerKien = 36,
+): Array<"A" | "B" | "C" | "D"> {
+  return computeCarryOpenSlots(pending, fallbackMaxPerKien).map((s) => s.letter);
+}
+
+export function getPendingCarryOpenLabel(pending: PendingCarryLot, fallbackMaxPerKien = 36): string {
+  return formatCarryOpenSlotsLabel(computeCarryOpenSlots(pending, fallbackMaxPerKien));
+}
+
+export function countPendingCarryOpenKien(pending: PendingCarryLot, fallbackMaxPerKien = 36): number {
+  return computeCarryOpenSlots(pending, fallbackMaxPerKien).length;
+}
+
+export function getPendingCarryContinuationKg(
+  pending: PendingCarryLot,
+  loaiBanh: number,
+  maxPerKien: number,
+  kienWeightKg: number,
+): number {
+  const slots = computeCarryOpenSlots(pending, maxPerKien);
+  return computeCarryContinuationKg(slots, loaiBanh, maxPerKien, kienWeightKg);
 }

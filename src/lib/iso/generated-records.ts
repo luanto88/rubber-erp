@@ -216,3 +216,102 @@ export async function expireProductDayRecords(factoryId: string, ngay: string): 
     console.error("[iso-generated] Lỗi đánh dấu hết hiệu lực:", err)
   }
 }
+
+const F14_SNAPSHOT_TABLE = "latex_chem_report_snapshots"
+
+/**
+ * Đồng bộ (upsert) bản cứng Sổ theo dõi hóa chất đánh đông F14 (`NMCB-QT01-F14`) sang `iso_generated_records`
+ * để xuất hiện trong Thực hiện hồ sơ ISO và tự cập nhật khi ký xong / trả về / huỷ.
+ */
+export async function syncGeneratedRecordForF14(snapshotId: string): Promise<void> {
+  try {
+    const sb = getSupabaseAdmin()
+    const { data: snap, error: snapErr } = await sb
+      .from(F14_SNAPSHOT_TABLE)
+      .select(
+        "id,factory_id,ma_tai_lieu,tu_ngay,den_ngay,storage_bucket,storage_path,file_name,sha256,yeu_cau_ky_id,trang_thai,nguoi_lap_id,giam_doc_id,created_by",
+      )
+      .eq("id", snapshotId)
+      .maybeSingle()
+    if (snapErr || !snap) return
+
+    const factoryId = String(snap.factory_id)
+    const ma = String(snap.ma_tai_lieu || generatedDocCode("F14"))
+    const tpl = await resolveIsoTemplate(factoryId, ma)
+    const now = new Date().toISOString()
+
+    const fmt = (iso: string) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""))
+      return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso || "")
+    }
+    const tuNgay = String(snap.tu_ngay)
+    const denNgay = String(snap.den_ngay)
+    const periodLabel = tuNgay === denNgay ? fmt(tuNgay) : `${fmt(tuNgay)} – ${fmt(denNgay)}`
+
+    const rawStatus = String(snap.trang_thai || "chua_gui_ky")
+    const status: GeneratedRecordStatus =
+      rawStatus === "da_phe_duyet"
+        ? "da_phe_duyet"
+        : rawStatus === "cho_ky"
+          ? "cho_ky"
+          : rawStatus === "tra_ve"
+            ? "tra_ve"
+            : rawStatus === "huy"
+              ? "het_hieu_luc"
+              : "chua_gui_ky"
+
+    const nguoiLapId = (snap.nguoi_lap_id as string | null) || (snap.created_by as string | null) || null
+    const giamDocId = (snap.giam_doc_id as string | null) || null
+    const kyIds = [...new Set([nguoiLapId, giamDocId, snap.created_by as string | null].filter((v): v is string => !!v))]
+
+    let pheDuyetTen: string | null = null
+    let pheDuyetLuc: string | null = null
+    if (status === "da_phe_duyet" && snap.yeu_cau_ky_id) {
+      const { data: kys } = await sb
+        .from("nguoi_ky")
+        .select("user_id, ky_luc, thu_tu")
+        .eq("yeu_cau_id", snap.yeu_cau_ky_id)
+        .order("thu_tu", { ascending: false })
+        .limit(1)
+      const last = (kys || [])[0] as { user_id: string; ky_luc: string | null } | undefined
+      if (last?.user_id) {
+        const { data: p } = await sb.from("profiles").select("full_name, username").eq("id", last.user_id).maybeSingle()
+        pheDuyetTen = (p?.full_name || p?.username || null) as string | null
+      }
+      pheDuyetLuc = last?.ky_luc ?? now
+    }
+
+    const payload = {
+      factory_id: factoryId,
+      ma_tai_lieu: ma,
+      iso_document_id: tpl?.id ?? null,
+      phong_ban: phongBanOfCode(ma),
+      tieu_de: generatedDefaultTitle("F14", denNgay, periodLabel),
+      modun: "storage" as const,
+      loai: "F14" as const,
+      ngay: denNgay,
+      day_chuyen: periodLabel,
+      nguon_table: F14_SNAPSHOT_TABLE,
+      nguon_id: String(snap.id),
+      storage_bucket: String(snap.storage_bucket || "iso-documents"),
+      storage_path: String(snap.storage_path),
+      file_name: (snap.file_name as string | null) ?? null,
+      sha256: (snap.sha256 as string | null) ?? null,
+      verify_token: null,
+      yeu_cau_ky_id: (snap.yeu_cau_ky_id as string | null) ?? null,
+      trang_thai: status,
+      nguoi_lap_id: nguoiLapId,
+      nguoi_ky_ids: kyIds,
+      nguoi_phe_duyet_ten: pheDuyetTen,
+      phe_duyet_luc: pheDuyetLuc,
+      updated_at: now,
+    }
+
+    const { error } = await sb.from(GENERATED_RECORD_TABLE).upsert(payload, { onConflict: "nguon_table,nguon_id" })
+    if (error && !isMissingTable(error)) {
+      console.warn("[iso-generated] Không đồng bộ được F14:", error.message)
+    }
+  } catch (err) {
+    console.error("[iso-generated] Lỗi đồng bộ F14:", err)
+  }
+}

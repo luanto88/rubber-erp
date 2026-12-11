@@ -66,8 +66,8 @@ import {
   type ToolExecutionOutput,
 } from "./shared"
 
-const VALID_SYS_LOAI = new Set<GeneratedRecordLoai>(["F01", "F02", "F09", "F11", "F12"])
-const VALID_SYS_MODUN = new Set<GeneratedRecordModun>(["product", "attendance"])
+const VALID_SYS_LOAI = new Set<GeneratedRecordLoai>(["F01", "F02", "F04", "F09", "F11", "F12", "F14"])
+const VALID_SYS_MODUN = new Set<GeneratedRecordModun>(["product", "attendance", "storage"])
 const VALID_SYS_STATUS = new Set<GeneratedRecordStatus>([
   "chua_gui_ky",
   "cho_ky",

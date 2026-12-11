@@ -749,6 +749,72 @@ export async function getKpiTasks(factoryId: string, user: SessionUser): Promise
   }
 }
 
+// ── Kho nguyên liệu (Phiếu F04 Mủ nước chờ duyệt / chờ chốt cân đối) ────────
+async function getStorageTasks(factoryId: string, user: SessionUser): Promise<ModuleTaskSummary> {
+  const canApproveF04 = user.role === "admin" || hasPermission(user, "storage.latex_f04_approve")
+  if (!canApproveF04) return { moduleLabel: "Kho nguyên liệu", items: [] }
+
+  const today = getFactoryTodayISO()
+  const [y, m, d] = today.split("-").map(Number)
+  const from = new Date(Date.UTC(y, m - 1, d - 30)).toISOString().slice(0, 10)
+
+  const [{ data: tanks, error: tErr }, { data: appr, error: aErr }] = await Promise.all([
+    supabase
+      .from("latex_tanks")
+      .select("ngay_danh_dong, ngans!inner(trang_thai)")
+      .eq("factory_id", factoryId)
+      .gte("ngay_danh_dong", from),
+    supabase
+      .from("latex_day_approvals")
+      .select("ngay, trang_thai")
+      .eq("factory_id", factoryId)
+      .gte("ngay", from),
+  ])
+  if (tErr || aErr) return { moduleLabel: "Kho nguyên liệu", items: [] }
+
+  const byDay = new Map<string, string[]>()
+  for (const r of (tanks || []) as unknown as { ngay_danh_dong: string; ngans: { trang_thai: string } | { trang_thai: string }[] }[]) {
+    const day = String(r.ngay_danh_dong || "").slice(0, 10)
+    if (!day) continue
+    const st = Array.isArray(r.ngans) ? r.ngans[0]?.trang_thai : r.ngans?.trang_thai
+    const list = byDay.get(day) || []
+    list.push(st || "Đang nhận")
+    byDay.set(day, list)
+  }
+  const apprMap = new Map<string, string>()
+  for (const a of (appr || []) as { ngay: string; trang_thai: string }[]) {
+    apprMap.set(String(a.ngay).slice(0, 10), a.trang_thai)
+  }
+
+  const waitTiepNhan: string[] = []
+  const waitCanDoi: string[] = []
+  for (const [day, statuses] of byDay.entries()) {
+    const f04 = apprMap.get(day) || "chua_duyet"
+    const allClosed = statuses.every((s) => s !== "Đang nhận")
+    const allProduced = statuses.every((s) => s === "Đã sản xuất")
+    if (f04 === "chua_duyet" && allClosed) waitTiepNhan.push(day)
+    else if (f04 === "da_duyet_tiep_nhan" && allProduced) waitCanDoi.push(day)
+  }
+  waitTiepNhan.sort((a, b) => b.localeCompare(a))
+  waitCanDoi.sort((a, b) => b.localeCompare(a))
+
+  return {
+    moduleLabel: "Kho nguyên liệu",
+    items: [
+      {
+        label: "F04 chờ duyệt tiếp nhận",
+        count: waitTiepNhan.length,
+        link: waitTiepNhan[0] ? `/dashboard/storage/f04/${waitTiepNhan[0]}` : "/dashboard/storage?line=mu_nuoc",
+      },
+      {
+        label: "F04 chờ chốt cân đối",
+        count: waitCanDoi.length,
+        link: waitCanDoi[0] ? `/dashboard/storage/f04/${waitCanDoi[0]}` : "/dashboard/storage?line=mu_nuoc",
+      },
+    ],
+  }
+}
+
 // ── Entry point — switch theo tiền tố route hiện tại ───────────────────────
 export async function getModuleTasks(
   pathname: string,
@@ -770,5 +836,6 @@ export async function getModuleTasks(
   if (isUnderRoute(pathname, "/dashboard/dispatch")) return getDispatchTasks(factoryId, user)
   if (isUnderRoute(pathname, "/dashboard/output")) return getOutputTasks(factoryId, user)
   if (isUnderRoute(pathname, "/dashboard/product")) return getProductTasks()
+  if (isUnderRoute(pathname, "/dashboard/storage")) return getStorageTasks(factoryId, user)
   return null
 }

@@ -401,6 +401,7 @@ type InvWarehouseRow = {
   code: string
   name: string
   keeper_name: string | null
+  keeper_user_id?: string | null
   warehouse_type: string | null
   is_active: boolean
 }
@@ -432,14 +433,18 @@ type InvItemRow = {
   is_active: boolean
   don_gia: number
   loai_tien: string
+  cas_no?: string | null
+  msds_url?: string | null
+  msds_file_name?: string | null
   categoryName: string
   warehouseCodes: string[]
 }
 
-type InvWarehouseForm = { code: string; name: string; keeper_name: string; warehouse_type: string; is_active: boolean }
+type InvWarehouseForm = { code: string; name: string; keeper_name: string; keeper_user_id: string; warehouse_type: string; is_active: boolean }
 type InvCategoryForm = { code: string; name: string; sort_order: string; is_active: boolean }
 type InvItemForm = {
   category_id: string; code: string; name: string; unit: string; specification: string
+  cas_no: string; msds_url: string; msds_file_name: string
   selected_warehouse_ids: string[]; location_codes: Record<string, string>
   manages_lot: boolean; manages_expiry: boolean
   // Dầu dùng chung bồn: tồn theo bồn của từng kho (inventory_oil_stock_pools), không theo mã.
@@ -717,6 +722,7 @@ const PERMISSION_ACTION_LABELS: Record<string, string> = {
   forms: "thực hiện hồ sơ",
   import: "nhập",
   ky_phong_ban: "ký phòng ban",
+  latex_f04_approve: "duyệt phiếu F04",
   manage: "quản lý",
   manage_config: "quản trị cấu hình",
   mark_completed: "đánh dấu hoàn thành",
@@ -764,7 +770,8 @@ const PERMISSION_CODE_LABELS: Record<string, string> = {
   "inventory.cancel": "hủy phiếu đã ghi sổ (hoàn tồn)",
   "inventory.daily_report": "lập & gửi ký báo cáo sử dụng theo ngày (55-BC, 46-BC)",
   "inventory.view_all": "xem tất cả phiếu nhập / xuất / chuyển kho",
-  "latex.lp152": "xem / nhập LP152 (bí mật)",
+  "latex.lp152": "xem / nhập hóa chất cắt mạch (bí mật)",
+  "storage.latex_f04_approve": "duyệt phiếu tiếp nhận đánh đông (F04)",
   "maintenance.view_all": "xem tất cả biên bản bảo trì",
   "maintenance.qr_lookup": "tra cứu lý lịch thiết bị bằng QR",
   "maintenance.view_cost": "xem giá / chi phí bảo trì",
@@ -1052,11 +1059,13 @@ export default function SettingsPage() {
 
   const [configModal, setConfigModal] = useState<"warehouse" | "category" | "item" | "delivery-point" | "driver" | "vehicle" | "forest-plot" | null>(null)
   const [configEditId, setConfigEditId] = useState<string | null>(null)
-  const [invWarehouseForm, setInvWarehouseForm] = useState<InvWarehouseForm>({ code: "", name: "", keeper_name: "", warehouse_type: "", is_active: true })
+  const [invWarehouseForm, setInvWarehouseForm] = useState<InvWarehouseForm>({ code: "", name: "", keeper_name: "", keeper_user_id: "", warehouse_type: "", is_active: true })
   const [invCategoryForm, setInvCategoryForm] = useState<InvCategoryForm>({ code: "", name: "", sort_order: "0", is_active: true })
   // Tên nhóm đã xác nhận dù trùng tên vật tư (chỉ khi tạo mới; đổi tên phải xác nhận lại).
   const [categoryClashConfirmedName, setCategoryClashConfirmedName] = useState("")
-  const [invItemForm, setInvItemForm] = useState<InvItemForm>({ category_id: "", code: "", name: "", unit: "", specification: "", selected_warehouse_ids: [], location_codes: {}, manages_lot: false, manages_expiry: false, uses_shared_oil_stock: false, min_stock: "0", max_stock: "0", is_active: true, don_gia: "", loai_tien: "USD" })
+  const [invItemForm, setInvItemForm] = useState<InvItemForm>({ category_id: "", code: "", name: "", unit: "", specification: "", cas_no: "", msds_url: "", msds_file_name: "", selected_warehouse_ids: [], location_codes: {}, manages_lot: false, manages_expiry: false, uses_shared_oil_stock: false, min_stock: "0", max_stock: "0", is_active: true, don_gia: "", loai_tien: "USD" })
+  const [msdsUploading, setMsdsUploading] = useState(false)
+  const [keeperDirectory, setKeeperDirectory] = useState<{ id: string; name: string; sub: string }[]>([])
   // Tồn bồn dầu theo kho (inventory_oil_stock_pools) — chỉ để hiển thị gợi ý trong form vật tư.
   const [invOilPools, setInvOilPools] = useState<Record<string, number>>({})
   // Mã vật tư đang sửa đã có phát sinh kho ⇒ không cho đổi cờ dùng chung bồn (trigger DB cũng chặn).
@@ -1297,13 +1306,18 @@ export default function SettingsPage() {
   const loadConfigData = useCallback(async (fid: string) => {
     setConfigLoading(true)
     try {
-      const [wRes, cRes, iItemsRes, iCatCountRes, dRes] = await Promise.all([
-        supabase.from("inventory_warehouses").select("id, factory_id, code, name, keeper_name, warehouse_type, is_active").eq("factory_id", fid).order("code"),
+      const [wRes, cRes, iItemsRes, iCatCountRes, dRes, staffDirRes] = await Promise.all([
+        supabase.from("inventory_warehouses").select("*").eq("factory_id", fid).order("code"),
         supabase.from("inventory_item_categories").select("id, factory_id, code, name, sort_order, is_active").eq("factory_id", fid).order("sort_order").order("code"),
-        supabase.from("inventory_items").select("id, factory_id, category_id, code, name, unit, specification, default_warehouse_ids, manages_lot, manages_expiry, uses_shared_oil_stock, min_stock, max_stock, is_active, don_gia, loai_tien").eq("factory_id", fid).order("code"),
+        supabase.from("inventory_items").select("*").eq("factory_id", fid).order("code"),
         supabase.from("inventory_items").select("category_id").eq("factory_id", fid),
         supabase.from("dispatch_delivery_points").select("*").eq("factory_id", fid).order("sort_order").order("ma_lo"),
+        supabase.from("maintenance_staff").select("id, ten, chuc_vu, is_active").eq("factory_id", fid).eq("is_active", true).order("ten"),
       ])
+      const staffDir = ((staffDirRes.data || []) as { id: string; ten: string; chuc_vu: string | null }[])
+        .filter((s) => (s.ten || "").trim())
+        .map((s) => ({ id: `staff:${s.id}`, name: s.ten.trim(), sub: s.chuc_vu || "Nhân sự" }))
+      setKeeperDirectory(staffDir)
 
       const nextWarehouses = (wRes.data || []) as InvWarehouseRow[]
       const rawCategories = (cRes.data || []) as Omit<InvCategoryRow, "itemCount">[]
@@ -1797,10 +1811,16 @@ export default function SettingsPage() {
     setConfigSaving(true)
     setConfigError("")
     try {
-      const payload = { factory_id: factoryId, code: invWarehouseForm.code.trim().toUpperCase(), name: invWarehouseForm.name.trim(), keeper_name: invWarehouseForm.keeper_name.trim() || null, warehouse_type: invWarehouseForm.warehouse_type.trim() || null, is_active: invWarehouseForm.is_active }
-      const result = configEditId
-        ? await supabase.from("inventory_warehouses").update(payload).eq("id", configEditId).eq("factory_id", factoryId)
-        : await supabase.from("inventory_warehouses").insert(payload)
+      const basePayload = { factory_id: factoryId, code: invWarehouseForm.code.trim().toUpperCase(), name: invWarehouseForm.name.trim(), keeper_name: invWarehouseForm.keeper_name.trim() || null, warehouse_type: invWarehouseForm.warehouse_type.trim() || null, is_active: invWarehouseForm.is_active }
+      const fullPayload = { ...basePayload, keeper_user_id: invWarehouseForm.keeper_user_id && !invWarehouseForm.keeper_user_id.startsWith("staff:") ? invWarehouseForm.keeper_user_id : null }
+      let result = configEditId
+        ? await supabase.from("inventory_warehouses").update(fullPayload).eq("id", configEditId).eq("factory_id", factoryId)
+        : await supabase.from("inventory_warehouses").insert(fullPayload)
+      if (result.error && /keeper_user_id/i.test(result.error.message)) {
+        result = configEditId
+          ? await supabase.from("inventory_warehouses").update(basePayload).eq("id", configEditId).eq("factory_id", factoryId)
+          : await supabase.from("inventory_warehouses").insert(basePayload)
+      }
       if (result.error) { setConfigError(result.error.message); return }
       setConfigModal(null)
       void loadConfigData(factoryId)
@@ -1867,10 +1887,16 @@ export default function SettingsPage() {
         if (mvErr) { setConfigError(mvErr.message); return }
         if ((count || 0) > 0) { setConfigError(`Mã đã có ${count} phát sinh kho — không thể đổi "Dùng chung bồn dầu". Hãy tạo mã mới nếu cần.`); return }
       }
-      const payload = { factory_id: factoryId, category_id: invItemForm.category_id, code: invItemForm.code.trim().toUpperCase(), name: invItemForm.name.trim(), unit: invItemForm.unit.trim(), specification: invItemForm.specification.trim() || null, default_warehouse_ids: invItemForm.selected_warehouse_ids, manages_lot: invItemForm.manages_lot, manages_expiry: invItemForm.manages_expiry, uses_shared_oil_stock: invItemForm.uses_shared_oil_stock, min_stock: Number(invItemForm.min_stock) || 0, max_stock: Number(invItemForm.max_stock) || 0, is_active: invItemForm.is_active, don_gia: Number(invItemForm.don_gia) || 0, loai_tien: invItemForm.loai_tien || "USD" }
-      const result = configEditId
-        ? await supabase.from("inventory_items").update(payload).eq("id", configEditId).eq("factory_id", factoryId).select("id").single()
-        : await supabase.from("inventory_items").insert(payload).select("id").single()
+      const baseItemPayload = { factory_id: factoryId, category_id: invItemForm.category_id, code: invItemForm.code.trim().toUpperCase(), name: invItemForm.name.trim(), unit: invItemForm.unit.trim(), specification: invItemForm.specification.trim() || null, default_warehouse_ids: invItemForm.selected_warehouse_ids, manages_lot: invItemForm.manages_lot, manages_expiry: invItemForm.manages_expiry, uses_shared_oil_stock: invItemForm.uses_shared_oil_stock, min_stock: Number(invItemForm.min_stock) || 0, max_stock: Number(invItemForm.max_stock) || 0, is_active: invItemForm.is_active, don_gia: Number(invItemForm.don_gia) || 0, loai_tien: invItemForm.loai_tien || "USD" }
+      const fullItemPayload = { ...baseItemPayload, cas_no: invItemForm.cas_no.trim() || null, msds_url: invItemForm.msds_url.trim() || null, msds_file_name: invItemForm.msds_file_name.trim() || null }
+      let result = configEditId
+        ? await supabase.from("inventory_items").update(fullItemPayload).eq("id", configEditId).eq("factory_id", factoryId).select("id").single()
+        : await supabase.from("inventory_items").insert(fullItemPayload).select("id").single()
+      if (result.error && /cas_no|msds_url|msds_file_name/i.test(result.error.message)) {
+        result = configEditId
+          ? await supabase.from("inventory_items").update(baseItemPayload).eq("id", configEditId).eq("factory_id", factoryId).select("id").single()
+          : await supabase.from("inventory_items").insert(baseItemPayload).select("id").single()
+      }
       if (result.error || !result.data?.id) {
         const msg = result.error?.message || "Không lưu được vật tư"
         setConfigError(/INV_SHARED_OIL_LOCKED/.test(msg) ? `Mã đã có phát sinh kho — không thể đổi "Dùng chung bồn dầu".` : msg)
@@ -3116,7 +3142,7 @@ export default function SettingsPage() {
 
   const saveRequiredNote = async () => {
     if (!factoryId) return
-    if (isBlankNoteContent(requiredNoteForm.content)) { setRequiredNoteError("Mã ký hiệu kỹ thuật không hợp lệ (không được để trống hoặc là số 0)"); return }
+    if (isBlankNoteContent(requiredNoteForm.content)) { setRequiredNoteError("Mã nguồn gốc không hợp lệ (không được để trống hoặc là số 0)"); return }
     setRequiredNoteSaving(true)
     setRequiredNoteError("")
     try {
@@ -4286,7 +4312,7 @@ export default function SettingsPage() {
                       setConfigError("")
                       if (configTab === "warehouses") {
                         setConfigEditId(null)
-                        setInvWarehouseForm({ code: "", name: "", keeper_name: "", warehouse_type: "", is_active: true })
+                        setInvWarehouseForm({ code: "", name: "", keeper_name: "", keeper_user_id: "", warehouse_type: "", is_active: true })
                         setConfigModal("warehouse")
                       } else if (configTab === "categories") {
                         setConfigEditId(null)
@@ -4294,7 +4320,7 @@ export default function SettingsPage() {
                         setConfigModal("category")
                       } else if (configTab === "items") {
                         setConfigEditId(null)
-                        setInvItemHasMovements(false); setInvItemForm({ category_id: invCategories[0]?.id || "", code: "", name: "", unit: "", specification: "", selected_warehouse_ids: [], location_codes: {}, manages_lot: false, manages_expiry: false, uses_shared_oil_stock: false, min_stock: "0", max_stock: "0", is_active: true, don_gia: "", loai_tien: "USD" })
+                        setInvItemHasMovements(false); setInvItemForm({ category_id: invCategories[0]?.id || "", code: "", name: "", unit: "", specification: "", cas_no: "", msds_url: "", msds_file_name: "", selected_warehouse_ids: [], location_codes: {}, manages_lot: false, manages_expiry: false, uses_shared_oil_stock: false, min_stock: "0", max_stock: "0", is_active: true, don_gia: "", loai_tien: "USD" })
                         setConfigModal("item")
                       } else if (configTab === "delivery-points") {
                         setConfigEditId(null)
@@ -4424,7 +4450,7 @@ export default function SettingsPage() {
                         <td className="px-4 py-3">
                           {canManageSettings && (
                             <div className="flex items-center gap-1">
-                              <button onClick={() => { setConfigError(""); setConfigEditId(row.id); setInvWarehouseForm({ code: row.code, name: row.name, keeper_name: row.keeper_name || "", warehouse_type: row.warehouse_type || "", is_active: row.is_active }); setConfigModal("warehouse") }} className="p-1.5 hover:bg-blue-50 text-blue-500 rounded-lg transition-colors"><Edit2 size={13} /></button>
+                              <button onClick={() => { setConfigError(""); setConfigEditId(row.id); setInvWarehouseForm({ code: row.code, name: row.name, keeper_name: row.keeper_name || "", keeper_user_id: row.keeper_user_id || "", warehouse_type: row.warehouse_type || "", is_active: row.is_active }); setConfigModal("warehouse") }} className="p-1.5 hover:bg-blue-50 text-blue-500 rounded-lg transition-colors"><Edit2 size={13} /></button>
                               <button onClick={() => setConfigDelConfirm({ type: "warehouse", id: row.id, label: row.name })} className="p-1.5 hover:bg-red-50 text-red-400 rounded-lg transition-colors"><Trash2 size={13} /></button>
                             </div>
                           )}
@@ -4489,7 +4515,13 @@ export default function SettingsPage() {
                         <td className="px-4 py-3 font-mono font-bold text-emerald-700">{row.code}</td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-800">{row.name}</div>
-                          <div className="text-xs text-slate-400">{row.unit}{row.specification ? ` · ${row.specification}` : ""}</div>
+                          <div className="text-xs text-slate-400">
+                            {row.unit}{row.specification ? ` · ${row.specification}` : ""}
+                            {row.cas_no ? ` · CAS ${row.cas_no}` : ""}
+                            {row.msds_url && (
+                              <a href={row.msds_url} target="_blank" rel="noreferrer" className="ml-1.5 font-bold text-emerald-700 hover:underline">MSDS</a>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-slate-500">{row.categoryName}</td>
                         <td className="px-4 py-3">
@@ -4512,7 +4544,7 @@ export default function SettingsPage() {
                         <td className="px-4 py-3">
                           {canManageSettings && (
                             <div className="flex items-center gap-1">
-                              <button onClick={() => { setConfigError(""); setConfigEditId(row.id); setInvItemForm({ category_id: row.category_id || "", code: row.code, name: row.name, unit: row.unit, specification: row.specification || "", selected_warehouse_ids: row.default_warehouse_ids || [], location_codes: {}, manages_lot: row.manages_lot, manages_expiry: row.manages_expiry, uses_shared_oil_stock: row.uses_shared_oil_stock, min_stock: String(row.min_stock), max_stock: String(row.max_stock), is_active: row.is_active, don_gia: row.don_gia ? String(row.don_gia) : "", loai_tien: row.loai_tien || "USD" }); setInvItemHasMovements(false); setConfigModal("item"); if (factoryId) { void supabase.from("inventory_stock_movements").select("id", { count: "exact", head: true }).eq("item_id", row.id).eq("factory_id", factoryId).then(({ count }) => setInvItemHasMovements((count || 0) > 0)); void supabase.from("inventory_item_warehouse_rules").select("warehouse_id, location_code").eq("item_id", row.id).eq("factory_id", factoryId).then(({ data }) => { if (data) setInvItemForm((prev) => ({ ...prev, location_codes: Object.fromEntries(data.filter((r) => r.location_code).map((r) => [r.warehouse_id as string, (r.location_code as string) || ""])) })) }) } }} className="p-1.5 hover:bg-blue-50 text-blue-500 rounded-lg transition-colors"><Edit2 size={13} /></button>
+                              <button onClick={() => { setConfigError(""); setConfigEditId(row.id); setInvItemForm({ category_id: row.category_id || "", code: row.code, name: row.name, unit: row.unit, specification: row.specification || "", cas_no: row.cas_no || "", msds_url: row.msds_url || "", msds_file_name: row.msds_file_name || "", selected_warehouse_ids: row.default_warehouse_ids || [], location_codes: {}, manages_lot: row.manages_lot, manages_expiry: row.manages_expiry, uses_shared_oil_stock: row.uses_shared_oil_stock, min_stock: String(row.min_stock), max_stock: String(row.max_stock), is_active: row.is_active, don_gia: row.don_gia ? String(row.don_gia) : "", loai_tien: row.loai_tien || "USD" }); setInvItemHasMovements(false); setConfigModal("item"); if (factoryId) { void supabase.from("inventory_stock_movements").select("id", { count: "exact", head: true }).eq("item_id", row.id).eq("factory_id", factoryId).then(({ count }) => setInvItemHasMovements((count || 0) > 0)); void supabase.from("inventory_item_warehouse_rules").select("warehouse_id, location_code").eq("item_id", row.id).eq("factory_id", factoryId).then(({ data }) => { if (data) setInvItemForm((prev) => ({ ...prev, location_codes: Object.fromEntries(data.filter((r) => r.location_code).map((r) => [r.warehouse_id as string, (r.location_code as string) || ""])) })) }) } }} className="p-1.5 hover:bg-blue-50 text-blue-500 rounded-lg transition-colors"><Edit2 size={13} /></button>
                               <button onClick={() => setConfigDelConfirm({ type: "item", id: row.id, label: row.name })} className="p-1.5 hover:bg-red-50 text-red-400 rounded-lg transition-colors"><Trash2 size={13} /></button>
                             </div>
                           )}
@@ -4706,7 +4738,7 @@ export default function SettingsPage() {
                 { key: "suffixes" as const, label: "Hậu tố lô", icon: Tag },
                 { key: "company" as const, label: "Thông tin công ty", icon: Building2 },
                 { key: "customers" as const, label: "Khách hàng", icon: ShoppingBag },
-                { key: "required-notes" as const, label: "Ghi chú bắt buộc", icon: FileText },
+                { key: "required-notes" as const, label: "Mã nguồn gốc", icon: FileText },
                 { key: "van-ban-types" as const, label: "Loại văn bản", icon: FileText },
               ].map((item) => (
                 <button
@@ -5017,8 +5049,8 @@ export default function SettingsPage() {
             <div className="bg-gradient-to-r from-amber-50 to-orange-50 px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Tag size={16} className="text-amber-600" />
-                <span className="font-extrabold text-slate-700">Ký hiệu kỹ thuật</span>
-                <span className="text-xs text-slate-400 ml-1">({requiredNotes.length} ký hiệu)</span>
+                <span className="font-extrabold text-slate-700">Mã nguồn gốc</span>
+                <span className="text-xs text-slate-400 ml-1">({requiredNotes.length} mã)</span>
               </div>
               {canManageSettings && (
                 <button
@@ -5037,21 +5069,21 @@ export default function SettingsPage() {
 
             <div className="p-4">
               {!requiredNotesLoading && requiredNotes.length > 0 && (
-                <ListSearch className="mb-3" value={searchOf("required-notes")} onChange={setSearchOf("required-notes")} placeholder="Tìm mã ký hiệu, mô tả..." shown={searchedRequiredNotes.length} total={requiredNotes.length} />
+                <ListSearch className="mb-3" value={searchOf("required-notes")} onChange={setSearchOf("required-notes")} placeholder="Tìm mã nguồn gốc, mô tả..." shown={searchedRequiredNotes.length} total={requiredNotes.length} />
               )}
               {requiredNotesLoading ? (
                 <div className="p-8 text-center text-slate-400 text-sm">Đang tải...</div>
               ) : requiredNotes.length === 0 ? (
                 <div className="p-8 text-center text-slate-400">
                   <Tag size={32} className="mx-auto mb-2 opacity-30 text-amber-500" />
-                  <p className="text-sm">Chưa có ký hiệu kỹ thuật nào</p>
+                  <p className="text-sm">Chưa có mã nguồn gốc nào</p>
                 </div>
               ) : (
                 <ResponsiveTableWrapper>
                 <table className="w-full text-sm">
                   <thead className="bg-slate-50 border-b border-slate-200">
                     <tr>
-                      {["Mã ký hiệu", "Mô tả / Ý nghĩa", "Thứ tự", "Trạng thái", ""].map((head) => (
+                      {["Mã nguồn gốc", "Mô tả / Ý nghĩa", "Thứ tự", "Trạng thái", ""].map((head) => (
                         <th key={head} className="px-4 py-3 text-left text-xs font-bold text-slate-500 uppercase tracking-wide">
                           {head}
                         </th>
@@ -6117,7 +6149,7 @@ export default function SettingsPage() {
 
       {requiredNoteModal && (
         <ModalShell
-          title={requiredNoteModal === "add" ? "Thêm ký hiệu kỹ thuật" : "Sửa ký hiệu kỹ thuật"}
+          title={requiredNoteModal === "add" ? "Thêm mã nguồn gốc" : "Sửa mã nguồn gốc"}
           onClose={() => setRequiredNoteModal(null)}
           maxWidth="md"
           footer={
@@ -6130,7 +6162,7 @@ export default function SettingsPage() {
             <div className="space-y-4">
               {requiredNoteError && <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-600 flex items-center gap-2"><AlertTriangle size={14} />{requiredNoteError}</div>}
               <div>
-                <label className="text-xs font-bold text-slate-600 block mb-1.5">Mã ký hiệu kỹ thuật *</label>
+                <label className="text-xs font-bold text-slate-600 block mb-1.5">Mã nguồn gốc *</label>
                 <input
                   value={requiredNoteForm.content}
                   onChange={e => setRequiredNoteForm((p) => ({ ...p, content: e.target.value }))}
@@ -6174,7 +6206,7 @@ export default function SettingsPage() {
             </>
           }
         >
-            <p className="text-sm text-slate-600">Xóa ký hiệu kỹ thuật <span className="font-bold text-red-600">&quot;{requiredNoteDelConfirm.label}&quot;</span>? Thao tác không thể hoàn tác.</p>
+            <p className="text-sm text-slate-600">Xóa mã nguồn gốc <span className="font-bold text-red-600">&quot;{requiredNoteDelConfirm.label}&quot;</span>? Thao tác không thể hoàn tác.</p>
         </ModalShell>
       )}
 
@@ -6467,8 +6499,42 @@ export default function SettingsPage() {
                     <input value={invWarehouseForm.name} onChange={(e) => setInvWarehouseForm((p) => ({ ...p, name: e.target.value }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500" />
                   </div>
                   <div>
-                    <label className="text-xs font-bold text-slate-600 block mb-1.5">Thủ kho</label>
-                    <input value={invWarehouseForm.keeper_name} onChange={(e) => setInvWarehouseForm((p) => ({ ...p, keeper_name: e.target.value }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500" />
+                    <label className="text-xs font-bold text-slate-600 block mb-1.5">Thủ kho (chọn từ danh sách nhân sự)</label>
+                    {(() => {
+                      const seen = new Set<string>()
+                      const options: { id: string; name: string; sub: string }[] = []
+                      for (const p of profiles) {
+                        if (p.status === "disabled" || !(p.full_name || "").trim()) continue
+                        const name = p.full_name.trim()
+                        if (seen.has(name.toLowerCase())) continue
+                        seen.add(name.toLowerCase())
+                        options.push({ id: p.id, name, sub: p.department || p.username || "Tài khoản" })
+                      }
+                      for (const s of keeperDirectory) {
+                        if (seen.has(s.name.toLowerCase())) continue
+                        seen.add(s.name.toLowerCase())
+                        options.push(s)
+                      }
+                      options.sort((a, b) => a.name.localeCompare(b.name, "vi"))
+                      const hasCurrent = invWarehouseForm.keeper_name && !options.some((o) => o.name === invWarehouseForm.keeper_name)
+                      return (
+                        <select
+                          value={invWarehouseForm.keeper_name}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            const matched = options.find((o) => o.name === val)
+                            setInvWarehouseForm((p) => ({ ...p, keeper_name: val, keeper_user_id: matched?.id || "" }))
+                          }}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white outline-none focus:border-emerald-500"
+                        >
+                          <option value="">— Chọn thủ kho —</option>
+                          {hasCurrent && <option value={invWarehouseForm.keeper_name}>{invWarehouseForm.keeper_name} (cũ)</option>}
+                          {options.map((o) => (
+                            <option key={o.id} value={o.name}>{o.name}{o.sub ? ` · ${o.sub}` : ""}</option>
+                          ))}
+                        </select>
+                      )
+                    })()}
                   </div>
                   <label className="flex items-center gap-2 text-sm text-slate-700">
                     <input type="checkbox" checked={invWarehouseForm.is_active} onChange={(e) => setInvWarehouseForm((p) => ({ ...p, is_active: e.target.checked }))} /> Đang hoạt động
@@ -6554,6 +6620,63 @@ export default function SettingsPage() {
                   <div>
                     <label className="text-xs font-bold text-slate-600 block mb-1.5">Quy cách</label>
                     <input value={invItemForm.specification} onChange={(e) => setInvItemForm((p) => ({ ...p, specification: e.target.value }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500" />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-bold text-slate-600 block mb-1.5">Số CAS <span className="font-normal text-slate-400">(tuỳ chọn)</span></label>
+                      <input value={invItemForm.cas_no} onChange={(e) => setInvItemForm((p) => ({ ...p, cas_no: e.target.value }))} placeholder="VD: 64-18-6" className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500" />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-600 block mb-1.5">Tệp MSDS <span className="font-normal text-slate-400">(tuỳ chọn — PDF/Word/Ảnh)</span></label>
+                      <div className="flex items-center gap-2">
+                        <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:border-emerald-500 ${msdsUploading ? "opacity-60 pointer-events-none" : ""}`}>
+                          <Upload size={13} /> {msdsUploading ? "Đang tải..." : invItemForm.msds_url ? "Đổi tệp MSDS" : "Tải lên MSDS"}
+                          <input
+                            type="file"
+                            accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0]
+                              e.target.value = ""
+                              if (!file || !factoryId) return
+                              setMsdsUploading(true)
+                              setConfigError("")
+                              try {
+                                const { data: sess } = await supabase.auth.getSession()
+                                const token = sess.session?.access_token
+                                if (!token) throw new Error("Phiên đăng nhập đã hết hạn.")
+                                const fd = new FormData()
+                                fd.append("factoryId", factoryId)
+                                fd.append("itemCode", invItemForm.code || "item")
+                                fd.append("file", file)
+                                const res = await fetch("/api/inventory/upload-msds", {
+                                  method: "POST",
+                                  headers: { Authorization: `Bearer ${token}` },
+                                  body: fd,
+                                })
+                                const json = (await res.json().catch(() => null)) as { publicUrl?: string; fileName?: string; error?: string } | null
+                                if (!res.ok || !json?.publicUrl) throw new Error(json?.error || "Không tải được tệp MSDS.")
+                                setInvItemForm((p) => ({ ...p, msds_url: json.publicUrl || "", msds_file_name: json.fileName || file.name }))
+                              } catch (err) {
+                                setConfigError(err instanceof Error ? err.message : "Lỗi tải tệp MSDS")
+                              } finally {
+                                setMsdsUploading(false)
+                              }
+                            }}
+                          />
+                        </label>
+                        {invItemForm.msds_url && (
+                          <>
+                            <a href={invItemForm.msds_url} target="_blank" rel="noreferrer" className="max-w-[140px] truncate text-xs font-bold text-emerald-700 underline" title={invItemForm.msds_file_name || "Xem MSDS"}>
+                              {invItemForm.msds_file_name || "Xem MSDS"}
+                            </a>
+                            <button type="button" onClick={() => setInvItemForm((p) => ({ ...p, msds_url: "", msds_file_name: "" }))} className="rounded p-1 text-red-500 hover:bg-red-50" title="Gỡ tệp MSDS">
+                              <Trash2 size={13} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   </div>
                   <div>
                     <label className="text-xs font-bold text-slate-600 block mb-1.5">Kho chứa *</label>

@@ -95,7 +95,7 @@ export function drawApprovalStampCanvas(
 // ─── Dấu theo SỰ KIỆN (2026-12-07): 🖊 "X đã ghi sổ vào lúc …" / ✓ "Y đã duyệt vào lúc …" ─────────────────────
 // Dùng cho phiếu kho (ghi sổ + duyệt) và các phiếu có bản cứng mới (migration 20261249). Icon vẽ bằng nét — không glyph.
 
-export type StampEventKind = "ghi_so" | "duyet"
+export type StampEventKind = "ghi_so" | "duyet" | "duyet_tiep_nhan" | "chot_can_doi"
 export type StampEvent = { kind: StampEventKind; ten: string; luc: string }
 
 const PEN_RGB: [number, number, number] = [37, 99, 235]
@@ -119,7 +119,14 @@ export function formatStampShortDateTime(iso: string): string {
 }
 
 export function stampEventText(ev: StampEvent): string {
-  const verb = ev.kind === "ghi_so" ? "đã ghi sổ vào lúc" : "đã duyệt vào lúc"
+  const verb =
+    ev.kind === "ghi_so"
+      ? "đã ghi sổ vào lúc"
+      : ev.kind === "duyet_tiep_nhan"
+        ? "đã duyệt tiếp nhận vào lúc"
+        : ev.kind === "chot_can_doi"
+          ? "đã chốt cân đối vào lúc"
+          : "đã duyệt vào lúc"
   return `${ev.ten} ${verb} ${formatStampShortDateTime(ev.luc)}`.trim()
 }
 

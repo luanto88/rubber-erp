@@ -332,7 +332,7 @@ function body8a(ctx: Ctx, input: NormReportPdfInput) {
   text(ctx, "6. TIÊU THỤ NHIÊN LIỆU", { bold: true, size: 9.5, keepWithNext: KEEP_SECTION + 8 })
   const km = d.kmByType.filter((k) => k.km > 0).map((k) => `${k.vehicleType} ${nf(k.km, 0)} km`).join(" · ")
   text(ctx, `- Số km vận chuyển: ${km || "không có"}`, { size: 8 })
-  text(ctx, `- Quy khô nguyên liệu nông trường (theo bộ lọc ký hiệu KT của kỳ): ${nf(d.nlKhoTons, 4)} tấn`, { size: 8 })
+  text(ctx, `- Quy khô nguyên liệu nông trường (theo bộ lọc mã nguồn gốc của kỳ): ${nf(d.nlKhoTons, 4)} tấn`, { size: 8 })
   compareTable(ctx, d.sec6)
 
   text(ctx, "7. HỆ THỐNG XỬ LÝ NƯỚC THẢI VÀ CHỈ TIÊU KHÁC", { bold: true, size: 9.5, keepWithNext: KEEP_SECTION })

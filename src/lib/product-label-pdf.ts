@@ -289,7 +289,7 @@ async function renderLabelCell(
   const leftCenterX = cellX + padX + leftColWidth / 2
   const qrX = leftCenterX - qrSize / 2
   const qrY = midTop + (midBlockHeight - contentHeight) / 2
-  const qrUrl = buildProductLabelLookupUrl(item.factoryId, item.maLo, item.kien)
+  const qrUrl = buildProductLabelLookupUrl(item.factoryId, item.maLo, item.kien, item.loaiCsr)
   await addQrImage(doc, qrUrl, qrX, qrY, qrSize)
 
   doc.setFont(PDF_FONT_NAME, "normal")
@@ -484,7 +484,7 @@ async function renderSmallQrCell(
   const qrSize = Math.min(cellWidth - padding * 2, cellHeight - textReserveMm - padding)
   const qrX = cellX + padding
   const qrY = cellY + padding
-  const qrUrl = buildProductLabelLookupUrl(item.factoryId, item.maLo, item.kien)
+  const qrUrl = buildProductLabelLookupUrl(item.factoryId, item.maLo, item.kien, item.loaiCsr)
   await addQrImage(doc, qrUrl, qrX, qrY, qrSize)
 
   doc.setTextColor(15, 23, 42)

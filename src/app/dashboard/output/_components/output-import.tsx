@@ -845,7 +845,7 @@ export function OutputImport({
                 <p className="font-bold mb-2">Mẫu sl_mau (19 cột A–S):</p>
                 <p>A: Ngày &nbsp;|&nbsp; B: Đội 1–12 (Thu mua: TM / 0 / trống) &nbsp;|&nbsp; C: Số xe — chuyến ghi dính đuôi: 1A2, TM12 = TM1 chuyến 2</p>
                 <p>D–F: Mủ nước &nbsp;|&nbsp; G–I: Mủ chén &nbsp;|&nbsp; J–L: Mủ đông chén &nbsp;|&nbsp; M–O: Mủ đông khối &nbsp;|&nbsp; P–R: Mủ dây</p>
-                <p className="mt-1 text-slate-400">Mỗi nhóm: Tươi / DRC% / Khô · Cột S: Ký hiệu KT (phải có trong danh mục)</p>
+                <p className="mt-1 text-slate-400">Mỗi nhóm: Tươi / DRC% / Khô · Cột S: Mã nguồn gốc (phải có trong danh mục)</p>
                 <p className="mt-1 text-slate-400">File SLRpt (STT | Đội | Số xe | Ngày …) được tự nhận diện, chuyến ghép theo Điều xe.</p>
               </div>
             </div>
@@ -875,7 +875,7 @@ export function OutputImport({
               {unknownNoteGroups.length > 0 && (
                 <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3">
                   <p className="text-xs font-bold text-red-700 mb-2">
-                    {unknownNoteGroups.length} ký hiệu kỹ thuật trong file chưa có trong danh mục — bấm &quot;Thêm vào danh mục&quot; để duyệt hàng loạt, hoặc sửa từng dòng ở cột Ký hiệu KT bên dưới.
+                    {unknownNoteGroups.length} mã nguồn gốc trong file chưa có trong danh mục — bấm &quot;Thêm vào danh mục&quot; để duyệt hàng loạt, hoặc sửa từng dòng ở cột Mã nguồn gốc bên dưới.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {unknownNoteGroups.map(({ content, count }) => (
@@ -912,7 +912,7 @@ export function OutputImport({
                           <th className="px-3 py-2 text-right font-bold text-slate-600 whitespace-nowrap">{def.label} — Khô (kg)</th>
                         </Fragment>
                       ))}
-                      <th className="px-3 py-2 text-left font-bold text-slate-600">Ký hiệu KT</th>
+                      <th className="px-3 py-2 text-left font-bold text-slate-600">Mã nguồn gốc</th>
                       <th className="px-3 py-2 text-left font-bold text-slate-600">Cảnh báo</th>
                     </tr>
                   </thead>

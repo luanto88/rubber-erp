@@ -33,6 +33,7 @@ type ProductLabelClientProps = {
   factoryId: string
   maLo: string
   kien: KienLetter
+  loaiCsr?: string
 }
 
 function formatStorageTime(value?: string | null) {
@@ -158,7 +159,7 @@ function LangToggle({ lang, onChange }: { lang: Lang; onChange: (l: Lang) => voi
   )
 }
 
-export function ProductLabelClient({ factoryId, maLo, kien }: ProductLabelClientProps) {
+export function ProductLabelClient({ factoryId, maLo, kien, loaiCsr }: ProductLabelClientProps) {
   const [lang, setLang] = useState<Lang>("vi")
   useEffect(() => {
     setLang(loadStoredLang())
@@ -209,7 +210,7 @@ export function ProductLabelClient({ factoryId, maLo, kien }: ProductLabelClient
       setLoading(true)
       setError(null)
       try {
-        const result = await fetchProductLabelLookupPublic(factoryId, maLo, kien)
+        const result = await fetchProductLabelLookupPublic(factoryId, maLo, kien, loaiCsr)
         if (alive) setData(result)
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : "Lỗi không xác định")
@@ -221,7 +222,7 @@ export function ProductLabelClient({ factoryId, maLo, kien }: ProductLabelClient
     return () => {
       alive = false
     }
-  }, [factoryId, maLo, kien, reloadKey])
+  }, [factoryId, maLo, kien, loaiCsr, reloadKey])
 
   const statusLabelKey: Record<ProductLabelLookupResult["status"], string> = {
     predicted: "plStatusPredicted",

@@ -90,15 +90,17 @@ async function loadPendingDraftAggregateForKien(
   factoryId: string,
   maLo: string,
   kien: KienLetter,
+  loaiCsr?: string | null,
 ): Promise<PendingDraftAgg> {
   const supabase = getSupabaseAdmin();
-  const { data } = await supabase
+  let query = supabase
     .from("product_confirm_drafts")
     .select("so_banh, boc, pallet, created_by, created_at")
     .eq("factory_id", factoryId)
     .eq("ma_lo", maLo)
-    .eq("kien", kien)
-    .order("created_at", { ascending: true });
+    .eq("kien", kien);
+  if (loaiCsr) query = query.eq("loai_csr", loaiCsr);
+  const { data } = await query.order("created_at", { ascending: true });
   const rows = data || [];
   const totalBanh = rows.reduce((sum, r) => sum + Number(r.so_banh || 0), 0);
   const last = rows.length > 0 ? rows[rows.length - 1] : null;
@@ -118,36 +120,45 @@ export async function resolveKienForConfirm(
   factoryId: string,
   maLoRaw: string,
   kien: KienLetter,
+  loaiCsrRaw?: string | null,
 ): Promise<ConfirmKienLookup> {
   const maLo = maLoRaw.trim();
+  const loaiCsr = (loaiCsrRaw || "").trim();
   if (!factoryId || !maLo) return notFoundLookup(maLo, kien);
 
   const supabase = getSupabaseAdmin();
+  let lotQuery = supabase
+    .from("lots")
+    .select("id,ma_lo,loai_csr,loai_banh,day_chuyen,boc,tham,pallet,chi_thi,ghi_chu,ngan_id")
+    .eq("factory_id", factoryId)
+    .eq("ma_lo", maLo);
+  let predQuery = supabase
+    .from("lot_prediction_lots")
+    .select(
+      "ma_lo,loai_csr,loai_banh,boc,tham,origin_batch_id,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id",
+    )
+    .eq("factory_id", factoryId)
+    .eq("ma_lo", maLo)
+    // P3: lô dự đoán đã Hủy không còn là dự kiến (quét tem cũ không được lưu).
+    .neq("trang_thai", "Hủy");
+  let draftQuery = supabase
+    .from("product_confirm_drafts")
+    .select("id, kien, so_banh, boc, pallet, created_by, loai_csr, loai_banh, created_at")
+    .eq("factory_id", factoryId)
+    .eq("ma_lo", maLo);
+
+  if (loaiCsr) {
+    lotQuery = lotQuery.eq("loai_csr", loaiCsr);
+    predQuery = predQuery.eq("loai_csr", loaiCsr);
+    draftQuery = draftQuery.eq("loai_csr", loaiCsr);
+  }
+
   const [{ data: lot }, { data: predicted }, { data: draftRows }, { data: changeRows }] = await Promise.all([
-    supabase
-      .from("lots")
-      .select("id,ma_lo,loai_csr,loai_banh,day_chuyen,boc,tham,pallet,chi_thi,ghi_chu,ngan_id")
-      .eq("factory_id", factoryId)
-      .eq("ma_lo", maLo)
-      .maybeSingle(),
-    supabase
-      .from("lot_prediction_lots")
-      .select(
-        "ma_lo,loai_csr,loai_banh,boc,tham,origin_batch_id,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id",
-      )
-      .eq("factory_id", factoryId)
-      .eq("ma_lo", maLo)
-      // P3: lô dự đoán đã Hủy không còn là dự kiến (quét tem cũ không được lưu).
-      .neq("trang_thai", "Hủy")
-      .maybeSingle(),
+    lotQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    predQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
     // Nháp CHƯA GỬI của cả lô, từ BẤT KỲ ai — vừa là "kiện trước" để kiểm đồng nhất lô, vừa để ca sau
     // thấy đúng phần ca trước đã giữ chỗ dù chưa Gửi.
-    supabase
-      .from("product_confirm_drafts")
-      .select("id, kien, so_banh, boc, pallet, created_by, loai_csr, loai_banh, created_at")
-      .eq("factory_id", factoryId)
-      .eq("ma_lo", maLo)
-      .order("created_at", { ascending: true }),
+    draftQuery.order("created_at", { ascending: true }),
     supabase
       .from("lot_prediction_ngan_changes")
       .select("kien,old_ngan_id,new_ngan_id,created_at")
@@ -621,7 +632,7 @@ export async function confirmKienProduction(input: ConfirmKienInput): Promise<Co
     // Chuyển dự kiến -> thật nếu có dòng dự đoán khớp mã lô này (idempotent, an toàn gọi lại
     // cho các kiện sau của cùng lô).
     if (predictionRow) {
-      await markLotPredictionRealized(input.factoryId, maLo, lotId);
+      await markLotPredictionRealized(input.factoryId, maLo, lotId, input.loaiCsr);
     }
 
     // created_at của giao dịch vừa lưu đã có sẵn trong saveResult.transaction (select() của
@@ -1873,28 +1884,32 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
     // BẤT KỲ ai khác cho đúng (ma_lo, kiện) này, để "ca sau" không thể nhập vượt số còn lại dù
     // "ca trước" chưa Gửi (mục đích chính của tính năng này).
     const kienKey = KIEN_LOWER[input.kien];
+    let lotQ = supabase
+      .from("lots")
+      .select("id, loai_csr, loai_banh, boc")
+      .eq("factory_id", input.factoryId)
+      .eq("ma_lo", maLo);
+    let siblingQ = supabase
+      .from("product_confirm_drafts")
+      .select("loai_csr, loai_banh, boc, kien")
+      .eq("factory_id", input.factoryId)
+      .eq("ma_lo", maLo);
+    let predQ = supabase
+      .from("lot_prediction_lots")
+      .select(`loai_csr, loai_banh, kien_${kienKey}_ngan_id`)
+      .eq("factory_id", input.factoryId)
+      .eq("ma_lo", maLo)
+      .neq("trang_thai", "Hủy");
+    if (input.loaiCsr) {
+      lotQ = lotQ.eq("loai_csr", input.loaiCsr);
+      siblingQ = siblingQ.eq("loai_csr", input.loaiCsr);
+      predQ = predQ.eq("loai_csr", input.loaiCsr);
+    }
     const [{ data: existingLot }, { data: siblingDrafts }, pendingAgg, { data: predictedLot }] = await Promise.all([
-      supabase
-        .from("lots")
-        .select("id, loai_csr, loai_banh, boc")
-        .eq("factory_id", input.factoryId)
-        .eq("ma_lo", maLo)
-        .maybeSingle(),
-      supabase
-        .from("product_confirm_drafts")
-        .select("loai_csr, loai_banh, boc, kien")
-        .eq("factory_id", input.factoryId)
-        .eq("ma_lo", maLo)
-        .order("created_at", { ascending: true })
-        .limit(1),
-      loadPendingDraftAggregateForKien(input.factoryId, maLo, input.kien),
-      supabase
-        .from("lot_prediction_lots")
-        .select(`loai_csr, loai_banh, kien_${kienKey}_ngan_id`)
-        .eq("factory_id", input.factoryId)
-        .eq("ma_lo", maLo)
-        .neq("trang_thai", "Hủy")
-        .maybeSingle(),
+      lotQ.order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      siblingQ.order("created_at", { ascending: true }).limit(1),
+      loadPendingDraftAggregateForKien(input.factoryId, maLo, input.kien, input.loaiCsr),
+      predQ.order("created_at", { ascending: false }).limit(1).maybeSingle(),
     ]);
 
     // Mã lô phải có lô thật hoặc dự đoán (online vốn đã chặn ở bước tra cứu; mục lưu khi mất mạng
@@ -2196,22 +2211,33 @@ export async function updateDraftKien(input: UpdateDraftKienInput): Promise<Upda
     const config = getLoaiBanhConfig(draft.loai_csr, Number(draft.loai_banh), await loadGradeConfigServer(input.factoryId));
     const soKg = Math.round(input.soBanh * Number(draft.loai_banh) * 100) / 100;
 
+    let updLotQ = supabase
+      .from("lots")
+      .select("id, boc, loai_csr, loai_banh")
+      .eq("factory_id", input.factoryId)
+      .eq("ma_lo", draft.ma_lo);
+    let updSibQ = supabase
+      .from("product_confirm_drafts")
+      .select("boc")
+      .eq("factory_id", input.factoryId)
+      .eq("ma_lo", draft.ma_lo)
+      .neq("id", input.draftId);
+    let updOtherQ = supabase
+      .from("product_confirm_drafts")
+      .select("so_banh")
+      .eq("factory_id", input.factoryId)
+      .eq("ma_lo", draft.ma_lo)
+      .eq("kien", kien)
+      .neq("id", input.draftId);
+    if (draft.loai_csr) {
+      updLotQ = updLotQ.eq("loai_csr", draft.loai_csr);
+      updSibQ = updSibQ.eq("loai_csr", draft.loai_csr);
+      updOtherQ = updOtherQ.eq("loai_csr", draft.loai_csr);
+    }
     const [{ data: existingLot }, { data: siblingDrafts }, { data: otherDraftRows }] = await Promise.all([
-      supabase.from("lots").select("id, boc, loai_csr, loai_banh").eq("factory_id", input.factoryId).eq("ma_lo", draft.ma_lo).maybeSingle(),
-      supabase
-        .from("product_confirm_drafts")
-        .select("boc")
-        .eq("factory_id", input.factoryId)
-        .eq("ma_lo", draft.ma_lo)
-        .neq("id", input.draftId)
-        .limit(1),
-      supabase
-        .from("product_confirm_drafts")
-        .select("so_banh")
-        .eq("factory_id", input.factoryId)
-        .eq("ma_lo", draft.ma_lo)
-        .eq("kien", kien)
-        .neq("id", input.draftId),
+      updLotQ.order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      updSibQ.limit(1),
+      updOtherQ,
     ]);
 
     const refBoc = existingLot?.boc || siblingDrafts?.[0]?.boc;
@@ -2247,13 +2273,14 @@ export async function updateDraftKien(input: UpdateDraftKienInput): Promise<Upda
     // kế hoạch (kiểm sức chứa + chuyển chỗ giữ sang ngăn mới) — không cho đổi tự do, tránh ngăn cũ vẫn
     // giữ chỗ kiện này trong khi nháp đã sang ngăn khác (tính trùng).
     if (input.nganId !== draft.ngan_id) {
-      const { data: plan } = await supabase
+      let planQ = supabase
         .from("lot_prediction_lots")
         .select("kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id")
         .eq("factory_id", input.factoryId)
         .eq("ma_lo", draft.ma_lo)
-        .neq("trang_thai", "Hủy")
-        .maybeSingle();
+        .neq("trang_thai", "Hủy");
+      if (draft.loai_csr) planQ = planQ.eq("loai_csr", draft.loai_csr);
+      const { data: plan } = await planQ.order("created_at", { ascending: false }).limit(1).maybeSingle();
       const planNgan = plan ? ((plan as Record<string, unknown>)[`kien_${KIEN_LOWER[kien]}_ngan_id`] as string | null) : null;
       if (planNgan && planNgan === draft.ngan_id) {
         if (committedBanh > 0) {
@@ -2381,7 +2408,7 @@ export async function submitConfirmDraftBatch(
       ngan_doi_tu?: string | null;
     }>;
     const draftById = new Map(draftRows.map((d) => [d.id, d]));
-    const touchedLotsMap = new Map<string, { maLo: string; lotId: string; isNewLot: boolean }>();
+    const touchedLotsMap = new Map<string, { maLo: string; lotId: string; loaiCsr: string | null; isNewLot: boolean }>();
     for (const row of rows) {
       const draft = draftById.get(row.draft_id);
       const isNewLot = !!draft?.is_new_lot;
@@ -2389,6 +2416,7 @@ export async function submitConfirmDraftBatch(
       touchedLotsMap.set(row.lot_id, {
         maLo: row.ma_lo,
         lotId: row.lot_id,
+        loaiCsr: draft?.loai_csr ?? existing?.loaiCsr ?? null,
         isNewLot: isNewLot || existing?.isNewLot || false,
       });
     }
@@ -2398,7 +2426,7 @@ export async function submitConfirmDraftBatch(
     // kết quả thành công của "Gửi tất cả" nếu bước phụ này lỗi, mirror đúng cách confirmKienProduction
     // đang xử lý markLotPredictionRealized cho luồng không-nháp).
     await Promise.allSettled(
-      touchedLots.filter((t) => t.isNewLot).map((t) => markLotPredictionRealized(factoryId, t.maLo, t.lotId)),
+      touchedLots.filter((t) => t.isNewLot).map((t) => markLotPredictionRealized(factoryId, t.maLo, t.lotId, t.loaiCsr)),
     );
 
     const fromIds = [...new Set(rows.map((r) => r.ngan_doi_tu).filter((v): v is string => !!v))];

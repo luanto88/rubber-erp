@@ -260,7 +260,7 @@ export default function OutputDayDetailPage() {
             <th className="text-right">KL tươi</th>
             <th className="text-right">KL khô</th>
             <th>Cảnh báo</th>
-            <th>Ký hiệu KT</th>
+            <th>Mã nguồn gốc</th>
             <th>Ghi chú</th>
           </tr>
         </thead>
@@ -416,7 +416,7 @@ export default function OutputDayDetailPage() {
               <MetaList>
                 <MetaRow label="Ngày" value={formatDateDisplay(ngay)} />
                 <MetaRow label="Đội" value={summary.dois.map((d) => `Đội ${d}`).join(", ") || "—"} />
-                <MetaRow label="Ký hiệu KT" value={summary.notes.join(", ") || "—"} />
+                <MetaRow label="Mã nguồn gốc" value={summary.notes.join(", ") || "—"} />
                 <MetaRow label="Người upload" value={summary.uploaders.join(", ") || "—"} />
               </MetaList>
             </InspectorCard>

@@ -6,6 +6,36 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access"
 import { loadDispatchTripsByUids } from "@/lib/storage-detail"
 import { parseVehicleCode, writeBackToDispatch } from "@/app/dashboard/output/_components/output-types"
+import { resolveEffectiveQcResults, type QcResultRow } from "@/lib/quality-stats"
+import { visChemCode } from "@/lib/latex/regression"
+import { chemAvgKgPerTon, lp152KgFromDose, round3, type ChemicalSlotCode } from "@/lib/latex/chemicals"
+import {
+  DEFAULT_THRESHOLD_VERSION,
+  pickThresholdVersion,
+  type ThresholdVersion,
+} from "@/lib/latex/settings-version"
+import {
+  calcTankQkHoKg,
+  classifyTankLotGrade,
+  isCvCsr,
+  summarizeF04Balances,
+  tankStirRestMinutes,
+  type F04BalanceRow,
+  type F04ChemicalItem,
+  type F04DayData,
+  type F04TankData,
+  type F04TroughItem,
+  type F04TruckItem,
+  type LatexDayApproval,
+  type LatexDayApprovalLog,
+} from "@/lib/latex/f04-model"
+import {
+  formatTroughRange,
+  summarizeF14Rows,
+  type F14FilterInput,
+  type F14PeriodData,
+  type F14TankRow,
+} from "@/lib/latex/f14-model"
 
 const SYNC_PERMISSIONS = ["storage.create", "storage.edit", "output.create", "output.edit"]
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -133,4 +163,666 @@ export async function loadLatexTripsNotInTank(
   }
   return out.filter((o) => !inTank.has(o.ref)).map(({ so_xe, chuyen }) => ({ so_xe, chuyen }))
     .sort((a, b) => a.so_xe.localeCompare(b.so_xe, "vi", { numeric: true }) || a.chuyen - b.chuyen)
+}
+
+export type LatexTankChemicalInput = {
+  slot_code: string
+  item_id: string
+  c_pct: number | null
+  su_dung_kg: number
+  do_ho_kg: number
+  cap_xe_kg: number
+  lo_hc: string | null
+}
+
+/** Ghi nhận hóa chất sử dụng của hồ & tự lập/ghi sổ phiếu xuất X-HO từ kho tổ KDD (chặn nếu hết tồn). */
+export async function issueLatexTankChemicals(
+  accessToken: string | null,
+  factoryId: string,
+  tankId: string,
+  actorName: string,
+  lines: LatexTankChemicalInput[],
+): Promise<{ issueDocId: string | null }> {
+  const userId = await assertProductAccess(accessToken, factoryId, ["storage.create", "storage.edit"], "ghi nhận hóa chất hồ")
+  const admin = getSupabaseAdmin()
+  const { data, error } = await admin.rpc("latex_tank_issue_chemicals", {
+    p_factory_id: factoryId,
+    p_tank_id: tankId,
+    p_actor_id: userId,
+    p_actor_name: actorName || "Tổ đánh đông",
+    p_lines: lines,
+  })
+  if (error) throw new Error(error.message)
+  return { issueDocId: data ? String(data) : null }
+}
+
+/** Huỷ phiếu xuất X-HO của hồ trước khi xoá hồ (hoàn tồn KDD). */
+export async function cancelLatexTankChemicals(
+  accessToken: string | null,
+  factoryId: string,
+  tankId: string,
+  reason = "Xoá hồ hỗn hợp",
+): Promise<void> {
+  const userId = await assertProductAccess(accessToken, factoryId, ["storage.delete", "storage.edit"], "huỷ phiếu hóa chất hồ")
+  const admin = getSupabaseAdmin()
+  const { error } = await admin.rpc("latex_tank_cancel_chemicals", {
+    p_factory_id: factoryId,
+    p_tank_id: tankId,
+    p_actor_id: userId,
+    p_reason: reason,
+  })
+  if (error && !/latex_tank_cancel_chemicals/i.test(error.message)) {
+    throw new Error(error.message)
+  }
+}
+
+/**
+ * Tải toàn bộ dữ liệu Phiếu F04 cho 1 ngày đánh đông (service_role).
+ * Theo Phương án A đã chốt: F04 là hồ sơ ISO bản cứng ⇒ đọc đủ cả liều cắt mạch (PR0015/LP152)
+ * cho người có quyền xem/duyệt F04 (chỉ chặn xem tab thống kê/hồi quy Hóa chất cắt mạch).
+ */
+export async function loadLatexF04DayData(
+  accessToken: string | null,
+  factoryId: string,
+  ngay: string,
+): Promise<F04DayData> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ngay)) throw new Error("Ngày đánh đông không hợp lệ.")
+  await assertProductAccess(
+    accessToken,
+    factoryId,
+    ["storage.view", "storage.create", "storage.edit", "storage.latex_f04_approve", "iso.view_library", "iso.forms.view_all"],
+    "xem phiếu F04",
+  )
+  const admin = getSupabaseAdmin()
+
+  const [{ data: factoryRow }, { data: tankRows, error: tankErr }, apprRes, logRes] = await Promise.all([
+    admin.from("factories").select("name").eq("id", factoryId).maybeSingle(),
+    admin.from("latex_tanks").select("*").eq("factory_id", factoryId).eq("ngay_danh_dong", ngay).order("vi_tri", { ascending: true }),
+    admin.from("latex_day_approvals").select("*").eq("factory_id", factoryId).eq("ngay", ngay).maybeSingle(),
+    admin.from("latex_day_approval_logs").select("id,ngay,hanh_dong,actor_ten,ly_do,created_at").eq("factory_id", factoryId).eq("ngay", ngay).order("created_at", { ascending: false }).limit(50),
+  ])
+  if (tankErr) throw new Error(tankErr.message)
+
+  const factoryName = String((factoryRow as { name?: string } | null)?.name || "Nhà máy chế biến")
+  const rawTanks = (tankRows || []) as Record<string, unknown>[]
+  const approval = !apprRes.error && apprRes.data ? (apprRes.data as LatexDayApproval) : null
+  const logs = !logRes.error && logRes.data ? (logRes.data as LatexDayApprovalLog[]) : []
+
+  if (rawTanks.length === 0) {
+    return {
+      ngay,
+      factoryName,
+      tanks: [],
+      balances: [],
+      totals: summarizeF04Balances([]),
+      approval,
+      logs,
+      allClosed: false,
+      allProduced: false,
+    }
+  }
+
+  const tankIds = rawTanks.map((t) => String(t.id))
+  const nganIds = rawTanks.map((t) => String(t.ngan_id))
+
+  const [nganRes, truckRes, troughRes, chemRes, lpRes, txRes, threshRes] = await Promise.all([
+    admin.from("ngans").select("id,ma_ngan,ten_ngan,trang_thai,chung_nhan,tong_tuoi,tong_kho").in("id", nganIds),
+    admin.from("latex_tank_trucks").select("*").in("tank_id", tankIds).order("sort_order", { ascending: true }),
+    admin.from("latex_tank_troughs").select("*").in("tank_id", tankIds).order("sort_order", { ascending: true }),
+    admin.from("latex_tank_chemicals").select("*").in("tank_id", tankIds).order("sort_order", { ascending: true }),
+    admin.from("latex_tank_lp152").select("tank_id,chem_code,lp152_g_per_tan").in("tank_id", tankIds),
+    admin
+      .from("lot_transactions")
+      .select("ngan_id,so_kg,lots!inner(id,ma_lo,loai_csr,ghi_chu,trang_thai)")
+      .in("ngan_id", nganIds)
+      .eq("lots.factory_id", factoryId),
+    admin
+      .from("latex_threshold_versions")
+      .select("id,ap_dung_tu,ghi_chu,drc_lech_max,he_so_lit_kg,qk_lech_pct,lp152_dung_sai,has_kg_per_tan")
+      .eq("factory_id", factoryId)
+      .order("ap_dung_tu", { ascending: false }),
+  ])
+
+  const thresholdVersions: ThresholdVersion[] = ((threshRes.error ? [] : threshRes.data) || []).map((v) => ({
+    id: String(v.id),
+    ap_dung_tu: String(v.ap_dung_tu),
+    ghi_chu: (v.ghi_chu as string) || null,
+    drc_lech_max: Number(v.drc_lech_max ?? DEFAULT_THRESHOLD_VERSION.drc_lech_max),
+    he_so_lit_kg: Number(v.he_so_lit_kg ?? DEFAULT_THRESHOLD_VERSION.he_so_lit_kg),
+    qk_lech_pct: Number(v.qk_lech_pct ?? DEFAULT_THRESHOLD_VERSION.qk_lech_pct),
+    lp152_dung_sai: Number(v.lp152_dung_sai ?? DEFAULT_THRESHOLD_VERSION.lp152_dung_sai),
+    has_kg_per_tan: Number(v.has_kg_per_tan ?? DEFAULT_THRESHOLD_VERSION.has_kg_per_tan),
+    ph_dau_rows: [],
+  }))
+  const activeThreshold = pickThresholdVersion(thresholdVersions, ngay)
+  const heSoLitKg = activeThreshold.he_so_lit_kg || DEFAULT_THRESHOLD_VERSION.he_so_lit_kg
+
+  const nganMap = new Map<string, { trang_thai: string; chung_nhan: string | null }>()
+  for (const n of (nganRes.data || []) as { id: string; trang_thai: string; chung_nhan: string | null }[]) {
+    nganMap.set(n.id, { trang_thai: n.trang_thai || "Đang nhận", chung_nhan: n.chung_nhan || null })
+  }
+
+  // Lấy thông tin mã/tên vật tư cho hóa chất
+  const rawChems = (chemRes.data || []) as Record<string, unknown>[]
+  const itemIds = [...new Set(rawChems.map((c) => String(c.item_id || "")).filter(Boolean))]
+  const itemMap = new Map<string, { code: string; name: string }>()
+  for (let i = 0; i < itemIds.length; i += 200) {
+    const { data } = await admin.from("inventory_items").select("id,code,name").in("id", itemIds.slice(i, i + 200))
+    for (const it of (data || []) as { id: string; code: string; name: string }[]) itemMap.set(it.id, it)
+  }
+
+  const lpMap = new Map<string, { chem_code: "LP152" | "PR0015"; dose: number }>()
+  for (const r of (lpRes.data || []) as { tank_id: string; chem_code?: string | null; lp152_g_per_tan: number }[]) {
+    lpMap.set(r.tank_id, { chem_code: visChemCode(r.chem_code), dose: Number(r.lp152_g_per_tan) })
+  }
+
+  // KQKN hiệu lực mới nhất cho các lô thành phẩm gắn vào các hồ ngày này
+  type TxRow = {
+    ngan_id: string
+    so_kg: number | null
+    lots:
+      | { id: string; ma_lo: string; loai_csr: string | null; ghi_chu: string | null; trang_thai: string | null }
+      | { id: string; ma_lo: string; loai_csr: string | null; ghi_chu: string | null; trang_thai: string | null }[]
+      | null
+  }
+  const txRows = (txRes.data || []) as unknown as TxRow[]
+  const lotIds = [
+    ...new Set(
+      txRows
+        .map((r) => (Array.isArray(r.lots) ? r.lots[0]?.id : r.lots?.id))
+        .filter((v): v is string => !!v),
+    ),
+  ]
+  const qcRows: QcResultRow[] = []
+  for (let i = 0; i < lotIds.length; i += 200) {
+    const { data } = await admin
+      .from("qc_results")
+      .select("id,lot_id,ma_lo,lan,dat_hang,trang_thai,created_at,ngay_kiem_nghiem")
+      .eq("factory_id", factoryId)
+      .in("lot_id", lotIds.slice(i, i + 200))
+    if (data) qcRows.push(...(data as unknown as QcResultRow[]))
+  }
+  const effectiveQc = resolveEffectiveQcResults(qcRows)
+  const qcByLotId = new Map<string, QcResultRow>()
+  for (const q of effectiveQc) {
+    if (q.lot_id) qcByLotId.set(q.lot_id, q)
+  }
+
+  const rawTrucks = (truckRes.data || []) as Record<string, unknown>[]
+  const rawTroughs = (troughRes.data || []) as Record<string, unknown>[]
+
+  // Tải số Đội (doi) của từng chuyến xe từ Điều xe để cột Nguồn gốc xe trên F04 in đúng số Đội / TM / GCTBK
+  const tripRefs = [...new Set(rawTrucks.map((x) => String(x.trip_ref || "").trim()).filter(Boolean))]
+  const dispatchTrips = tripRefs.length > 0 ? await loadDispatchTripsByUids(factoryId, tripRefs, undefined, admin) : []
+  const tripDoiByRef = new Map<string, number[]>()
+  const tripNoteByRef = new Map<string, string>()
+  for (const dt of dispatchTrips) {
+    if (dt.ref) {
+      tripDoiByRef.set(dt.ref, Array.isArray(dt.doi) ? dt.doi : [])
+      if (dt.ghi_chu) tripNoteByRef.set(dt.ref, dt.ghi_chu)
+    }
+  }
+
+  const tanks: F04TankData[] = []
+  const balances: F04BalanceRow[] = []
+
+  for (const t of rawTanks) {
+    const tankId = String(t.id)
+    const nganId = String(t.ngan_id)
+    const ngan = nganMap.get(nganId)
+    const trangThai = ngan?.trang_thai || "Đang nhận"
+    const csr = (t.csr_du_kien as string) || null
+    const nguonGoc = String(t.nguon_goc || "")
+    const theTich = t.the_tich_lit == null ? null : Number(t.the_tich_lit)
+    const stir = tankStirRestMinutes(csr, theTich)
+
+    const trucks: F04TruckItem[] = rawTrucks
+      .filter((x) => String(x.tank_id) === tankId)
+      .map((x) => {
+        const kl = Number(x.khoi_luong_kg || 0)
+        const drcNm = x.drc_nha_may_pct == null ? null : Number(x.drc_nha_may_pct)
+        const drcQc = x.drc_qlcl_pct == null ? null : Number(x.drc_qlcl_pct)
+        const ref = String(x.trip_ref || "").trim()
+        const truckNguon = String(x.nguon_goc || "").trim() || (ref ? tripNoteByRef.get(ref) || "" : "")
+        return {
+          so_xe: String(x.so_xe || ""),
+          chuyen: Number(x.chuyen || 1),
+          nguon_goc: truckNguon,
+          doi: ref ? tripDoiByRef.get(ref) || [] : [],
+          khoi_luong_kg: r2(kl),
+          drc_nha_may_pct: drcNm,
+          drc_qlcl_pct: drcQc,
+          quy_kho_nm_kg: drcNm != null ? r2((kl * drcNm) / 100) : 0,
+          quy_kho_qlcl_kg: drcQc != null ? r2((kl * drcQc) / 100) : 0,
+          nh3_cap_xe_kg: round3(Number(x.nh3_cap_xe_kg || 0)),
+        }
+      })
+
+    const tongTuoi = r2(trucks.reduce((s, x) => s + x.khoi_luong_kg, 0))
+    const qkNm = r2(trucks.reduce((s, x) => s + x.quy_kho_nm_kg, 0))
+    const qkQc = r2(trucks.reduce((s, x) => s + x.quy_kho_qlcl_kg, 0))
+    const tuoiWithQc = trucks.reduce((s, x) => s + (x.drc_qlcl_pct != null ? x.khoi_luong_kg : 0), 0)
+    const drcNmBq = tongTuoi > 0 && qkNm > 0 ? r2((qkNm / tongTuoi) * 100) : null
+    const drcQcBq = tuoiWithQc > 0 && qkQc > 0 ? r2((qkQc / tuoiWithQc) * 100) : null
+
+    const troughs: F04TroughItem[] = rawTroughs
+      .filter((x) => String(x.tank_id) === tankId)
+      .map((x) => {
+        const gioDd = (x.gio_danh_dong as string) || null
+        const gioCan = (x.gio_can_du_kien as string) || null
+        let tgTt: number | null = null
+        if (gioDd && gioCan) {
+          const h = (Date.parse(gioCan) - Date.parse(gioDd)) / 3_600_000
+          if (Number.isFinite(h)) tgTt = Math.round(h * 10) / 10
+        }
+        return {
+          so_muong: String(x.so_muong || ""),
+          ma_muong: (x.ma_muong as string) || null,
+          la_bot: Boolean(x.la_bot),
+          ph_danh_dong: x.ph_danh_dong == null ? null : Number(x.ph_danh_dong),
+          gio_danh_dong: gioDd,
+          tg_thanh_thuc_gio: tgTt,
+          gio_can_du_kien: gioCan,
+          gio_can_thuc_te: (x.gio_can_thuc_te as string) || null,
+          kl_uoc_tinh_kg: x.kl_uoc_tinh_kg == null ? null : Number(x.kl_uoc_tinh_kg),
+          ghi_chu: (x.ghi_chu as string) || null,
+        }
+      })
+
+    const chemicals: F04ChemicalItem[] = rawChems
+      .filter((x) => String(x.tank_id) === tankId)
+      .map((x) => {
+        const it = itemMap.get(String(x.item_id || ""))
+        const suDung = round3(Number(x.su_dung_kg || 0))
+        return {
+          slot_code: x.slot_code as ChemicalSlotCode,
+          item_code: it?.code || "—",
+          item_name: it?.name || "—",
+          c_pct: x.c_pct == null ? null : Number(x.c_pct),
+          cap_xe_kg: round3(Number(x.cap_xe_kg || 0)),
+          do_ho_kg: round3(Number(x.do_ho_kg || 0)),
+          su_dung_kg: suDung,
+          lo_hc: (x.lo_hc as string) || null,
+          bq_kg_per_tan: chemAvgKgPerTon(suDung, qkNm),
+        }
+      })
+
+    const lp = lpMap.get(tankId)
+    const lpChemLine = chemicals.find((c) => c.slot_code === "lp152")
+    const catMachCode = lp?.chem_code || visChemCode(lpChemLine?.item_code)
+    const drcHoPct = t.drc_ho_pct == null ? null : Number(t.drc_ho_pct)
+    const qkHoKg = calcTankQkHoKg(theTich, drcHoPct, heSoLitKg, qkNm)
+
+    tanks.push({
+      tank_id: tankId,
+      ngan_id: nganId,
+      ma_ho: String(t.ma_ho || t.vi_tri || ""),
+      vi_tri: String(t.vi_tri || ""),
+      ngay_danh_dong: String(t.ngay_danh_dong || ngay),
+      trang_thai: trangThai,
+      csr_du_kien: csr,
+      nguon_goc: nguonGoc,
+      chung_nhan: ngan?.chung_nhan || null,
+      the_tich_lit: theTich,
+      drc_ho_pct: drcHoPct,
+      c_formic_pct: t.c_formic_pct == null ? null : Number(t.c_formic_pct),
+      ph_dau: t.ph_dau == null ? null : Number(t.ph_dau),
+      ph_co_has: t.ph_co_has == null ? null : Number(t.ph_co_has),
+      tg_khuay_phut: stir.khuay,
+      tg_lang_phut: stir.lang,
+      mooney_test_nhanh: t.mooney_test_nhanh == null ? null : Number(t.mooney_test_nhanh),
+      cat_mach_code: catMachCode,
+      cat_mach_g_per_tan: lp?.dose ?? null,
+      nhiet_do_dau_1: t.nhiet_do_dau_1 == null ? null : Number(t.nhiet_do_dau_1),
+      nhiet_do_dau_2: t.nhiet_do_dau_2 == null ? null : Number(t.nhiet_do_dau_2),
+      thoi_gian_say_phut: t.thoi_gian_say == null ? null : Number(t.thoi_gian_say),
+      ghi_chu: (t.ghi_chu as string) || null,
+      he_so_lit_kg: heSoLitKg,
+      quy_kho_ho_kg: qkHoKg,
+      tong_tuoi_kg: tongTuoi,
+      quy_kho_nm_kg: qkNm,
+      quy_kho_qlcl_kg: qkQc,
+      drc_nm_bq: drcNmBq,
+      drc_qlcl_bq: drcQcBq,
+      trucks,
+      troughs,
+      chemicals,
+    })
+
+    // Cân đối thành phẩm cho hồ này
+    let chinhPham = 0
+    let haCap = 0
+    const lotCodes = new Set<string>()
+    for (const tx of txRows) {
+      if (tx.ngan_id !== nganId) continue
+      const lot = Array.isArray(tx.lots) ? tx.lots[0] : tx.lots
+      if (!lot || lot.trang_thai === "Hủy") continue
+      const kg = Number(tx.so_kg || 0)
+      if (kg <= 0) continue
+      if (lot.ma_lo) lotCodes.add(lot.ma_lo)
+      const qc = qcByLotId.get(lot.id)
+      const kind = classifyTankLotGrade({
+        csrDuKien: csr,
+        lotCsr: lot.loai_csr,
+        lotGhiChu: lot.ghi_chu,
+        qcDatHang: qc?.dat_hang ?? null,
+        qcTrangThai: qc?.trang_thai ?? null,
+      })
+      if (kind === "ha_cap") haCap += kg
+      else chinhPham += kg
+    }
+    chinhPham = r2(chinhPham)
+    haCap = r2(haCap)
+    const tpTong = r2(chinhPham + haCap)
+    balances.push({
+      tank_id: tankId,
+      ngan_id: nganId,
+      ma_ho: String(t.ma_ho || t.vi_tri || ""),
+      csr_du_kien: csr,
+      nguon_goc: nguonGoc,
+      chung_nhan: ngan?.chung_nhan || null,
+      trang_thai: trangThai,
+      qk_nm_kg: qkNm,
+      qk_qlcl_kg: qkQc,
+      drc_nm_bq: drcNmBq,
+      drc_qlcl_bq: drcQcBq,
+      chenh_drc: drcNmBq != null && drcQcBq != null ? r2(drcNmBq - drcQcBq) : null,
+      tp_chinh_pham_kg: chinhPham,
+      tp_ha_cap_kg: haCap,
+      tp_tong_kg: tpTong,
+      thu_hoi_nm_pct: qkNm > 0 && tpTong > 0 ? r2((tpTong / qkNm) * 100) : null,
+      thu_hoi_qlcl_pct: qkQc > 0 && tpTong > 0 ? r2((tpTong / qkQc) * 100) : null,
+      cho_ra_lo: trangThai !== "Đã sản xuất",
+      lot_codes: [...lotCodes].sort((a, b) => a.localeCompare(b, "vi", { numeric: true })),
+    })
+  }
+
+  return {
+    ngay,
+    factoryName,
+    tanks,
+    balances,
+    totals: summarizeF04Balances(balances),
+    approval,
+    logs,
+    allClosed: tanks.length > 0 && tanks.every((t) => t.trang_thai !== "Đang nhận"),
+    allProduced: tanks.length > 0 && tanks.every((t) => t.trang_thai === "Đã sản xuất"),
+  }
+}
+
+/**
+ * Tải dữ liệu Sổ theo dõi hóa chất đánh đông (NMCB-QT01-F14) theo kỳ (service_role).
+ * Đọc đầy đủ cả liều & lượng hóa chất cắt mạch (PR0015 / LP152) cho bản cứng ISO & ký số 2 cấp.
+ */
+export async function loadLatexF14PeriodData(
+  accessToken: string | null,
+  factoryId: string,
+  filter: F14FilterInput,
+): Promise<F14PeriodData> {
+  const from = String(filter.from || "").slice(0, 10)
+  const to = String(filter.to || "").slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+    throw new Error("Khoảng ngày báo cáo F14 không hợp lệ.")
+  }
+  if (to < from) throw new Error("Đến ngày không được nhỏ hơn Từ ngày.")
+
+  await assertProductAccess(
+    accessToken,
+    factoryId,
+    ["storage.view", "storage.create", "storage.edit", "storage.latex_f04_approve", "iso.view_library", "iso.forms.view_all"],
+    "xem sổ theo dõi hóa chất đánh đông F14",
+  )
+
+  const admin = getSupabaseAdmin()
+  const [{ data: factoryRow }, { data: tankRows, error: tankErr }] = await Promise.all([
+    admin.from("factories").select("name").eq("id", factoryId).maybeSingle(),
+    admin
+      .from("latex_tanks")
+      .select("*")
+      .eq("factory_id", factoryId)
+      .gte("ngay_danh_dong", from)
+      .lte("ngay_danh_dong", to)
+      .order("ngay_danh_dong", { ascending: true })
+      .order("vi_tri", { ascending: true }),
+  ])
+  if (tankErr) throw new Error(tankErr.message)
+
+  const factoryName = String((factoryRow as { name?: string } | null)?.name || "Nhà máy chế biến")
+  const rawTanks = (tankRows || []) as Record<string, unknown>[]
+
+  const csrList = (filter.csrList || []).map((s) => s.trim()).filter(Boolean)
+  const nguonList = (filter.nguonList || []).map((s) => s.trim())
+  const chungNhanList = (filter.chungNhanList || []).map((s) => s.trim()).filter(Boolean)
+  const search = String(filter.search || "").trim()
+
+  if (rawTanks.length === 0) {
+    return {
+      factoryName,
+      from,
+      to,
+      filters: { csrList, nguonList, chungNhanList, search },
+      rows: [],
+      summary: summarizeF14Rows([]),
+      filterOptions: { csr: [], nguon: [], chungNhan: [] },
+    }
+  }
+
+  const tankIds = rawTanks.map((t) => String(t.id))
+  const nganIds = rawTanks.map((t) => String(t.ngan_id))
+
+  const fetchChunks = async <T,>(
+    table: string,
+    select: string,
+    col: string,
+    ids: string[],
+    orderCol?: string,
+  ): Promise<T[]> => {
+    const out: T[] = []
+    for (let i = 0; i < ids.length; i += 200) {
+      let q = admin.from(table).select(select).in(col, ids.slice(i, i + 200))
+      if (orderCol) q = q.order(orderCol, { ascending: true })
+      const { data, error } = await q
+      if (error) throw new Error(error.message)
+      if (data) out.push(...(data as unknown as T[]))
+    }
+    return out
+  }
+
+  const [nganRows, rawTrucks, rawTroughs, rawChems, lpRows] = await Promise.all([
+    fetchChunks<{ id: string; chung_nhan: string | null; tong_kho: number | null }>(
+      "ngans",
+      "id,chung_nhan,tong_kho",
+      "id",
+      nganIds,
+    ),
+    fetchChunks<Record<string, unknown>>(
+      "latex_tank_trucks",
+      "tank_id,khoi_luong_kg,drc_nha_may_pct,nh3_cap_xe_kg",
+      "tank_id",
+      tankIds,
+    ),
+    fetchChunks<Record<string, unknown>>(
+      "latex_tank_troughs",
+      "tank_id,so_muong,ma_muong,la_bot,ph_danh_dong,sort_order",
+      "tank_id",
+      tankIds,
+      "sort_order",
+    ),
+    fetchChunks<Record<string, unknown>>(
+      "latex_tank_chemicals",
+      "tank_id,slot_code,item_id,su_dung_kg,do_ho_kg,cap_xe_kg",
+      "tank_id",
+      tankIds,
+    ),
+    fetchChunks<{ tank_id: string; chem_code?: string | null; lp152_g_per_tan: number }>(
+      "latex_tank_lp152",
+      "tank_id,chem_code,lp152_g_per_tan",
+      "tank_id",
+      tankIds,
+    ),
+  ])
+
+  const itemIds = [...new Set(rawChems.map((c) => String(c.item_id || "")).filter(Boolean))]
+  const itemRows = itemIds.length > 0
+    ? await fetchChunks<{ id: string; code: string }>("inventory_items", "id,code", "id", itemIds)
+    : []
+  const itemCodeById = new Map<string, string>()
+  for (const it of itemRows) itemCodeById.set(it.id, it.code)
+
+  const nganMap = new Map<string, { chung_nhan: string | null; tong_kho: number }>()
+  for (const n of nganRows) nganMap.set(n.id, { chung_nhan: n.chung_nhan || null, tong_kho: Number(n.tong_kho || 0) })
+
+  const lpMap = new Map<string, { chem_code: "LP152" | "PR0015"; dose: number }>()
+  for (const r of lpRows) {
+    lpMap.set(r.tank_id, { chem_code: visChemCode(r.chem_code), dose: Number(r.lp152_g_per_tan) })
+  }
+
+  const trucksByTank = new Map<string, Record<string, unknown>[]>()
+  for (const tr of rawTrucks) {
+    const tid = String(tr.tank_id)
+    const arr = trucksByTank.get(tid) || []
+    arr.push(tr)
+    trucksByTank.set(tid, arr)
+  }
+
+  const troughsByTank = new Map<string, Record<string, unknown>[]>()
+  for (const tg of rawTroughs) {
+    const tid = String(tg.tank_id)
+    const arr = troughsByTank.get(tid) || []
+    arr.push(tg)
+    troughsByTank.set(tid, arr)
+  }
+
+  const chemsByTank = new Map<string, Map<ChemicalSlotCode, Record<string, unknown>>>()
+  for (const c of rawChems) {
+    const tid = String(c.tank_id)
+    const map = chemsByTank.get(tid) || new Map<ChemicalSlotCode, Record<string, unknown>>()
+    map.set(c.slot_code as ChemicalSlotCode, c)
+    chemsByTank.set(tid, map)
+  }
+
+  const allRows: F14TankRow[] = []
+  const optCsr = new Set<string>()
+  const optNguon = new Set<string>()
+  const optChungNhan = new Set<string>()
+
+  for (const t of rawTanks) {
+    const tankId = String(t.id)
+    const nganId = String(t.ngan_id)
+    const ngan = nganMap.get(nganId)
+    const csr = (t.csr_du_kien as string) || null
+    const nguonGoc = String(t.nguon_goc || "").trim()
+    const chungNhan = ngan?.chung_nhan || null
+
+    if (csr) optCsr.add(csr)
+    optNguon.add(nguonGoc)
+    if (chungNhan) optChungNhan.add(chungNhan)
+
+    const trList = trucksByTank.get(tankId) || []
+    const qkNmFromTrucks = r2(
+      trList.reduce((sum, x) => {
+        const kl = Number(x.khoi_luong_kg || 0)
+        const drc = x.drc_nha_may_pct == null ? null : Number(x.drc_nha_may_pct)
+        return sum + (drc != null ? (kl * drc) / 100 : 0)
+      }, 0),
+    )
+    const quyKhoKg = qkNmFromTrucks > 0 ? qkNmFromTrucks : r2(ngan?.tong_kho || 0)
+    const truckNh3Sum = round3(trList.reduce((s, x) => s + Number(x.nh3_cap_xe_kg || 0), 0))
+
+    const tgList = troughsByTank.get(tankId) || []
+    const muongLabel = formatTroughRange(
+      tgList.map((m) => ({
+        so_muong: (m.so_muong as string) || null,
+        ma_muong: (m.ma_muong as string) || null,
+        la_bot: Boolean(m.la_bot),
+      })),
+    )
+    const normalPhVals = tgList
+      .filter((m) => !m.la_bot && m.ph_danh_dong != null && Number.isFinite(Number(m.ph_danh_dong)))
+      .map((m) => Number(m.ph_danh_dong))
+    const phDd = normalPhVals.length > 0
+      ? r2(normalPhVals.reduce((s, v) => s + v, 0) / normalPhVals.length)
+      : null
+
+    const phDau = t.ph_dau == null ? null : Number(t.ph_dau)
+    const phCoHas = t.ph_co_has == null ? null : Number(t.ph_co_has)
+    const phSau = phCoHas != null ? phCoHas : phDau
+    const doNhot = t.mooney_test_nhanh == null ? null : Number(t.mooney_test_nhanh)
+
+    const cMap = chemsByTank.get(tankId) || new Map<ChemicalSlotCode, Record<string, unknown>>()
+    const acidRow = cMap.get("acid_formic")
+    const nh3Row = cMap.get("nh3_10")
+    const metaRow = cMap.get("meta_10")
+    const hasRow = cMap.get("has")
+    const lpChemRow = cMap.get("lp152")
+
+    const lp = lpMap.get(tankId)
+    const lpChemCode = lpChemRow?.item_id ? itemCodeById.get(String(lpChemRow.item_id)) : null
+    const resolvedCutCode = lp?.chem_code || (lpChemCode ? visChemCode(lpChemCode) : null)
+    const dose = lp?.dose ?? null
+    const rawCutKg = lpChemRow ? round3(Number(lpChemRow.su_dung_kg || 0)) : lp152KgFromDose(dose, quyKhoKg)
+    const usesCut = isCvCsr(csr) || (dose != null && dose > 0) || rawCutKg > 0
+
+    let nh3CapXe = nh3Row ? round3(Number(nh3Row.cap_xe_kg || 0)) : truckNh3Sum
+    let nh3DoHo = nh3Row ? round3(Number(nh3Row.do_ho_kg || 0)) : 0
+    if (nh3Row && nh3CapXe === 0 && nh3DoHo === 0) {
+      const totalNh3 = round3(Number(nh3Row.su_dung_kg || 0))
+      if (totalNh3 > 0) nh3DoHo = totalNh3
+    }
+    if (!nh3Row && truckNh3Sum > 0) nh3CapXe = truckNh3Sum
+
+    allRows.push({
+      tank_id: tankId,
+      ngan_id: nganId,
+      ngay: String(t.ngay_danh_dong || "").slice(0, 10),
+      ma_ho: String(t.ma_ho || t.vi_tri || ""),
+      vi_tri: String(t.vi_tri || ""),
+      nguon_goc: nguonGoc,
+      chung_nhan: chungNhan,
+      loai_csr: csr,
+      quy_kho_kg: quyKhoKg,
+      muong_label: muongLabel,
+      ph_dau: phDau,
+      ph_co_has: phCoHas,
+      ph_sau: phSau,
+      ph_dd: phDd,
+      do_nhot: doNhot,
+      cat_mach_code: usesCut ? (resolvedCutCode || "PR0015") : null,
+      cat_mach_g_per_tan: usesCut ? dose : null,
+      cat_mach_kg: usesCut ? rawCutKg : 0,
+      has_kg: hasRow ? round3(Number(hasRow.su_dung_kg || 0)) : 0,
+      acid_formic_kg: acidRow ? round3(Number(acidRow.su_dung_kg || 0)) : 0,
+      nh3_cap_xe_kg: nh3CapXe,
+      nh3_do_ho_kg: nh3DoHo,
+      meta_kg: metaRow ? round3(Number(metaRow.su_dung_kg || 0)) : 0,
+    })
+  }
+
+  const qLower = search.toLowerCase()
+  const filteredRows = allRows.filter((r) => {
+    if (csrList.length > 0 && !csrList.includes(r.loai_csr || "")) return false
+    if (nguonList.length > 0 && !nguonList.includes(r.nguon_goc)) return false
+    if (chungNhanList.length > 0 && !chungNhanList.includes(r.chung_nhan || "")) return false
+    if (qLower) {
+      const hay = [r.ma_ho, r.vi_tri, r.loai_csr, r.nguon_goc || "nông trường", r.chung_nhan, r.muong_label]
+        .join(" ")
+        .toLowerCase()
+      if (!hay.includes(qLower)) return false
+    }
+    return true
+  })
+
+  return {
+    factoryName,
+    from,
+    to,
+    filters: { csrList, nguonList, chungNhanList, search },
+    rows: filteredRows,
+    summary: summarizeF14Rows(filteredRows),
+    filterOptions: {
+      csr: [...optCsr].sort((a, b) => a.localeCompare(b, "vi")),
+      nguon: [...optNguon].sort((a, b) => a.localeCompare(b, "vi")),
+      chungNhan: [...optChungNhan].sort((a, b) => a.localeCompare(b, "vi")),
+    },
+  }
 }

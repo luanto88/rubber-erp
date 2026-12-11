@@ -187,7 +187,7 @@ export function NormsReconcile({ factoryId, user }: { factoryId: string; user: S
           />
         </div>
         <div className="space-y-1">
-          <span className="text-xs font-semibold text-slate-600">Ký hiệu KT (tấn NL)</span>
+          <span className="text-xs font-semibold text-slate-600">Mã nguồn gốc (tấn NL)</span>
           <FilterMultiSelect
             fullWidth
             options={[NO_NOTE_KEY, ...noteOptions]}

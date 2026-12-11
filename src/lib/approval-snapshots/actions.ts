@@ -9,6 +9,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { mintSignedUrlForPath } from "@/lib/secure-file-url"
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access"
 import { computeApprovalKey, loadApprovalSourceState } from "@/lib/approval-snapshots/source"
+import { registerGeneratedRecord } from "@/lib/iso/generated-records"
 import {
   APPROVAL_SNAPSHOT_BUCKET as BUCKET,
   APPROVAL_SNAPSHOT_TABLE as TABLE,
@@ -27,7 +28,7 @@ function isMissingTable(err: { code?: string; message?: string } | null | undefi
 
 function assertSource(loai: ApprovalSnapshotKind, nguonId: string) {
   if (!isApprovalSnapshotKind(loai)) throw new Error("Loại phiếu không hợp lệ.")
-  const ok = loai === "output_day" ? /^\d{4}-\d{2}-\d{2}$/.test(nguonId) : UUID_RE.test(nguonId)
+  const ok = loai === "output_day" || loai === "latex_f04" ? /^\d{4}-\d{2}-\d{2}$/.test(nguonId) : UUID_RE.test(nguonId)
   if (!ok) throw new Error("Mã phiếu không hợp lệ.")
 }
 
@@ -179,6 +180,28 @@ export async function finalizeApprovalSnapshot(
     .select("id, file_name, created_at, created_by, sha256, verify_token, approval_key")
     .single()
   if (error || !row) throw new Error(error?.message || "Không ghi được bản cứng.")
+  // Phiếu F04 (NMCB-QT01-F04): tự đẩy sang "Phiếu hệ thống" trong Thực hiện hồ sơ ISO (bản mới thay bản cũ cùng ngày).
+  if (loai === "latex_f04" && src.ngay) {
+    const lastEv = src.events[src.events.length - 1]
+    await registerGeneratedRecord({
+      factoryId,
+      modun: "storage",
+      loai: "F04",
+      ngay: src.ngay,
+      dayChuyen: "Mủ nước",
+      nguonTable: TABLE,
+      nguonId: String((row as SnapshotRow).id),
+      bucket: BUCKET,
+      path,
+      fileName: (fileName || "F04.pdf").slice(0, 200),
+      sha256,
+      verifyToken: verifyToken && UUID_RE.test(verifyToken) ? verifyToken : null,
+      nguoiLapId: userId,
+      trangThai: "da_phe_duyet",
+      pheDuyetTen: lastEv?.ten ?? null,
+      pheDuyetLuc: lastEv?.luc ?? null,
+    })
+  }
   return toInfo(row as SnapshotRow)
 }
 

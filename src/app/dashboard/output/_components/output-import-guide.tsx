@@ -18,7 +18,7 @@ const SL_MAU_COLUMNS: [string, string][] = [
   ["J–L", "Mủ đông chén: Tươi / DRC% / Khô"],
   ["M–O", "Mủ đông khối: Tươi / DRC% / Khô"],
   ["P–R", "Mủ dây: Tươi / DRC% / Khô"],
-  ["S", "Ký hiệu KT (ghi chú) — phải có trong danh mục"],
+  ["S", "Mã nguồn gốc (ghi chú) — phải có trong danh mục"],
 ]
 
 const VEHICLE_EXAMPLES: [string, string][] = [
@@ -124,7 +124,7 @@ export function OutputImportGuide({
 
         <InspectorCard title="Mẫu SLRpt (Sản lượng ngày tổng hợp)" icon={Layers}>
           <ul className="list-disc space-y-1 pl-5 text-slate-600">
-            <li>Tự nhận diện khi dòng tiêu đề là <b>STT | Đội | Số xe | Ngày</b>; cột U là Ký hiệu KT.</li>
+            <li>Tự nhận diện khi dòng tiêu đề là <b>STT | Đội | Số xe | Ngày</b>; cột U là Mã nguồn gốc.</li>
             <li>File không có cột Chuyến: các dòng cùng ngày + xe + đội được ghép <b>lần lượt theo thứ tự dòng</b> vào các chuyến Điều xe của xe đó có điểm giao nhận thuộc đội (bảng xem trước ghi &quot;tự ghép&quot;).</li>
             <li>Thu mua (đội 0): ghép lần lượt vào mọi chuyến của xe trong ngày.</li>
             <li>Nếu số xe ghi kèm chuyến (vd TM12) thì dùng đúng chuyến đó.</li>
@@ -132,9 +132,9 @@ export function OutputImportGuide({
           </ul>
         </InspectorCard>
 
-        <InspectorCard title="Ký hiệu KT (ghi chú) và Nguồn" icon={Tag}>
+        <InspectorCard title="Mã nguồn gốc (ghi chú) và Nguồn" icon={Tag}>
           <ul className="list-disc space-y-1 pl-5 text-slate-600">
-            <li>Ký hiệu KT bắt buộc thuộc danh mục <b>Cài đặt → Danh mục → Ghi chú bắt buộc</b>; để trống vẫn hợp lệ.</li>
+            <li>Mã nguồn gốc bắt buộc thuộc danh mục <b>Cài đặt → Danh mục → Mã nguồn gốc</b>; để trống vẫn hợp lệ.</li>
             <li>Ghi chú lạ bị chặn. Ở bước xem trước có 3 cách: chọn lại ở từng dòng, <b>Thêm vào danh mục</b> cho cả nhóm, hoặc <b>Nhập phần hợp lệ</b> (bỏ các dòng lỗi).</li>
             <li><b>Thu mua</b>: đội 0 (hoặc ghi chú TM) → nguồn Thu mua; ghi chú trống tự điền &quot;TM&quot;.</li>
             <li><b>Gia công Tân Biên / Chư Păh, Thanh lý</b>: import không tự nhận ra — nhập bằng form <b>Thêm</b> (nguồn suy theo ghi chú của chuyến Điều xe).</li>
