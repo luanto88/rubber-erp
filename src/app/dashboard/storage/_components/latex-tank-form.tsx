@@ -31,8 +31,12 @@ import {
   type TankChemicalRow,
 } from "@/lib/latex/chemicals"
 import { visChemCode } from "@/lib/latex/regression"
+import { STORAGE_STATUS_RECEIVING } from "@/lib/storage-status"
+import { summarizeMissing, tankMissingFields } from "@/lib/latex/tank-completeness"
 import {
+  closeLatexTank,
   loadAvailableLatexTrips,
+  latexTripBusinessKey,
   loadInventoryWarehousesAndItems,
   loadKddLotBalances,
   loadKddStockBalances,
@@ -94,7 +98,15 @@ function shiftLocal(v: string, days: number): string {
 function dayDiff(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000)
 }
-const nowClock = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}` }
+const DEFAULT_ROT_START = "13:00"
+const ROT_MINUTES_PER_TROUGH = 5
+/** Cộng phút vào chuỗi datetime-local "YYYY-MM-DDTHH:mm" (tính theo UTC thuần để không lệch múi giờ). */
+function addMinutesLocal(v: string, minutes: number): string {
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/)
+  if (!m) return v
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) + minutes * 60_000)
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
+}
 const fmtKg = (v: number) => v.toLocaleString("vi-VN", { maximumFractionDigits: 2 })
 const fmtKg3 = (v: number) => v.toLocaleString("vi-VN", { maximumFractionDigits: 3 })
 const fmtDateShort = (v: string | null | undefined) => (v ? v.split("-").reverse().join("/") : "")
@@ -220,9 +232,11 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   const [lp152Edited, setLp152Edited] = useState(false)
   const [lpSuggest, setLpSuggest] = useState<Lp152Suggestion | null>(null)
   const [ghiChu, setGhiChu] = useState(tank?.ghi_chu || "")
-  // Mặc định: rót = ngày đánh đông + giờ hiện tại; cán mương 1 = ngày đánh đông + 1, 05:00
-  const [batDau, setBatDau] = useState(tank ? isoToLocalInput(tank.gio_bat_dau_rot) : `${initNgay}T${nowClock()}`)
+  // Mặc định (2026-12-12): bắt đầu rót = ngày đánh đông 13:00; kết thúc rót = bắt đầu + số mương × 5 phút
+  // (tự tính tới khi người dùng sửa tay ô kết thúc); cán mương 1 = ngày đánh đông + 1, 05:00
+  const [batDau, setBatDau] = useState(tank ? isoToLocalInput(tank.gio_bat_dau_rot) : `${initNgay}T${DEFAULT_ROT_START}`)
   const [ketThuc, setKetThuc] = useState(isoToLocalInput(tank?.gio_ket_thuc_rot))
+  const [ketThucAuto, setKetThucAuto] = useState(!tank?.gio_ket_thuc_rot)
   const [soMuong, setSoMuong] = useState(tank?.so_muong ? String(tank.so_muong) : "")
   const [gioCan1, setGioCan1] = useState(tank ? isoToLocalInput(tank.gio_can_du_kien_1) : `${addDaysIso(initNgay, 1)}T05:00`)
   const [trucks, setTrucks] = useState<TruckDraft[]>(() =>
@@ -418,6 +432,14 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   }, [factoryId, ngay, tank?.id])
   useEffect(() => { void loadTrips() }, [loadTrips])
 
+  // Kết thúc rót tự tính = bắt đầu + số mương × 5 phút (khi chưa sửa tay)
+  useEffect(() => {
+    if (!ketThucAuto) return
+    const n = Number(soMuong) || 0
+    const next = batDau && n > 0 ? addMinutesLocal(batDau, n * ROT_MINUTES_PER_TROUGH) : ""
+    setKetThuc((prev) => (prev === next ? prev : next))
+  }, [ketThucAuto, batDau, soMuong])
+
   const changeNgay = (v: string) => {
     if (!v) { setNgay(v); return }
     const diff = ngay ? dayDiff(ngay, v) : 0
@@ -490,8 +512,15 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   }), [batDau, ketThuc, soMuong, quyKho, gioCan1, process, tank?.cong_suat_tan_gio])
 
   const pickedRefs = new Set(trucks.map((t) => t.trip_ref))
+  // 1 chuyến (ngày + xe + chuyến) chỉ được chọn 1 lần dù có ở 2 phiếu Điều xe
+  const tripKeyOf = (a: AvailableTrip) => latexTripBusinessKey(a.trip._date || ngay, a.trip.so_xe, a.trip.chuyen)
+  const pickedKeys = new Set(trucks.map((t) => latexTripBusinessKey(t.ngay || ngay, t.so_xe, t.chuyen)))
   const addTrip = (a: AvailableTrip) => {
     if (pickedRefs.has(a.trip.ref)) return
+    if (pickedKeys.has(tripKeyOf(a))) {
+      setError(`Xe ${a.trip.so_xe} chuyến ${a.trip.chuyen} đã có trong hồ — mỗi chuyến chỉ chọn 1 lần.`)
+      return
+    }
     const remain = a.freshKg > 0 ? Math.max(0, a.freshKg - a.usedKg) : 0
     const nh3Remain = Math.max(0, round3(a.nh3Cap10Kg - a.nh3UsedOtherKg))
     setTrucks((prev) => [...prev, {
@@ -671,6 +700,21 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   const chemShortages = useMemo(() => findChemicalShortages(positiveChemLines, availableKdd), [positiveChemLines, availableKdd])
   const shortageItemSet = useMemo(() => new Set(chemShortages.map((s) => s.item_id)), [chemShortages])
 
+  // "Đã điền đủ thông tin hồ" — điều kiện để Đóng hồ (vẫn cho lưu khi chưa đủ)
+  const missingFields = tankMissingFields({
+    csr, isCv,
+    trucks: trucks.map((t, i) => ({ so_xe: t.so_xe || "", chuyen: Number(t.chuyen) || 1, kl: truckNums[i].kl, nm: truckNums[i].nm, qc: truckNums[i].qc })),
+    batDauRot: localInputToIso(batDau), soMuong: Number(soMuong) || 0, gioCan1: localInputToIso(gioCan1),
+    theTich: theTichVal, drcHo: drcHoVal, phDau: phDauVal, phHas: phHasVal, mooney: mooneyVal, cFormic: cFormicVal,
+    troughs: schedule.map((r) => ({ so_muong: r.so_muong, ma: troughExtras[r.so_muong]?.ma, la_bot: r.la_bot })),
+    chemKg: {
+      acid_formic: computedChemLines.find((l) => l.slot_code === "acid_formic")?.su_dung_kg || 0,
+      has: computedChemLines.find((l) => l.slot_code === "has")?.su_dung_kg || 0,
+    },
+  })
+  const isComplete = missingFields.length === 0
+  const canCloseHere = !initial?.ngan.trang_thai || initial.ngan.trang_thai === STORAGE_STATUS_RECEIVING
+
   // Chuyến Mủ nước của ngày chưa vào hồ nào
   const notInTank = trips.filter((a) => !pickedRefs.has(a.trip.ref) && a.usedKg === 0)
 
@@ -713,8 +757,9 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
       return { ...prev, [code]: { ...base, ...patch } }
     })
 
-  const handleSave = async () => {
+  const handleSave = async (closeAfter = false) => {
     setError(null)
+    if (closeAfter && !isComplete) return setError(`Chưa đủ thông tin để đóng hồ: ${summarizeMissing(missingFields)}.`)
     if (!ngay) return setError("Chọn ngày đánh đông.")
     const pos = viTri.trim().toUpperCase()
     if (!pos || pos.length > 10) return setError("Nhập vị trí hồ (vd H11).")
@@ -726,6 +771,14 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     if (soMuongVal < 0 || soMuongVal > 60) return setError("Số mương phải từ 0 đến 60.")
     if (rotTimeInvalid) return setError("Giờ kết thúc rót phải sau hoặc bằng giờ bắt đầu rót (kiểm tra lại ngày nếu rót qua 00:00).")
     if (canTimeInvalid) return setError("Giờ cán mương 1 phải sau giờ rót mương (thường là sáng hôm sau).")
+    {
+      const seen = new Set<string>()
+      for (const t of trucks) {
+        const k = latexTripBusinessKey(t.ngay || ngay, t.so_xe, t.chuyen)
+        if (seen.has(k)) return setError(`Xe ${t.so_xe} chuyến ${t.chuyen} bị chọn 2 lần — bỏ bớt 1 dòng trước khi lưu.`)
+        seen.add(k)
+      }
+    }
     const bad = truckProblems.findIndex(Boolean)
     if (bad >= 0) return setError(`Xe ${trucks[bad].so_xe} c${trucks[bad].chuyen}: ${truckProblems[bad]} — sửa trước khi lưu.`)
     const badNh3Idx = truckNums.findIndex((t) => t.nh3 < 0 || (t.nh3 > 0 && t.nh3 > t.nh3Max + 0.001))
@@ -824,6 +877,9 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
           warnings.push(`Chưa đồng bộ Sản lượng: ${(e as Error).message}`)
         }
       }
+      if (closeAfter) {
+        try { await closeLatexTank(id) } catch (e) { warnings.push(`Đã lưu nhưng chưa đóng hồ: ${(e as Error).message}`) }
+      }
       onSaved(id, warnings.length ? warnings.join(" · ") : undefined)
     } catch (e) {
       setError((e as Error).message)
@@ -833,7 +889,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   }
 
   const maHo = viTri.trim().toUpperCase() || "Hồ mới"
-  const freeTrips = trips.filter((a) => !pickedRefs.has(a.trip.ref))
+  const freeTrips = trips.filter((a) => !pickedRefs.has(a.trip.ref) && !pickedKeys.has(tripKeyOf(a)))
   const sayText = process
     ? [process.nhiet_do_dau_1 != null ? `${process.nhiet_do_dau_1}°` : null, process.nhiet_do_dau_2 != null ? `${process.nhiet_do_dau_2}°` : null, process.thoi_gian_say != null ? `${process.thoi_gian_say} ph` : null].filter(Boolean).join(" – ")
     : null
@@ -846,12 +902,28 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
       onClose={() => { if (!saving) onClose() }}
       maxWidth="5xl"
       footer={
-        <>
+        <div className="flex w-full flex-wrap items-center justify-end gap-2">
+          <div className="mr-auto min-w-0 flex-1 basis-full text-xs font-semibold sm:basis-auto">
+            {isComplete ? (
+              <span className="text-emerald-700">✓ Đã điền đủ thông tin hồ</span>
+            ) : (
+              <span className="text-amber-700" title={missingFields.join(", ")}>Còn thiếu: {summarizeMissing(missingFields)}</span>
+            )}
+          </div>
           <button onClick={onClose} disabled={saving} className="rounded-xl px-5 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-60">Huỷ</button>
-          <button onClick={() => void handleSave()} disabled={saving} className="rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white shadow-md hover:bg-brand-700 disabled:opacity-60">
+          <button onClick={() => void handleSave()} disabled={saving} className={canCloseHere && isComplete
+            ? "rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            : "rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white shadow-md hover:bg-brand-700 disabled:opacity-60"}>
             {saving ? "Đang lưu..." : "Lưu hồ"}
           </button>
-        </>
+          {canCloseHere && (
+            <button onClick={() => void handleSave(true)} disabled={saving || !isComplete}
+              title={isComplete ? "Lưu rồi đóng hồ (không thêm xe được nữa)" : `Chưa đủ thông tin: ${summarizeMissing(missingFields)}`}
+              className="rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white shadow-md hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50">
+              Lưu & đóng hồ
+            </button>
+          )}
+        </div>
       }
     >
       <div className="space-y-5" onKeyDown={onArrowKeyDown}>
@@ -1265,7 +1337,13 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
             <label className="block"><span className={labelCls}>Bắt đầu rót</span>
               <input type="datetime-local" value={batDau} onChange={(e) => setBatDau(e.target.value)} className={inputCls} /></label>
             <label className="block"><span className={labelCls}>Kết thúc rót</span>
-              <input type="datetime-local" value={ketThuc} onChange={(e) => setKetThuc(e.target.value)} className={`${inputCls} ${rotTimeInvalid ? badInput : ""}`} /></label>
+              <input type="datetime-local" value={ketThuc} onChange={(e) => { setKetThucAuto(false); setKetThuc(e.target.value) }} className={`${inputCls} ${rotTimeInvalid ? badInput : ""}`} />
+              {ketThucAuto ? (
+                <span className="mt-0.5 block text-[10px] font-semibold text-slate-500">= bắt đầu + {Number(soMuong) || 0} mương × {ROT_MINUTES_PER_TROUGH} phút</span>
+              ) : (
+                <button type="button" onClick={() => setKetThucAuto(true)} className="mt-0.5 block text-[10px] font-bold text-brand-700 hover:underline">tự tính lại</button>
+              )}
+            </label>
             <label className="block"><span className={labelCls}>Số mương</span>
               <input type="number" min={0} max={60} value={soMuong} onChange={(e) => setSoMuong(e.target.value)} className={inputCls} /></label>
             <label className="block"><span className={labelCls}>Giờ cán mương 1</span>

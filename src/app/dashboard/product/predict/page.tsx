@@ -438,9 +438,21 @@ export default function ProductPredictPage() {
     }
   }, []);
 
+  const lineClosedNgans = useMemo(
+    () => closedNgans.filter((n) => normalizeDayChuyenFromLoaiNl(n.loai_nl) === lineFilter),
+    [closedNgans, lineFilter],
+  );
+
   const histFilter = useMemo<PredictionBatchFilter>(
-    () => ({ from: histFrom || null, to: histTo || null, nganIds: histNgans, loaiCsr: histCsr, kind: histKind }),
-    [histFrom, histTo, histNgans, histCsr, histKind],
+    () => ({
+      from: histFrom || null,
+      to: histTo || null,
+      nganIds: histNgans,
+      loaiCsr: histCsr,
+      kind: histKind,
+      dayChuyen: lineFilter,
+    }),
+    [histFrom, histTo, histNgans, histCsr, histKind, lineFilter],
   );
 
   const loadHistory = useCallback(
@@ -539,8 +551,15 @@ export default function ProductPredictPage() {
           maxPerKien: first.maxPerKien,
           kienWeightKg: first.kienWeightKg,
         });
+        const sumOf = (k: "capKg" | "existingRealKg" | "predictedKg" | "reservedKg" | "continuationKg") =>
+          results.reduce((s, r) => s + (Number(r[k]) || 0), 0);
         setPreview({
           ...first,
+          capKg: sumOf("capKg"),
+          existingRealKg: sumOf("existingRealKg"),
+          predictedKg: sumOf("predictedKg"),
+          reservedKg: sumOf("reservedKg"),
+          continuationKg: sumOf("continuationKg"),
           availableKg: totalAvailableKg,
           suggestedLotCount: totalBd.maxFullLots,
           suggestedTrailingKien: totalBd.maxTrailingKien,
@@ -1143,20 +1162,53 @@ export default function ProductPredictPage() {
         }
       />
 
-      <div className="max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <SegmentedTabs
-          value={tab}
-          onChange={(k) => {
-            setTab(k);
-            if (k === "create") setCarryRefreshTick((t) => t + 1);
-          }}
-          items={[
-            { key: "create", label: "Tạo dự đoán", icon: ScanLine },
-            ...(canManage ? [{ key: "transfer" as const, label: "Chuyển ngăn dự kiến", icon: ArrowRightLeft }] : []),
-            { key: "history", label: "Lịch sử dự đoán", icon: History },
-          ]}
-          ariaLabel="Chức năng dự đoán"
-        />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm" role="tablist" aria-label="Dây chuyền dự đoán">
+          {(["Mủ tạp", "Mủ nước"] as const).map((dc) => (
+            <button
+              key={dc}
+              type="button"
+              role="tab"
+              aria-selected={lineFilter === dc}
+              onClick={() => {
+                if (dc === lineFilter) return;
+                setLineFilter(dc);
+                setSelectedNganIds([]);
+                setLoaiCsr("");
+                setBoc("");
+                setSuffix(null);
+                setHistNgans([]);
+                setHistCsr([]);
+                setClosedLoaiNl([]);
+                setClosedGhiChu([]);
+                setExpandedBatchId(null);
+              }}
+              className={`rounded-lg px-4 py-1.5 text-sm font-bold transition-colors ${
+                lineFilter === dc ? "bg-mod-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              {dc}
+            </button>
+          ))}
+        </div>
+
+        <div className="max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <SegmentedTabs
+            value={tab}
+            onChange={(k) => {
+              setTab(k);
+              if (k === "create") setCarryRefreshTick((t) => t + 1);
+            }}
+            items={[
+              { key: "create", label: "Tạo dự đoán", icon: ScanLine },
+              ...(canManage
+                ? [{ key: "transfer" as const, label: isLatexLine ? "Chuyển hồ dự kiến" : "Chuyển ngăn dự kiến", icon: ArrowRightLeft }]
+                : []),
+              { key: "history", label: "Lịch sử dự đoán", icon: History },
+            ]}
+            ariaLabel="Chức năng dự đoán"
+          />
+        </div>
       </div>
 
       {tab === "create" && (
@@ -1217,27 +1269,6 @@ export default function ProductPredictPage() {
               {/* Cột trái (PC) / trên cùng (mobile): chọn ngăn + thông số lô */}
               <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                 <div>
-                  <div className="mb-3 flex flex-wrap gap-2">
-                    {(["Mủ tạp", "Mủ nước"] as const).map((dc) => (
-                      <button
-                        key={dc}
-                        type="button"
-                        onClick={() => {
-                          if (dc === lineFilter) return;
-                          setLineFilter(dc);
-                          setSelectedNganIds([]);
-                          setLoaiCsr("");
-                          setBoc("");
-                          setSuffix(null);
-                        }}
-                        className={`rounded-xl border-2 px-4 py-2 text-sm font-bold transition-colors ${
-                          lineFilter === dc ? "border-mod-600 bg-mod-50 text-mod-800" : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"
-                        }`}
-                      >
-                        {dc}
-                      </button>
-                    ))}
-                  </div>
                   <label className="mb-1.5 block text-xs font-bold text-slate-600">1. Chọn {unitLabel.toLowerCase()} (được chọn nhiều)</label>
                   <FilterMultiSelect
                     options={lineNgans.map((n) => n.id)}
@@ -1473,14 +1504,36 @@ export default function ProductPredictPage() {
                               : `Tỷ lệ ngăn sau khi tạo: ~${liveCalc.livePct.toFixed(1)}% (mục tiêu 100-105%)`}
                           </div>
                         )}
-                        {continuationOpenKienCount > 0 && pendingCarry && (
-                          <div className="mt-1 text-xs font-semibold text-amber-700">
-                            Đã cộng ~{Math.round(continuationKg).toLocaleString("vi-VN")} kg
-                            ({getPendingCarryOpenLabel(pendingCarry, activeMaxPerKien) || `${continuationOpenKienCount} kiện`}) tiếp tục lô dở dang{" "}
-                            <span className="font-mono">{pendingCarry.ma_lo}</span> vào {isLatexLine ? "hồ" : "ngăn"}{" "}
-                            <span className="font-mono">{ngansById.get(orderedNganIds[0])?.ma_ngan}</span> ở trên.
-                          </div>
-                        )}
+                        {(() => {
+                          // Phân rã sức chứa (2026-12-12): phần nối tiếp lô dở dang nằm TRONG sức chứa hồ, tách riêng với lô mới.
+                          const fmt = (v: number) => Math.round(v).toLocaleString("vi-VN");
+                          const newLotsKg =
+                            preview.suggestedLotCount * preview.lotWeightKg +
+                            preview.suggestedTrailingKien * preview.kienWeightKg +
+                            preview.suggestedTrailingBanh * preview.loaiBanh;
+                          const unit = isLatexLine ? "hồ" : "ngăn";
+                          return (
+                            <div className="mt-2 space-y-0.5 rounded-lg border border-emerald-200 bg-white/70 px-3 py-2 text-xs text-slate-700">
+                              <div>Trần dự đoán {unit}{isLatexLine ? " (100% QK)" : ` (${Math.round(preview.capRatio * 100)}%)`}: <b>{fmt(preview.capKg)} kg</b></div>
+                              {preview.existingRealKg > 0 && <div>− Thành phẩm đã quét vào {unit}: {fmt(preview.existingRealKg)} kg</div>}
+                              {preview.predictedKg > 0 && <div>− Đã dự kiến ở đợt trước: {fmt(preview.predictedKg)} kg</div>}
+                              {preview.reservedKg > 0 && <div>− Giữ chỗ phần còn thiếu của lô dở dang: {fmt(preview.reservedKg)} kg</div>}
+                              {preview.continuationKg > 0 && pendingCarry && (
+                                <div className="font-semibold text-amber-700">
+                                  − Tiếp tục lô <span className="font-mono">{pendingCarry.ma_lo}</span>{" "}
+                                  ({getPendingCarryOpenLabel(pendingCarry, activeMaxPerKien) || `${continuationOpenKienCount} kiện`}):{" "}
+                                  {fmt(preview.continuationKg)} kg — vào <span className="font-mono">{ngansById.get(orderedNganIds[0])?.ma_ngan}</span>
+                                </div>
+                              )}
+                              <div>= Còn cho lô mới: <b>{fmt(preview.availableKg)} kg</b>{newLotsKg > 0 && <> → lô mới tối đa {fmt(newLotsKg)} kg</>}</div>
+                              {preview.continuationKg > 0 && (
+                                <div className="font-semibold text-emerald-800">
+                                  Tổng dự kiến lần này: {fmt(preview.continuationKg + newLotsKg)} kg (gồm phần tiếp tục lô dở dang)
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                         {!outOfCapacity && (
                           <div className="mt-2 flex flex-wrap gap-4">
                             <div>
@@ -1634,6 +1687,7 @@ export default function ProductPredictPage() {
           {overflowWarning && <div className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{overflowWarning}</div>}
           <TransferPanel
             factoryId={factoryId}
+            dayChuyen={lineFilter}
             onPrintBatches={(ids, size) => handleReprintBatch(ids, size)}
             onDone={() => {
               setCarryRefreshTick((t) => t + 1);
@@ -1650,7 +1704,7 @@ export default function ProductPredictPage() {
           {printError && <div className="rounded-xl bg-amber-50 p-3 text-sm font-bold text-amber-700">{printError}</div>}
           {overflowWarning && <div className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{overflowWarning}</div>}
 
-          {closedNgans.length > 0 && (
+          {lineClosedNgans.length > 0 && (
             <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
               <button
                 type="button"
@@ -1658,15 +1712,15 @@ export default function ProductPredictPage() {
                 className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
               >
                 <span className="flex items-center gap-2 text-sm font-bold text-slate-700">
-                  <Lock size={15} className="text-slate-500" /> Ngăn đã đóng dự kiến
-                  <StatusBadge tone="draft" label={String(closedNgans.length)} size="xs" />
+                  <Lock size={15} className="text-slate-500" /> {unitLabel} đã đóng dự kiến ({lineFilter})
+                  <StatusBadge tone="draft" label={String(lineClosedNgans.length)} size="xs" />
                 </span>
                 <span className="text-xs font-bold text-mod-800">{closedOpen ? "Thu gọn ▲" : "Xem ▼"}</span>
               </button>
               {closedOpen && (() => {
-                const loaiNlOpts = [...new Set(closedNgans.map((n) => n.loai_nl).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
-                const ghiChuOpts = [...new Set(closedNgans.map((n) => (n.ghi_chu || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
-                const filteredClosed = closedNgans.filter((n) => {
+                const loaiNlOpts = [...new Set(lineClosedNgans.map((n) => n.loai_nl).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
+                const ghiChuOpts = [...new Set(lineClosedNgans.map((n) => (n.ghi_chu || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
+                const filteredClosed = lineClosedNgans.filter((n) => {
                   const q = closedSearch.trim().toLowerCase();
                   if (q && !n.ma_ngan.toLowerCase().includes(q) && !(n.ten_ngan || "").toLowerCase().includes(q)) return false;
                   if (closedLoaiNl.length > 0 && !closedLoaiNl.includes(n.loai_nl)) return false;
@@ -1691,7 +1745,7 @@ export default function ProductPredictPage() {
                         <input
                           value={closedSearch}
                           onChange={(e) => setClosedSearch(e.target.value)}
-                          placeholder="Mã / tên ngăn..."
+                          placeholder={`Mã / tên ${unitLabel.toLowerCase()}...`}
                           className="h-9 w-full rounded-xl border border-slate-300 px-3 text-xs outline-none focus:border-mod-600"
                         />
                       </div>
@@ -1748,7 +1802,7 @@ export default function ProductPredictPage() {
                           }}
                           className="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
                         >
-                          Xóa lọc ({filteredClosed.length}/{closedNgans.length})
+                          Xóa lọc ({filteredClosed.length}/{lineClosedNgans.length})
                         </button>
                       </div>
                     </div>
@@ -1756,18 +1810,18 @@ export default function ProductPredictPage() {
                       <table className="enterprise-table dense min-w-[760px]">
                         <thead>
                           <tr>
-                            <th>Ngăn</th>
+                            <th>{unitLabel}</th>
                             <th>Từ – Đến ngày</th>
                             <th>Loại NL</th>
                             <th>Mã nguồn gốc</th>
-                            <th>Trạng thái ngăn</th>
+                            <th>Trạng thái {unitLabel.toLowerCase()}</th>
                             <th>Đóng dự kiến lúc</th>
                             <th className="text-right">Thao tác</th>
                           </tr>
                         </thead>
                         <tbody>
                           {filteredClosed.length === 0 ? (
-                            <ListState kind="empty" message="Không có ngăn đã đóng nào khớp bộ lọc." asRow colSpan={7} />
+                            <ListState kind="empty" message={`Không có ${unitLabel.toLowerCase()} đã đóng nào khớp bộ lọc.`} asRow colSpan={7} />
                           ) : (
                             filteredClosed.map((n) => (
                               <tr key={n.id}>
@@ -1820,14 +1874,14 @@ export default function ProductPredictPage() {
               <input type="date" value={histTo} onChange={(e) => setHistTo(e.target.value)} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">Ngăn</label>
+              <label className="mb-1 block text-xs font-bold text-slate-600">{unitLabel}</label>
               <FilterMultiSelect
-                options={[...new Map([...ngans, ...closedNgans].map((n) => [n.id, n.ma_ngan])).keys()]}
+                options={[...new Map([...lineNgans, ...lineClosedNgans].map((n) => [n.id, n.ma_ngan])).keys()]}
                 selected={histNgans}
                 onChange={setHistNgans}
-                labels={Object.fromEntries([...ngans, ...closedNgans].map((n) => [n.id, n.ma_ngan]))}
+                labels={Object.fromEntries([...lineNgans, ...lineClosedNgans].map((n) => [n.id, n.ma_ngan]))}
                 placeholder="Tất cả"
-                searchPlaceholder="Tìm ngăn..."
+                searchPlaceholder={`Tìm ${unitLabel.toLowerCase()}...`}
                 fullWidth
               />
             </div>
@@ -1851,7 +1905,7 @@ export default function ProductPredictPage() {
               >
                 <option value="all">Tất cả</option>
                 <option value="du_doan">Dự đoán</option>
-                <option value="chuyen_ngan">Chuyển ngăn</option>
+                <option value="chuyen_ngan">{isLatexLine ? "Chuyển hồ" : "Chuyển ngăn"}</option>
               </select>
             </div>
             <div className="flex items-end">
@@ -1876,7 +1930,7 @@ export default function ProductPredictPage() {
               <thead>
                 <tr>
                   <th>Thời gian</th>
-                  <th>Ngăn</th>
+                  <th>{unitLabel}</th>
                   <th>Loại đợt</th>
                   <th>CSR / bành / bọc</th>
                   <th className="text-right">Số lô</th>

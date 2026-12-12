@@ -12,6 +12,7 @@ import {
   CalendarDays,
   Droplet,
   FileText,
+  Layers,
   Pencil,
   Plus,
   Search,
@@ -90,13 +91,35 @@ function toIsoDateKey(value: string): string {
   return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`
 }
 
+type OutputLineTab = "Mủ tạp" | "Mủ nước"
+
 const MATERIAL_DEFS = OUTPUT_MATERIALS
-const LATEX_FILTER_OPTIONS = MATERIAL_DEFS.map((def) => def.label)
+const CUP_LUMP_DEFS = MATERIAL_DEFS.filter((def) => def.key !== "mn")
+const LATEX_DEFS = MATERIAL_DEFS.filter((def) => def.key === "mn")
+const CUP_LUMP_FILTER_OPTIONS = CUP_LUMP_DEFS.map((def) => def.label)
 type LatexFilterOption = typeof MATERIAL_DEFS[number]["label"]
 
-function getActiveMaterialDefs(selected: string[]) {
-  if (selected.length === 0) return MATERIAL_DEFS
-  return MATERIAL_DEFS.filter((def) => selected.includes(def.label))
+function getLineMaterialDefs(line: OutputLineTab) {
+  return line === "Mủ nước" ? LATEX_DEFS : CUP_LUMP_DEFS
+}
+
+function recordHasMaterials(record: ProductionRecord, defs: ReadonlyArray<(typeof MATERIAL_DEFS)[number]>) {
+  return defs.some((def) => Number(record[def.tuoiKey] ?? 0) > 0 || Number(record[def.khoKey] ?? 0) > 0)
+}
+
+function matchesLineTab(record: ProductionRecord, line: OutputLineTab) {
+  const hasMn = recordHasMaterials(record, LATEX_DEFS)
+  const hasCupLump = recordHasMaterials(record, CUP_LUMP_DEFS)
+  if (line === "Mủ nước") return hasMn
+  // Bản ghi ZERO_KL (cả 5 loại đều = 0) giữ ở tab Mủ tạp để không bị ẩn khỏi danh sách xử lý cảnh báo.
+  return hasCupLump || (!hasMn && !hasCupLump)
+}
+
+function getActiveMaterialDefs(line: OutputLineTab, selected: string[]) {
+  const lineDefs = getLineMaterialDefs(line)
+  if (selected.length === 0) return lineDefs
+  const matched = lineDefs.filter((def) => selected.includes(def.label))
+  return matched.length > 0 ? matched : lineDefs
 }
 
 function getMaterialFlags(record: ProductionRecord) {
@@ -105,7 +128,8 @@ function getMaterialFlags(record: ProductionRecord) {
   ) as Record<LatexFilterOption, boolean>
 }
 
-function matchesMaterialFilter(record: ProductionRecord, selected: string[]) {
+function matchesMaterialFilter(record: ProductionRecord, line: OutputLineTab, selected: string[]) {
+  if (!matchesLineTab(record, line)) return false
   if (selected.length === 0) return true
   const flags = getMaterialFlags(record)
   return selected.some((material) => flags[material as LatexFilterOption])
@@ -120,17 +144,17 @@ function fmtNum(n: number | null | undefined, decimals = 1) {
   return n.toLocaleString("vi-VN", { maximumFractionDigits: decimals })
 }
 
-function getFilteredTotals(record: ProductionRecord, selected: string[]) {
+function getFilteredTotals(record: ProductionRecord, line: OutputLineTab, selected: string[]) {
   const totals = { tuoi: 0, kho: 0 }
-  for (const def of getActiveMaterialDefs(selected)) {
+  for (const def of getActiveMaterialDefs(line, selected)) {
     totals.tuoi += Number(record[def.tuoiKey] ?? 0)
     totals.kho += Number(record[def.khoKey] ?? 0)
   }
   return totals
 }
 
-function getMaterialSummary(record: ProductionRecord, selected: string[] = []) {
-  return getActiveMaterialDefs(selected)
+function getMaterialSummary(record: ProductionRecord, line: OutputLineTab, selected: string[] = []) {
+  return getActiveMaterialDefs(line, selected)
     .map((def) => {
       const tuoi = Number(record[def.tuoiKey] ?? 0)
       const kho = Number(record[def.khoKey] ?? 0)
@@ -163,6 +187,7 @@ export default function OutputPage() {
   const [deliveryPoints, setDeliveryPoints] = useState<DeliveryPoint[]>([])
 
   const [view, setView] = useState<"list" | "converter">("list")
+  const [lineTab, setLineTab] = useState<OutputLineTab>("Mủ tạp")
   const [tab, setTab] = useState<"list" | "stats" | "import">("list")
   const [showImport, setShowImport] = useState(false)
   const [showForm, setShowForm] = useState(false)
@@ -403,12 +428,28 @@ export default function OutputPage() {
     setFilterDoiNho((prev) => prev.filter((v) => v === DOI_NHO_UNASSIGNED || dois.includes(doiOfDoiNho(v) ?? -1)))
   }
 
+  const handleLineTabChange = (next: OutputLineTab) => {
+    setLineTab(next)
+    setFilterLoai([])
+    setSelectedRowIds([])
+  }
+
+  const cupLumpRecordCount = useMemo(
+    () => records.filter((r) => matchesLineTab(r, "Mủ tạp")).length,
+    [records],
+  )
+  const latexRecordCount = useMemo(
+    () => records.filter((r) => matchesLineTab(r, "Mủ nước")).length,
+    [records],
+  )
+  const activeLineRecordCount = lineTab === "Mủ nước" ? latexRecordCount : cupLumpRecordCount
+
   const filtered = records
     .filter((record) => {
       if (!matchesDoiFilters(record)) return false
       if (filterXe && !record.so_xe.toUpperCase().includes(filterXe.toUpperCase())) return false
       if (!matchesNoteFilterMulti(record.ghi_chu, filterGhiChu)) return false
-      if (!matchesMaterialFilter(record, filterLoai)) return false
+      if (!matchesMaterialFilter(record, lineTab, filterLoai)) return false
       if (filterWarnOnly && record.warn_codes.length === 0) return false
       return true
     })
@@ -430,8 +471,8 @@ export default function OutputPage() {
   ).map(([ngay, dayRecords]) => ({
     ngay,
     records: dayRecords,
-    totalTuoi: dayRecords.reduce((sum, record) => sum + getFilteredTotals(record, filterLoai).tuoi, 0),
-    totalKho: dayRecords.reduce((sum, record) => sum + getFilteredTotals(record, filterLoai).kho, 0),
+    totalTuoi: dayRecords.reduce((sum, record) => sum + getFilteredTotals(record, lineTab, filterLoai).tuoi, 0),
+    totalKho: dayRecords.reduce((sum, record) => sum + getFilteredTotals(record, lineTab, filterLoai).kho, 0),
   }))
 
   const allDateKeys = useMemo(() => groupedDates.map((g) => g.ngay), [groupedDates])
@@ -456,16 +497,16 @@ export default function OutputPage() {
   const statsFiltered = records.filter((record) => {
     if (!matchesNoteFilterMulti(record.ghi_chu, filterGhiChu)) return false
     if (!matchesDoiFilters(record)) return false
-    if (!matchesMaterialFilter(record, filterLoai)) return false
+    if (!matchesMaterialFilter(record, lineTab, filterLoai)) return false
     return true
   })
-  const totalTuoiAll = statsFiltered.reduce((sum, record) => sum + getFilteredTotals(record, filterLoai).tuoi, 0)
-  const totalKhoAll = statsFiltered.reduce((sum, record) => sum + getFilteredTotals(record, filterLoai).kho, 0)
+  const totalTuoiAll = statsFiltered.reduce((sum, record) => sum + getFilteredTotals(record, lineTab, filterLoai).tuoi, 0)
+  const totalKhoAll = statsFiltered.reduce((sum, record) => sum + getFilteredTotals(record, lineTab, filterLoai).kho, 0)
   const warnCount = statsFiltered.filter((record) => record.warn_codes.length > 0).length
 
   const byDoi = new Map<number, number>()
   for (const record of statsFiltered) {
-    const kho = getFilteredTotals(record, filterLoai).kho
+    const kho = getFilteredTotals(record, lineTab, filterLoai).kho
     const doiKey = record.doi ?? 0
     byDoi.set(doiKey, (byDoi.get(doiKey) ?? 0) + kho)
   }
@@ -474,7 +515,7 @@ export default function OutputPage() {
   for (const record of statsFiltered) {
     const doiKey = record.doi ?? 0
     const key = `${doiKey}:${record.so_xe}:${record.chuyen}`
-    const totals = getFilteredTotals(record, filterLoai)
+    const totals = getFilteredTotals(record, lineTab, filterLoai)
     const current = byVehicle.get(key)
     if (current) {
       current.tuoi += totals.tuoi
@@ -532,13 +573,14 @@ export default function OutputPage() {
   }
 
   const handleExportDayPdf = async (ngay: string, dayRecords: ProductionRecord[]) => {
-    if (dayRecords.length === 0) return
+    // PDF ngày luôn gộp chung cả Mủ tạp và Mủ nước của ngày đó (theo quy ước duyệt ngày gộp chung).
+    const allOfDay = records.filter((r) => String(r.ngay).slice(0, 10) === ngay)
+    const exportRows = allOfDay.length > 0 ? allOfDay : dayRecords
+    if (exportRows.length === 0) return
     try {
       const approval = dayApprovals.get(ngay) ?? null
       const qrUrl = `${window.location.origin}${DAY_HREF(ngay)}`
       if (approval && factoryId) {
-        // Ngày đã duyệt ⇒ bản cứng (toàn bộ bản ghi của ngày, KHÔNG theo bộ lọc) có link xác thực.
-        const allOfDay = records.filter((r) => String(r.ngay).slice(0, 10) === ngay)
         const res = await resolveApprovedPdf({
           factoryId,
           loai: "output_day",
@@ -546,7 +588,7 @@ export default function OutputPage() {
           fileName: outputDayPdfFileName(ngay),
           localEvents: [{ kind: "duyet", ten: approval.ten, luc: approval.luc }],
           build: (events, verifyToken) =>
-            buildOutputDayPdfBytes({ ngay, records: allOfDay, approval: duyetStampOf(events), makerName: currentUser?.full_name, qrUrl, verifyToken }),
+            buildOutputDayPdfBytes({ ngay, records: exportRows, approval: duyetStampOf(events), makerName: currentUser?.full_name, qrUrl, verifyToken }),
         })
         downloadPdfBytes(res.bytes, outputDayPdfFileName(ngay))
         if (res.warning) setSaveError(res.warning)
@@ -554,7 +596,7 @@ export default function OutputPage() {
       }
       await downloadOutputDayPdf({
         ngay,
-        records: dayRecords,
+        records: exportRows,
         approval,
         makerName: currentUser?.full_name,
         qrUrl,
@@ -844,7 +886,45 @@ export default function OutputPage() {
         }
       />
 
-      <div className="mb-4">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Chọn dây chuyền nguyên liệu"
+          className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs"
+        >
+          {(["Mủ tạp", "Mủ nước"] as const).map((line) => {
+            const active = lineTab === line
+            const count = line === "Mủ nước" ? latexRecordCount : cupLumpRecordCount
+            const Icon = line === "Mủ nước" ? Droplet : Layers
+            return (
+              <button
+                key={line}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => handleLineTabChange(line)}
+                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition-all ${
+                  active
+                    ? line === "Mủ nước"
+                      ? "bg-teal-600 text-white shadow-sm"
+                      : "bg-emerald-600 text-white shadow-sm"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <Icon size={15} />
+                <span>{line}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${
+                    active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500"
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+
         <SegmentedTabs
           ariaLabel="Chọn chế độ xem sản lượng"
           value={tab}
@@ -899,21 +979,23 @@ export default function OutputPage() {
                 fullWidth
               />
 
-              <FilterMultiSelect
-                options={LATEX_FILTER_OPTIONS}
-                selected={filterLoai}
-                onChange={setFilterLoai}
-                placeholder="Tất cả nguyên liệu"
-                fullWidth
-              />
+              {lineTab === "Mủ tạp" && (
+                <FilterMultiSelect
+                  options={CUP_LUMP_FILTER_OPTIONS}
+                  selected={filterLoai}
+                  onChange={setFilterLoai}
+                  placeholder="Tất cả mủ tạp"
+                  fullWidth
+                />
+              )}
 
               <FilterMultiSelect
                 options={[EMPTY_NOTE_FILTER, ...requiredNotes]}
                 selected={filterGhiChu}
                 onChange={setFilterGhiChu}
-                labels={{ [EMPTY_NOTE_FILTER]: "Không có ghi chú" }}
-                placeholder="Tất cả ghi chú đội"
-                searchPlaceholder="Tìm ghi chú..."
+                labels={{ [EMPTY_NOTE_FILTER]: "Không có mã nguồn gốc" }}
+                placeholder="Tất cả mã nguồn gốc"
+                searchPlaceholder="Tìm mã nguồn gốc..."
                 fullWidth
               />
             </>
@@ -948,7 +1030,9 @@ export default function OutputPage() {
                 Xóa lọc
               </button>
             )}
-            <span className="text-xs text-slate-400">{records.length} bản ghi trong kỳ</span>
+            <span className="text-xs text-slate-400">
+              {activeLineRecordCount} bản ghi {lineTab.toLowerCase()} / {records.length} tổng trong kỳ
+            </span>
           </div>
       </FilterBar>
 
@@ -971,7 +1055,9 @@ export default function OutputPage() {
                 <X size={18} />
               </button>
               <div className="flex-1">
-                <h2 className="text-2xl font-extrabold text-slate-800">Sản lượng ngày {fmtDate(detailGroup.ngay)}</h2>
+                <h2 className="text-2xl font-extrabold text-slate-800">
+                  Sản lượng {lineTab.toLowerCase()} ngày {fmtDate(detailGroup.ngay)}
+                </h2>
                 <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-500">
                   <span>{detailGroup.records.length} dòng</span>
                   <span>·</span>
@@ -1054,8 +1140,8 @@ export default function OutputPage() {
                 </thead>
                 <tbody>
                   {detailGroup.records.map((record) => {
-                    const totals = getFilteredTotals(record, filterLoai)
-                    const materials = getMaterialSummary(record, filterLoai)
+                    const totals = getFilteredTotals(record, lineTab, filterLoai)
+                    const materials = getMaterialSummary(record, lineTab, filterLoai)
                     const hasRed = record.warn_codes.some((code) => WARN_SEVERITY[code as WarnCode] === "red")
                     const hasAmber = !hasRed && record.warn_codes.some((code) => WARN_SEVERITY[code as WarnCode] === "amber")
                     const rowClass = selectedRowIds.includes(record.id)
@@ -1229,8 +1315,8 @@ export default function OutputPage() {
                               </thead>
                               <tbody>
                                 {dayRecords.map((record) => {
-                                  const totals = getFilteredTotals(record, filterLoai)
-                                  const materials = getMaterialSummary(record, filterLoai)
+                                  const totals = getFilteredTotals(record, lineTab, filterLoai)
+                                  const materials = getMaterialSummary(record, lineTab, filterLoai)
                                   const hasRed = record.warn_codes.some((code) => WARN_SEVERITY[code as WarnCode] === "red")
                                   const hasAmber = !hasRed && record.warn_codes.some((code) => WARN_SEVERITY[code as WarnCode] === "amber")
                                   return (
@@ -1441,6 +1527,7 @@ export default function OutputPage() {
           record={editRecord}
           factoryId={factoryId}
           initialDate={formInitialDate}
+          defaultLine={lineTab}
           onSave={handleSave}
           onClose={() => { setShowForm(false); setEditRecord(null); setFormInitialDate(null) }}
         />

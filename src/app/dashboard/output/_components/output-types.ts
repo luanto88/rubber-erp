@@ -326,10 +326,10 @@ export async function writeBackToDispatch(
     groups.set(key, g)
   }
 
-  const entries = await fetchAllPaginated<{ id: string; ngay: string; rows?: Array<Record<string, unknown>> }>((from, to) =>
+  const entries = await fetchAllPaginated<{ id: string; ngay: string; day_chuyen?: string | null; rows?: Array<Record<string, unknown>> }>((from, to) =>
     supabase
       .from("dispatch_entries")
-      .select("id,ngay,rows")
+      .select("id,ngay,day_chuyen,rows")
       .eq("factory_id", factoryId)
       .order("id")
       .range(from, to),
@@ -348,6 +348,29 @@ export async function writeBackToDispatch(
   })
 
   const affectedTripUids = new Set<string>()
+
+  // Cùng ngày có thể có 2 phiếu (Mủ tạp + Mủ nước) chứa cùng xe/chuyến. KL Mủ nước chỉ ghi vào dòng Mủ nước,
+  // KL Mủ tạp chỉ ghi vào dòng Mủ tạp; xe/chuyến chỉ có ở 1 dây chuyền (dữ liệu cũ) thì ghi đủ như trước.
+  const lineOfRow = (entry: { day_chuyen?: string | null }, row: Record<string, unknown>) => {
+    const dc = String(row.day_chuyen ?? entry.day_chuyen ?? "").trim()
+    return dc === "Mủ nước" ? "nuoc" : dc ? "tap" : ""
+  }
+  const rowKey = (row: Record<string, unknown>) =>
+    `${parseVehicleCode(String(row.so_xe ?? "").trim().toUpperCase()).base_xe}:${Number(row.chuyen ?? 1)}`
+  const linesByKey = new Map<string, Set<string>>()
+  for (const entry of entries) {
+    for (const row of entry.rows ?? []) {
+      if (normalizeDateInput(String(row._date ?? entry.ngay)) !== normalizedNgay) continue
+      const line = lineOfRow(entry, row)
+      if (!line) continue
+      const k = rowKey(row)
+      const set = linesByKey.get(k) ?? new Set<string>()
+      set.add(line)
+      linesByKey.set(k, set)
+    }
+  }
+  const MN_KEYS = ["kl_mn", "kl_mnk", "drc_mn"] as const
+  const TAP_KEYS = ["kl_ct", "kl_ck", "drc_c", "kl_dct", "kl_dck", "drc_dc", "kl_dkt", "kl_dkk", "drc_dk", "kl_dt", "kl_dk", "drc_d"] as const
 
   await Promise.all(
     entries.map(async (entry) => {
@@ -368,9 +391,14 @@ export async function writeBackToDispatch(
         // Chuyến không còn bản ghi sản lượng nào ⇒ GIỮ NGUYÊN KL đang có trên điều xe (rule 15),
         // không ghi 0 — KL có thể đã nhập tay ở Điều xe ("Nhập KL") hoặc đang chờ sản lượng.
         if (!groupKg) return row
+        const payload: Record<string, string> = buildDispatchPayload(groupKg)
+        const line = lineOfRow(entry, row)
+        const lines = linesByKey.get(rowKey(row))
+        if (line === "tap" && lines?.has("nuoc")) for (const k of MN_KEYS) payload[k] = ""
+        if (line === "nuoc" && lines?.has("tap")) for (const k of TAP_KEYS) payload[k] = ""
         const next = {
           ...(row as Record<string, unknown>),
-          ...buildDispatchPayload(groupKg),
+          ...payload,
           _date: rowDate,
         } as Record<string, unknown>
         const uid = String(next.uid ?? "")

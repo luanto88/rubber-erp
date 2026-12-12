@@ -1229,7 +1229,7 @@ export default function DispatchPage() {
   }
 
   // Ảnh "Phiếu điều xe" bản kế hoạch (gửi tài xế) — vẽ Canvas, chia sẻ/tải PNG.
-  const exportPlanImage = async (busyKey: string, ngay: string, rows: DxRow[]) => {
+  const exportPlanImage = async (busyKey: string, ngay: string, rows: DxRow[], dayChuyen?: string | null) => {
     if (planImageBusy) return
     if (!rows.some(r => r.so_xe)) {
       showToast("Phiếu chưa có xe nào để xuất ảnh")
@@ -1243,9 +1243,11 @@ export default function DispatchPage() {
         points: deliveryPoints,
         factoryName,
         factoryNameKhmer,
+        dayChuyen: dayChuyen || "Mủ tạp",
       })
       const iso = toISO(ngay)
-      await shareDispatchPlanImage(blob, `phieu-dieu-xe-${iso}.png`)
+      const lineSlug = (dayChuyen || "Mủ tạp") === "Mủ nước" ? "mu-nuoc" : "mu-tap"
+      await shareDispatchPlanImage(blob, `phieu-dieu-xe-${lineSlug}-${iso}.png`)
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Không tạo được ảnh phiếu điều xe")
     } finally {
@@ -2404,7 +2406,7 @@ export default function DispatchPage() {
                           disabled={shareBusyId !== null}
                           loading={shareBusyId === entry.id} />
                         <IconAction icon={ImageIcon} tone="sky" label="Ảnh phiếu điều xe (gửi tài xế)"
-                          onClick={() => void exportPlanImage(entry.id, entry.ngay, entry.rows || [])}
+                          onClick={() => void exportPlanImage(entry.id, entry.ngay, entry.rows || [], entry.day_chuyen)}
                           disabled={planImageBusy !== null}
                           loading={planImageBusy === entry.id} />
                         {hasPermission(currentUser, "dispatch.edit") && canOwnerEditEntry && !isEntryLocked && (
@@ -2520,7 +2522,7 @@ export default function DispatchPage() {
     const secondary: SignAction[] = [
       { key: "pdf", label: "Tải PDF phiếu", icon: <Download size={14}/>, onClick: () => void exportEntryPdf(selected) },
       { key: "share", label: "Chia sẻ ảnh (PNG)", icon: <Share2 size={14}/>, onClick: () => void shareEntryImage(selected), loading: shareBusyId === selected.id, disabled: shareBusyId !== null },
-      { key: "plan", label: "Ảnh phiếu điều xe (gửi tài xế)", icon: <ImageIcon size={14}/>, onClick: () => void exportPlanImage(selected.id, selected.ngay, trips), loading: planImageBusy === selected.id, disabled: planImageBusy !== null },
+      { key: "plan", label: "Ảnh phiếu điều xe (gửi tài xế)", icon: <ImageIcon size={14}/>, onClick: () => void exportPlanImage(selected.id, selected.ngay, trips, selected.day_chuyen), loading: planImageBusy === selected.id, disabled: planImageBusy !== null },
       { key: "clone", label: "Nhân bản phiếu", icon: <Copy size={14}/>, onClick: () => openClone(selected) },
     ]
     const danger: SignAction[] = []
@@ -2725,7 +2727,7 @@ export default function DispatchPage() {
             Nhân bản từ {clonedFrom.split("-").reverse().join("/")}
           </span>
         )}
-        <button onClick={() => void exportPlanImage("form", formNgay, formRows)}
+        <button onClick={() => void exportPlanImage("form", formNgay, formRows, formDayChuyen)}
           disabled={planImageBusy !== null}
           title="Xuất ảnh phiếu điều xe kế hoạch để gửi tài xế (không cần lưu trước)"
           className="ml-auto flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-cyan-700 border border-cyan-200 hover:bg-cyan-50 rounded-lg disabled:opacity-50">

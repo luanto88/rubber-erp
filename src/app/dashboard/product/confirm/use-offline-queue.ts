@@ -126,6 +126,8 @@ export function useOfflineQueue(params: {
             chiThi: item.chiThi,
             tham: item.tham,
             ghiChu: item.ghiChu,
+            ghiChuQuet: item.ghiChuQuet ?? null,
+            isTankSplit: item.isTankSplit === true,
             nap: item.nap ?? null,
             unverified: item.unverified,
             savedOffline: item.savedOffline === true,

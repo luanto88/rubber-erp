@@ -213,3 +213,181 @@ export function format3TierSummary(fullLots: number, trailingKien: number, trail
   if (trailingBanh > 0) parts.push(`${trailingBanh} bành`)
   return parts.length > 0 ? parts.join(" · ") : "0 lô"
 }
+
+export type LatexTankBalance = {
+  tongKhoKg: number
+  committedKg: number
+  pendingDraftKg: number
+  /** Số kiện dự đoán còn lại của hồ chưa có bành nào (committed + draft = 0). */
+  remainingPredictedKiens?: number
+}
+
+export type LatexTankScanConstraintInput = {
+  dayChuyen: string | null | undefined
+  loaiBanh: number
+  maxPerKien: number
+  kienRemainingBanh: number
+  tankId: string | null
+  tankBalance: LatexTankBalance | null
+  kienAllocations?: KienAllocationEntry[] | null
+  claimedBanhOnTankForKien: number
+  /** Map ngan_id -> số bành đã quét + nháp trên đúng kiện này (để biết hồ kế tiếp trong allocations còn bao nhiêu). */
+  claimedBanhByNganOnKien?: Record<string, number>
+}
+
+export type LatexTankScanConstraint = {
+  isLatex: boolean
+  tankRemainingKg: number | null
+  tankRemainingBanh: number | null
+  allocBanhForTank: number | null
+  allocRemainingBanhForTank: number | null
+  maxBanhForTank: number
+  exceedsTankIfFull: boolean
+  isLastOrPartialKien: boolean
+  canShowSplitTank: boolean
+  suggestedSecondTankId: string | null
+  suggestedSecondTankBanh: number | null
+}
+
+/**
+ * Chọn hồ đang hoạt động khi quét 1 kiện Mủ nước có `kien_allocations` (kiện chia bành):
+ * - Nếu hồ đầu đã dùng hết phân bổ dự kiến (hoặc hết QK hồ) thì tự chuyển sang hồ tiếp theo trong `kien_allocations`.
+ * - Nếu tất cả hồ trong `kien_allocations` đã dùng hết phân bổ nhưng kiện vẫn còn thiếu bành (`kienRemainingBanh > 0`)
+ *   ⇒ trả `tankId = null, needsManualNextTank = true` để màn quét cho chọn Hồ tiếp theo đang sản xuất.
+ */
+export function pickActiveTankForKienScan(params: {
+  fallbackNganId: string | null
+  kienAllocations?: KienAllocationEntry[] | null
+  claimedBanhByNganOnKien: Record<string, number>
+  tankBalances: Record<string, LatexTankBalance>
+  loaiBanh: number
+  kienRemainingBanh: number
+}): { tankId: string | null; needsManualNextTank: boolean } {
+  const allocs = Array.isArray(params.kienAllocations) ? params.kienAllocations : []
+  const banhKg = Math.max(0.01, Number(params.loaiBanh) || 35)
+  if (allocs.length === 0) {
+    return { tankId: params.fallbackNganId, needsManualNextTank: false }
+  }
+  // Gom phân bổ theo ngan_id theo thứ tự xuất hiện
+  const grouped: Array<{ nganId: string; banh: number }> = []
+  for (const e of allocs) {
+    if (!e.ngan_id || Number(e.banh || 0) <= 0) continue
+    const existing = grouped.find((g) => g.nganId === e.ngan_id)
+    if (existing) existing.banh += Number(e.banh)
+    else grouped.push({ nganId: e.ngan_id, banh: Number(e.banh) })
+  }
+  if (grouped.length === 0) {
+    return { tankId: params.fallbackNganId, needsManualNextTank: false }
+  }
+
+  for (const g of grouped) {
+    const claimed = Math.max(0, Number(params.claimedBanhByNganOnKien[g.nganId] || 0))
+    const allocRem = Math.max(0, g.banh - claimed)
+    if (allocRem <= 0) continue
+    const bal = params.tankBalances[g.nganId]
+    if (bal) {
+      const remKg = Math.max(0, r2(bal.tongKhoKg - bal.committedKg - bal.pendingDraftKg))
+      const remBanh = Math.floor((remKg + 1e-6) / banhKg)
+      if (remBanh <= 0) continue
+    }
+    return { tankId: g.nganId, needsManualNextTank: false }
+  }
+
+  // Mọi hồ trong phân bổ đã chạm trần dự kiến nhưng kiện vẫn thiếu bành ⇒ cần chọn hồ tiếp theo
+  if (params.kienRemainingBanh > 0) {
+    return { tankId: null, needsManualNextTank: true }
+  }
+  return { tankId: grouped[grouped.length - 1].nganId, needsManualNextTank: false }
+}
+
+/**
+ * Tính trần số bành hợp lệ và điều kiện bật nút "Tách hồ" cho 1 kiện Mủ nước tại màn quét:
+ * - Trần 100% quy khô hồ: `tankRemainingBanh = floor((tongKho - committedKg - pendingDraftKg) / loaiBanh)`.
+ * - Nếu kiện có phân bổ bành lẻ trong `kien_allocations` cho hồ đang quét: khóa tiếp theo `allocRemainingBanhForTank`.
+ * - Nút "Tách hồ" CHỈ hiện khi đang quét đến kiện cuối / kiện chia bành của hồ HOẶC gán trọn kiện sẽ vượt QK hồ.
+ */
+export function computeLatexTankScanConstraint(input: LatexTankScanConstraintInput): LatexTankScanConstraint {
+  const isLatex = isLatexDayChuyen(input.dayChuyen)
+  const kienRem = Math.max(0, Math.floor(Number(input.kienRemainingBanh) || 0))
+  const maxPerKien = Math.max(1, Math.floor(Number(input.maxPerKien) || 36))
+  const banhKg = Math.max(0.01, Number(input.loaiBanh) || 35)
+
+  if (!isLatex) {
+    return {
+      isLatex: false,
+      tankRemainingKg: null,
+      tankRemainingBanh: null,
+      allocBanhForTank: null,
+      allocRemainingBanhForTank: null,
+      maxBanhForTank: kienRem,
+      exceedsTankIfFull: false,
+      isLastOrPartialKien: false,
+      canShowSplitTank: false,
+      suggestedSecondTankId: null,
+      suggestedSecondTankBanh: null,
+    }
+  }
+
+  const tankRemainingKg = input.tankBalance
+    ? Math.max(0, r2(input.tankBalance.tongKhoKg - input.tankBalance.committedKg - input.tankBalance.pendingDraftKg))
+    : null
+  const tankRemainingBanh =
+    tankRemainingKg !== null ? Math.max(0, Math.floor((tankRemainingKg + 1e-6) / banhKg)) : null
+
+  const allocs = Array.isArray(input.kienAllocations) ? input.kienAllocations : []
+  let allocBanhForTank: number | null = null
+  if (input.tankId && allocs.length > 0) {
+    const sum = allocs
+      .filter((e) => e.ngan_id === input.tankId)
+      .reduce((s, e) => s + Math.max(0, Math.floor(Number(e.banh || 0))), 0)
+    if (sum > 0) allocBanhForTank = sum
+  }
+  const allocRemainingBanhForTank =
+    allocBanhForTank !== null
+      ? Math.max(0, allocBanhForTank - Math.max(0, Math.floor(Number(input.claimedBanhOnTankForKien) || 0)))
+      : null
+
+  let maxBanhForTank = kienRem
+  if (tankRemainingBanh !== null) maxBanhForTank = Math.min(maxBanhForTank, tankRemainingBanh)
+  if (allocRemainingBanhForTank !== null) maxBanhForTank = Math.min(maxBanhForTank, allocRemainingBanhForTank)
+  maxBanhForTank = Math.max(0, maxBanhForTank)
+
+  const exceedsTankIfFull = tankRemainingBanh !== null && tankRemainingBanh < kienRem
+  const hasPartialAlloc = allocBanhForTank !== null && allocBanhForTank < maxPerKien
+  const isLastByCount =
+    input.tankBalance?.remainingPredictedKiens !== undefined && input.tankBalance.remainingPredictedKiens <= 1
+  const isLastOrPartialKien = hasPartialAlloc || isLastByCount
+
+  // Tìm hồ nối tiếp sẵn trong kien_allocations (nếu có) để gợi ý ngay khi bấm "Tách hồ"
+  let suggestedSecondTankId: string | null = null
+  let suggestedSecondTankBanh: number | null = null
+  if (allocs.length > 0) {
+    const claimedMap = input.claimedBanhByNganOnKien || {}
+    for (const e of allocs) {
+      if (!e.ngan_id || e.ngan_id === input.tankId) continue
+      const alloc = Math.max(0, Math.floor(Number(e.banh || 0)))
+      const rem = Math.max(0, alloc - Math.max(0, Math.floor(Number(claimedMap[e.ngan_id] || 0))))
+      if (rem > 0) {
+        suggestedSecondTankId = e.ngan_id
+        suggestedSecondTankBanh = rem
+        break
+      }
+    }
+  }
+
+  const canShowSplitTank = isLatex && kienRem > 0 && (isLastOrPartialKien || exceedsTankIfFull)
+
+  return {
+    isLatex: true,
+    tankRemainingKg,
+    tankRemainingBanh,
+    allocBanhForTank,
+    allocRemainingBanhForTank,
+    maxBanhForTank,
+    exceedsTankIfFull,
+    isLastOrPartialKien,
+    canShowSplitTank,
+    suggestedSecondTankId,
+    suggestedSecondTankBanh,
+  }
+}

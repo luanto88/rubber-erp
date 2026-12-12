@@ -167,6 +167,7 @@ type Lot = {
   tong_kg: number;
   trang_thai: string;
   ghi_chu: string;
+  ghi_chu_quet?: string | null;
   image_url_1?: string;
   image_url_2?: string;
   image_code_1?: string;
@@ -195,6 +196,7 @@ type LotTransaction = {
   chi_thi?: string | null;
   // GĐ3B: nắp theo kiện {"a":"nap_sat"}.
   nap?: Record<string, string> | null;
+  ghi_chu_quet?: string | null;
   created_at?: string;
 };
 
@@ -425,6 +427,7 @@ type ContribDisplayGroup = {
   dispD: number;
   trangThai: string;
   nganList: ContribDisplayGroupNgan[];
+  ghiChuQuetList: string[];
 };
 
 // Dồn các dòng giao dịch (mỗi dòng = 1 kiện quét QR, hoặc 1 phiên nhập tay nhiều kiện) cùng lô +
@@ -457,6 +460,7 @@ function groupContributionsForDisplay(
       trangThaiReal: string | null;
       nganKeys: string[];
       nganByKey: Map<string, ContribDisplayGroupNgan>;
+      ghiChuQuetSet: Set<string>;
     }
   >();
   for (const c of caContribs) {
@@ -465,6 +469,7 @@ function groupContributionsForDisplay(
     const nganKey = `${c.ngan_id || ""}||${nganLabel.main}||${nganLabel.sub || ""}`;
     const key = `${c.ma_lo}||${c.loai_csr}||${c.loai_banh}||${c.boc || ""}||${palletKey}||${nganKey}`;
     const isRealStatus = normalizeLotStatus(c.trang_thai) !== "Dở dang";
+    const noteText = String(c.ghi_chu_quet || "").trim();
     const existing = map.get(key);
     if (existing) {
       existing.uids.push(c.uid);
@@ -475,11 +480,14 @@ function groupContributionsForDisplay(
       existing.dispC += c.disp_c || 0;
       existing.dispD += c.disp_d || 0;
       if (isRealStatus) existing.trangThaiReal = c.trang_thai;
+      if (noteText) existing.ghiChuQuetSet.add(noteText);
       if (!existing.nganByKey.has(nganKey)) {
         existing.nganKeys.push(nganKey);
         existing.nganByKey.set(nganKey, nganLabel);
       }
     } else {
+      const ghiChuQuetSet = new Set<string>();
+      if (noteText) ghiChuQuetSet.add(noteText);
       map.set(key, {
         uids: [c.uid],
         lotId: c.id,
@@ -495,6 +503,7 @@ function groupContributionsForDisplay(
         trangThaiReal: isRealStatus ? c.trang_thai : null,
         nganKeys: [nganKey],
         nganByKey: new Map([[nganKey, nganLabel]]),
+        ghiChuQuetSet,
       });
     }
   }
@@ -513,12 +522,13 @@ function groupContributionsForDisplay(
     dispD: g.dispD,
     trangThai: g.trangThaiReal || "Dở dang",
     nganList: g.nganKeys.map((k) => g.nganByKey.get(k)!),
+    ghiChuQuetList: [...g.ghiChuQuetSet],
   }));
 }
 
 type LotSeries = {
   loai_csr: string;
-  loai_banh: number;
+  suffix: string;
   year: string;
 };
 
@@ -831,27 +841,42 @@ function getSuggestedFollowUpCa(
   );
 }
 
+function normalizeLotSeriesSuffix(value?: string | null) {
+  return (value || "").trim().toLowerCase();
+}
+
 function isSameLotSeries(
-  lot: Pick<Lot, "loai_csr" | "loai_banh" | "year">,
+  lot: Pick<Lot, "loai_csr" | "suffix" | "year">,
   series: LotSeries,
 ) {
   return (
-    lot.loai_csr === series.loai_csr &&
-    Number(lot.loai_banh) === Number(series.loai_banh) &&
+    (lot.loai_csr || "").trim().toLowerCase() === (series.loai_csr || "").trim().toLowerCase() &&
+    normalizeLotSeriesSuffix(lot.suffix) === normalizeLotSeriesSuffix(series.suffix) &&
     lot.year === series.year
   );
 }
 
 function buildLotSeriesKey(series: LotSeries) {
-  return `${series.loai_csr}::${Number(series.loai_banh)}::${series.year}`;
+  return `${(series.loai_csr || "").trim().toLowerCase()}::${normalizeLotSeriesSuffix(series.suffix)}::${series.year}`;
 }
 
-function getBlockLotSeries(block: Pick<CaBlock, "loai_csr" | "loai_banh">, year: string): LotSeries {
+function getBlockLotSeries(block: Pick<CaBlock, "loai_csr">, suffix: string, year: string): LotSeries {
   return {
     loai_csr: block.loai_csr,
-    loai_banh: Number(block.loai_banh),
+    suffix: normalizeLotSeriesSuffix(suffix),
     year,
   };
+}
+
+function isSameBlockNumberSeries(a: Pick<CaBlock, "loai_csr">, b: Pick<CaBlock, "loai_csr">) {
+  return (a.loai_csr || "").trim().toLowerCase() === (b.loai_csr || "").trim().toLowerCase();
+}
+
+function isSameBlockSeries(
+  a: Pick<CaBlock, "loai_csr" | "loai_banh">,
+  b: Pick<CaBlock, "loai_csr" | "loai_banh">,
+) {
+  return isSameBlockNumberSeries(a, b) && Number(a.loai_banh) === Number(b.loai_banh);
 }
 
 function getJumpedLotNums(
@@ -888,7 +913,7 @@ function generateLotDrafts(
   const cfg = getLoaiBanhConfig(loai_csr, sessionBanh);
   const { max_per_kien, lo_tron, loai_banh } = cfg;
   const drafts: LotDraft[] = [];
-  const series: LotSeries = { loai_csr, loai_banh, year: yearStr };
+  const series: LotSeries = { loai_csr, suffix: normalizeLotSeriesSuffix(suffix), year: yearStr };
   const currentDraftMap = new Map(currentDrafts.map((draft) => [draft.num, draft]));
 
   for (let n = fromNum; n <= toNum; n++) {
@@ -938,7 +963,10 @@ function generateLotDrafts(
         ? prevCaLastDraft
         : undefined;
     const fromDB =
-      n === fromNum && dbLot?.trang_thai === "D\u1edf dang" && !fromPrevDraft
+      n === fromNum &&
+      dbLot?.trang_thai === "D\u1edf dang" &&
+      Number(dbLot.loai_banh) === Number(loai_banh) &&
+      !fromPrevDraft
         ? dbLot
         : undefined;
     const contSource = fromPrevDraft || fromDB;
@@ -1534,15 +1562,28 @@ export default function ProductPage() {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let all: any[] = [];
         for (;;) {
-          const { data, error } = await supabase
+          let { data, error } = await supabase
             .from("lots")
             .select(
-              "*, ngans(ten_ngan, ma_ngan, loai_nl), lot_transactions(id, lot_id, ngan_id, ca, ngay_nhap, kien_a, kien_b, kien_c, kien_d, so_banh, so_kg, boc, pallet, chi_thi, nap, created_at)",
+              "*, ngans(ten_ngan, ma_ngan, loai_nl), lot_transactions(id, lot_id, ngan_id, ca, ngay_nhap, kien_a, kien_b, kien_c, kien_d, so_banh, so_kg, boc, pallet, chi_thi, nap, ghi_chu_quet, created_at)",
             )
             .eq("factory_id", fid)
             .order("ngay_sx", { ascending: false })
             .order("created_at", { ascending: false })
             .range(from, from + PAGE_SIZE - 1);
+          if (error && /ghi_chu_quet/i.test(error.message)) {
+            const legacyRes = await supabase
+              .from("lots")
+              .select(
+                "*, ngans(ten_ngan, ma_ngan, loai_nl), lot_transactions(id, lot_id, ngan_id, ca, ngay_nhap, kien_a, kien_b, kien_c, kien_d, so_banh, so_kg, boc, pallet, chi_thi, nap, created_at)",
+              )
+              .eq("factory_id", fid)
+              .order("ngay_sx", { ascending: false })
+              .order("created_at", { ascending: false })
+              .range(from, from + PAGE_SIZE - 1);
+            data = legacyRes.data;
+            error = legacyRes.error;
+          }
           if (error) throw error;
           all = all.concat(data || []);
           if (!data || data.length < PAGE_SIZE) break;
@@ -1732,6 +1773,7 @@ export default function ProductPage() {
             disp_b: tx.kien_b,
             disp_c: tx.kien_c,
             disp_d: tx.kien_d,
+            ghi_chu_quet: tx.ghi_chu_quet || lot.ghi_chu_quet || null,
           });
         });
       } else {
@@ -2292,9 +2334,6 @@ export default function ProductPage() {
       ),
     [nganProjectionMap],
   );
-  const isSameBlockSeries = (a: CaBlock, b: Pick<CaBlock, "loai_csr" | "loai_banh">) =>
-    a.loai_csr === b.loai_csr && Number(a.loai_banh) === Number(b.loai_banh);
-
   const sessionYear = normalizeLotYear(yearFromDate(session.ngay_sx));
   const createRangeConflicts = useMemo<CreateRangeConflict[]>(() => {
     const conflicts: CreateRangeConflict[] = [];
@@ -2303,7 +2342,7 @@ export default function ProductPage() {
     caSections.forEach((cs, caIdx) => {
       cs.blocks.forEach((block, blockIdx) => {
         const previousBlock = getPreviousBlock(caSections, caIdx, blockIdx);
-        const series = getBlockLotSeries(block, sessionYear);
+        const series = getBlockLotSeries(block, session.suffix, sessionYear);
         const draftByNum = new Map(block.lots.map((lot) => [lot.num, lot]));
         const conflictedCodes = new Set<string>();
 
@@ -2314,6 +2353,7 @@ export default function ProductPage() {
           const isAllowedContinuation =
             matchingDraft?.is_continuation &&
             matchingDraft.num === block.from_num &&
+            Number(lot.loai_banh) === Number(block.loai_banh) &&
             normalizeLotStatus(lot.trang_thai) === "Dở dang";
           if (!isAllowedContinuation) {
             conflictedCodes.add(lot.ma_lo);
@@ -2382,11 +2422,7 @@ export default function ProductPage() {
 
     caSections.forEach((cs) => {
       cs.blocks.forEach((block) => {
-        const series = {
-          loai_csr: block.loai_csr,
-          loai_banh: block.loai_banh,
-          year: sessionYear,
-        };
+        const series = getBlockLotSeries(block, session.suffix, sessionYear);
         const seriesKey = buildLotSeriesKey(series);
         const plannedNums = block.lots.map((lot) => lot.num).filter((num) => num > 0);
         if (!plannedNums.length) return;
@@ -2396,10 +2432,10 @@ export default function ProductPage() {
     });
 
     plannedBySeries.forEach((plannedNums, seriesKey) => {
-      const [loai_csr, loai_banh, year] = seriesKey.split("::");
-      const series = {
+      const [loai_csr, suffix, year] = seriesKey.split("::");
+      const series: LotSeries = {
         loai_csr,
-        loai_banh: Number(loai_banh),
+        suffix,
         year,
       };
       const existingNums = lots
@@ -2410,26 +2446,28 @@ export default function ProductPage() {
     });
 
     return Array.from(missing).sort((a, b) => a - b);
-  }, [caSections, lots, sessionYear]);
+  }, [caSections, lots, session.suffix, sessionYear]);
 
   const getMaxLotNum = (
     loai_csr: string,
-    loai_banh: number,
+    suffix: string,
     year: string,
   ) =>
     lots
-      .filter((l) => isSameLotSeries(l, { loai_csr, loai_banh, year }))
+      .filter((l) => isSameLotSeries(l, { loai_csr, suffix, year }))
       .reduce((m, l) => Math.max(m, l.num || 0), 0);
 
   const getSuggestedStartNum = (
     loai_csr: string,
     loai_banh: number,
+    suffix: string,
     year: string,
   ) => {
     const latestDang = lots
       .filter(
         (l) =>
-          isSameLotSeries(l, { loai_csr, loai_banh, year }) &&
+          isSameLotSeries(l, { loai_csr, suffix, year }) &&
+          Number(l.loai_banh) === Number(loai_banh) &&
           normalizeLotStatus(l.trang_thai) === "Dở dang",
       )
       .sort((a, b) => {
@@ -2437,7 +2475,7 @@ export default function ProductPage() {
         return (CA_ORDER_MAP[b.ca] || 0) - (CA_ORDER_MAP[a.ca] || 0);
       })[0];
 
-    return latestDang?.num ?? getMaxLotNum(loai_csr, loai_banh, year) + 1;
+    return latestDang?.num ?? getMaxLotNum(loai_csr, suffix, year) + 1;
   };
 
   const getSectionLastDraft = (section?: CaSection) =>
@@ -2456,10 +2494,11 @@ export default function ProductPage() {
     block: Pick<CaBlock, "loai_csr" | "loai_banh" | "from_num" | "to_num">,
     previousBlock?: CaBlock,
   ) => {
-    if (!previousBlock || !isSameBlockSeries(previousBlock, block)) {
+    if (!previousBlock || !isSameBlockNumberSeries(previousBlock, block)) {
       const suggested = getSuggestedStartNum(
         block.loai_csr,
         block.loai_banh,
+        session.suffix,
         sessionYear,
       );
       return {
@@ -2469,7 +2508,10 @@ export default function ProductPage() {
     }
 
     const prevLastDraft = previousBlock.lots.at(-1);
-    if (normalizeLotStatus(prevLastDraft?.trang_thai) === "Dở dang") {
+    if (
+      isSameBlockSeries(previousBlock, block) &&
+      normalizeLotStatus(prevLastDraft?.trang_thai) === "Dở dang"
+    ) {
       return {
         fromNum: previousBlock.to_num,
         inheritedDraft: prevLastDraft,
@@ -2486,17 +2528,19 @@ export default function ProductPage() {
     block: CaBlock,
     prevDraft?: LotDraft,
     currentDrafts: LotDraft[] = block.lots,
+    overrideSuffix?: string,
+    overrideYear?: string,
   ): CaBlock => ({
     ...block,
     loai_banh: getLoaiBanhConfig(block.loai_csr, block.loai_banh).loai_banh,
     lots: generateLotDrafts(
       block.from_num,
       block.to_num,
-      session.suffix,
+      overrideSuffix ?? session.suffix,
       block.loai_csr,
       block.loai_banh,
       lots,
-      sessionYear,
+      overrideYear ?? sessionYear,
       prevDraft,
       currentDrafts,
     ),
@@ -2518,7 +2562,7 @@ export default function ProductPage() {
           return;
         }
         const previousBlock = getPreviousBlock([...acc, nextSection], caIndex, blockIndex);
-        if (!previousBlock || !isSameBlockSeries(previousBlock, block)) {
+        if (!previousBlock || !isSameBlockNumberSeries(previousBlock, block)) {
           nextSection.blocks.push(block);
           return;
         }
@@ -2750,6 +2794,7 @@ export default function ProductPage() {
         patch.ngay_sx ? yearFromDate(patch.ngay_sx) : patch.year ?? session.year,
         session.year,
       );
+      const newSuffix = patch.suffix ?? session.suffix;
       setCaSections((prev) => {
         return prev.map((cs, ci) => {
           const prevLast = ci > 0 ? getSectionLastDraft(prev[ci - 1]) : undefined;
@@ -2777,13 +2822,15 @@ export default function ProductPage() {
                   patch.loai_csr !== undefined ||
                   patch.loai_banh !== undefined ||
                   patch.ngay_sx !== undefined ||
-                  patch.year !== undefined)
+                  patch.year !== undefined ||
+                  patch.day_chuyen !== undefined)
               ) {
                 nextBlock.loai_csr = patch.loai_csr ?? nextBlock.loai_csr;
                 nextBlock.loai_banh = patch.loai_banh ?? nextBlock.loai_banh;
                 nextBlock.from_num = getSuggestedStartNum(
                   nextBlock.loai_csr,
                   nextBlock.loai_banh,
+                  newSuffix,
                   newYear,
                 );
                 nextBlock.to_num = Math.max(nextBlock.from_num, nextBlock.to_num);
@@ -2792,7 +2839,7 @@ export default function ProductPage() {
                 bi === 0 && normalizeLotStatus(prevLast?.trang_thai) === "Dở dang"
                   ? prevLast
                   : undefined;
-              return regenerateBlock(nextBlock, inherited);
+              return regenerateBlock(nextBlock, inherited, block.lots, newSuffix, newYear);
             }),
           };
         });
@@ -2819,7 +2866,7 @@ export default function ProductPage() {
           continue;
         }
         const prevSection = next[i - 1];
-        const templateBlock = prevSection?.blocks.at(-1) || defaultBlock(session, getSuggestedStartNum(session.loai_csr, session.loai_banh, sessionYear));
+        const templateBlock = prevSection?.blocks.at(-1) || defaultBlock(session, getSuggestedStartNum(session.loai_csr, session.loai_banh, session.suffix, sessionYear));
         const previousBlock = prevSection?.blocks.at(-1);
         const startPlan = getBlockStartPlan(templateBlock, previousBlock);
         next.push({
@@ -2925,7 +2972,7 @@ export default function ProductPage() {
       prev.map((cs, ci) => {
         if (ci !== caIdx) return cs;
         const lastBlock = cs.blocks.at(-1);
-        const template = lastBlock || defaultBlock(session, getSuggestedStartNum(session.loai_csr, session.loai_banh, sessionYear));
+        const template = lastBlock || defaultBlock(session, getSuggestedStartNum(session.loai_csr, session.loai_banh, session.suffix, sessionYear));
         const startPlan = getBlockStartPlan(template, lastBlock);
         const nextBlock = regenerateBlock({
           ...defaultBlock(template, startPlan.fromNum),
@@ -3216,9 +3263,8 @@ export default function ProductPage() {
     const latestDang = lots
       .filter(
         (l) =>
-          l.loai_csr === defaultCsr &&
+          isSameLotSeries(l, { loai_csr: defaultCsr, suffix: defaultSuffix, year: yrStr }) &&
           Number(l.loai_banh) === Number(cfg.loai_banh) &&
-          l.year === yrStr &&
           normalizeLotStatus(l.trang_thai) === "Dở dang",
       )
       .sort((a, b) => {
@@ -3227,7 +3273,7 @@ export default function ProductPage() {
       })[0];
     const fromNum = latestDang
       ? latestDang.num
-      : getMaxLotNum(defaultCsr, cfg.loai_banh, yrStr) + 1;
+      : getMaxLotNum(defaultCsr, defaultSuffix, yrStr) + 1;
 
     const s: SessionHeader = {
       year: yrStr,
@@ -3250,17 +3296,29 @@ export default function ProductPage() {
     image_code_2: "",
     };
     setSession(s);
-    const firstBlock = regenerateBlock({
-      ...defaultBlock(s, fromNum),
-      from_num: fromNum,
-      to_num: fromNum,
-    });
+    const firstBlock = regenerateBlock(
+      {
+        ...defaultBlock(s, fromNum),
+        from_num: fromNum,
+        to_num: fromNum,
+      },
+      undefined,
+      [],
+      defaultSuffix,
+      yrStr,
+    );
     const secondPlan = getBlockStartPlan(firstBlock, firstBlock);
-    const secondBlock = regenerateBlock({
-      ...defaultBlock(s, secondPlan.fromNum),
-      from_num: secondPlan.fromNum,
-      to_num: secondPlan.fromNum,
-    }, secondPlan.inheritedDraft);
+    const secondBlock = regenerateBlock(
+      {
+        ...defaultBlock(s, secondPlan.fromNum),
+        from_num: secondPlan.fromNum,
+        to_num: secondPlan.fromNum,
+      },
+      secondPlan.inheritedDraft,
+      [],
+      defaultSuffix,
+      yrStr,
+    );
     setCaSections([
       { ca: suggestedCaOrder[0] || "A", blocks: [firstBlock] },
       { ca: suggestedCaOrder[1] || getSuggestedFollowUpCa(suggestedCaOrder[0] || "A", lots, ngaySX), blocks: [secondBlock] },
@@ -5452,9 +5510,9 @@ export default function ProductPage() {
           options={[EMPTY_NOTE_FILTER, ...requiredNotes]}
           selected={filterGhiChu}
           onChange={setFilterGhiChu}
-          labels={{ [EMPTY_NOTE_FILTER]: "Không có ghi chú" }}
-          placeholder="Tất cả ghi chú"
-          searchPlaceholder="Tìm ghi chú..."
+          labels={{ [EMPTY_NOTE_FILTER]: "Không có mã nguồn gốc" }}
+          placeholder="Tất cả mã nguồn gốc"
+          searchPlaceholder="Tìm mã nguồn gốc..."
           fullWidth
         />
         <button
@@ -5787,6 +5845,14 @@ export default function ProductPage() {
                                               >
                                                 {g.maLo}
                                               </Link>
+                                              {g.ghiChuQuetList.length > 0 && (
+                                                <div
+                                                  className="mt-0.5 max-w-[200px] truncate text-[11px] font-medium text-amber-700"
+                                                  title={`Ghi chú: ${g.ghiChuQuetList.join("; ")}`}
+                                                >
+                                                  {g.ghiChuQuetList.join("; ")}
+                                                </div>
+                                              )}
                                             </td>
                                             <td className="text-xs">
                                               {g.nganList.map((n, idx) => (

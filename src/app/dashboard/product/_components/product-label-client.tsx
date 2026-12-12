@@ -342,7 +342,9 @@ export function ProductLabelClient({ factoryId, maLo, kien, loaiCsr }: ProductLa
 
           {(data.status === "predicted" || data.status === "partial" || data.status === "partial_kien") && (
             <Link
-              href={`/dashboard/product/confirm?f=${encodeURIComponent(factoryId)}&lo=${encodeURIComponent(maLo)}&kien=${kien}`}
+              href={`/dashboard/product/confirm?f=${encodeURIComponent(factoryId)}&lo=${encodeURIComponent(maLo)}&kien=${kien}${
+                data.loaiCsr || loaiCsr ? `&csr=${encodeURIComponent(data.loaiCsr || loaiCsr || "")}` : ""
+              }`}
               className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 py-3 text-sm font-extrabold text-white shadow-md transition-all hover:bg-brand-700"
             >
               <ClipboardCheck size={18} />
@@ -413,6 +415,7 @@ export function ProductLabelClient({ factoryId, maLo, kien, loaiCsr }: ProductLa
               factoryId={factoryId}
               maLo={maLo}
               kien={kien}
+              loaiCsr={data.loaiCsr || loaiCsr}
               onClose={() => setSwapOpen(false)}
               onSwapped={(message) => {
                 setSwapOpen(false)

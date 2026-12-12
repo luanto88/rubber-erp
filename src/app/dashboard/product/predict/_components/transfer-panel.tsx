@@ -69,13 +69,19 @@ function StepCard({ n, title, children, right }: { n: number; title: string; chi
 
 export function TransferPanel({
   factoryId,
+  dayChuyen = "Mủ tạp",
   onPrintBatches,
   onDone,
 }: {
   factoryId: string;
+  dayChuyen?: "Mủ tạp" | "Mủ nước";
   onPrintBatches: (batchIds: string[], size: "small" | "large") => Promise<void>;
   onDone: () => void;
 }) {
+  const isLatex = dayChuyen === "Mủ nước";
+  const unit = isLatex ? "Hồ" : "Ngăn";
+  const unitLower = unit.toLowerCase();
+  const capPct = isLatex ? 100 : 110;
   const [sources, setSources] = useState<TransferSourceNgan[] | null>(null);
   const [sourcesError, setSourcesError] = useState<string | null>(null);
   const [sourceId, setSourceId] = useState("");
@@ -105,6 +111,23 @@ export function TransferPanel({
   useEffect(() => {
     void loadSources();
   }, [loadSources]);
+
+  const filteredSources = useMemo(() => {
+    if (sources === null) return null;
+    return sources.filter((s) => {
+      const nl = (s.loai_nl || "").toLowerCase();
+      const sLatex = nl.includes("nước") || nl.includes("nuoc");
+      return isLatex ? sLatex : !sLatex;
+    });
+  }, [sources, isLatex]);
+
+  useEffect(() => {
+    setSourceId("");
+    setLots(null);
+    setTargets([]);
+    setTargetId("");
+    setSelected(new Set());
+  }, [dayChuyen]);
 
   const loadSource = useCallback(
     async (id: string) => {
@@ -196,13 +219,13 @@ export function TransferPanel({
   );
   const pctBefore = target && target.tong_kho > 0 ? (target.usedKg / target.tong_kho) * 100 : 0;
   const pctAfter = target && target.tong_kho > 0 ? ((target.usedKg + selectedWeight) / target.tong_kho) * 100 : 0;
-  const overCap = !!target && pctAfter > 110.05;
+  const overCap = !!target && pctAfter > capPct + 0.05;
   const draftedSelected = order.filter((o) => selected.has(o.key) && cellState(o.cell) === "drafted");
 
-  // Gợi ý điểm cắt: chọn K kiện CUỐI dãy vừa đủ ≤ 110% ngăn đích.
+  // Gợi ý điểm cắt: chọn K kiện CUỐI dãy vừa đủ ≤ trần ngăn/hồ đích (Mủ nước 100%, Mủ tạp 110%).
   const suggestCut = () => {
     if (!target) return;
-    const avail = Math.max(0, target.tong_kho * 1.1 - target.usedKg);
+    const avail = Math.max(0, target.tong_kho * (capPct / 100) - target.usedKg);
     const cands = order.filter((o) => selectable(o.cell));
     const next = new Set<CellKey>();
     let sum = 0;
@@ -302,8 +325,8 @@ export function TransferPanel({
   return (
     <div className="grid min-w-0 gap-4 lg:grid-cols-[65fr_35fr] lg:items-start">
       <div className="min-w-0 space-y-4">
-        <StepCard n={1} title="Chọn ngăn nguồn">
-          {sources === null ? (
+        <StepCard n={1} title={`Chọn ${unitLower} nguồn`}>
+          {filteredSources === null ? (
             <ListState kind="loading" />
           ) : sourcesError ? (
             <div className="space-y-2">
@@ -320,8 +343,8 @@ export function TransferPanel({
                 </div>
               ) : null}
             </div>
-          ) : sources.length === 0 ? (
-            <ListState kind="empty" message="Không có ngăn nào còn kiện dự kiến chưa sản xuất." />
+          ) : filteredSources.length === 0 ? (
+            <ListState kind="empty" message={`Không có ${unitLower} nào thuộc dây chuyền ${dayChuyen} còn kiện dự kiến chưa sản xuất.`} />
           ) : (
             <div className="space-y-1.5">
               <select
@@ -329,8 +352,8 @@ export function TransferPanel({
                 onChange={(e) => setSourceId(e.target.value)}
                 className="min-h-[42px] w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-mod-600"
               >
-                <option value="">-- Chọn ngăn đang có kiện dự kiến --</option>
-                {sources.map((s) => (
+                <option value="">-- Chọn {unitLower} đang có kiện dự kiến --</option>
+                {filteredSources.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.ma_ngan} — {s.ten_ngan} · {s.trang_thai} · {s.movableCount} kiện dự kiến
                     {s.draftedCount > 0 ? ` · ${s.draftedCount} đang có nháp` : ""}
@@ -338,7 +361,7 @@ export function TransferPanel({
                 ))}
               </select>
               <p className="text-[11px] text-slate-500">
-                Hiển thị mọi ngăn (Chờ SX, Đang SX, Đã SX) còn ít nhất 1 kiện dự kiến chưa sản xuất. Ngăn đã sản xuất đủ 100% kiện dự kiến sẽ không hiện ở đây.
+                Hiển thị mọi {unitLower} dây chuyền {dayChuyen} còn ít nhất 1 kiện dự kiến chưa sản xuất. {unit} đã sản xuất đủ 100% kiện dự kiến sẽ không hiện ở đây.
               </p>
             </div>
           )}

@@ -213,9 +213,25 @@ export type AvailableTrip = {
   nh3UsedOtherKg: number
 }
 
-/** Chuyến thuộc dây chuyền Mủ nước (theo dòng / phiếu Điều xe, hoặc đã có KL mủ nước). */
+/**
+ * Chuyến thuộc dây chuyền Mủ nước. Dòng / phiếu có dây chuyền ⇒ chỉ nhận "Mủ nước" (phiếu Mủ tạp có KL mủ nước do
+ * ghi ngược Sản lượng KHÔNG phải chuyến Mủ nước). Dòng cũ không có dây chuyền ⇒ dự phòng theo KL mủ nước.
+ */
 export function isLatexTrip(t: StorageTripItem): boolean {
-  return t.day_chuyen === LINE_MU_NUOC || (t.kl_mn || 0) > 0
+  if (t.day_chuyen) return t.day_chuyen === LINE_MU_NUOC
+  return (t.kl_mn || 0) > 0
+}
+
+/** Lọc chuyến Mủ nước của 1 ngày: ngày không có phiếu Mủ nước nào (dữ liệu cũ) mới nhận dòng khác có KL mủ nước. */
+export function pickLatexTrips(trips: StorageTripItem[]): StorageTripItem[] {
+  const strict = trips.filter(isLatexTrip)
+  if (strict.some((t) => t.day_chuyen === LINE_MU_NUOC)) return strict
+  return trips.filter((t) => isLatexTrip(t) || (t.kl_mn || 0) > 0)
+}
+
+/** Khoá nghiệp vụ 1 chuyến: ngày + số xe + chuyến (dùng chặn chọn trùng 1 chuyến ở 2 phiếu). */
+export function latexTripBusinessKey(ngay: string | null | undefined, soXe: string | null | undefined, chuyen: number | null | undefined): string {
+  return `${String(ngay || "").slice(0, 10)}|${parseVehicleCode(String(soXe || "")).base_xe.toUpperCase()}|${Number(chuyen) || 1}`
 }
 
 export type ProductionMnValue = { mnTuoi: number; mnDrc: number | null; mnKho: number }
@@ -263,7 +279,7 @@ export async function loadAvailableLatexTrips(factoryId: string, ngay: string, e
     loadDispatchTripsByDateRange(factoryId, ngay, ngay),
     loadProductionMnForDate(factoryId, ngay),
   ])
-  const trips = rawTrips.filter(isLatexTrip)
+  const trips = pickLatexTrips(rawTrips)
   if (trips.length === 0) return []
   const refs = trips.map((t) => t.ref)
   const used = new Map<string, number>()
@@ -1021,6 +1037,26 @@ export async function saveLatexChemicalConfig(
 }
 
 /** Danh sách hóa chất đã lưu của 1 hồ. */
+/** kg Acid formic + HAS đã dùng theo hồ (để kiểm "đủ thông tin hồ" ở danh sách). Lỗi / chưa có bảng ⇒ Map rỗng. */
+export async function loadTankChemicalKgMap(factoryId: string, tankIds: string[]): Promise<Map<string, { acid_formic: number; has: number }>> {
+  const out = new Map<string, { acid_formic: number; has: number }>()
+  for (let i = 0; i < tankIds.length; i += 200) {
+    const { data, error } = await supabase
+      .from("latex_tank_chemicals")
+      .select("tank_id,slot_code,su_dung_kg")
+      .eq("factory_id", factoryId)
+      .in("tank_id", tankIds.slice(i, i + 200))
+    if (error) return new Map()
+    for (const r of (data || []) as { tank_id: string; slot_code: string; su_dung_kg: number | null }[]) {
+      const cur = out.get(r.tank_id) || { acid_formic: 0, has: 0 }
+      if (r.slot_code === "acid_formic") cur.acid_formic += Number(r.su_dung_kg || 0)
+      if (r.slot_code === "has") cur.has += Number(r.su_dung_kg || 0)
+      out.set(r.tank_id, cur)
+    }
+  }
+  return out
+}
+
 export async function loadTankChemicals(tankId: string): Promise<TankChemicalRow[]> {
   const { data, error } = await supabase
     .from("latex_tank_chemicals")

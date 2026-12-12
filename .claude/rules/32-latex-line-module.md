@@ -130,3 +130,47 @@ Migration `20261261_latex_f04.sql` (**chạy tay SAU 20261260, TRƯỚC deploy**
 - **Bản cứng & ISO**: mở rộng `approval_snapshots` (`loai = 'latex_f04'`, sự kiện `duyet_tiep_nhan` / `chot_can_doi`, fingerprint tự phát hiện sửa hồ sau duyệt), `iso_generated_records` (`modun = 'storage'`, `loai = 'F04'`, lần 2 tự thay thế bản lần 1 thành bản hiện hành), và `/api/public/snapshot-verify/[token]`.
 - **UI & Chuông**: màn Hồ (`latex-storage-view.tsx`) nhóm theo ngày đánh đông có dải F04 (badge + nút mở `/dashboard/storage/f04/[ngay]` + nút duyệt nhanh); trang chi tiết 70/30 `/dashboard/storage/f04/[ngay]`; chuông việc (`module-tasks.ts`) báo "F04 chờ duyệt tiếp nhận" / "F04 chờ chốt cân đối".
 - Kiểm: `node --experimental-strip-types scripts/check-latex-f04.mjs`.
+
+## Sửa sau test thật trên `main` — Tab Dự đoán Mủ tạp/Mủ nước · Mã nguồn gốc tự động & Ghi chú tự do · Chặn 100% QK hồ & Tách hồ khi quét (`20261265`)
+Migration `20261265_product_origin_notes_and_latex_split.sql` (**chạy tay SAU 20261264, TRƯỚC deploy**).
+- **Dự đoán số lô (`product/predict/page.tsx`, `actions.ts`, `transfer-panel.tsx`)**: bộ chuyển dây chuyền **`Mủ tạp | Mủ nước`** cấp trang, lọc đồng bộ Tạo dự đoán, Chuyển ngăn/hồ dự kiến (`TransferPanel`), Lịch sử dự đoán (`loadPredictionBatches` filter `dayChuyen`), và khối Ngăn/Hồ đã đóng dự kiến.
+- **Tách bạch Mã nguồn gốc (`ghi_chu`) & Ghi chú vận hành (`ghi_chu_quet`)**:
+  - `resolveAutoOriginCode` (`src/lib/lot-source.ts`) tự động điền Mã nguồn gốc theo ưu tiên Hồ/Ngăn nguồn → Hậu tố mã lô → rỗng (Nông trường).
+  - Màn quét QR (`product/confirm/page.tsx`): Mã nguồn gốc hiển thị **chỉ đọc** (bỏ `RequiredNoteSelect`, không cho thêm bừa vào `required_notes`); ô **"Ghi chú (nếu có)"** là text tự do thật (`ghi_chu_quet`) lưu trên `product_confirm_drafts`, `lot_transactions`, `lots`, hiển thị ở Hub màn quét, Danh sách Thành phẩm và Chi tiết lô (`/dashboard/product/lot/[id]`).
+  - Rà soát nhãn lọc Thành phẩm & `RequiredNoteSelect` đổi hết sang `"Mã nguồn gốc"`.
+- **Chặn vượt 100% quy khô hồ & Action "Tách hồ" có điều kiện khi quét Mủ nước**:
+  - Hàm thuần `computeLatexTankScanConstraint` & `pickActiveTankForKienScan` (`src/lib/product-prediction-3tier.ts`): trần số bành tính động theo quy khô còn lại thực tế của hồ (`tong_kho − committedKg − pendingDraftKg`, trần `100%` QK hồ) kết hợp phân bổ `kien_allocations` (vd `02cs/26 B = 20 bành` ⇒ gợi ý & khóa cứng `≤ 20`, chặn ở cả UI, `saveDraftKien`, `updateDraftKien`, và RPC `submit_confirm_draft_batch`).
+  - Nút **"Tách hồ"** CHỈ hiện khi quét đến kiện cuối/kiện chia bành của hồ hoặc gán trọn kiện sẽ vượt QK hồ; cho chọn Hồ thứ 2 đang SX (tự gợi ý hồ nối tiếp nếu có trong `kien_allocations`) và 1 lần Lưu tạm tạo 2 nháp độc lập (`is_tank_split = true`).
+  - Cập nhật `latex_tank_kien_progress` chỉ đếm bành thật gắn đúng `lt.ngan_id = p_ngan_id` & khớp `loai_csr` + `kien_allocations`, tránh chốt nhầm Hồ 1 khi kiện được chuyển sang Hồ 2.
+- Kiểm: `node --experimental-strip-types scripts/check-latex-confirm-split.mjs`.
+
+## Sửa lỗi trùng `ma_lo` khác `loai_csr` · Dãy lô bỏ tách `loai_banh` · Chia tab Sản lượng (`20261266`)
+Migration `20261266_lot_series_ignore_loai_banh.sql` (**chạy tay SAU 20261265, TRƯỚC deploy**).
+- **Quy tắc dãy số lô `(factory_id, loai_csr, suffix, year)` — KHÔNG tách theo `loai_banh`**:
+  - Giữ nguyên unique index `20261263` theo `(factory_id, loai_csr, ma_lo)` — mỗi chủng loại (`CV60`, `CV50`, `3L`, `CSR10`, `CSR20`...) và mỗi hậu tố nguồn gốc/chứng nhận (`cs`, rỗng, `m`, `gctpk`...) là 1 dãy lô độc lập, nhưng **không tách theo trọng lượng bành** (`35 kg`, `33.33 kg`, `20 kg`), bọc, pallet (vd `CV60 cs 35kg` `01cs..04cs/26` → `CV60 cs 20kg` nối tiếp `05cs..06cs/26`).
+  - Bỏ lọc `loai_banh` khi tính `MAX(num)+1` trong RPC `create_lot_prediction_batch` (`20261266`), `suggestNextLotNum` (`product/predict/actions.ts`), và `LotSeries` / `isSameLotSeries` / `jumpLotNums` (`product/page.tsx`, bổ sung đúng `suffix` vào series; vẫn giữ kiểm khớp `loai_banh` khi nối tiếp kiện dở dang vào cùng 1 lô vật lý).
+- **Sửa 4 lỗi `loai_csr` khi quét kiện & mở QR (`1cs/26` CSRCV60 bị dính nhầm CSR10 đã sản xuất)**:
+  - `product-label-client.tsx` & `kien-swap-ngan-modal.tsx`: truyền đủ `&csr=` trên link `"Xác nhận sản xuất"` và vào `loadKienSwapContext` / `swapKienNgan`.
+  - `confirm/actions.ts` (`resolveKienForConfirm`), `src/lib/product-label.ts`, và `src/lib/confirm-csr-disambiguation.ts`: khi QR cũ thiếu `&csr=` nhưng nhiều chủng loại dùng chung `ma_lo`, tự ưu tiên chủng loại còn mở (`predicted`/`partial`/`partial_kien`, vd tự mở `CSRCV60` bỏ qua `CSR10` đã xong); nếu ≥ 2 chủng loại cùng đang mở trả trạng thái `ambiguous` để người dùng chọn đúng chủng loại.
+  - `loadConfirmOfflinePack` & `confirm/page.tsx`: đổi khóa gói offline `sources` và `lotNap` sang `makeOfflineSourceKey(loai_csr, ma_lo)` để 2 chủng loại trùng `ma_lo` không ghi đè nhau; lọc `offline.queue` và `loadLotNapStates` theo `loai_csr`.
+  - `checkOtherIncompleteLotsForCategory`: bổ sung `.eq("loai_csr", loaiCsr)` trên truy vấn `product_confirm_drafts`.
+- **Sản lượng (`/dashboard/output`)**: chia 2 tab **`Mủ tạp | Mủ nước`** cho Danh sách, Thống kê và Form nhập tay (`OutputForm`, có nút phụ `"Hiện tất cả loại mủ"` nếu cần nhập chuyến hỗn hợp; tự giữ đủ 5 dòng khi sửa bản ghi hỗn hợp); giữ **Duyệt ngày**, **PDF ngày**, **Import Excel** và **Hỗ trợ kỹ thuật** gộp chung cả 2 dây chuyền; đổi nhãn lọc còn sót sang `"Mã nguồn gốc"`.
+- Kiểm: `node --experimental-strip-types scripts/check-latex-confirm-split.mjs` (10/10 PASS).
+
+## Sửa sau test 2C (2026-12-12, chờ chạy migration 20261267 + script dọn + test tay)
+Kế hoạch: `.claude/plans/ke-hoach-sua-sau-test-2c-2026-12-12.md`.
+- **NH3 không nhận — nguyên nhân gốc**: cùng ngày có phiếu Điều xe Mủ tạp + Mủ nước; ghi ngược Sản lượng từng ghi `kl_mn` vào
+  dòng phiếu Mủ tạp ⇒ màn chọn xe của hồ hiện xe phiếu Mủ tạp (NH3 trống) và chọn trùng chuyến. Sửa: `writeBackToDispatch`
+  (rule 15) tách theo dây chuyền; `isLatexTrip` chỉ nhận dòng/phiếu `day_chuyen = Mủ nước` (dòng không có dây chuyền mới dự
+  phòng theo `kl_mn`); `pickLatexTrips` chỉ dùng dự phòng khi ngày không có phiếu Mủ nước nào; form hồ chặn chọn 2 lần cùng
+  (ngày, xe, chuyến) (`latexTripBusinessKey`); trigger `trg_latex_tank_trucks_guard_dup_trip` (20261267) chặn ở DB.
+  20261267 phần 1 CHỈ khớp đúng `trip_ref` (bỏ dự phòng theo xe/chuyến). Dọn dữ liệu cũ:
+  `scripts/repair-latex-dispatch-line-mix.mjs` (xem trước → `--apply`, sao lưu `../rubber-erp-backups/`).
+- **Form hồ**: hồ mới bắt đầu rót = ngày đánh đông 13:00; kết thúc rót tự tính = bắt đầu + số mương × 5 phút tới khi sửa tay
+  ("tự tính lại"). Chân form "✓ Đã điền đủ thông tin hồ" / "Còn thiếu: …"; nút **"Lưu & đóng hồ"** chỉ bật khi đủ. Danh sách:
+  "Đóng hồ" chỉ hiện khi đủ, ngược lại nhãn "Thiếu thông tin" (tooltip). Điều kiện đủ = hàm thuần
+  `src/lib/latex/tank-completeness.ts` (RPC Đóng hồ + DRC NM & QLCL mọi xe + thể tích + DRC hồ + pH đầu, CV thêm pH có HAS +
+  Mooney + C% formic + số mương thực tế + kg Acid formic, CV thêm HAS). Vẫn lưu được khi chưa đủ.
+- **Dự đoán hồ**: khối phân rã "Trần dự đoán − thành phẩm đã quét − đã dự kiến − giữ chỗ − tiếp tục lô dở dang = còn cho lô
+  mới → lô mới tối đa" (`PredictPreview.capKg/existingRealKg/predictedKg/reservedKg/continuationKg`). Ví dụ thật H11 10/12:
+  12.127,6 − 560 − tiếp tục 2cs C+D 2.520 = 9.047 ⇒ lô mới 1 lô 3 kiện 6 bành (9.030) — không phải lỗi tính.

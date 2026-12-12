@@ -1,6 +1,20 @@
 "use server";
 
-import { defaultLotNoteForMaLo, makeNguonResolver, nguonShortCode, suffixOfMaLo, type LotSuffixRow } from "@/lib/lot-source";
+import {
+  defaultLotNoteForMaLo,
+  makeNguonResolver,
+  nguonShortCode,
+  resolveAutoOriginCode,
+  suffixOfMaLo,
+  type LotSuffixRow,
+} from "@/lib/lot-source";
+import {
+  computeLatexTankScanConstraint,
+  isLatexDayChuyen,
+  type KienAllocationEntry,
+  type KienAllocationsMap,
+  type LatexTankBalance,
+} from "@/lib/product-prediction-3tier";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import type { KienLetter } from "@/lib/product-label";
 import {
@@ -39,7 +53,9 @@ import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import { assertShiftNotLocked } from "@/app/dashboard/product/shift-lock";
 import {
   computeKienLookup,
+  makeOfflineSourceKey,
   notFoundLookup,
+  pickLookupAmongCsrCandidates,
   type ConfirmKienLookup,
   type KienLookupContext,
   type KienLookupDraft,
@@ -114,48 +130,250 @@ async function loadPendingDraftAggregateForKien(
   };
 }
 
-// Tra cứu 1 kiện để mở form xác nhận — chỉ GOM DỮ LIỆU từ DB, quyết định trạng thái nằm ở hàm thuần
-// computeKienLookup (confirm/kien-lookup.ts), dùng chung với chế độ mất mạng ở client.
-export async function resolveKienForConfirm(
+/**
+ * Tính quy khô còn lại (100% QK hồ) và số kiện dự đoán chưa quét cho từng Hồ Mủ nước.
+ * Luôn tính từ dữ liệu THẬT gắn đúng `ngan_id` của hồ đó (committed lot_transactions + pending drafts),
+ * nên khi kiện bị gán sang hồ khác thì QK còn lại của hồ gốc không bị lệch.
+ */
+async function loadLatexTankBalancesServer(
   factoryId: string,
-  maLoRaw: string,
-  kien: KienLetter,
-  loaiCsrRaw?: string | null,
-): Promise<ConfirmKienLookup> {
-  const maLo = maLoRaw.trim();
-  const loaiCsr = (loaiCsrRaw || "").trim();
-  if (!factoryId || !maLo) return notFoundLookup(maLo, kien);
+  nganIds: string[],
+  excludeDraftId?: string | null,
+): Promise<Record<string, LatexTankBalance>> {
+  const uniq = [...new Set(nganIds.filter(Boolean))];
+  if (uniq.length === 0) return {};
+  const supabase = getSupabaseAdmin();
 
+  const { data: nganRows } = await supabase
+    .from("ngans")
+    .select("id, tong_kho, la_ho")
+    .eq("factory_id", factoryId)
+    .in("id", uniq);
+
+  const tankNgans = (nganRows || []).filter((n) => !!n.la_ho);
+  if (tankNgans.length === 0) return {};
+  const tankIds = tankNgans.map((n) => n.id as string);
+  const tankIdSet = new Set(tankIds);
+
+  const committedKgByNgan = new Map<string, number>();
+  const pendingKgByNgan = new Map<string, number>();
+  const draftBanhByKey = new Map<string, number>(); // `${nganId}|${csr}|${maLo}|${kienLower}`
+
+  // 1) Committed kg từ lot_transactions (phân trang)
+  const txRows = await fetchAllPaginated<{ id: string; ngan_id: string | null; so_kg: number | null }>((from, to) =>
+    supabase
+      .from("lot_transactions")
+      .select("id, ngan_id, so_kg")
+      .in("ngan_id", tankIds)
+      .order("id", { ascending: true })
+      .range(from, to),
+  );
+  for (const t of txRows) {
+    if (!t.ngan_id || !tankIdSet.has(t.ngan_id)) continue;
+    committedKgByNgan.set(t.ngan_id, (committedKgByNgan.get(t.ngan_id) || 0) + Number(t.so_kg || 0));
+  }
+
+  // 2) Pending drafts của mọi user cho đúng các hồ này
+  const draftRows = await fetchAllPaginated<{
+    id: string;
+    ngan_id: string;
+    so_kg: number | null;
+    so_banh: number | null;
+    ma_lo: string;
+    loai_csr: string;
+    kien: string;
+  }>((from, to) =>
+    supabase
+      .from("product_confirm_drafts")
+      .select("id, ngan_id, so_kg, so_banh, ma_lo, loai_csr, kien")
+      .eq("factory_id", factoryId)
+      .in("ngan_id", tankIds)
+      .order("id", { ascending: true })
+      .range(from, to),
+  );
+  for (const d of draftRows) {
+    if (excludeDraftId && d.id === excludeDraftId) continue;
+    pendingKgByNgan.set(d.ngan_id, (pendingKgByNgan.get(d.ngan_id) || 0) + Number(d.so_kg || 0));
+    const key = `${d.ngan_id}|${(d.loai_csr || "").trim().toLowerCase()}|${(d.ma_lo || "").trim().toLowerCase()}|${(d.kien || "").toLowerCase()}`;
+    draftBanhByKey.set(key, (draftBanhByKey.get(key) || 0) + Number(d.so_banh || 0));
+  }
+
+  // 3) Đếm số kiện dự đoán còn lại CHƯA có bành nào trên từng hồ (để biết khi quét đến kiện cuối của hồ)
+  const listStr = tankIds.join(",");
+  type PredTankRow = {
+    id: string;
+    ma_lo: string;
+    loai_csr: string;
+    kien_a_ngan_id: string | null;
+    kien_b_ngan_id: string | null;
+    kien_c_ngan_id: string | null;
+    kien_d_ngan_id: string | null;
+    kien_allocations?: KienAllocationsMap | null;
+  };
+  let predRows: PredTankRow[] = [];
+  try {
+    predRows = await fetchAllPaginated<PredTankRow>((from, to) =>
+      supabase
+        .from("lot_prediction_lots")
+        .select("id, ma_lo, loai_csr, kien_a_ngan_id, kien_b_ngan_id, kien_c_ngan_id, kien_d_ngan_id, kien_allocations")
+        .eq("factory_id", factoryId)
+        .neq("trang_thai", "Hủy")
+        .or(`kien_a_ngan_id.in.(${listStr}),kien_b_ngan_id.in.(${listStr}),kien_c_ngan_id.in.(${listStr}),kien_d_ngan_id.in.(${listStr})`)
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+  } catch {
+    predRows = await fetchAllPaginated<PredTankRow>((from, to) =>
+      supabase
+        .from("lot_prediction_lots")
+        .select("id, ma_lo, loai_csr, kien_a_ngan_id, kien_b_ngan_id, kien_c_ngan_id, kien_d_ngan_id")
+        .eq("factory_id", factoryId)
+        .neq("trang_thai", "Hủy")
+        .or(`kien_a_ngan_id.in.(${listStr}),kien_b_ngan_id.in.(${listStr}),kien_c_ngan_id.in.(${listStr}),kien_d_ngan_id.in.(${listStr})`)
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+  }
+
+  const predSlotsByTank = new Map<string, Set<string>>(); // nganId -> Set<`${csr}|${maLo}|${letter}`>
+  const maLosForPred = new Set<string>();
+  for (const p of predRows) {
+    const csr = (p.loai_csr || "").trim().toLowerCase();
+    const ml = (p.ma_lo || "").trim().toLowerCase();
+    for (const l of ["a", "b", "c", "d"] as const) {
+      const allocs = p.kien_allocations?.[l];
+      if (Array.isArray(allocs) && allocs.length > 0) {
+        for (const e of allocs) {
+          if (e.ngan_id && tankIdSet.has(e.ngan_id) && Number(e.banh || 0) > 0) {
+            const set = predSlotsByTank.get(e.ngan_id) || new Set<string>();
+            set.add(`${csr}|${ml}|${l}`);
+            predSlotsByTank.set(e.ngan_id, set);
+            maLosForPred.add(p.ma_lo);
+          }
+        }
+      } else {
+        const nid = p[`kien_${l}_ngan_id`];
+        if (nid && tankIdSet.has(nid)) {
+          const set = predSlotsByTank.get(nid) || new Set<string>();
+          set.add(`${csr}|${ml}|${l}`);
+          predSlotsByTank.set(nid, set);
+          maLosForPred.add(p.ma_lo);
+        }
+      }
+    }
+  }
+
+  // Kiểm tra các slot dự đoán nào đã có bành thật (lot_transactions gắn đúng ngan_id của hồ)
+  const realBanhByKey = new Map<string, number>();
+  if (maLosForPred.size > 0) {
+    const { data: realLots } = await supabase
+      .from("lots")
+      .select("id, ma_lo, loai_csr")
+      .eq("factory_id", factoryId)
+      .in("ma_lo", [...maLosForPred]);
+    const lotMeta = new Map(
+      (realLots || []).map((l) => [l.id as string, { maLo: (l.ma_lo || "").trim().toLowerCase(), csr: (l.loai_csr || "").trim().toLowerCase() }]),
+    );
+    const lotIds = [...lotMeta.keys()];
+    if (lotIds.length > 0) {
+      const lotTxs = await fetchAllPaginated<{
+        id: string;
+        lot_id: string;
+        ngan_id: string | null;
+        kien_a: number | null;
+        kien_b: number | null;
+        kien_c: number | null;
+        kien_d: number | null;
+      }>((from, to) =>
+        supabase
+          .from("lot_transactions")
+          .select("id, lot_id, ngan_id, kien_a, kien_b, kien_c, kien_d")
+          .in("lot_id", lotIds)
+          .in("ngan_id", tankIds)
+          .order("id", { ascending: true })
+          .range(from, to),
+      );
+      for (const tx of lotTxs) {
+        const meta = lotMeta.get(tx.lot_id);
+        if (!meta || !tx.ngan_id) continue;
+        for (const l of ["a", "b", "c", "d"] as const) {
+          const v = Number(tx[`kien_${l}`] || 0);
+          if (v > 0) {
+            const key = `${tx.ngan_id}|${meta.csr}|${meta.maLo}|${l}`;
+            realBanhByKey.set(key, (realBanhByKey.get(key) || 0) + v);
+          }
+        }
+      }
+    }
+  }
+
+  const out: Record<string, LatexTankBalance> = {};
+  for (const n of tankNgans) {
+    const id = n.id as string;
+    const slots = predSlotsByTank.get(id);
+    let remainingPredictedKiens: number | undefined;
+    if (slots && slots.size > 0) {
+      let rem = 0;
+      for (const slotKey of slots) {
+        const fullKey = `${id}|${slotKey}`;
+        if ((realBanhByKey.get(fullKey) || 0) <= 0 && (draftBanhByKey.get(fullKey) || 0) <= 0) {
+          rem += 1;
+        }
+      }
+      remainingPredictedKiens = rem;
+    }
+    out[id] = {
+      tongKhoKg: Number(n.tong_kho || 0),
+      committedKg: Math.round((committedKgByNgan.get(id) || 0) * 100) / 100,
+      pendingDraftKg: Math.round((pendingKgByNgan.get(id) || 0) * 100) / 100,
+      remainingPredictedKiens,
+    };
+  }
+  return out;
+}
+
+// Tra cứu 1 kiện theo đúng 1 chủng loại CSR (hoặc không lọc nếu factory chỉ có 1 chủng loại cho ma_lo này).
+async function resolveKienForSingleCsr(
+  factoryId: string,
+  maLo: string,
+  kien: KienLetter,
+  loaiCsr: string,
+): Promise<ConfirmKienLookup> {
   const supabase = getSupabaseAdmin();
   let lotQuery = supabase
     .from("lots")
     .select("id,ma_lo,loai_csr,loai_banh,day_chuyen,boc,tham,pallet,chi_thi,ghi_chu,ngan_id")
     .eq("factory_id", factoryId)
     .eq("ma_lo", maLo);
-  let predQuery = supabase
-    .from("lot_prediction_lots")
-    .select(
-      "ma_lo,loai_csr,loai_banh,boc,tham,origin_batch_id,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id",
-    )
-    .eq("factory_id", factoryId)
-    .eq("ma_lo", maLo)
-    // P3: lô dự đoán đã Hủy không còn là dự kiến (quét tem cũ không được lưu).
-    .neq("trang_thai", "Hủy");
+  const buildPredQuery = (withAllocs: boolean) => {
+    let q = supabase
+      .from("lot_prediction_lots")
+      .select(
+        withAllocs
+          ? "ma_lo,loai_csr,loai_banh,boc,tham,origin_batch_id,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,kien_allocations,max_per_kien"
+          : "ma_lo,loai_csr,loai_banh,boc,tham,origin_batch_id,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id",
+      )
+      .eq("factory_id", factoryId)
+      .eq("ma_lo", maLo)
+      // P3: lô dự đoán đã Hủy không còn là dự kiến (quét tem cũ không được lưu).
+      .neq("trang_thai", "Hủy");
+    if (loaiCsr) q = q.eq("loai_csr", loaiCsr);
+    return q.order("created_at", { ascending: false }).limit(1).maybeSingle();
+  };
   let draftQuery = supabase
     .from("product_confirm_drafts")
-    .select("id, kien, so_banh, boc, pallet, created_by, loai_csr, loai_banh, created_at")
+    .select("id, kien, so_banh, boc, pallet, created_by, loai_csr, loai_banh, ngan_id, created_at")
     .eq("factory_id", factoryId)
     .eq("ma_lo", maLo);
 
   if (loaiCsr) {
     lotQuery = lotQuery.eq("loai_csr", loaiCsr);
-    predQuery = predQuery.eq("loai_csr", loaiCsr);
     draftQuery = draftQuery.eq("loai_csr", loaiCsr);
   }
 
-  const [{ data: lot }, { data: predicted }, { data: draftRows }, { data: changeRows }] = await Promise.all([
+  const [{ data: lot }, predRes1, { data: draftRows }, { data: changeRows }, { data: suffixRows }] = await Promise.all([
     lotQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
-    predQuery.order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    buildPredQuery(true),
     // Nháp CHƯA GỬI của cả lô, từ BẤT KỲ ai — vừa là "kiện trước" để kiểm đồng nhất lô, vừa để ca sau
     // thấy đúng phần ca trước đã giữ chỗ dù chưa Gửi.
     draftQuery.order("created_at", { ascending: true }),
@@ -166,7 +384,13 @@ export async function resolveKienForConfirm(
       .eq("ma_lo", maLo)
       .order("created_at", { ascending: false })
       .limit(20),
+    supabase.from("suffixes").select("code,nguon,name").eq("factory_id", factoryId),
   ]);
+  let predicted = predRes1.data as (KienLookupPredicted & { origin_batch_id?: string | null }) | null;
+  if (predRes1.error && /kien_allocations|max_per_kien/i.test(predRes1.error.message)) {
+    const predRes2 = await buildPredQuery(false);
+    predicted = predRes2.data as (KienLookupPredicted & { origin_batch_id?: string | null }) | null;
+  }
   if (!lot && !predicted) return notFoundLookup(maLo, kien);
 
   // day_chuyen của batch dự đoán chỉ cần khi lô thật chưa có (hoặc thiếu) day_chuyen.
@@ -186,6 +410,7 @@ export async function resolveKienForConfirm(
   const predictedNganId = predicted
     ? ((predicted as Record<string, unknown>)[`kien_${kienKey}_ngan_id`] as string | null)
     : null;
+  const allocEntries = (predicted?.kien_allocations?.[kienKey] || []) as KienAllocationEntry[];
   const nganChanges = (changeRows || []) as KienLookupNganChange[];
   const drafts = (draftRows || []) as KienLookupDraft[];
   const creatorIds = drafts.filter((d) => d.kien === kien).map((d) => d.created_by || "");
@@ -196,56 +421,158 @@ export async function resolveKienForConfirm(
     resolveProfileNames(creatorIds),
     !lot ? loadSuggestedChiThiForNewLot(factoryId) : Promise.resolve(""),
   ]);
-  // Ngăn cần tên: ngăn lô, ngăn kế hoạch, ngăn giao dịch của kiện (P4), ngăn cũ của lần chuyển gần nhất.
+  // Ngăn cần tên & mã nguồn gốc: ngăn lô, ngăn kế hoạch, ngăn trong kien_allocations, ngăn giao dịch, ngăn nháp.
   const nganIds = [
     ...new Set(
       [
         lot?.ngan_id,
         predictedNganId,
+        ...allocEntries.map((e) => e.ngan_id),
         ...((txRows || []) as KienLookupTx[]).map((t) => t.ngan_id),
+        ...drafts.map((d) => d.ngan_id),
         ...nganChanges.filter((c) => c.kien === kien).slice(0, 1).map((c) => c.old_ngan_id),
       ].filter((v): v is string => !!v),
     ),
   ];
-  const nganRes =
+  const [nganRes, tankRes, tankBalances, grade] = await Promise.all([
     nganIds.length > 0
-      ? await supabase.from("ngans").select("id,ma_ngan,ten_ngan").eq("factory_id", factoryId).in("id", nganIds)
-      : { data: [] as Array<{ id: string; ma_ngan: string | null; ten_ngan: string | null }> };
+      ? supabase.from("ngans").select("id,ma_ngan,ten_ngan,ghi_chu,la_ho").eq("factory_id", factoryId).in("id", nganIds)
+      : Promise.resolve({ data: [] as Array<{ id: string; ma_ngan: string | null; ten_ngan: string | null; ghi_chu: string | null; la_ho: boolean | null }> }),
+    nganIds.length > 0
+      ? supabase.from("latex_tanks").select("ngan_id,nguon_goc").eq("factory_id", factoryId).in("ngan_id", nganIds)
+      : Promise.resolve({ data: [] as Array<{ ngan_id: string; nguon_goc: string | null }> }),
+    loadLatexTankBalancesServer(factoryId, nganIds),
+    loadGradeConfigServer(factoryId),
+  ]);
+  const tankNguonByNgan = new Map((tankRes.data || []).map((t) => [t.ngan_id, t.nguon_goc ?? null]));
 
   const source: KienLookupSource = {
     lot: (lot as KienLookupLot | null) ?? null,
-    predicted: (predicted as KienLookupPredicted | null) ?? null,
+    predicted: predicted ?? null,
     batchDayChuyen: batch?.day_chuyen ?? null,
     txRows: (txRows || []) as KienLookupTx[],
     drafts,
     nganChanges,
   };
   const ctx: KienLookupContext = {
-    nganInfo: Object.fromEntries((nganRes.data || []).map((n) => [n.id, { ma_ngan: n.ma_ngan, ten_ngan: n.ten_ngan }])),
+    nganInfo: Object.fromEntries(
+      (nganRes.data || []).map((n) => [
+        n.id,
+        {
+          ma_ngan: n.ma_ngan,
+          ten_ngan: n.ten_ngan,
+          ghi_chu: n.ghi_chu ?? null,
+          tank_nguon_goc: tankNguonByNgan.get(n.id) ?? null,
+        },
+      ]),
+    ),
     profileNames: Object.fromEntries(nameMap),
     suggestedChiThi,
-    grade: await loadGradeConfigServer(factoryId),
+    grade,
+    tankBalances,
+    suffixes: (suffixRows || []) as LotSuffixRow[],
   };
   return computeKienLookup(source, maLo, kien, ctx);
 }
 
-export type ActiveNganOption = { id: string; ma_ngan: string; ten_ngan: string; loai_nl: string };
+// Tra cứu 1 kiện để mở form xác nhận — chỉ GOM DỮ LIỆU từ DB, quyết định trạng thái nằm ở hàm thuần
+// computeKienLookup (confirm/kien-lookup.ts), dùng chung với chế độ mất mạng ở client.
+export async function resolveKienForConfirm(
+  factoryId: string,
+  maLoRaw: string,
+  kien: KienLetter,
+  loaiCsrRaw?: string | null,
+): Promise<ConfirmKienLookup> {
+  const maLo = maLoRaw.trim();
+  const loaiCsr = (loaiCsrRaw || "").trim();
+  if (!factoryId || !maLo) return notFoundLookup(maLo, kien);
 
-// Fallback khi ngăn dự kiến của kiện này bị null (dữ liệu cũ/đã bị bỏ gán) — cho phép người
-// dùng chọn tay một ngăn đang hoạt động thay vì bị kẹt không thể gửi.
+  if (loaiCsr) {
+    return resolveKienForSingleCsr(factoryId, maLo, kien, loaiCsr);
+  }
+
+  // Khi QR cũ không mang &csr= (hoặc mở link không có &csr=): kiểm tra toàn bộ các chủng loại đang
+  // dùng cùng ma_lo (nhờ phạm vi duy nhất theo (factory_id, loai_csr, ma_lo) từ 20261263) để không
+  // bao giờ dính nhầm lô đã hoàn thành của chủng loại khác (vd CSR10 chặn CSRCV60).
+  const supabase = getSupabaseAdmin();
+  const [{ data: predCsrs }, { data: lotCsrs }, { data: draftCsrs }] = await Promise.all([
+    supabase
+      .from("lot_prediction_lots")
+      .select("loai_csr")
+      .eq("factory_id", factoryId)
+      .eq("ma_lo", maLo)
+      .neq("trang_thai", "Hủy"),
+    supabase.from("lots").select("loai_csr").eq("factory_id", factoryId).eq("ma_lo", maLo),
+    supabase.from("product_confirm_drafts").select("loai_csr").eq("factory_id", factoryId).eq("ma_lo", maLo),
+  ]);
+
+  const csrMap = new Map<string, string>();
+  for (const row of [...(predCsrs || []), ...(lotCsrs || []), ...(draftCsrs || [])]) {
+    const raw = String(row.loai_csr || "").trim();
+    if (raw && !csrMap.has(raw.toUpperCase())) csrMap.set(raw.toUpperCase(), raw);
+  }
+  const distinctCsrs = [...csrMap.values()];
+  if (distinctCsrs.length === 0) return notFoundLookup(maLo, kien);
+  if (distinctCsrs.length === 1) {
+    return resolveKienForSingleCsr(factoryId, maLo, kien, distinctCsrs[0]);
+  }
+  const candidates = await Promise.all(
+    distinctCsrs.map((csr) => resolveKienForSingleCsr(factoryId, maLo, kien, csr)),
+  );
+  return pickLookupAmongCsrCandidates(maLo, kien, candidates);
+}
+
+export type ActiveNganOption = {
+  id: string;
+  ma_ngan: string;
+  ten_ngan: string;
+  loai_nl: string;
+  tong_kho?: number;
+  remainingKg?: number;
+  la_ho?: boolean;
+  ghi_chu?: string | null;
+};
+
+// Fallback khi ngăn dự kiến của kiện này bị null (dữ liệu cũ/đã bị bỏ gán) hoặc khi bấm "Tách hồ" Mủ nước.
 export async function loadActiveNgansForFactory(factoryId: string, dayChuyen?: string | null): Promise<ActiveNganOption[]> {
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
     .from("ngans")
-    .select("id,ma_ngan,ten_ngan,loai_nl")
+    .select("id,ma_ngan,ten_ngan,loai_nl,tong_kho,la_ho,ghi_chu")
     .eq("factory_id", factoryId)
     .in("trang_thai", ["Chờ sản xuất", "Đang sản xuất"])
     .gt("tong_kho", 0)
     .order("ten_ngan", { ascending: true });
   if (error) throw new Error(error.message);
-  const rows = (data || []) as ActiveNganOption[];
-  // Chỉ ngăn / hồ cùng dây chuyền với chủng loại của kiện (Mủ nước ⇒ hồ, Mủ tạp ⇒ ngăn)
-  return dayChuyen ? rows.filter((r) => dayChuyenFromLoaiNl(r.loai_nl) === dayChuyen) : rows;
+  const rows = ((data || []) as Array<{
+    id: string;
+    ma_ngan: string;
+    ten_ngan: string;
+    loai_nl: string;
+    tong_kho: number | null;
+    la_ho: boolean | null;
+    ghi_chu: string | null;
+  }>).filter((r) => !dayChuyen || dayChuyenFromLoaiNl(r.loai_nl) === dayChuyen);
+
+  const latexIds = rows.filter((r) => !!r.la_ho).map((r) => r.id);
+  const balances = latexIds.length > 0 ? await loadLatexTankBalancesServer(factoryId, latexIds) : {};
+
+  return rows.map((r) => {
+    const bal = balances[r.id];
+    const remainingKg = bal
+      ? Math.max(0, Math.round((bal.tongKhoKg - bal.committedKg - bal.pendingDraftKg) * 100) / 100)
+      : undefined;
+    return {
+      id: r.id,
+      ma_ngan: r.ma_ngan,
+      ten_ngan: r.ten_ngan,
+      loai_nl: r.loai_nl,
+      tong_kho: Number(r.tong_kho || 0),
+      remainingKg,
+      la_ho: !!r.la_ho,
+      ghi_chu: r.ghi_chu ?? null,
+    };
+  });
 }
 
 // ─── Đổi ngăn nguồn của 1 kiện theo kế hoạch dự đoán (trước khi "Gửi tất cả") ───────────────
@@ -365,10 +692,11 @@ export async function loadKienSwapContext(
   factoryId: string,
   maLoRaw: string,
   kien: KienLetter,
+  loaiCsr?: string | null,
 ): Promise<KienSwapContext> {
   await assertProductAccess(accessToken, factoryId, PRODUCT_SWAP_NGAN_PERMISSIONS, "đổi ngăn nguồn");
   const maLo = maLoRaw.trim();
-  const lookup = await resolveKienForConfirm(factoryId, maLo, kien);
+  const lookup = await resolveKienForConfirm(factoryId, maLo, kien, loaiCsr);
   const eligible = evaluateSwapEligibility(lookup);
   if (!eligible.ok) return { canSwap: false, code: eligible.code, reason: eligible.reason };
   const scannedKg = eligible.scanned ? lookup.existingBanh * Number(lookup.loaiBanh || 0) : null;
@@ -437,6 +765,7 @@ export async function swapKienNgan(input: {
   factoryId: string;
   maLo: string;
   kien: KienLetter;
+  loaiCsr?: string | null;
   newNganId: string;
 }): Promise<SwapResult> {
   let userId: string;
@@ -446,7 +775,7 @@ export async function swapKienNgan(input: {
     return { success: false, error: err instanceof Error ? err.message : "Không có quyền đổi ngăn." };
   }
   // Ngăn cũ + dây chuyền tính lại ở server — không tin giá trị client gửi.
-  const lookup = await resolveKienForConfirm(input.factoryId, input.maLo.trim(), input.kien);
+  const lookup = await resolveKienForConfirm(input.factoryId, input.maLo.trim(), input.kien, input.loaiCsr);
   const eligible = evaluateSwapEligibility(lookup);
   if (!eligible.ok) return { success: false, error: eligible.reason };
   if (eligible.scanned) {
@@ -750,6 +1079,7 @@ type ShiftTxRow = {
   pallet: string[] | null;
   chi_thi: string | null;
   nap?: unknown;
+  ghi_chu_quet?: string | null;
   ngan_id: string | null;
   created_at: string | null;
   created_by: string | null;
@@ -779,15 +1109,28 @@ type ShiftTxLotInfo = {
 // - Xem/tạo lại phiếu cũ theo ngày+ca bất kỳ (qua loadShiftHistory)
 async function loadShiftTransactions(factoryId: string, ngaySx: string, ca: string): Promise<ShiftTxRow[]> {
   const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("lot_transactions")
     .select(
-      "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ngan_id,created_at,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,factory_id)",
+      "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ghi_chu_quet,ngan_id,created_at,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,factory_id)",
     )
     .eq("lots.factory_id", factoryId)
     .eq("ngay_nhap", ngaySx)
     .eq("ca", ca)
     .order("created_at", { ascending: true });
+  if (error && /ghi_chu_quet/i.test(error.message)) {
+    const legacy = await supabase
+      .from("lot_transactions")
+      .select(
+        "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ngan_id,created_at,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,factory_id)",
+      )
+      .eq("lots.factory_id", factoryId)
+      .eq("ngay_nhap", ngaySx)
+      .eq("ca", ca)
+      .order("created_at", { ascending: true });
+    data = legacy.data as typeof data;
+    error = legacy.error;
+  }
   if (error) throw new Error(error.message);
   return (data || []) as unknown as ShiftTxRow[];
 }
@@ -899,6 +1242,7 @@ export async function checkOtherIncompleteLotsForCategory(
     .from("product_confirm_drafts")
     .select("ma_lo, kien, so_banh")
     .eq("factory_id", factoryId)
+    .eq("loai_csr", loaiCsr)
     .in("ma_lo", maLoList);
   const pendingByKey = new Map<string, number>();
   for (const d of draftRows || []) {
@@ -966,6 +1310,8 @@ export type ShiftHistoryEntry = {
   chiThi: string | null;
   /** GĐ3B: nắp theo kiện của giao dịch. */
   nap: NapMap;
+  /** Ghi chú văn bản tự do lúc quét thành phẩm. */
+  ghiChuQuet?: string | null;
   loaiCsr: string;
   loaiBanh: number;
   dayChuyen: string | null;
@@ -1069,6 +1415,7 @@ export async function loadShiftHistory(
         pallet: row.pallet ?? lotInfo?.pallet ?? null,
         chiThi: row.chi_thi ?? lotInfo?.chi_thi ?? null,
         nap: parseNapMap(row.nap),
+        ghiChuQuet: row.ghi_chu_quet ?? null,
         loaiCsr: lotInfo?.loai_csr || "",
         loaiBanh: Number(lotInfo?.loai_banh) || 35,
         dayChuyen: lotInfo?.day_chuyen ?? null,
@@ -1767,6 +2114,10 @@ export type SaveDraftKienInput = {
   chiThi: string | null;
   tham: string | null;
   ghiChu: string | null;
+  /** Ghi chú văn bản tự do khi quét thành phẩm (khác ghiChu = Mã nguồn gốc). */
+  ghiChuQuet?: string | null;
+  /** true khi nháp là phần tách sang hồ thứ 2 của 1 kiện Mủ nước. */
+  isTankSplit?: boolean;
   /** GĐ3B: mã nắp của kiện (pallet cần nắp). Rỗng = không nắp. */
   nap?: string | null;
   /** Access token của phiên — server tự xác thực người lưu, không tin userId client gửi. */
@@ -1894,23 +2245,31 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
       .select("loai_csr, loai_banh, boc, kien")
       .eq("factory_id", input.factoryId)
       .eq("ma_lo", maLo);
-    let predQ = supabase
-      .from("lot_prediction_lots")
-      .select(`loai_csr, loai_banh, kien_${kienKey}_ngan_id`)
-      .eq("factory_id", input.factoryId)
-      .eq("ma_lo", maLo)
-      .neq("trang_thai", "Hủy");
+    const buildSavePredQ = (withAllocs: boolean) => {
+      let q = supabase
+        .from("lot_prediction_lots")
+        .select(withAllocs ? `loai_csr, loai_banh, kien_${kienKey}_ngan_id, kien_allocations, max_per_kien` : `loai_csr, loai_banh, kien_${kienKey}_ngan_id`)
+        .eq("factory_id", input.factoryId)
+        .eq("ma_lo", maLo)
+        .neq("trang_thai", "Hủy");
+      if (input.loaiCsr) q = q.eq("loai_csr", input.loaiCsr);
+      return q.order("created_at", { ascending: false }).limit(1).maybeSingle();
+    };
     if (input.loaiCsr) {
       lotQ = lotQ.eq("loai_csr", input.loaiCsr);
       siblingQ = siblingQ.eq("loai_csr", input.loaiCsr);
-      predQ = predQ.eq("loai_csr", input.loaiCsr);
     }
-    const [{ data: existingLot }, { data: siblingDrafts }, pendingAgg, { data: predictedLot }] = await Promise.all([
+    const [{ data: existingLot }, { data: siblingDrafts }, pendingAgg, predRes1] = await Promise.all([
       lotQ.order("created_at", { ascending: false }).limit(1).maybeSingle(),
       siblingQ.order("created_at", { ascending: true }).limit(1),
       loadPendingDraftAggregateForKien(input.factoryId, maLo, input.kien, input.loaiCsr),
-      predQ.order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      buildSavePredQ(true),
     ]);
+    let predictedLot = predRes1.data as Record<string, unknown> | null;
+    if (predRes1.error && /kien_allocations|max_per_kien/i.test(predRes1.error.message)) {
+      const predRes2 = await buildSavePredQ(false);
+      predictedLot = predRes2.data as Record<string, unknown> | null;
+    }
 
     // Mã lô phải có lô thật hoặc dự đoán (online vốn đã chặn ở bước tra cứu; mục lưu khi mất mạng
     // cho mã ngoài gói tải sẵn chỉ bị kiểm ở đây).
@@ -1960,15 +2319,19 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
     }
 
     let committedBanh = 0;
+    const committedBanhByNgan: Record<string, number> = {};
     if (existingLot) {
       const { data: txRows } = await supabase
         .from("lot_transactions")
-        .select(`kien_${kienKey}`)
+        .select(`kien_${kienKey}, ngan_id`)
         .eq("lot_id", existingLot.id);
-      committedBanh = (txRows || []).reduce(
-        (sum, row) => sum + Number((row as Record<string, unknown>)[`kien_${kienKey}`] || 0),
-        0,
-      );
+      for (const row of txRows || []) {
+        const rec = row as Record<string, unknown>;
+        const v = Number(rec[`kien_${kienKey}`] || 0);
+        committedBanh += v;
+        const nid = rec.ngan_id as string | null;
+        if (v > 0 && nid) committedBanhByNgan[nid] = (committedBanhByNgan[nid] || 0) + v;
+      }
     }
     const totalClaimed = committedBanh + pendingAgg.totalBanh;
     if (totalClaimed + input.soBanh > config.max_per_kien) {
@@ -1980,13 +2343,15 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
     }
 
     // Đợt 2: kiện chưa có bành thật mà ngăn gửi lên ≠ ngăn kế hoạch (kế hoạch vừa bị chuyển / đổi ngăn).
-    //  - mục quét lúc mất mạng / "Chưa kiểm tra" ⇒ ghi theo ngăn kế hoạch mới + báo lại cho máy;
-    //  - đang có mạng ⇒ từ chối, quét lại để thấy ngăn mới.
+    // Riêng kiện Mủ nước có `kien_allocations` hoặc nháp tách hồ (`isTankSplit = true`) được phép dùng hồ khác Hồ 1.
     let nganIdToSave = input.nganId;
     let nganChanged: { fromMa: string | null; toMa: string | null } | undefined;
+    const allocsForLetter =
+      ((predictedLot?.kien_allocations as KienAllocationsMap | null | undefined)?.[kienKey] as KienAllocationEntry[] | undefined) || null;
+    const inputInAllocs = Array.isArray(allocsForLetter) && allocsForLetter.some((e) => e.ngan_id === input.nganId);
     {
-      const planNganId = predictedLot ? ((predictedLot as Record<string, unknown>)[`kien_${kienKey}_ngan_id`] as string | null) : null;
-      if (planNganId && planNganId !== input.nganId && committedBanh === 0) {
+      const planNganId = predictedLot ? (predictedLot[`kien_${kienKey}_ngan_id`] as string | null) : null;
+      if (!input.isTankSplit && !inputInAllocs && planNganId && planNganId !== input.nganId && committedBanh === 0) {
         const { data: nRows } = await supabase
           .from("ngans")
           .select("id, ma_ngan")
@@ -2005,48 +2370,119 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
       }
     }
 
+    // Thông tin ngăn/hồ nguồn: dùng cho (1) kiểm tra 100% QK hồ Mủ nước & phân bổ bành lẻ, (2) tự điền Mã nguồn gốc.
+    const [{ data: targetNgan }, { data: targetTank }] = await Promise.all([
+      supabase
+        .from("ngans")
+        .select("id, ma_ngan, tong_kho, la_ho, ghi_chu")
+        .eq("factory_id", input.factoryId)
+        .eq("id", nganIdToSave)
+        .maybeSingle(),
+      supabase
+        .from("latex_tanks")
+        .select("nguon_goc")
+        .eq("factory_id", input.factoryId)
+        .eq("ngan_id", nganIdToSave)
+        .maybeSingle(),
+    ]);
+
+    // Chặn cứng vượt 100% quy khô hồ & vượt phân bổ dự kiến (kien_allocations) đối với Hồ Mủ nước ngay lúc Lưu tạm.
+    if (targetNgan?.la_ho || isLatexDayChuyen(input.dayChuyen)) {
+      const [tankBalances, { data: kienDraftsOnTank }] = await Promise.all([
+        loadLatexTankBalancesServer(input.factoryId, [nganIdToSave]),
+        supabase
+          .from("product_confirm_drafts")
+          .select("so_banh")
+          .eq("factory_id", input.factoryId)
+          .eq("ma_lo", maLo)
+          .eq("loai_csr", input.loaiCsr)
+          .eq("kien", input.kien)
+          .eq("ngan_id", nganIdToSave),
+      ]);
+      const pendingBanhOnTank = (kienDraftsOnTank || []).reduce((s, r) => s + Number(r.so_banh || 0), 0);
+      const claimedOnTank = (committedBanhByNgan[nganIdToSave] || 0) + pendingBanhOnTank;
+      const constraint = computeLatexTankScanConstraint({
+        dayChuyen: "Mủ nước",
+        loaiBanh: input.loaiBanh,
+        maxPerKien: config.max_per_kien,
+        kienRemainingBanh: Math.max(0, config.max_per_kien - totalClaimed),
+        tankId: nganIdToSave,
+        tankBalance: tankBalances[nganIdToSave] ?? null,
+        kienAllocations: allocsForLetter,
+        claimedBanhOnTankForKien: claimedOnTank,
+      });
+      if (input.soBanh > constraint.maxBanhForTank) {
+        const tankLabel = targetNgan?.ma_ngan || "hồ này";
+        const remKgTxt = constraint.tankRemainingKg !== null ? `${Math.round(constraint.tankRemainingKg).toLocaleString("vi-VN")} kg` : "";
+        return {
+          success: false,
+          error:
+            constraint.allocRemainingBanhForTank !== null && constraint.allocRemainingBanhForTank <= constraint.maxBanhForTank
+              ? `Hồ ${tankLabel} chỉ được dự kiến tối đa ${constraint.allocBanhForTank} bành cho kiện ${input.kien} lô ${maLo} (còn ${constraint.maxBanhForTank} bành) — không được nhập quá dự kiến.`
+              : `Hồ ${tankLabel} chỉ còn ${remKgTxt} quy khô (tối đa ${constraint.maxBanhForTank} bành) — không được nhập quá 100% quy khô hồ, hãy giảm số bành hoặc tách hồ.`,
+        };
+      }
+    }
+
     const napCheck = await resolveDraftNap(input.factoryId, input.nap, input.pallet);
     if (!napCheck.ok) return { success: false, error: napCheck.error };
 
-    // Lô MỚI hậu tố thu mua (vd 4m/26) mà chưa có ghi chú ⇒ ghi "TM" để lọc Ký hiệu KT = TM ra được lô.
-    // Phủ cả mục lưu khi mất mạng (ô ghi chú bị ẩn, đồng bộ đi qua chính hàm này).
+    // Mã nguồn gốc (`ghi_chu`): tự suy diễn từ Hồ/Ngăn nguồn hoặc Hậu tố mã lô cho lô mới (phủ cả offline).
     let ghiChuToSave = (input.ghiChu || "").trim() || null;
     if (!existingLot && !ghiChuToSave) {
       const { data: suffixRows } = await supabase
         .from("suffixes")
         .select("code,nguon,name")
         .eq("factory_id", input.factoryId);
-      ghiChuToSave = defaultLotNoteForMaLo(maLo, (suffixRows || []) as LotSuffixRow[]) || null;
+      const autoCode = resolveAutoOriginCode({
+        nganGhiChu: targetNgan?.ghi_chu ?? null,
+        tankNguonGoc: targetTank?.nguon_goc ?? null,
+        maLo,
+        suffixes: (suffixRows || []) as LotSuffixRow[],
+      });
+      ghiChuToSave = autoCode || defaultLotNoteForMaLo(maLo, (suffixRows || []) as LotSuffixRow[]) || null;
     }
 
-    const { data, error } = await supabase
+    const ghiChuQuetToSave = (input.ghiChuQuet || "").trim() || null;
+    const basePayload = {
+      ...(draftId ? { id: draftId } : {}),
+      nap: napCheck.nap,
+      factory_id: input.factoryId,
+      created_by: userId,
+      ma_lo: maLo,
+      kien: input.kien,
+      // Tính ở server, không tin client (mục lưu khi mất mạng có thể đoán sai).
+      is_new_lot: !existingLot,
+      ngan_id: nganIdToSave,
+      loai_csr: input.loaiCsr,
+      loai_banh: input.loaiBanh,
+      day_chuyen: input.dayChuyen,
+      so_banh: input.soBanh,
+      so_kg: soKg,
+      max_per_kien: config.max_per_kien,
+      ngay_sx: input.ngaySx,
+      ca: input.ca,
+      boc: input.boc,
+      pallet: input.pallet,
+      chi_thi: input.chiThi,
+      tham: input.tham,
+      ghi_chu: ghiChuToSave,
+    };
+
+    let { data, error } = await supabase
       .from("product_confirm_drafts")
       .insert({
-        ...(draftId ? { id: draftId } : {}),
-        nap: napCheck.nap,
-        factory_id: input.factoryId,
-        created_by: userId,
-        ma_lo: maLo,
-        kien: input.kien,
-        // Tính ở server, không tin client (mục lưu khi mất mạng có thể đoán sai).
-        is_new_lot: !existingLot,
-        ngan_id: nganIdToSave,
-        loai_csr: input.loaiCsr,
-        loai_banh: input.loaiBanh,
-        day_chuyen: input.dayChuyen,
-        so_banh: input.soBanh,
-        so_kg: soKg,
-        max_per_kien: config.max_per_kien,
-        ngay_sx: input.ngaySx,
-        ca: input.ca,
-        boc: input.boc,
-        pallet: input.pallet,
-        chi_thi: input.chiThi,
-        tham: input.tham,
-        ghi_chu: ghiChuToSave,
+        ...basePayload,
+        ghi_chu_quet: ghiChuQuetToSave,
+        is_tank_split: input.isTankSplit === true,
       })
       .select("id")
       .single();
+    if (error && /ghi_chu_quet|is_tank_split/i.test(error.message)) {
+      const retry = await supabase.from("product_confirm_drafts").insert(basePayload).select("id").single();
+      data = retry.data;
+      error = retry.error;
+    }
     // Hai lần bấm gần như đồng thời cùng id: lần sau đụng khoá chính ⇒ coi như đã lưu.
     if (error?.code === "23505" && draftId) return { success: true, draftId, alreadySaved: true };
     if (error || !data) return { success: false, error: error?.message || "Không lưu được nháp." };
@@ -2080,6 +2516,10 @@ export type ConfirmDraftRow = {
   chiThi: string | null;
   tham: string | null;
   ghiChu: string | null;
+  /** Ghi chú văn bản tự do lúc quét thành phẩm. */
+  ghiChuQuet?: string | null;
+  /** true khi nháp là phần tách sang hồ thứ 2 của 1 kiện Mủ nước. */
+  isTankSplit?: boolean;
   /** GĐ3B: mã nắp của kiện. */
   nap: string | null;
   createdAt: string | null;
@@ -2090,14 +2530,26 @@ export async function loadDrafts(accessToken: string | null, factoryId: string):
   // P1: người xem = chủ token (không tin userId trình duyệt gửi).
   const { userId } = await resolveProductActor(accessToken, factoryId);
   const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("product_confirm_drafts")
     .select(
-      "id,ma_lo,kien,is_new_lot,ngan_id,loai_csr,loai_banh,day_chuyen,so_banh,so_kg,max_per_kien,ngay_sx,ca,boc,pallet,chi_thi,tham,ghi_chu,nap,created_at",
+      "id,ma_lo,kien,is_new_lot,ngan_id,loai_csr,loai_banh,day_chuyen,so_banh,so_kg,max_per_kien,ngay_sx,ca,boc,pallet,chi_thi,tham,ghi_chu,ghi_chu_quet,is_tank_split,nap,created_at",
     )
     .eq("factory_id", factoryId)
     .eq("created_by", userId)
     .order("created_at", { ascending: true });
+  if (error && /ghi_chu_quet|is_tank_split/i.test(error.message)) {
+    const legacy = await supabase
+      .from("product_confirm_drafts")
+      .select(
+        "id,ma_lo,kien,is_new_lot,ngan_id,loai_csr,loai_banh,day_chuyen,so_banh,so_kg,max_per_kien,ngay_sx,ca,boc,pallet,chi_thi,tham,ghi_chu,nap,created_at",
+      )
+      .eq("factory_id", factoryId)
+      .eq("created_by", userId)
+      .order("created_at", { ascending: true });
+    data = legacy.data as typeof data;
+    error = legacy.error;
+  }
   if (error) throw new Error(error.message);
   const rows = data || [];
 
@@ -2129,6 +2581,8 @@ export async function loadDrafts(accessToken: string | null, factoryId: string):
     chiThi: r.chi_thi,
     tham: r.tham,
     ghiChu: r.ghi_chu,
+    ghiChuQuet: (r as { ghi_chu_quet?: string | null }).ghi_chu_quet ?? null,
+    isTankSplit: !!(r as { is_tank_split?: boolean | null }).is_tank_split,
     nap: r.nap ?? null,
     createdAt: r.created_at,
   }));
@@ -2175,6 +2629,8 @@ export type UpdateDraftKienInput = {
   chiThi: string | null;
   tham: string | null;
   ghiChu: string | null;
+  /** Ghi chú văn bản tự do lúc quét thành phẩm; undefined = giữ nguyên. */
+  ghiChuQuet?: string | null;
   /** GĐ3B: mã nắp; undefined = giữ nguyên. */
   nap?: string | null;
 };
@@ -2316,23 +2772,57 @@ export async function updateDraftKien(input: UpdateDraftKienInput): Promise<Upda
       if (!palletNeedsNap(packCfg, compCfg, input.pallet)) napPatch = { nap: null };
     }
 
-    const { error: updateError } = await supabase
+    // Chặn vượt 100% quy khô hồ đối với Hồ Mủ nước khi sửa nháp (trừ phần kg của chính nháp đang sửa)
+    const { data: targetNganForUpd } = await supabase
+      .from("ngans")
+      .select("id, ma_ngan, la_ho")
+      .eq("factory_id", input.factoryId)
+      .eq("id", input.nganId)
+      .maybeSingle();
+    if (targetNganForUpd?.la_ho || isLatexDayChuyen(draft.day_chuyen)) {
+      const tankBalances = await loadLatexTankBalancesServer(input.factoryId, [input.nganId], input.draftId);
+      const bal = tankBalances[input.nganId];
+      if (bal) {
+        const remKg = Math.max(0, bal.tongKhoKg - bal.committedKg - bal.pendingDraftKg);
+        const maxBanh = Math.floor((remKg + 1e-6) / Math.max(0.01, Number(draft.loai_banh) || 35));
+        if (input.soBanh > maxBanh) {
+          return {
+            success: false,
+            error: `Hồ ${targetNganForUpd?.ma_ngan || "này"} chỉ còn ${Math.round(remKg).toLocaleString("vi-VN")} kg quy khô (tối đa ${maxBanh} bành) — không được nhập quá 100% quy khô hồ.`,
+          };
+        }
+      }
+    }
+
+    const baseUpdate = {
+      ...napPatch,
+      ngan_id: input.nganId,
+      so_banh: input.soBanh,
+      so_kg: soKg,
+      ngay_sx: input.ngaySx,
+      ca: input.ca,
+      boc: input.boc,
+      pallet: input.pallet,
+      chi_thi: input.chiThi,
+      tham: input.tham,
+      ghi_chu: input.ghiChu,
+    };
+    let { error: updateError } = await supabase
       .from("product_confirm_drafts")
       .update({
-        ...napPatch,
-        ngan_id: input.nganId,
-        so_banh: input.soBanh,
-        so_kg: soKg,
-        ngay_sx: input.ngaySx,
-        ca: input.ca,
-        boc: input.boc,
-        pallet: input.pallet,
-        chi_thi: input.chiThi,
-        tham: input.tham,
-        ghi_chu: input.ghiChu,
+        ...baseUpdate,
+        ...(input.ghiChuQuet !== undefined ? { ghi_chu_quet: (input.ghiChuQuet || "").trim() || null } : {}),
       })
       .eq("id", input.draftId)
       .eq("created_by", userId);
+    if (updateError && /ghi_chu_quet/i.test(updateError.message)) {
+      const retry = await supabase
+        .from("product_confirm_drafts")
+        .update(baseUpdate)
+        .eq("id", input.draftId)
+        .eq("created_by", userId);
+      updateError = retry.error;
+    }
     if (updateError) return { success: false, error: updateError.message };
     return { success: true };
   } catch (error) {
@@ -2505,22 +2995,37 @@ export async function loadConfirmOfflinePack(
     const nganIds = ngans.map((n) => n.id);
 
     type PredRow = KienLookupPredicted & { ma_lo: string; origin_batch_id: string | null };
-    const predRows: PredRow[] =
-      nganIds.length === 0
-        ? []
-        : await fetchAllPaginated<PredRow>((from, to) => {
-            const list = nganIds.join(",");
-            return supabase
-              .from("lot_prediction_lots")
-              .select(
-                "ma_lo,loai_csr,loai_banh,boc,tham,origin_batch_id,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id",
-              )
-              .eq("factory_id", factoryId)
-              .neq("trang_thai", "Hủy")
-              .or(`kien_a_ngan_id.in.(${list}),kien_b_ngan_id.in.(${list}),kien_c_ngan_id.in.(${list}),kien_d_ngan_id.in.(${list})`)
-              .order("ma_lo", { ascending: true })
-              .range(from, to) as unknown as PromiseLike<{ data: PredRow[] | null; error: unknown }>;
-          });
+    let predRows: PredRow[] = [];
+    if (nganIds.length > 0) {
+      const list = nganIds.join(",");
+      try {
+        predRows = await fetchAllPaginated<PredRow>((from, to) =>
+          supabase
+            .from("lot_prediction_lots")
+            .select(
+              "ma_lo,loai_csr,loai_banh,boc,tham,origin_batch_id,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id,kien_allocations,max_per_kien",
+            )
+            .eq("factory_id", factoryId)
+            .neq("trang_thai", "Hủy")
+            .or(`kien_a_ngan_id.in.(${list}),kien_b_ngan_id.in.(${list}),kien_c_ngan_id.in.(${list}),kien_d_ngan_id.in.(${list})`)
+            .order("ma_lo", { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: PredRow[] | null; error: unknown }>,
+        );
+      } catch {
+        predRows = await fetchAllPaginated<PredRow>((from, to) =>
+          supabase
+            .from("lot_prediction_lots")
+            .select(
+              "ma_lo,loai_csr,loai_banh,boc,tham,origin_batch_id,kien_a_ngan_id,kien_b_ngan_id,kien_c_ngan_id,kien_d_ngan_id",
+            )
+            .eq("factory_id", factoryId)
+            .neq("trang_thai", "Hủy")
+            .or(`kien_a_ngan_id.in.(${list}),kien_b_ngan_id.in.(${list}),kien_c_ngan_id.in.(${list}),kien_d_ngan_id.in.(${list})`)
+            .order("ma_lo", { ascending: true })
+            .range(from, to) as unknown as PromiseLike<{ data: PredRow[] | null; error: unknown }>,
+        );
+      }
+    }
 
     type LotRow = KienLookupLot & { ma_lo: string };
     const lotCols = "id,ma_lo,loai_csr,loai_banh,day_chuyen,boc,tham,pallet,chi_thi,ghi_chu,ngan_id";
@@ -2565,7 +3070,7 @@ export async function loadConfirmOfflinePack(
     const draftRows = await fetchAllPaginated<DraftRow>((from, to) =>
       supabase
         .from("product_confirm_drafts")
-        .select("id,ma_lo,kien,so_banh,boc,pallet,created_by,loai_csr,loai_banh,nap,created_at")
+        .select("id,ma_lo,kien,so_banh,boc,pallet,created_by,loai_csr,loai_banh,ngan_id,nap,created_at")
         .eq("factory_id", factoryId)
         .order("created_at", { ascending: true })
         .order("id", { ascending: true })
@@ -2581,10 +3086,22 @@ export async function loadConfirmOfflinePack(
     }
 
     const sources: Record<string, KienLookupSource> = {};
-    const ensure = (maLo: string) =>
-      (sources[maLo] ||= { lot: null, predicted: null, batchDayChuyen: null, txRows: [], drafts: [] });
+    const keysByMaLo = new Map<string, string[]>();
+    const ensure = (loaiCsr: string | null | undefined, maLo: string) => {
+      const key = makeOfflineSourceKey(loaiCsr, maLo);
+      if (!sources[key]) {
+        sources[key] = { lot: null, predicted: null, batchDayChuyen: null, txRows: [], drafts: [] };
+        const maKey = maLo.trim().toLowerCase();
+        const list = keysByMaLo.get(maKey) || [];
+        if (!list.includes(key)) list.push(key);
+        keysByMaLo.set(maKey, list);
+      }
+      return sources[key];
+    };
+    const allMaLos = new Set<string>();
     for (const p of predRows) {
-      const s = ensure(p.ma_lo);
+      allMaLos.add(p.ma_lo);
+      const s = ensure(p.loai_csr, p.ma_lo);
       s.predicted = {
         loai_csr: p.loai_csr,
         loai_banh: p.loai_banh,
@@ -2594,18 +3111,21 @@ export async function loadConfirmOfflinePack(
         kien_b_ngan_id: p.kien_b_ngan_id,
         kien_c_ngan_id: p.kien_c_ngan_id,
         kien_d_ngan_id: p.kien_d_ngan_id,
+        kien_allocations: p.kien_allocations ?? null,
+        max_per_kien: p.max_per_kien ?? null,
       };
       s.batchDayChuyen = p.origin_batch_id ? batchDc.get(p.origin_batch_id) ?? null : null;
     }
     for (const l of lots) {
-      const s = ensure(l.ma_lo);
+      allMaLos.add(l.ma_lo);
+      const s = ensure(l.loai_csr, l.ma_lo);
       const { ma_lo: _maLo, ...lot } = l;
       void _maLo;
       s.lot = lot;
       s.txRows = txByLot.get(l.id) || [];
     }
     // Nhật ký đổi / chuyển ngăn kế hoạch (badge "Đã chuyển ngăn" khi mất mạng) — chỉ mã đã có trong gói.
-    for (const part of chunkIds(Object.keys(sources))) {
+    for (const part of chunkIds([...allMaLos])) {
       const { data: chRows, error: chErr } = await supabase
         .from("lot_prediction_ngan_changes")
         .select("ma_lo,kien,old_ngan_id,new_ngan_id,created_at")
@@ -2614,31 +3134,43 @@ export async function loadConfirmOfflinePack(
         .order("created_at", { ascending: false });
       if (chErr) throw new Error(chErr.message);
       for (const c of (chRows || []) as Array<KienLookupNganChange & { ma_lo: string }>) {
-        const src = sources[c.ma_lo];
-        if (!src) continue;
-        (src.nganChanges ||= []).push({ kien: c.kien, old_ngan_id: c.old_ngan_id, new_ngan_id: c.new_ngan_id, created_at: c.created_at });
+        const matchedKeys = keysByMaLo.get(c.ma_lo.trim().toLowerCase()) || [];
+        for (const k of matchedKeys) {
+          const src = sources[k];
+          if (!src) continue;
+          (src.nganChanges ||= []).push({ kien: c.kien, old_ngan_id: c.old_ngan_id, new_ngan_id: c.new_ngan_id, created_at: c.created_at });
+        }
       }
     }
 
     for (const d of draftRows) {
-      // Chỉ gắn nháp vào mã đã có trong gói — mã lạ đằng nào cũng ra "không tìm thấy".
-      if (!sources[d.ma_lo]) continue;
+      // Chỉ gắn nháp vào đúng (loai_csr, ma_lo) đã có trong gói — mã lạ đằng nào cũng ra "không tìm thấy".
+      const key = makeOfflineSourceKey(d.loai_csr, d.ma_lo);
+      const target = sources[key];
+      if (!target) continue;
       const { ma_lo: _maLo, ...draft } = d;
       void _maLo;
-      sources[d.ma_lo].drafts.push(draft);
+      target.drafts.push(draft);
     }
 
     // Ngăn: cả ngăn đang hoạt động lẫn ngăn mà lô/dự đoán đang trỏ tới (có thể đã đổi trạng thái).
     const nganInfo: KienLookupContext["nganInfo"] = {};
-    for (const n of ngans) nganInfo[n.id] = { ma_ngan: n.ma_ngan, ten_ngan: n.ten_ngan };
+    for (const n of ngans) nganInfo[n.id] = { ma_ngan: n.ma_ngan, ten_ngan: n.ten_ngan, ghi_chu: n.ghi_chu ?? null };
     const extraNganIds = new Set<string>();
     for (const s of Object.values(sources)) {
+      const allocIds: (string | null | undefined)[] = [];
+      if (s.predicted?.kien_allocations) {
+        for (const list of Object.values(s.predicted.kien_allocations)) {
+          if (Array.isArray(list)) for (const e of list) allocIds.push(e.ngan_id);
+        }
+      }
       for (const id of [
         s.lot?.ngan_id,
         s.predicted?.kien_a_ngan_id,
         s.predicted?.kien_b_ngan_id,
         s.predicted?.kien_c_ngan_id,
         s.predicted?.kien_d_ngan_id,
+        ...allocIds,
         ...s.txRows.map((t) => t.ngan_id),
         ...(s.nganChanges || []).map((c) => c.old_ngan_id),
       ]) {
@@ -2646,8 +3178,19 @@ export async function loadConfirmOfflinePack(
       }
     }
     for (const part of chunkIds([...extraNganIds])) {
-      const { data } = await supabase.from("ngans").select("id,ma_ngan,ten_ngan").eq("factory_id", factoryId).in("id", part);
-      for (const n of data || []) nganInfo[n.id] = { ma_ngan: n.ma_ngan, ten_ngan: n.ten_ngan };
+      const { data } = await supabase.from("ngans").select("id,ma_ngan,ten_ngan,ghi_chu").eq("factory_id", factoryId).in("id", part);
+      for (const n of data || []) nganInfo[n.id] = { ma_ngan: n.ma_ngan, ten_ngan: n.ten_ngan, ghi_chu: n.ghi_chu ?? null };
+    }
+    const allKnownNganIds = Object.keys(nganInfo);
+    const [tankNguonRes, tankBalances, { data: suffixRows }] = await Promise.all([
+      allKnownNganIds.length > 0
+        ? supabase.from("latex_tanks").select("ngan_id,nguon_goc").eq("factory_id", factoryId).in("ngan_id", allKnownNganIds)
+        : Promise.resolve({ data: [] as Array<{ ngan_id: string; nguon_goc: string | null }> }),
+      loadLatexTankBalancesServer(factoryId, allKnownNganIds),
+      supabase.from("suffixes").select("code,nguon,name").eq("factory_id", factoryId),
+    ]);
+    for (const t of tankNguonRes.data || []) {
+      if (nganInfo[t.ngan_id]) nganInfo[t.ngan_id].tank_nguon_goc = t.nguon_goc ?? null;
     }
 
     const [nameMap, suggestedChiThi, namesToday, namesYesterday, { data: lockRows }] = await Promise.all([
@@ -2673,12 +3216,13 @@ export async function loadConfirmOfflinePack(
     const lotNap: Record<string, LotNapState> = {};
     for (const l of lots) {
       const sent = lotNapByKien((txByLot.get(l.id) || []) as Parameters<typeof lotNapByKien>[0]);
-      if (Object.keys(sent).length > 0) lotNap[l.ma_lo] = { sent, drafts: {} };
+      if (Object.keys(sent).length > 0) lotNap[makeOfflineSourceKey(l.loai_csr, l.ma_lo)] = { sent, drafts: {} };
     }
     for (const d of draftRows) {
       const code = String(d.nap || "").trim();
-      if (!code || !sources[d.ma_lo]) continue;
-      const st = (lotNap[d.ma_lo] ||= { sent: {}, drafts: {} });
+      const key = makeOfflineSourceKey(d.loai_csr, d.ma_lo);
+      if (!code || !sources[key]) continue;
+      const st = (lotNap[key] ||= { sent: {}, drafts: {} });
       st.drafts[String(d.kien).toLowerCase() as keyof NapMap] = code;
     }
 
@@ -2687,7 +3231,14 @@ export async function loadConfirmOfflinePack(
       pack: {
         generatedAt: new Date().toISOString(),
         sources,
-        ctx: { nganInfo, profileNames: Object.fromEntries(nameMap), suggestedChiThi, grade },
+        ctx: {
+          nganInfo,
+          profileNames: Object.fromEntries(nameMap),
+          suggestedChiThi,
+          grade,
+          tankBalances,
+          suffixes: (suffixRows || []) as LotSuffixRow[],
+        },
         ngans,
         shiftNames: { [today]: namesToday, [yesterday]: namesYesterday },
         lockedShifts: (lockRows || []).map((r) => `${r.ngay_sx}|${r.ca}`),

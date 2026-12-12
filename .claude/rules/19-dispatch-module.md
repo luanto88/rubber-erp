@@ -287,3 +287,9 @@ mọi `CREATE OR REPLACE dispatch_entries_approval_guard / dispatch_unapprove` v
 
 ## Bản cứng + dấu bảo chứng (2026-12-07, chờ chạy migration 20261249 + test tay)
 Phiếu ĐÃ DUYỆT: xem / tải / chia sẻ ảnh dùng bản cứng bất biến (`resolveEntryPdf` trong dispatch/page.tsx), dấu duyệt có link /xac-thuc-ban-cung. KL ghi ngược sau duyệt ⇒ bản cứng mới. Chi tiết: rule 29 mục K.
+
+## Ảnh "Phiếu điều xe" tách Mủ tạp / Mủ nước (2026-12-12, chờ test tay)
+`renderDispatchPlanImage({ dayChuyen })` (truyền ở dòng danh sách, chi tiết, form). Bố cục giữ nguyên, chỉ đổi chữ theo mẫu
+`cung_cap_dl/MN/Phiếu điều xe.pdf`: góc trái "<factories.ten_khmer>/NHÀ MÁY CHẾ BIẾN CAO SU <TÊN NHÀ MÁY>" + "ក្រុមរថយន្ត
+និងគ្រឿងចក្រ/Đội xe cơ khí"; giữa "ប័ណ្ណបញ្ជាប្រើប្រាស់រថយន្ត ថ្ងៃទី៖/Phiếu điều xe ngày: dd/mm/yyyy" + "Dây chuyền: …". Mủ nước:
+"Phiên bốc" → "Phiên trút", thêm cột "NH3 cấp" dạng "30 (5%)". Tên file `phieu-dieu-xe-mu-nuoc|mu-tap-<ngày>.png`.

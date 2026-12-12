@@ -18,6 +18,7 @@ interface OutputFormProps {
   record: ProductionRecord | null   // null = thêm mới
   factoryId: string
   initialDate?: string | null
+  defaultLine?: "Mủ tạp" | "Mủ nước"
   onSave: (form: OutputFormState) => Promise<void>
   onClose: () => void
 }
@@ -38,8 +39,9 @@ interface DispatchVehicle {
   ghi_chu: string
 }
 
-export function OutputForm({ record, factoryId, initialDate, onSave, onClose }: OutputFormProps) {
+export function OutputForm({ record, factoryId, initialDate, defaultLine = "Mủ tạp", onSave, onClose }: OutputFormProps) {
   const [form, setForm] = useState<OutputFormState>(emptyOutputForm())
+  const [showAllMaterials, setShowAllMaterials] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [suffixes, setSuffixes] = useState<SuffixOption[]>(DEFAULT_SUFFIXES)
@@ -253,9 +255,40 @@ export function OutputForm({ record, factoryId, initialDate, onSave, onClose }: 
   const chuaNhap = dispatchVehicles.length - daXuat
   const isInternal = form.ma_nguon === "cs"
 
+  // Hiển thị đúng nhóm nguyên liệu theo tab Mủ tạp / Mủ nước; nếu sửa bản ghi hỗn hợp (có cả 2) thì hiện đủ cả 5.
+  const hasMnData = Number(record?.mn_tuoi || 0) > 0 || Number(record?.mn_kho || 0) > 0
+  const hasCupLumpData = Boolean(
+    record &&
+      (Number(record.ct_tuoi || 0) > 0 ||
+        Number(record.ct_kho || 0) > 0 ||
+        Number(record.dct_tuoi || 0) > 0 ||
+        Number(record.dct_kho || 0) > 0 ||
+        Number(record.dkt_tuoi || 0) > 0 ||
+        Number(record.dkt_kho || 0) > 0 ||
+        Number(record.dt_tuoi || 0) > 0 ||
+        Number(record.dt_kho || 0) > 0),
+  )
+  const effectiveLine: "Mủ tạp" | "Mủ nước" | "all" = showAllMaterials
+    ? "all"
+    : record
+      ? hasMnData && hasCupLumpData
+        ? "all"
+        : hasMnData && !hasCupLumpData
+          ? "Mủ nước"
+          : hasCupLumpData && !hasMnData
+            ? "Mủ tạp"
+            : defaultLine
+      : defaultLine
+  const visibleLatexTypes =
+    effectiveLine === "all"
+      ? LATEX_TYPES
+      : effectiveLine === "Mủ nước"
+        ? LATEX_TYPES.filter((t) => t.key === "mn")
+        : LATEX_TYPES.filter((t) => t.key !== "mn")
+
   return (
     <ModalShell
-      title={record ? "Sửa bản ghi sản lượng" : "Thêm sản lượng thủ công"}
+      title={record ? "Sửa bản ghi sản lượng" : `Thêm sản lượng ${defaultLine} thủ công`}
       onClose={onClose}
       maxWidth="2xl"
       footer={
@@ -424,7 +457,20 @@ export function OutputForm({ record, factoryId, initialDate, onSave, onClose }: 
 
           {/* KL theo loại mủ */}
           <div>
-            <p className="text-xs font-bold text-slate-600 mb-2">Khối lượng theo loại mủ</p>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-600">
+                Khối lượng theo loại mủ ({effectiveLine === "all" ? "Tất cả" : effectiveLine})
+              </p>
+              {!(record && hasMnData && hasCupLumpData) && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllMaterials((v) => !v)}
+                  className="text-[11px] font-bold text-emerald-700 hover:underline"
+                >
+                  {showAllMaterials ? `Chỉ hiện ${defaultLine}` : "Hiện tất cả loại mủ"}
+                </button>
+              )}
+            </div>
             <ResponsiveTableWrapper className="rounded-xl">
               <table className="w-full text-sm">
                 <thead className="bg-slate-50">
@@ -436,7 +482,7 @@ export function OutputForm({ record, factoryId, initialDate, onSave, onClose }: 
                   </tr>
                 </thead>
                 <tbody>
-                  {LATEX_TYPES.map(({ key, label }) => {
+                  {visibleLatexTypes.map(({ key, label }) => {
                     const tuoiKey = `${key}_tuoi` as keyof OutputFormState
                     const drcKey  = `${key}_drc`  as keyof OutputFormState
                     const khoKey  = `${key}_kho`  as keyof OutputFormState

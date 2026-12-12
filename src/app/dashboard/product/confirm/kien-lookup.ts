@@ -6,6 +6,23 @@
 import type { KienLetter } from "@/lib/product-label";
 import { dayChuyenForCsr, getLoaiBanhConfig } from "@/lib/product-lot-config";
 import type { GradeConfig } from "@/lib/product-grade";
+import { resolveAutoOriginCode, type LotSuffixRow } from "@/lib/lot-source";
+import {
+  computeLatexTankScanConstraint,
+  isLatexDayChuyen,
+  pickActiveTankForKienScan,
+  type KienAllocationsMap,
+  type LatexTankBalance,
+  type LatexTankScanConstraint,
+} from "@/lib/product-prediction-3tier";
+import {
+  isActionableConfirmStatus,
+  makeOfflineSourceKey,
+  pickCsrCandidate,
+  type AmbiguousCsrCandidate,
+  type DisambiguationStatus,
+} from "@/lib/confirm-csr-disambiguation";
+export { isActionableConfirmStatus, makeOfflineSourceKey, type AmbiguousCsrCandidate };
 
 // "partial_kien": kiện đã có MỘT PHẦN bành (do top-up dở dang trước đó, tính CẢ committed lẫn nháp
 // chưa gửi của bất kỳ ai) — vẫn cho quét lại, nhưng số bành tối đa cho phép nhập = maxPerKien -
@@ -14,14 +31,7 @@ import type { GradeConfig } from "@/lib/product-grade";
 // xuất) — khác "produced" (đã gửi thật) để tránh thông báo sai là "đã sản xuất".
 // "offline_unknown": CHỈ client dựng khi mất mạng mà mã không có trong gói tải sẵn — server không
 // bao giờ trả giá trị này. Người dùng tự chọn CSR/bành/ngăn, server kiểm lại khi đồng bộ.
-export type ConfirmKienStatus =
-  | "predicted"
-  | "partial"
-  | "partial_kien"
-  | "drafted_full"
-  | "produced"
-  | "not_found"
-  | "offline_unknown";
+export type ConfirmKienStatus = DisambiguationStatus;
 
 export type ConfirmKienLookup = {
   status: ConfirmKienStatus;
@@ -64,6 +74,14 @@ export type ConfirmKienLookup = {
   predictionNganId?: string | null;
   /** Đợt 2: kiện vừa được chuyển sang ngăn kế hoạch hiện tại từ ngăn này (badge "Đã chuyển ngăn"). */
   transferredFromNganMa?: string | null;
+  /** Mã nguồn gốc tự suy diễn từ hồ/ngăn hoặc hậu tố mã lô (chỉ đọc trên màn quét). */
+  autoOriginCode?: string;
+  /** Ràng buộc quy khô 100% hồ & điều kiện bật nút Tách hồ cho dây chuyền Mủ nước. */
+  latexConstraint?: LatexTankScanConstraint | null;
+  /** true khi hồ phân bổ trong kien_allocations đã đạt dự kiến nhưng kiện vẫn còn thiếu bành ⇒ cần chọn hồ tiếp theo. */
+  needsManualNextTank?: boolean;
+  /** Khi QR cũ không có tham số &csr= và cùng mã lô tồn tại ≥ 2 chủng loại còn thao tác được ⇒ người dùng chọn CSR. */
+  ambiguousCandidates?: AmbiguousCsrCandidate[];
 };
 
 export type KienLookupLot = {
@@ -88,6 +106,8 @@ export type KienLookupPredicted = {
   kien_b_ngan_id: string | null;
   kien_c_ngan_id: string | null;
   kien_d_ngan_id: string | null;
+  kien_allocations?: KienAllocationsMap | null;
+  max_per_kien?: number | null;
 };
 
 export type KienLookupTx = {
@@ -119,6 +139,7 @@ export type KienLookupDraft = {
   created_by: string | null;
   loai_csr: string | null;
   loai_banh: number | null;
+  ngan_id?: string | null;
   created_at: string | null;
 };
 
@@ -137,11 +158,18 @@ export type KienLookupSource = {
 };
 
 export type KienLookupContext = {
-  nganInfo: Record<string, { ma_ngan: string | null; ten_ngan: string | null }>;
+  nganInfo: Record<
+    string,
+    { ma_ngan: string | null; ten_ngan: string | null; ghi_chu?: string | null; tank_nguon_goc?: string | null }
+  >;
   profileNames: Record<string, string>;
   suggestedChiThi: string;
   /** Quy cách chủng loại / loại bành của nhà máy (product_grade_types); thiếu ⇒ quy tắc cũ. */
   grade?: GradeConfig | null;
+  /** Quy khô & tiến độ thực tế theo ngan_id cho hồ Mủ nước (để chặn 100% QK hồ & bật Tách hồ). */
+  tankBalances?: Record<string, LatexTankBalance>;
+  /** Danh mục hậu tố lô của nhà máy (để tự suy diễn Mã nguồn gốc). */
+  suffixes?: LotSuffixRow[];
 };
 
 const KIEN_LOWER: Record<KienLetter, "a" | "b" | "c" | "d"> = { A: "a", B: "b", C: "c", D: "d" };
@@ -200,7 +228,8 @@ export function computeKienLookup(
     return { nganMa: info?.ma_ngan ?? null, nganTen: info?.ten_ngan ?? null };
   };
 
-  const predictedNganId = predicted ? predicted[`${kienField}_ngan_id` as keyof KienLookupPredicted] as string | null : null;
+  const predictedNganId = predicted ? (predicted[`${kienField}_ngan_id` as keyof KienLookupPredicted] as string | null) : null;
+  const kienAllocationsForLetter = predicted?.kien_allocations?.[kienKey] ?? null;
   const dayChuyenFromBatch = src.batchDayChuyen;
   // Kiện vừa chuyển sang ngăn kế hoạch hiện tại ⇒ ngăn cũ (để hiện badge, tem giấy cũ còn ghi ngăn cũ).
   const lastChange = (src.nganChanges || []).find((c) => c.kien === kien);
@@ -233,12 +262,34 @@ export function computeKienLookup(
     byNames: creatorIds.map((id) => ctx.profileNames[id] || "—"),
   };
 
-  if (lot) {
-    const nganIdForPartial = predictedNganId || lot.ngan_id || null;
-    const needsSecondNganLookup = !!lot.ngan_id && !!nganIdForPartial && lot.ngan_id !== nganIdForPartial;
-    const primaryNganInfo = ngan(lot.ngan_id);
-    const secondaryNganInfo = needsSecondNganLookup ? ngan(nganIdForPartial) : null;
+  // Tổng bành đã gửi + nháp theo từng ngăn/hồ trên ĐÚNG kiện này (hỗ trợ kiện chia bành Mủ nước).
+  const claimedBanhByNganOnKien: Record<string, number> = {};
+  for (const row of txRows) {
+    const v = Number(row[kienField] || 0);
+    if (v > 0 && row.ngan_id) {
+      claimedBanhByNganOnKien[row.ngan_id] = (claimedBanhByNganOnKien[row.ngan_id] || 0) + v;
+    }
+  }
+  for (const d of kienDrafts) {
+    const v = Number(d.so_banh || 0);
+    if (v > 0 && d.ngan_id) {
+      claimedBanhByNganOnKien[d.ngan_id] = (claimedBanhByNganOnKien[d.ngan_id] || 0) + v;
+    }
+  }
 
+  const resolveOriginForNgan = (nid: string | null, existingLotNote?: string | null) => {
+    if (existingLotNote != null && existingLotNote.trim() !== "") return existingLotNote.trim();
+    const meta = nid ? ctx.nganInfo[nid] : undefined;
+    return resolveAutoOriginCode({
+      nganGhiChu: meta?.ghi_chu ?? null,
+      tankNguonGoc: meta?.tank_nguon_goc ?? null,
+      maLo,
+      suffixes: ctx.suffixes,
+    });
+  };
+
+  if (lot) {
+    const effectiveDayChuyen = lot.day_chuyen ?? dayChuyenFromBatch ?? (lot.loai_csr ? dayChuyenForCsr(lot.loai_csr, ctx.grade) : null);
     const existingBanh = txRows.reduce((sum, row) => sum + Number(row[kienField] || 0), 0);
     const lastKienTx = [...txRows].reverse().find((row) => Number(row[kienField] || 0) > 0) || null;
     const existingKienBoc = pendingAgg.lastBoc ?? lastKienTx?.boc ?? null;
@@ -247,6 +298,36 @@ export function computeKienLookup(
     const config = lot.loai_csr ? getLoaiBanhConfig(lot.loai_csr, Number(lot.loai_banh) || undefined, ctx.grade) : null;
     const maxPerKien = config?.max_per_kien ?? 36;
     const totalClaimed = existingBanh + pendingAgg.totalBanh;
+    const kienRemainingBanh = Math.max(0, maxPerKien - totalClaimed);
+
+    const fallbackNganForPartial = predictedNganId || lot.ngan_id || null;
+    const activePick = isLatexDayChuyen(effectiveDayChuyen)
+      ? pickActiveTankForKienScan({
+          fallbackNganId: fallbackNganForPartial,
+          kienAllocations: kienAllocationsForLetter,
+          claimedBanhByNganOnKien,
+          tankBalances: ctx.tankBalances || {},
+          loaiBanh: Number(lot.loai_banh || config?.loai_banh || 35),
+          kienRemainingBanh,
+        })
+      : { tankId: fallbackNganForPartial, needsManualNextTank: false };
+    const nganIdForPartial = activePick.tankId;
+
+    const latexConstraint =
+      kienRemainingBanh > 0
+        ? computeLatexTankScanConstraint({
+            dayChuyen: effectiveDayChuyen,
+            loaiBanh: Number(lot.loai_banh || config?.loai_banh || 35),
+            maxPerKien,
+            kienRemainingBanh,
+            tankId: nganIdForPartial,
+            tankBalance: nganIdForPartial ? ctx.tankBalances?.[nganIdForPartial] ?? null : null,
+            kienAllocations: kienAllocationsForLetter,
+            claimedBanhOnTankForKien: nganIdForPartial ? claimedBanhByNganOnKien[nganIdForPartial] || 0 : 0,
+            claimedBanhByNganOnKien,
+          })
+        : null;
+
     const common = {
       maLo,
       kien,
@@ -257,6 +338,7 @@ export function computeKienLookup(
       tham: lot.tham,
       chiThi: lot.chi_thi,
       ghiChu: lot.ghi_chu,
+      autoOriginCode: lot.ghi_chu?.trim() || "",
       maxPerKien: config?.max_per_kien ?? null,
       kienWeightKg: config ? kienWeight(config) : null,
       existingBanh,
@@ -289,11 +371,11 @@ export function computeKienLookup(
       return {
         ...common,
         status: "drafted_full",
-        dayChuyen: lot.day_chuyen ?? dayChuyenFromBatch,
+        dayChuyen: effectiveDayChuyen,
         boc: existingKienBoc ?? lot.boc,
         pallet: existingKienPallet ?? lot.pallet,
         nganId: nganIdForPartial,
-        ...(secondaryNganInfo ?? primaryNganInfo),
+        ...ngan(nganIdForPartial),
         remainingBanh: 0,
       };
     }
@@ -302,21 +384,54 @@ export function computeKienLookup(
     return {
       ...common,
       status: isPartialKien ? "partial_kien" : "partial",
-      dayChuyen: lot.day_chuyen ?? dayChuyenFromBatch,
+      dayChuyen: effectiveDayChuyen,
       // Kiện đã có một phần hoặc lô đã có bọc chuẩn: ưu tiên existingLotBoc để toàn lô đồng nhất
       boc: existingLotBoc ?? (isPartialKien ? existingKienBoc ?? lot.boc : lot.boc),
       pallet: isPartialKien ? existingKienPallet ?? lot.pallet : lot.pallet,
       nganId: nganIdForPartial,
-      ...(secondaryNganInfo ?? primaryNganInfo),
-      remainingBanh: maxPerKien - totalClaimed,
+      ...ngan(nganIdForPartial),
+      remainingBanh: kienRemainingBanh,
       predictionNganId: predictedNganId,
       transferredFromNganMa: nganIdForPartial === predictedNganId ? transferredFromNganMa : null,
+      latexConstraint,
+      needsManualNextTank: activePick.needsManualNextTank,
     };
   }
 
   if (predicted) {
     const config = getLoaiBanhConfig(predicted.loai_csr, Number(predicted.loai_banh) || undefined, ctx.grade);
+    const effectiveDayChuyen = dayChuyenFromBatch ?? dayChuyenForCsr(predicted.loai_csr, ctx.grade);
     const totalClaimed = pendingAgg.totalBanh; // lô chưa tồn tại nên committed = 0
+    const kienRemainingBanh = Math.max(0, config.max_per_kien - totalClaimed);
+
+    const activePick = isLatexDayChuyen(effectiveDayChuyen)
+      ? pickActiveTankForKienScan({
+          fallbackNganId: predictedNganId,
+          kienAllocations: kienAllocationsForLetter,
+          claimedBanhByNganOnKien,
+          tankBalances: ctx.tankBalances || {},
+          loaiBanh: Number(predicted.loai_banh || config.loai_banh || 35),
+          kienRemainingBanh,
+        })
+      : { tankId: predictedNganId, needsManualNextTank: false };
+    const activeNganId = activePick.tankId;
+
+    const latexConstraint =
+      kienRemainingBanh > 0
+        ? computeLatexTankScanConstraint({
+            dayChuyen: effectiveDayChuyen,
+            loaiBanh: Number(predicted.loai_banh || config.loai_banh || 35),
+            maxPerKien: config.max_per_kien,
+            kienRemainingBanh,
+            tankId: activeNganId,
+            tankBalance: activeNganId ? ctx.tankBalances?.[activeNganId] ?? null : null,
+            kienAllocations: kienAllocationsForLetter,
+            claimedBanhOnTankForKien: activeNganId ? claimedBanhByNganOnKien[activeNganId] || 0 : 0,
+            claimedBanhByNganOnKien,
+          })
+        : null;
+
+    const autoOriginCode = resolveOriginForNgan(activeNganId ?? predictedNganId);
     const base = {
       maLo,
       kien,
@@ -324,14 +439,15 @@ export function computeKienLookup(
       lotId: null,
       loaiCsr: predicted.loai_csr,
       loaiBanh: predicted.loai_banh,
-      dayChuyen: dayChuyenFromBatch,
+      dayChuyen: effectiveDayChuyen,
       boc: existingLotBoc ?? pendingAgg.lastBoc ?? predicted.boc,
       tham: predicted.tham,
       pallet: pendingAgg.lastPallet,
       chiThi: ctx.suggestedChiThi,
-      ghiChu: null,
-      nganId: predictedNganId,
-      ...ngan(predictedNganId),
+      ghiChu: autoOriginCode || null,
+      autoOriginCode,
+      nganId: activeNganId,
+      ...ngan(activeNganId),
       maxPerKien: config.max_per_kien,
       kienWeightKg: kienWeight(config),
       existingBanh: 0,
@@ -350,9 +466,11 @@ export function computeKienLookup(
       ...base,
       // Đã có nháp chưa gửi cho kiện này ⇒ "partial_kien" để bắt buộc đồng nhất Bọc/Pallet với nháp đó.
       status: totalClaimed > 0 ? "partial_kien" : "predicted",
-      remainingBanh: config.max_per_kien - totalClaimed,
+      remainingBanh: kienRemainingBanh,
       predictionNganId: predictedNganId,
-      transferredFromNganMa,
+      transferredFromNganMa: activeNganId === predictedNganId ? transferredFromNganMa : null,
+      latexConstraint,
+      needsManualNextTank: activePick.needsManualNextTank,
     };
   }
 
@@ -382,4 +500,20 @@ export function offlineUnknownLookup(
     kienWeightKg: kienWeight(config),
     remainingBanh: config.max_per_kien,
   };
+}
+
+export function pickLookupAmongCsrCandidates(
+  maLo: string,
+  kien: KienLetter,
+  candidates: ConfirmKienLookup[],
+): ConfirmKienLookup {
+  return pickCsrCandidate(
+    candidates,
+    () => notFoundLookup(maLo, kien),
+    (ambiguousCandidates) => ({
+      ...notFoundLookup(maLo, kien),
+      status: "ambiguous",
+      ambiguousCandidates,
+    }),
+  );
 }

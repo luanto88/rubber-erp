@@ -147,7 +147,8 @@ export async function loadLatexTripsNotInTank(
     for (const row of (Array.isArray(e.rows) ? e.rows : []) as Record<string, unknown>[]) {
       const dc = String(row.day_chuyen || e.day_chuyen || "")
       const kl = Number(row.kl_mn || 0)
-      if (dc !== "Mủ nước" && !(kl > 0)) continue
+      // Có dây chuyền ⇒ chỉ phiếu Mủ nước (phiếu Mủ tạp có KL mủ nước do ghi ngược không phải chuyến Mủ nước)
+      if (dc ? dc !== "Mủ nước" : !(kl > 0)) continue
       const rowId = String(row.row_id || row.uid || "")
       if (!rowId || !row.so_xe) continue
       out.push({ ref: `${e.id}::${rowId}`, so_xe: String(row.so_xe), chuyen: Number(row.chuyen) || 1 })

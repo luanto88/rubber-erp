@@ -819,6 +819,7 @@ export async function loadLotNapStates(input: {
   accessToken: string | null;
   factoryId: string;
   maLos: string[];
+  loaiCsr?: string | null;
 }): Promise<{ success: true; states: Record<string, LotNapState> } | { success: false; error: string }> {
   try {
     await assertProductAccess(input.accessToken, input.factoryId, PRODUCT_CREATE_PERMISSIONS, "xem nắp của lô");
@@ -827,9 +828,20 @@ export async function loadLotNapStates(input: {
     for (const m of maLos) states[m] = { sent: {}, drafts: {} };
     if (maLos.length === 0) return { success: true, states };
     const supabase = getSupabaseAdmin();
+    let lotQuery = supabase.from("lots").select("id, ma_lo").eq("factory_id", input.factoryId).in("ma_lo", maLos);
+    let draftQuery = supabase
+      .from("product_confirm_drafts")
+      .select("ma_lo, kien, nap")
+      .eq("factory_id", input.factoryId)
+      .in("ma_lo", maLos);
+    const csr = (input.loaiCsr || "").trim();
+    if (csr) {
+      lotQuery = lotQuery.eq("loai_csr", csr);
+      draftQuery = draftQuery.eq("loai_csr", csr);
+    }
     const [{ data: lots, error: lotErr }, { data: drafts, error: draftErr }] = await Promise.all([
-      supabase.from("lots").select("id, ma_lo").eq("factory_id", input.factoryId).in("ma_lo", maLos),
-      supabase.from("product_confirm_drafts").select("ma_lo, kien, nap").eq("factory_id", input.factoryId).in("ma_lo", maLos),
+      lotQuery,
+      draftQuery,
     ]);
     if (lotErr) throw new Error(lotErr.message);
     if (draftErr) throw new Error(draftErr.message);

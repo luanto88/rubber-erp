@@ -343,6 +343,12 @@ export type PredictPreview = {
   suggestedLotCount: number;
   suggestedTrailingKien: number;
   suggestedTrailingBanh: number;
+  /** Phân rã sức chứa (kg) để hiển thị rõ: trần dự đoán − (thành phẩm thật + đã dự kiến + giữ chỗ + nối tiếp lô dở dang). */
+  capKg: number;
+  existingRealKg: number;
+  predictedKg: number;
+  reservedKg: number;
+  continuationKg: number;
 };
 
 export async function previewLotPrediction(token: Token, input: PredictPreviewInput): Promise<PredictPreview> {
@@ -377,6 +383,11 @@ export async function previewLotPrediction(token: Token, input: PredictPreviewIn
     suggestedLotCount: breakdown.maxFullLots,
     suggestedTrailingKien: breakdown.maxTrailingKien,
     suggestedTrailingBanh: isLatexDayChuyen(input.dayChuyen) ? breakdown.maxTrailingBanh : 0,
+    capKg,
+    existingRealKg,
+    predictedKg: predictedMap[input.nganId] || 0,
+    reservedKg,
+    continuationKg,
   };
 }
 
@@ -562,12 +573,12 @@ export async function createLotPredictionBatchMulti(
   return { ok: true, results };
 }
 
-// Gợi ý số lô kế tiếp cho "bắt đầu lô mới" — mirror fallback MAX+1 của RPC, phân lập theo hậu tố.
+// Gợi ý số lô kế tiếp cho "bắt đầu lô mới" — mirror fallback MAX+1 của RPC theo (loai_csr, suffix, year), không tách theo loai_banh.
 export async function suggestNextLotNum(
   token: Token,
   factoryId: string,
   loaiCsr: string,
-  loaiBanh: number,
+  _loaiBanh: number,
   suffix: string,
   year: string,
 ): Promise<number> {
@@ -579,7 +590,6 @@ export async function suggestNextLotNum(
       .select("num")
       .eq("factory_id", factoryId)
       .eq("loai_csr", loaiCsr)
-      .eq("loai_banh", loaiBanh)
       .eq("suffix", suffix)
       .eq("year", year)
       .order("num", { ascending: false })
@@ -590,7 +600,6 @@ export async function suggestNextLotNum(
       .select("num")
       .eq("factory_id", factoryId)
       .eq("loai_csr", loaiCsr)
-      .eq("loai_banh", loaiBanh)
       .eq("suffix", suffix)
       .eq("year", year)
       .neq("trang_thai", "Hủy")
@@ -690,6 +699,7 @@ export type PredictionBatchFilter = {
   nganIds?: string[];
   loaiCsr?: string[];
   kind?: "all" | "du_doan" | "chuyen_ngan";
+  dayChuyen?: "Mủ tạp" | "Mủ nước" | null;
   offset?: number;
   limit?: number;
 };
@@ -719,6 +729,11 @@ export async function loadPredictionBatches(
   if (filter.loaiCsr && filter.loaiCsr.length > 0) q = q.in("loai_csr", filter.loaiCsr);
   if (filter.kind === "du_doan") q = q.is("transfer_group_id", null);
   if (filter.kind === "chuyen_ngan") q = q.not("transfer_group_id", "is", null);
+  if (filter.dayChuyen === "Mủ nước") {
+    q = q.ilike("day_chuyen", "%nước%");
+  } else if (filter.dayChuyen === "Mủ tạp") {
+    q = q.or("day_chuyen.is.null,day_chuyen.not.ilike.%nước%");
+  }
   const { data, error } = await q.range(offset, offset + limit);
   if (error) throw new Error(error.message);
   const all = (data || []) as unknown as PredictionBatchRow[];

@@ -33,6 +33,10 @@ export type ConfirmQueueItem = {
   chiThi: string | null;
   tham: string | null;
   ghiChu: string | null;
+  /** Ghi chú văn bản tự do khi quét thành phẩm (khác ghiChu = Mã nguồn gốc). */
+  ghiChuQuet?: string | null;
+  /** true khi là phần tách sang hồ thứ 2 của 1 kiện Mủ nước. */
+  isTankSplit?: boolean;
   /** GĐ3B: mã nắp của kiện (mục cũ không có ⇒ không nắp). */
   nap?: string | null;
   /** Mã không có trong gói tải sẵn — người dùng tự chọn ngăn/CSR/bành, server đối chiếu lại. */

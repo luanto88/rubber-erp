@@ -80,6 +80,7 @@ type LotRow = {
   tong_kg: number | null
   trang_thai: string | null
   ghi_chu: string | null
+  ghi_chu_quet?: string | null
   lot_transactions: LotTx[] | null
 }
 
@@ -155,14 +156,26 @@ export default function ProductLotDetailPage() {
         setLoadError("Tài khoản chưa được gán nhà máy.")
         return
       }
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from("lots")
         .select(
-          "id, factory_id, ma_lo, ngay_sx, ngay_ht, ca, ngan_id, day_chuyen, loai_csr, loai_banh, boc, tham, pallet, chi_thi, kien_a, kien_b, kien_c, kien_d, tong_banh, tong_kg, trang_thai, ghi_chu, lot_transactions(id, ngan_id, ca, ngay_nhap, kien_a, kien_b, kien_c, kien_d, so_banh, so_kg, boc, pallet, chi_thi, nap, created_at)",
+          "id, factory_id, ma_lo, ngay_sx, ngay_ht, ca, ngan_id, day_chuyen, loai_csr, loai_banh, boc, tham, pallet, chi_thi, kien_a, kien_b, kien_c, kien_d, tong_banh, tong_kg, trang_thai, ghi_chu, ghi_chu_quet, lot_transactions(id, ngan_id, ca, ngay_nhap, kien_a, kien_b, kien_c, kien_d, so_banh, so_kg, boc, pallet, chi_thi, nap, ghi_chu_quet, created_at)",
         )
         .eq("factory_id", fid)
         .eq("id", lotId)
         .maybeSingle()
+      if (error && /ghi_chu_quet/i.test(error.message)) {
+        const legacyRes = await supabase
+          .from("lots")
+          .select(
+            "id, factory_id, ma_lo, ngay_sx, ngay_ht, ca, ngan_id, day_chuyen, loai_csr, loai_banh, boc, tham, pallet, chi_thi, kien_a, kien_b, kien_c, kien_d, tong_banh, tong_kg, trang_thai, ghi_chu, lot_transactions(id, ngan_id, ca, ngay_nhap, kien_a, kien_b, kien_c, kien_d, so_banh, so_kg, boc, pallet, chi_thi, nap, created_at)",
+          )
+          .eq("factory_id", fid)
+          .eq("id", lotId)
+          .maybeSingle()
+        data = legacyRes.data as typeof data
+        error = legacyRes.error
+      }
       if (error) throw new Error(error.message)
       const row = (data as LotRow | null) ?? null
       setLot(row)
@@ -361,11 +374,12 @@ export default function ProductLotDetailPage() {
             <th className="text-right">KL (kg)</th>
             <th>Bọc</th>
             <th>Pallet</th>
+            <th>Ghi chú</th>
           </tr>
         </thead>
         <tbody>
           {txs.length === 0 ? (
-            <ListState kind="empty" message="Lô chưa có giao dịch nhập thành phẩm" asRow colSpan={8} />
+            <ListState kind="empty" message="Lô chưa có giao dịch nhập thành phẩm" asRow colSpan={9} />
           ) : txs.map((t) => (
             <tr key={t.id}>
               <td className="whitespace-nowrap">{formatStorageDate(t.ngay_nhap)}</td>
@@ -380,6 +394,9 @@ export default function ProductLotDetailPage() {
               <td className="max-w-[160px] truncate text-xs" title={palletText(t.pallet)}>
                 {palletText(t.pallet) || "—"}
                 {formatNapSuffix(palletComps, parseNapMap(t.nap)) ? ` ${formatNapSuffix(palletComps, parseNapMap(t.nap))}` : ""}
+              </td>
+              <td className="max-w-[180px] truncate text-xs text-slate-600" title={(t as LotTx & { ghi_chu_quet?: string | null }).ghi_chu_quet || ""}>
+                {(t as LotTx & { ghi_chu_quet?: string | null }).ghi_chu_quet || "—"}
               </td>
             </tr>
           ))}
@@ -521,7 +538,8 @@ export default function ProductLotDetailPage() {
                 <MetaRow label="Ca" value={lot.ca ? `Ca ${lot.ca}` : "—"} />
                 <MetaRow label="Ngăn nguồn" value={nganLabel(lot.ngan_id)} />
                 {lot.chi_thi && <MetaRow label="Chỉ thị" value={lot.chi_thi} />}
-                {lot.ghi_chu && <MetaRow label="Mã nguồn gốc" value={lot.ghi_chu} />}
+                <MetaRow label="Mã nguồn gốc" value={lot.ghi_chu || "Nông trường (NT)"} />
+                {lot.ghi_chu_quet && <MetaRow label="Ghi chú" value={lot.ghi_chu_quet} />}
               </MetaList>
             </InspectorCard>
             <InspectorCard title="Kiểm nghiệm" icon={FlaskConical}>

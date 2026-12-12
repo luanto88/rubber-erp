@@ -467,3 +467,8 @@ tự duyệt ngày có bản ghi do chính mình nhập (trừ admin); Huỷ duy
 
 ## Bản cứng + dấu bảo chứng (2026-12-07, chờ chạy migration 20261249 + test tay)
 Ngày đã duyệt sản lượng: PDF ngày (trang ngày + nút ở danh sách) = bản cứng toàn bộ bản ghi của ngày, dấu duyệt có link xác thực. Chi tiết: rule 29 mục K.
+
+## Ghi ngược tách theo dây chuyền (2026-12-12)
+`writeBackToDispatch` đọc thêm `dispatch_entries.day_chuyen`. Cùng ngày có dòng Mủ tạp và dòng Mủ nước cùng (xe, chuyến) ⇒
+KL Mủ nước (`kl_mn/kl_mnk/drc_mn`) chỉ ghi vào dòng Mủ nước (dòng Mủ tạp bị xoá trắng 3 ô đó), KL Mủ tạp chỉ ghi vào dòng Mủ
+tạp. Xe/chuyến chỉ có ở 1 dây chuyền (dữ liệu cũ) ⇒ ghi đủ như trước. Lý do: rule 32 mục "Sửa sau test 2C".

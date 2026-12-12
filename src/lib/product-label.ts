@@ -137,13 +137,63 @@ export async function resolveProductLabelLookupTarget(
     }
   }
 
+  // Khi QR cũ không mang &csr= nhưng cùng ma_lo có ở nhiều chủng loại (vd CSR10 đã xong + CSRCV60 đang dự kiến):
+  // ưu tiên chủng loại còn hoạt động (dự đoán chưa hoàn thành hoặc lô dở dang).
+  let effectiveCsr = normalizedCsr
+  if (!effectiveCsr) {
+    const [{ data: candidateLots }, { data: candidatePreds }] = await Promise.all([
+      client
+        .from("lots")
+        .select("loai_csr,trang_thai,created_at")
+        .eq("factory_id", normalizedFactoryId)
+        .eq("ma_lo", normalizedMaLo)
+        .order("created_at", { ascending: false }),
+      client
+        .from("lot_prediction_lots")
+        .select("loai_csr,created_at")
+        .eq("factory_id", normalizedFactoryId)
+        .eq("ma_lo", normalizedMaLo)
+        .neq("trang_thai", "Hủy")
+        .order("created_at", { ascending: false }),
+    ])
+    const lotStatusByCsr = new Map<string, string>()
+    for (const r of candidateLots || []) {
+      const k = String(r.loai_csr || "").trim().toUpperCase()
+      if (k && !lotStatusByCsr.has(k)) lotStatusByCsr.set(k, normalizeLotStatus(r.trang_thai))
+    }
+    const distinctCsrs = new Set<string>()
+    for (const r of candidatePreds || []) {
+      const k = String(r.loai_csr || "").trim().toUpperCase()
+      if (k) distinctCsrs.add(k)
+    }
+    for (const r of candidateLots || []) {
+      const k = String(r.loai_csr || "").trim().toUpperCase()
+      if (k) distinctCsrs.add(k)
+    }
+    if (distinctCsrs.size > 1) {
+      const activePred = (candidatePreds || []).find((p) => {
+        const k = String(p.loai_csr || "").trim().toUpperCase()
+        const st = lotStatusByCsr.get(k)
+        return !st || st === "Dở dang"
+      })
+      if (activePred?.loai_csr) {
+        effectiveCsr = String(activePred.loai_csr).trim()
+      } else {
+        const incompleteLot = (candidateLots || []).find(
+          (l) => normalizeLotStatus(l.trang_thai) === "Dở dang" && l.loai_csr,
+        )
+        if (incompleteLot?.loai_csr) effectiveCsr = String(incompleteLot.loai_csr).trim()
+      }
+    }
+  }
+
   // Case 1 — lô thật (ưu tiên cao nhất, áp dụng cho mọi lô bất kể có qua dự đoán hay không)
   let lotQuery = client
     .from("lots")
     .select("id,ma_lo,loai_csr,loai_banh,boc,pallet,trang_thai,ngan_id,created_at")
     .eq("factory_id", normalizedFactoryId)
     .eq("ma_lo", normalizedMaLo)
-  if (normalizedCsr) lotQuery = lotQuery.eq("loai_csr", normalizedCsr)
+  if (effectiveCsr) lotQuery = lotQuery.eq("loai_csr", effectiveCsr)
   const { data: lot } = await lotQuery.order("created_at", { ascending: false }).limit(1).maybeSingle()
 
   if (lot) {
@@ -200,10 +250,10 @@ export async function resolveProductLabelLookupTarget(
 
     const datHang = await fetchLatestDatHang(lot.id, client)
 
-    // Tra cứu đơn xuất hàng liên quan
+    // Tra cứu đơn xuất hàng liên quan (ưu tiên khớp lot_id khi có để không dính nhầm lô cùng ma_lo khác chủng loại)
     const matchedOrder = (exportOrders || []).find((ord) => {
       const assigns = (ord.assignments || []) as Array<{ lot_id?: string; ma_lo?: string }>
-      return assigns.some((a) => a.lot_id === lot.id || a.ma_lo === normalizedMaLo)
+      return assigns.some((a) => (a.lot_id ? a.lot_id === lot.id : a.ma_lo === normalizedMaLo))
     })
 
     let eudrOrderCode: string | null = null
@@ -338,7 +388,7 @@ export async function resolveProductLabelLookupTarget(
     .eq("factory_id", normalizedFactoryId)
     .eq("ma_lo", normalizedMaLo)
     .neq("trang_thai", "Hủy")
-  if (normalizedCsr) predQuery = predQuery.eq("loai_csr", normalizedCsr)
+  if (effectiveCsr) predQuery = predQuery.eq("loai_csr", effectiveCsr)
   const { data: predicted } = await predQuery.order("created_at", { ascending: false }).limit(1).maybeSingle()
 
   if (predicted) {

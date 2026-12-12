@@ -151,7 +151,7 @@ export function RequiredNoteSelect({
     if (!factoryId) return
     const input = window.prompt("Nhập mã nguồn gốc mới (VD: T, Tr, TM, GCTBK, TL...)")
     if (!input || !input.trim()) return
-    const moTa = window.prompt(`Nhập mô tả / ý nghĩa cho ký hiệu "${input.trim()}" (tùy chọn, VD: Mủ thêm)`) ?? undefined
+    const moTa = window.prompt(`Nhập mô tả / ý nghĩa cho mã nguồn gốc "${input.trim()}" (tùy chọn, VD: Thu mua, Gia công...)`) ?? undefined
     setAdding(true)
     try {
       const row = await createRequiredNote(supabase, factoryId, input, moTa)
@@ -177,7 +177,7 @@ export function RequiredNoteSelect({
             ref={searchRef}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm ký hiệu..."
+            placeholder="Tìm mã nguồn gốc..."
             className="w-full bg-transparent text-sm outline-none"
           />
         </div>
@@ -195,7 +195,7 @@ export function RequiredNoteSelect({
           </button>
         )}
         {filtered.length === 0 ? (
-          <p className="py-5 text-center text-xs text-slate-400">Không tìm thấy ký hiệu phù hợp</p>
+          <p className="py-5 text-center text-xs text-slate-400">Không tìm thấy mã nguồn gốc phù hợp</p>
         ) : (
           filtered.map((option) => {
             const selected = option.toLowerCase() === trimmedValue.toLowerCase()
@@ -237,7 +237,7 @@ export function RequiredNoteSelect({
             className="flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-50 disabled:opacity-50"
           >
             <Plus size={13} />
-            {adding ? "Đang thêm..." : "Thêm ký hiệu mới"}
+            {adding ? "Đang thêm..." : "Thêm mã nguồn gốc mới"}
           </button>
         </div>
       )}

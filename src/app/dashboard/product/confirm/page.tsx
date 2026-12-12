@@ -29,8 +29,10 @@ import {
   Power,
   Save,
   ScanLine,
+  Scissors,
   Send,
   Sun,
+  Tag,
   Trash2,
   User,
   Warehouse,
@@ -63,8 +65,11 @@ import { defaultLotNoteForMaLo, type LotSuffixRow } from "@/lib/lot-source";
 import type { ConfirmQueueItem } from "@/lib/confirm-offline-store";
 import {
   computeKienLookup,
+  makeOfflineSourceKey,
   offlineUnknownLookup,
+  pickLookupAmongCsrCandidates,
   type KienLookupDraft,
+  type KienLookupSource,
 } from "@/app/dashboard/product/confirm/kien-lookup";
 import { PACK_STALE_MS, useOfflineQueue } from "@/app/dashboard/product/confirm/use-offline-queue";
 import { NetworkStatusBar } from "@/app/dashboard/product/confirm/network-status-bar";
@@ -115,7 +120,6 @@ import {
 import { DailyReportInputForm } from "@/app/dashboard/product/confirm/daily-report-input-form";
 import type { DailyReportInputs } from "@/app/dashboard/product/confirm/daily-report-pdf";
 import { loadStoredLang, storeLang, t, palletLabel, LANG_OPTIONS, type Lang } from "@/app/dashboard/product/confirm/i18n";
-import { RequiredNoteSelect } from "@/app/dashboard/_components/required-note-select";
 import { KpiLinkPrompt } from "@/app/dashboard/_components/kpi-link-prompt";
 
 const LAST_CA_STORAGE_KEY = "product_confirm_last_ca";
@@ -374,7 +378,19 @@ export default function ConfirmKienProductionPage() {
 
   // Nắp đã ghi của 1 lô = giao dịch đã gửi + nháp (mọi người) + mục đang chờ đồng bộ trên máy này.
   // Có mạng ⇒ hỏi server; lỗi / mất mạng ⇒ gói tải sẵn. Dùng cho cảnh báo > 2 nắp và điền sẵn nắp kiện.
-  const loadMergedLotNapState = async (fid: string, code: string): Promise<LotNapState> => {
+  const loadMergedLotNapState = async (
+    fid: string,
+    code: string,
+    csrHint?: string | null,
+  ): Promise<LotNapState> => {
+    const readPackNap = () => {
+      const napMap = offline.pack?.lotNap;
+      if (!napMap) return undefined;
+      if (csrHint) {
+        return napMap[makeOfflineSourceKey(csrHint, code)] ?? napMap[code];
+      }
+      return napMap[code];
+    };
     let state: LotNapState | undefined;
     if (navigator.onLine) {
       try {
@@ -382,17 +398,21 @@ export default function ConfirmKienProductionPage() {
           accessToken: (await getFreshAuthSession())?.access_token ?? null,
           factoryId: fid,
           maLos: [code],
+          loaiCsr: csrHint,
         });
         if (res.success) state = res.states[code];
       } catch {
-        state = offline.pack?.lotNap?.[code];
+        state = readPackNap();
       }
     } else {
-      state = offline.pack?.lotNap?.[code];
+      state = readPackNap();
     }
     const merged: LotNapState = { sent: { ...(state?.sent || {}) }, drafts: { ...(state?.drafts || {}) } };
+    const normCsr = (csrHint || "").trim().toLowerCase();
     for (const q of offline.queue) {
-      if (q.maLo === code && q.nap) merged.drafts[q.kien.toLowerCase() as NapKien] = q.nap;
+      if (q.maLo !== code || !q.nap) continue;
+      if (normCsr && q.loaiCsr && q.loaiCsr.trim().toLowerCase() !== normCsr) continue;
+      merged.drafts[q.kien.toLowerCase() as NapKien] = q.nap;
     }
     return merged;
   };
@@ -411,8 +431,15 @@ export default function ConfirmKienProductionPage() {
     return () => { alive = false; };
   }, [factoryId, ngaySx, isOnline, packShiftNames]);
   const [ghiChu, setGhiChu] = useState("");
+  // Ghi chú văn bản tự do khi quét thành phẩm (vd "pallet chưa nghiệm thu"), tách biệt với Mã nguồn gốc (`ghiChu`).
+  const [ghiChuQuet, setGhiChuQuet] = useState("");
   const [manualNganId, setManualNganId] = useState("");
   const [activeNgans, setActiveNgans] = useState<ActiveNganOption[]>([]);
+  // Thao tác "Tách hồ" cho dây chuyền Mủ nước (chỉ hiện khi quét đến kiện cuối hoặc gán đủ kiện vượt QK hồ).
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitNganId, setSplitNganId] = useState("");
+  const [splitSoBanh, setSplitSoBanh] = useState(0);
+  const splitDraftKeyRef = useRef<string | null>(null);
 
   // "Lưu tạm" — ghi nhanh 1 nháp, không validate tồn kho/capacity (xem saveDraftKien).
   const [savingDraft, setSavingDraft] = useState(false);
@@ -678,35 +705,89 @@ export default function ConfirmKienProductionPage() {
 
   // Tra kiện khi mất mạng: cùng logic với server (computeKienLookup) trên gói tải sẵn, cộng thêm các
   // kiện CHÍNH MÁY NÀY đã lưu trong hàng đợi (chưa có trên server) để không đếm hụt số bành đã nhập.
-  const buildOfflineLookup = (maLoRaw: string, kienValue: KienLetter): ConfirmKienLookup => {
+  const buildOfflineLookup = (
+    maLoRaw: string,
+    kienValue: KienLetter,
+    csrHint?: string | null,
+  ): ConfirmKienLookup => {
     const code = maLoRaw.trim();
     const pack = offline.pack;
-    const src = pack?.sources[code];
-    if (!pack || !src) {
-      const csr = offlineCsrOptions[0] || `${grade.prefix}10`;
+    const normCode = code.toLowerCase();
+    const normHint = (csrHint || "").trim().toLowerCase();
+
+    const matchedSources: KienLookupSource[] = [];
+    if (pack) {
+      if (normHint) {
+        const byComposite = pack.sources[makeOfflineSourceKey(csrHint, code)];
+        if (byComposite) {
+          matchedSources.push(byComposite);
+        } else {
+          // Tương thích ngược với gói offline cũ lưu theo khóa maLo trần
+          const legacy = pack.sources[code];
+          const legacyCsr = (legacy?.predicted?.loai_csr || legacy?.lot?.loai_csr || "").trim().toLowerCase();
+          if (legacy && (!legacyCsr || legacyCsr === normHint)) matchedSources.push(legacy);
+        }
+      } else {
+        for (const [k, s] of Object.entries(pack.sources)) {
+          const sep = k.indexOf("::");
+          const keyCode = sep >= 0 ? k.slice(sep + 2) : k.toLowerCase();
+          if (keyCode === normCode) matchedSources.push(s);
+        }
+      }
+    }
+
+    if (!pack || matchedSources.length === 0) {
+      const csr = csrHint?.trim() || offlineCsrOptions[0] || `${grade.prefix}10`;
       return offlineUnknownLookup(code, kienValue, csr, getLoaiBanhOptions(csr, grade)[0], grade);
     }
+
     const userId = currentUser?.id || "";
-    const known = new Set(src.drafts.map((d) => d.id));
-    const local: KienLookupDraft[] = offline.queue
-      .filter((q) => q.maLo === code && !known.has(q.id))
-      .map((q) => ({
-        id: q.id,
-        kien: q.kien,
-        so_banh: q.soBanh,
-        boc: q.boc,
-        pallet: q.pallet,
-        created_by: userId,
-        loai_csr: q.loaiCsr,
-        loai_banh: q.loaiBanh,
-        created_at: q.scannedAt,
-      }));
-    const drafts = [...src.drafts, ...local].sort((a, b) => (a.created_at || "").localeCompare(b.created_at || ""));
-    return computeKienLookup({ ...src, drafts }, code, kienValue, {
+    // Cộng thêm kg trên máy chưa đồng bộ vào tankBalances để chặn 100% QK hồ ngay cả khi mất mạng.
+    const adjustedBalances = pack.ctx.tankBalances ? { ...pack.ctx.tankBalances } : undefined;
+    if (adjustedBalances) {
+      for (const q of offline.queue) {
+        if (!q.nganId || !adjustedBalances[q.nganId]) continue;
+        const cur = adjustedBalances[q.nganId];
+        adjustedBalances[q.nganId] = {
+          ...cur,
+          pendingDraftKg: Math.round((cur.pendingDraftKg + q.soBanh * q.loaiBanh) * 100) / 100,
+        };
+      }
+    }
+    const ctx = {
       ...pack.ctx,
+      tankBalances: adjustedBalances,
       grade: pack.ctx.grade ?? grade,
       profileNames: { ...pack.ctx.profileNames, [userId]: currentUser?.full_name || currentUser?.username || "—" },
-    });
+    };
+
+    const evalSource = (src: KienLookupSource): ConfirmKienLookup => {
+      const srcCsr = (src.predicted?.loai_csr || src.lot?.loai_csr || "").trim().toLowerCase();
+      const known = new Set(src.drafts.map((d) => d.id));
+      const local: KienLookupDraft[] = offline.queue
+        .filter((q) => {
+          if (q.maLo !== code || known.has(q.id)) return false;
+          if (srcCsr && q.loaiCsr && q.loaiCsr.trim().toLowerCase() !== srcCsr) return false;
+          return true;
+        })
+        .map((q) => ({
+          id: q.id,
+          kien: q.kien,
+          so_banh: q.soBanh,
+          boc: q.boc,
+          pallet: q.pallet,
+          created_by: userId,
+          loai_csr: q.loaiCsr,
+          loai_banh: q.loaiBanh,
+          ngan_id: q.nganId,
+          created_at: q.scannedAt,
+        }));
+      const drafts = [...src.drafts, ...local].sort((a, b) => (a.created_at || "").localeCompare(b.created_at || ""));
+      return computeKienLookup({ ...src, drafts }, code, kienValue, ctx);
+    };
+
+    if (matchedSources.length === 1) return evalSource(matchedSources[0]);
+    return pickLookupAmongCsrCandidates(code, kienValue, matchedSources.map(evalSource));
   };
 
   // Đổi CSR / loại bành cho mã ngoài gói ⇒ dựng lại lookup tạm (bọc, số bành tối đa đổi theo).
@@ -729,8 +810,13 @@ export default function ConfirmKienProductionPage() {
       setLookupError(null);
       setLookup(null);
       draftKeyRef.current = null;
+      splitDraftKeyRef.current = null;
       setDraftSaveError(null);
       setManualNganId("");
+      setSplitEnabled(false);
+      setSplitNganId("");
+      setSplitSoBanh(0);
+      setGhiChuQuet("");
       setLookupFromPack(false);
       try {
         let result: ConfirmKienLookup;
@@ -740,11 +826,11 @@ export default function ConfirmKienProductionPage() {
             result = await resolveKienForConfirm(factoryId, maLo, kien, qrCsr);
           } catch {
             // Không tới được server (mạng chập chờn dù onLine=true) ⇒ tra bằng gói tải sẵn.
-            result = buildOfflineLookup(maLo, kien);
+            result = buildOfflineLookup(maLo, kien, qrCsr);
             fromPack = true;
           }
         } else {
-          result = buildOfflineLookup(maLo, kien);
+          result = buildOfflineLookup(maLo, kien, qrCsr);
           fromPack = true;
         }
         if (!alive) return;
@@ -756,28 +842,47 @@ export default function ConfirmKienProductionPage() {
           result.status === "partial_kien" ||
           result.status === "offline_unknown"
         ) {
-          setSoBanh(result.status === "partial_kien" ? Math.max(1, result.remainingBanh || 1) : result.maxPerKien || 36);
+          const baseRem = result.status === "partial_kien" ? Math.max(0, result.remainingBanh ?? 0) : (result.remainingBanh ?? result.maxPerKien ?? 36);
+          const initialMax = result.latexConstraint?.isLatex && result.nganId
+            ? result.latexConstraint.maxBanhForTank
+            : baseRem;
+          setSoBanh(initialMax > 0 ? initialMax : 0);
           setNgaySx(getDefaultNgaySx(new Date()));
           setCa(getDefaultCa());
           setBoc(result.existingLotBoc || result.boc || "");
           setPallet(result.pallet || []);
           setNap("");
           setChiThi(result.chiThi || "");
-          // Lô mới hậu tố thu mua ⇒ ký hiệu KT mặc định "TM" (server cũng tự điền nếu để trống).
-          setGhiChu(result.isNewLot ? defaultLotNoteForMaLo(maLo, suffixRowsRef.current) : "");
+          // Mã nguồn gốc tự động điền theo hồ/ngăn hoặc hậu tố (chỉ đọc trên màn quét).
+          const resolvedOrigin =
+            result.autoOriginCode !== undefined
+              ? result.autoOriginCode
+              : result.isNewLot
+                ? defaultLotNoteForMaLo(maLo, suffixRowsRef.current)
+                : (result.ghiChu || "");
+          setGhiChu(resolvedOrigin);
+          setGhiChuQuet("");
+          // Chuẩn bị gợi ý hồ thứ 2 nếu kiện có phân bổ nối tiếp sẵn trong kien_allocations.
+          if (result.latexConstraint?.suggestedSecondTankId) {
+            setSplitNganId(result.latexConstraint.suggestedSecondTankId);
+          }
           // Quét bổ sung kiện đã có nắp ⇒ điền sẵn nắp đang có của đúng kiện (vẫn đổi/bỏ được).
           if (result.status === "partial_kien") {
             const kienKey = kien.toLowerCase() as NapKien;
-            void loadMergedLotNapState(factoryId, maLo.trim())
+            void loadMergedLotNapState(factoryId, maLo.trim(), result.loaiCsr)
               .then((st) => {
                 const existing = st.sent[kienKey] || st.drafts[kienKey] || "";
                 if (alive && existing) setNap((cur) => cur || existing);
               })
               .catch(() => {});
           }
-          if (!result.nganId) {
+          if (!result.nganId || result.latexConstraint?.canShowSplitTank) {
             if (fromPack) {
-              setActiveNgans(offline.pack?.ngans || []);
+              setActiveNgans(
+                (offline.pack?.ngans || []).filter(
+                  (n) => !result.dayChuyen || ((n.loai_nl || "").toLowerCase().includes("nước") ? "Mủ nước" : "Mủ tạp") === result.dayChuyen,
+                ),
+              );
             } else {
               const ngans = await loadActiveNgansForFactory(factoryId, result.dayChuyen);
               if (alive) setActiveNgans(ngans);
@@ -814,7 +919,70 @@ export default function ConfirmKienProductionPage() {
   const effectiveNganId = lookup?.nganId || manualNganId || "";
 
   const maxPerKien = lookup?.maxPerKien || 36;
-  const stepperMax = lookup?.status === "partial_kien" ? Math.max(1, lookup.remainingBanh ?? maxPerKien) : maxPerKien;
+  const loaiBanhNum = Math.max(0.01, Number(lookup?.loaiBanh) || 35);
+  const kienRemaining = lookup?.status === "partial_kien"
+    ? Math.max(0, lookup.remainingBanh ?? maxPerKien)
+    : Math.max(0, lookup?.remainingBanh ?? maxPerKien);
+
+  // Trần bành thực tế cho Hồ/Ngăn hiện tại:
+  // - Mủ nước (hồ đã xác định): bị khóa theo 100% quy khô còn lại của hồ & kien_allocations (không nhập quá dự kiến).
+  // - Mủ nước (chọn tay hồ tiếp theo khi needsManualNextTank / !lookup.nganId): bị khóa theo remainingKg của hồ chọn.
+  // - Mủ tạp: giữ nguyên theo kienRemaining.
+  const manualNganObj = useMemo(
+    () => (manualNganId ? activeNgans.find((n) => n.id === manualNganId) ?? null : null),
+    [activeNgans, manualNganId],
+  );
+  const manualTankMaxBanh = useMemo(() => {
+    if (!manualNganObj || !lookup?.latexConstraint?.isLatex) return kienRemaining;
+    if (manualNganObj.remainingKg === undefined) return kienRemaining;
+    return Math.min(kienRemaining, Math.max(0, Math.floor((manualNganObj.remainingKg + 1e-6) / loaiBanhNum)));
+  }, [manualNganObj, lookup?.latexConstraint?.isLatex, kienRemaining, loaiBanhNum]);
+
+  const stepperMax = lookup?.latexConstraint?.isLatex
+    ? lookup.nganId
+      ? lookup.latexConstraint.maxBanhForTank
+      : manualTankMaxBanh
+    : kienRemaining;
+
+  // Danh sách hồ Mủ nước hợp lệ cho phần tách sang hồ thứ 2 (loại trừ hồ hiện tại, chỉ lấy hồ còn quy khô > 0).
+  const splitCandidateTanks = useMemo(
+    () => activeNgans.filter((n) => n.id !== effectiveNganId && (n.remainingKg === undefined || n.remainingKg >= loaiBanhNum - 1e-6)),
+    [activeNgans, effectiveNganId, loaiBanhNum],
+  );
+  const selectedSplitTank = useMemo(
+    () => splitCandidateTanks.find((n) => n.id === splitNganId) ?? null,
+    [splitCandidateTanks, splitNganId],
+  );
+  const splitTankCapBanh = useMemo(() => {
+    if (!selectedSplitTank) return 0;
+    const byKg =
+      selectedSplitTank.remainingKg !== undefined
+        ? Math.max(0, Math.floor((selectedSplitTank.remainingKg + 1e-6) / loaiBanhNum))
+        : kienRemaining;
+    const byAlloc =
+      lookup?.latexConstraint?.suggestedSecondTankId === selectedSplitTank.id &&
+      lookup.latexConstraint.suggestedSecondTankBanh !== null
+        ? lookup.latexConstraint.suggestedSecondTankBanh
+        : kienRemaining;
+    return Math.min(byKg, byAlloc);
+  }, [selectedSplitTank, loaiBanhNum, kienRemaining, lookup?.latexConstraint]);
+  const splitMaxBanh = Math.max(0, Math.min(kienRemaining - soBanh, splitTankCapBanh));
+
+  // Tự kẹp splitSoBanh khi người dùng thay đổi soBanh hồ 1 hoặc đổi hồ thứ 2
+  useEffect(() => {
+    if (!splitEnabled) return;
+    setSplitSoBanh((prev) => {
+      if (splitMaxBanh <= 0) return 0;
+      if (prev <= 0 || prev > splitMaxBanh) return splitMaxBanh;
+      return prev;
+    });
+  }, [splitEnabled, splitMaxBanh]);
+
+  // Khi chọn tay hồ tiếp theo (needsManualNextTank / !lookup.nganId), tự gợi ý số bành theo trần QK của hồ đó
+  useEffect(() => {
+    if (!lookup || lookup.nganId || !manualNganId || !lookup.latexConstraint?.isLatex) return;
+    setSoBanh(manualTankMaxBanh > 0 ? manualTankMaxBanh : 0);
+  }, [lookup, manualNganId, manualTankMaxBanh]);
 
   // Kiện đang nhập là lần thứ 2+ (top-up dở dang) — Ca SX/Số chỉ thị/Ngày SX được phép khác lần
   // trước, nhưng Bọc/Loại pallet BẮT BUỘC đồng nhất với chính kiện đó (không phải toàn lô — xem
@@ -852,6 +1020,17 @@ export default function ConfirmKienProductionPage() {
   // Điều kiện cho phép "Lưu tạm" — chỉ check field bắt buộc + !kienMismatch + !lotPropsMismatch,
   // KHÔNG check tồn kho/capacity (110% ngăn) vì đó là validate atomic dành riêng cho lúc "Gửi tất cả"
   // qua RPC submit_confirm_draft_batch (xem confirm/actions.ts).
+  const splitValid =
+    !splitEnabled ||
+    (!!splitNganId &&
+      splitNganId !== effectiveNganId &&
+      splitSoBanh > 0 &&
+      splitSoBanh <= splitMaxBanh &&
+      soBanh + splitSoBanh <= kienRemaining);
+  const primaryBanhValid = splitEnabled
+    ? (soBanh >= 0 && soBanh <= stepperMax && soBanh + splitSoBanh > 0)
+    : (soBanh > 0 && soBanh <= stepperMax);
+
   const canSaveDraft =
     !!lookup &&
     (lookup.status === "predicted" ||
@@ -859,8 +1038,8 @@ export default function ConfirmKienProductionPage() {
       lookup.status === "partial_kien" ||
       lookup.status === "offline_unknown") &&
     !!effectiveNganId &&
-    soBanh > 0 &&
-    soBanh <= stepperMax &&
+    primaryBanhValid &&
+    splitValid &&
     !!ngaySx &&
     !!ca &&
     !!boc &&
@@ -901,7 +1080,7 @@ export default function ConfirmKienProductionPage() {
     // chưa gửi (mọi người) và kiện của chính máy này đang chờ đồng bộ.
     if (effectiveNap) {
       const code = maLo.trim();
-      const merged = await loadMergedLotNapState(factoryId, code);
+      const merged = await loadMergedLotNapState(factoryId, code, lookup?.loaiCsr || qrCsr);
       const total = lotNapTotalAfter(merged, { [kien.toLowerCase() as NapKien]: effectiveNap });
       if (total > MAX_NAP_PER_LOT && !(await confirmNap([tt("napOverLimitLine", { lo: code, n: total })]))) {
         return;
@@ -911,57 +1090,113 @@ export default function ConfirmKienProductionPage() {
     setDraftSaveError(null);
     try {
       if (!draftKeyRef.current) draftKeyRef.current = crypto.randomUUID();
+      if (splitEnabled && !splitDraftKeyRef.current) splitDraftKeyRef.current = crypto.randomUUID();
 
       const finishSaved = (message: string) => {
         draftKeyRef.current = null;
+        splitDraftKeyRef.current = null;
         setToast({ message, variant: "success" });
         if (!assignedCa) storeCa(ca);
         setView("hub");
       };
 
-      // Ghi vào hàng đợi trên máy TRƯỚC (tab chết giữa chừng cũng không mất), rồi có mạng thì gửi ngay.
-      if (offline.available) {
-        const manualNgan = activeNgans.find((n) => n.id === effectiveNganId);
-        const item = await offline.enqueue({
+      const manualNgan = activeNgans.find((n) => n.id === effectiveNganId);
+      const trimmedNoteQuet = ghiChuQuet.trim() || null;
+      const originToSave = lookup.isNewLot ? (ghiChu.trim() || null) : null;
+
+      type EntryToSave = {
+        id: string;
+        nganId: string;
+        nganMa: string | null;
+        nganTen: string | null;
+        soBanh: number;
+        nap: string | null;
+        isTankSplit: boolean;
+      };
+      const entriesToSave: EntryToSave[] = [];
+      if (soBanh > 0) {
+        entriesToSave.push({
           id: draftKeyRef.current,
-          factoryId,
-          maLo: maLo.trim(),
-          kien,
-          isNewLot: lookup.isNewLot,
           nganId: effectiveNganId,
           nganMa: lookup.nganId ? lookup.nganMa : manualNgan?.ma_ngan ?? null,
           nganTen: lookup.nganId ? lookup.nganTen : manualNgan?.ten_ngan ?? null,
-          loaiCsr: lookup.loaiCsr || "",
-          loaiBanh: Number(lookup.loaiBanh) || 35,
-          dayChuyen: lookup.dayChuyen,
           soBanh,
-          ngaySx,
-          ca,
-          boc,
-          pallet,
-          chiThi: chiThi || null,
-          tham: lookup.tham,
-          ghiChu: lookup.isNewLot ? (ghiChu || null) : null,
           nap: effectiveNap || null,
-          unverified: lookup.status === "offline_unknown",
+          isTankSplit: !!lookup.needsManualNextTank,
         });
-        if (item) {
-          if (!navigator.onLine) {
-            finishSaved(tt("queueSavedOffline"));
+      }
+      if (splitEnabled && splitSoBanh > 0 && splitNganId) {
+        const tank2 = splitCandidateTanks.find((n) => n.id === splitNganId);
+        entriesToSave.push({
+          id: splitDraftKeyRef.current || crypto.randomUUID(),
+          nganId: splitNganId,
+          nganMa: tank2?.ma_ngan ?? null,
+          nganTen: tank2?.ten_ngan ?? null,
+          soBanh: splitSoBanh,
+          nap: entriesToSave.length === 0 ? (effectiveNap || null) : null,
+          isTankSplit: true,
+        });
+      }
+      if (entriesToSave.length === 0) {
+        setDraftSaveError("Số bành phải lớn hơn 0.");
+        return;
+      }
+
+      // Ghi vào hàng đợi trên máy TRƯỚC (tab chết giữa chừng cũng không mất), rồi có mạng thì gửi ngay.
+      if (offline.available) {
+        let allAlreadySaved = true;
+        let savedAnyOffline = false;
+        for (const entry of entriesToSave) {
+          const item = await offline.enqueue({
+            id: entry.id,
+            factoryId,
+            maLo: maLo.trim(),
+            kien,
+            isNewLot: lookup.isNewLot,
+            nganId: entry.nganId,
+            nganMa: entry.nganMa,
+            nganTen: entry.nganTen,
+            loaiCsr: lookup.loaiCsr || "",
+            loaiBanh: Number(lookup.loaiBanh) || 35,
+            dayChuyen: lookup.dayChuyen,
+            soBanh: entry.soBanh,
+            ngaySx,
+            ca,
+            boc,
+            pallet,
+            chiThi: chiThi || null,
+            tham: lookup.tham,
+            ghiChu: originToSave,
+            ghiChuQuet: trimmedNoteQuet,
+            isTankSplit: entry.isTankSplit,
+            nap: entry.nap,
+            unverified: lookup.status === "offline_unknown",
+          });
+          if (!item) {
+            setDraftSaveError(tt("queueSaveFailed"));
             return;
+          }
+          if (!navigator.onLine) {
+            savedAnyOffline = true;
+            continue;
           }
           const outcome = await offline.sendNow(item);
           if (outcome.kind === "ok") {
-            finishSaved(outcome.alreadySaved ? tt("daLuuTamTruocDo") : tt("daLuuTamThanhCong"));
+            if (!outcome.alreadySaved) allAlreadySaved = false;
           } else if (outcome.kind === "error") {
-            // Lỗi nghiệp vụ khi đang có mạng: giữ hành vi cũ — báo ngay trên form, không để lại trên máy.
             await offline.removeItem(item.id);
             setDraftSaveError(outcome.error);
+            return;
           } else {
-            finishSaved(tt("queueSavedOffline"));
+            savedAnyOffline = true;
           }
-          return;
         }
+        if (savedAnyOffline) {
+          finishSaved(tt("queueSavedOffline"));
+        } else {
+          finishSaved(allAlreadySaved ? tt("daLuuTamTruocDo") : tt("daLuuTamThanhCong"));
+        }
+        return;
       }
       if (!navigator.onLine) {
         setDraftSaveError(tt("queueSaveFailed"));
@@ -970,42 +1205,38 @@ export default function ConfirmKienProductionPage() {
 
       // IndexedDB không dùng được (WebView chặn...) ⇒ gửi thẳng như trước.
       const session = await getFreshAuthSession();
-      const result = await saveDraftKien({
-        draftId: draftKeyRef.current,
-        accessToken: session?.access_token ?? null,
-        factoryId,
-        maLo,
-        kien,
-        isNewLot: lookup.isNewLot,
-        nganId: effectiveNganId,
-        loaiCsr: lookup.loaiCsr || "",
-        loaiBanh: Number(lookup.loaiBanh) || 35,
-        dayChuyen: lookup.dayChuyen,
-        soBanh,
-        ngaySx,
-        ca,
-        // Bọc/Pallet/Số chỉ thị giờ luôn cho sửa và luôn gửi lên, kể cả kiện 2-4 của lô đã tồn
-        // tại — mỗi kiện tự ghi lại lựa chọn của mình (xem mục 1 rule 06-module-production.md).
-        boc,
-        pallet,
-        chiThi,
-        tham: lookup.tham,
-        ghiChu: lookup.isNewLot ? (ghiChu || null) : null,
-        nap: effectiveNap || null,
-      });
-      if (!result.success) {
-        setDraftSaveError(result.error);
-        return;
+      let allAlreadySaved = true;
+      for (const entry of entriesToSave) {
+        const result = await saveDraftKien({
+          draftId: entry.id,
+          accessToken: session?.access_token ?? null,
+          factoryId,
+          maLo,
+          kien,
+          isNewLot: lookup.isNewLot,
+          nganId: entry.nganId,
+          loaiCsr: lookup.loaiCsr || "",
+          loaiBanh: Number(lookup.loaiBanh) || 35,
+          dayChuyen: lookup.dayChuyen,
+          soBanh: entry.soBanh,
+          ngaySx,
+          ca,
+          boc,
+          pallet,
+          chiThi,
+          tham: lookup.tham,
+          ghiChu: originToSave,
+          ghiChuQuet: trimmedNoteQuet,
+          isTankSplit: entry.isTankSplit,
+          nap: entry.nap,
+        });
+        if (!result.success) {
+          setDraftSaveError(result.error);
+          return;
+        }
+        if (!result.alreadySaved) allAlreadySaved = false;
       }
-      draftKeyRef.current = null;
-      setToast({
-        message: result.alreadySaved ? tt("daLuuTamTruocDo") : tt("daLuuTamThanhCong"),
-        variant: "success",
-      });
-      // Mục 6: nhớ Ca vừa dùng trên chính thiết bị này làm gợi ý mặc định cho lần quét sau (chỉ
-      // khi tài khoản chưa được gán cứng qua bảng phân công — không ghi đè gợi ý ưu tiên cao hơn).
-      if (!assignedCa) storeCa(ca);
-      setView("hub");
+      finishSaved(allAlreadySaved ? tt("daLuuTamTruocDo") : tt("daLuuTamThanhCong"));
     } catch (err) {
       setDraftSaveError(err instanceof Error ? err.message : "Lỗi không xác định");
     } finally {
@@ -1050,6 +1281,7 @@ export default function ConfirmKienProductionPage() {
     pallet: string[];
     chiThi: string;
     nap: string;
+    ghiChuQuet: string;
   }) => {
     if (!factoryId || !currentUser || !editingDraft) return;
     setDraftEditSaving(true);
@@ -1069,6 +1301,7 @@ export default function ConfirmKienProductionPage() {
         chiThi: input.chiThi || null,
         tham: editingDraft.tham,
         ghiChu: editingDraft.ghiChu,
+        ghiChuQuet: input.ghiChuQuet.trim() || null,
         nap: input.nap || null,
       });
       if (!result.success) {
@@ -1661,13 +1894,52 @@ export default function ConfirmKienProductionPage() {
               </div>
             ) : lookupError || !lookup ? (
               <CardMessage icon={<AlertTriangle size={24} className="text-amber-500" />} text={lookupError || "—"} />
+            ) : lookup.status === "ambiguous" ? (
+              <div className="space-y-4 rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle size={20} className="mt-0.5 shrink-0 text-amber-500" />
+                  <div>
+                    <div className="text-sm font-extrabold text-slate-800">
+                      Mã lô {lookup.maLo} có nhiều chủng loại đang mở
+                    </div>
+                    <p className="mt-0.5 text-xs font-medium text-slate-500">
+                      Tem QR cũ không kèm mã chủng loại. Vui lòng chọn đúng chủng loại đang sản xuất:
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  {(lookup.ambiguousCandidates || []).map((c) => (
+                    <button
+                      key={c.loaiCsr}
+                      type="button"
+                      onClick={() => setQrCsr(c.loaiCsr)}
+                      className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-left transition-colors hover:border-emerald-400 hover:bg-emerald-50"
+                    >
+                      <div>
+                        <div className="text-sm font-extrabold text-slate-800">{c.loaiCsr}</div>
+                        <div className="text-xs font-medium text-slate-500">
+                          {c.dayChuyen || "—"}
+                          {c.nganMa ? ` · Ngăn/Hồ ${c.nganMa}` : ""}
+                        </div>
+                      </div>
+                      <span className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white">
+                        Chọn
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             ) : lookup.status === "not_found" ? (
               <CardMessage icon={<AlertTriangle size={24} className="text-red-500" />} text={tt("khongTimThay")} />
             ) : lookup.status === "produced" ? (
               <div className="space-y-4">
                 <CardMessage
                   icon={<CheckCircle2 size={24} className="text-emerald-600" />}
-                  text={tt("daSanXuatRoi", { kien: lookup.kien, maLo: lookup.maLo })}
+                  text={
+                    lookup.loaiCsr
+                      ? `[${lookup.loaiCsr}] ${tt("daSanXuatRoi", { kien: lookup.kien, maLo: lookup.maLo })}`
+                      : tt("daSanXuatRoi", { kien: lookup.kien, maLo: lookup.maLo })
+                  }
                 />
                 <button
                   type="button"
@@ -1934,30 +2206,93 @@ export default function ConfirmKienProductionPage() {
                 )}
 
                 {!lookup.nganId && (
-                  <Field label={tt("chonNganNguon")} icon={<Warehouse size={13} />}>
+                  <Field
+                    label={
+                      lookup.needsManualNextTank
+                        ? tt("hoTiepTheo")
+                        : tt("chonNganNguon")
+                    }
+                    icon={<Warehouse size={13} />}
+                  >
                     <select
                       value={manualNganId}
                       onChange={(e) => setManualNganId(e.target.value)}
                       className={highlightFieldClassAmber}
                     >
-                      <option value="">{tt("chonNgan")}</option>
-                      {activeNgans.map((n) => (
-                        <option key={n.id} value={n.id}>
-                          {n.ma_ngan} — {n.ten_ngan}
-                        </option>
-                      ))}
+                      <option value="">{lookup.latexConstraint?.isLatex ? tt("chonHoTiepTheo") : tt("chonNgan")}</option>
+                      {activeNgans.map((n) => {
+                        const remB =
+                          n.remainingKg !== undefined
+                            ? Math.max(0, Math.floor((n.remainingKg + 1e-6) / loaiBanhNum))
+                            : null;
+                        return (
+                          <option key={n.id} value={n.id} disabled={remB !== null && remB <= 0}>
+                            {n.ma_ngan}
+                            {n.ten_ngan ? ` — ${n.ten_ngan}` : ""}
+                            {n.remainingKg !== undefined
+                              ? ` · còn ${Math.round(n.remainingKg).toLocaleString("vi-VN")} kg (≤ ${remB} bành)`
+                              : ""}
+                          </option>
+                        );
+                      })}
                     </select>
                   </Field>
                 )}
                 {lookup.nganId && (
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <div className="flex items-center gap-2 rounded-xl border-2 border-emerald-200 bg-emerald-50/50 px-3.5 py-3">
                       <Warehouse size={16} className="shrink-0 text-emerald-500" />
                       <span className="text-[15.4px] font-bold text-slate-500">{tt(lookup.dayChuyen === "Mủ nước" ? "hoNguon" : "nganNguon")}: </span>
                       <span className="min-w-0 flex-1 truncate text-[15.4px] font-extrabold text-slate-800">
                         {lookup.nganMa || "—"} {lookup.nganTen ? `— ${lookup.nganTen}` : ""}
                       </span>
+                      {lookup.latexConstraint?.canShowSplitTank && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSplitEnabled((prev) => {
+                              const next = !prev;
+                              if (next && !splitNganId) {
+                                const sug = lookup.latexConstraint?.suggestedSecondTankId;
+                                if (sug && splitCandidateTanks.some((t) => t.id === sug)) {
+                                  setSplitNganId(sug);
+                                } else if (splitCandidateTanks.length === 1) {
+                                  setSplitNganId(splitCandidateTanks[0].id);
+                                }
+                              }
+                              return next;
+                            });
+                          }}
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition-colors ${
+                            splitEnabled
+                              ? "border border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
+                              : "bg-sky-600 text-white shadow-sm hover:bg-sky-700"
+                          }`}
+                        >
+                          <Scissors size={13} />
+                          {splitEnabled ? tt("huyTachHo") : tt("tachHo")}
+                        </button>
+                      )}
                     </div>
+                    {lookup.latexConstraint?.isLatex && lookup.latexConstraint.tankRemainingKg !== null && (
+                      <div
+                        className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+                          stepperMax <= 0
+                            ? "border-red-300 bg-red-50 text-red-700"
+                            : lookup.latexConstraint.canShowSplitTank
+                              ? "border-sky-200 bg-sky-50 text-sky-800"
+                              : "border-emerald-200 bg-emerald-50/70 text-emerald-800"
+                        }`}
+                      >
+                        {stepperMax <= 0
+                          ? tt("hoHetQuyKho", { ho: lookup.nganMa || "—" })
+                          : tt("hoConLaiHint", {
+                              ho: lookup.nganMa || "—",
+                              kg: Math.round(lookup.latexConstraint.tankRemainingKg).toLocaleString("vi-VN"),
+                              banh: stepperMax,
+                            })}
+                      </div>
+                    )}
                     {lookup.transferredFromNganMa && (
                       <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800">
                         Đã chuyển ngăn {lookup.transferredFromNganMa} → {lookup.nganMa || "?"} — tem giấy có thể còn ghi ngăn cũ.
@@ -1972,6 +2307,88 @@ export default function ConfirmKienProductionPage() {
                         <ArrowLeftRight size={12} /> {tt("doiNganHuongDan")}
                       </a>
                     )}
+                  </div>
+                )}
+
+                {splitEnabled && lookup.latexConstraint?.canShowSplitTank && (
+                  <div className="space-y-3 rounded-2xl border-2 border-sky-300 bg-sky-50/70 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-sky-800">
+                        <Scissors size={13} /> {tt("hoTiepTheo")}
+                      </span>
+                      <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-sky-700">
+                        {soBanh + splitSoBanh}/{maxPerKien} {tt("banhUnit")}
+                      </span>
+                    </div>
+                    <select
+                      value={splitNganId}
+                      onChange={(e) => setSplitNganId(e.target.value)}
+                      className="w-full rounded-xl border border-sky-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-sky-500"
+                    >
+                      <option value="">{tt("chonHoTiepTheo")}</option>
+                      {splitCandidateTanks.map((n) => {
+                        const remB =
+                          n.remainingKg !== undefined
+                            ? Math.max(0, Math.floor((n.remainingKg + 1e-6) / loaiBanhNum))
+                            : null;
+                        return (
+                          <option key={n.id} value={n.id}>
+                            {n.ma_ngan}
+                            {n.ten_ngan ? ` — ${n.ten_ngan}` : ""}
+                            {n.remainingKg !== undefined
+                              ? ` · còn ${Math.round(n.remainingKg).toLocaleString("vi-VN")} kg (≤ ${remB} bành)`
+                              : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {splitNganId && (
+                      <div>
+                        <div className="mb-1 text-xs font-bold text-sky-800">{tt("soBanhHo2")}</div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSplitSoBanh((v) => Math.max(0, v - 1))}
+                            disabled={splitSoBanh <= 0}
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-300 bg-white font-bold text-sky-700 disabled:opacity-40"
+                          >
+                            <Minus size={16} />
+                          </button>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            max={splitMaxBanh}
+                            value={splitSoBanh === 0 ? "" : splitSoBanh}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === "") {
+                                setSplitSoBanh(0);
+                                return;
+                              }
+                              const parsed = Math.floor(Number(raw));
+                              if (!Number.isFinite(parsed)) return;
+                              setSplitSoBanh(Math.max(0, Math.min(splitMaxBanh, parsed)));
+                            }}
+                            className="w-20 rounded-xl border border-sky-300 bg-white py-1.5 text-center text-lg font-extrabold text-slate-800 outline-none focus:border-sky-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setSplitSoBanh((v) => Math.min(splitMaxBanh, v + 1))}
+                            disabled={splitSoBanh >= splitMaxBanh}
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-300 bg-white font-bold text-sky-700 disabled:opacity-40"
+                          >
+                            <Plus size={16} />
+                          </button>
+                          <span className="text-xs font-semibold text-sky-700">
+                            tối đa {splitMaxBanh} {tt("banhUnit")}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                    <p className="text-[11px] font-medium text-sky-700/90">
+                      {tt("hoTachHint", { max: kienRemaining })}
+                    </p>
                   </div>
                 )}
 
@@ -2033,18 +2450,31 @@ export default function ConfirmKienProductionPage() {
                   <div className="text-xs text-slate-400">{tt("lotExistsNote")}</div>
                 )}
 
-                {/* Danh mục ghi chú tải từ server ⇒ ẩn khi mất mạng (ghi chú không bắt buộc). */}
-                {lookup.isNewLot && isOnline && (
-                  <Field label={tt("ghiChu")}>
-                    <RequiredNoteSelect
-                      factoryId={factoryId}
-                      value={ghiChu}
-                      onChange={setGhiChu}
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-500"
-                      onError={setDraftSaveError}
-                    />
-                  </Field>
-                )}
+                {/* Mã nguồn gốc: tự động điền từ hồ/ngăn hoặc hậu tố, chỉ đọc — không cho gõ bừa vào danh mục required_notes. */}
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Tag size={14} className="shrink-0 text-slate-400" />
+                    <span className="text-xs font-bold text-slate-500">{tt("maNguonGoc")}:</span>
+                    <span className="truncate text-sm font-extrabold text-slate-800">
+                      {ghiChu.trim() || tt("nongTruongDefault")}
+                    </span>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                    {tt("maNguonGocAuto")}
+                  </span>
+                </div>
+
+                {/* Ghi chú văn bản tự do thật (lưu vào ghi_chu_quet, tách biệt hoàn toàn với Mã nguồn gốc). */}
+                <Field label={tt("ghiChu")}>
+                  <input
+                    type="text"
+                    value={ghiChuQuet}
+                    onChange={(e) => setGhiChuQuet(e.target.value)}
+                    placeholder={tt("ghiChuPlaceholder")}
+                    maxLength={240}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-emerald-500"
+                  />
+                </Field>
 
                 {draftSaveError && (
                   <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm font-semibold text-red-600">
@@ -2155,6 +2585,7 @@ export default function ConfirmKienProductionPage() {
             chiThi: editingQueueItem.chiThi,
             tham: editingQueueItem.tham,
             ghiChu: editingQueueItem.ghiChu,
+            ghiChuQuet: editingQueueItem.ghiChuQuet ?? null,
             nap: editingQueueItem.nap ?? null,
             createdAt: editingQueueItem.scannedAt,
           }}
@@ -2171,6 +2602,7 @@ export default function ConfirmKienProductionPage() {
               ...item,
               ...input,
               chiThi: input.chiThi || null,
+              ghiChuQuet: input.ghiChuQuet.trim() || null,
               nganMa: ngan ? ngan.ma_ngan : input.nganId === item.nganId ? item.nganMa : null,
               nganTen: ngan ? ngan.ten_ngan : input.nganId === item.nganId ? item.nganTen : null,
             });
@@ -2243,6 +2675,7 @@ type PendingDraftGroup = {
   totalSoBanh: number;
   nganLabel: string;
   caLetters: string;
+  ghiChuQuetList: string[];
 };
 
 // Dồn các nháp CHƯA gửi cùng lô + pallet + loại bành + chủng loại (CSR) + bọc thành 1 dòng hiển
@@ -2281,11 +2714,12 @@ function HubRowMeta({ items }: { items: { icon: React.ReactNode; label: string; 
 function groupPendingDrafts(drafts: ConfirmDraftRow[]): PendingDraftGroup[] {
   const map = new Map<
     string,
-    { maLo: string; draftIds: string[]; kienSet: Set<string>; totalSoBanh: number; nganSet: Set<string>; caSet: Set<string> }
+    { maLo: string; draftIds: string[]; kienSet: Set<string>; totalSoBanh: number; nganSet: Set<string>; caSet: Set<string>; noteSet: Set<string> }
   >();
   for (const d of drafts) {
     const palletKey = [...(d.pallet || [])].sort().join(",");
     const key = `${d.maLo}||${d.loaiCsr}||${d.loaiBanh}||${d.boc || ""}||${palletKey}||${d.nganId || d.nganMa || ""}||${d.nap || ""}`;
+    const noteText = (d.ghiChuQuet || "").trim();
     const existing = map.get(key);
     if (existing) {
       existing.draftIds.push(d.id);
@@ -2293,7 +2727,10 @@ function groupPendingDrafts(drafts: ConfirmDraftRow[]): PendingDraftGroup[] {
       existing.kienSet.add(d.kien);
       if (d.nganMa) existing.nganSet.add(d.nganMa);
       existing.caSet.add(d.ca);
+      if (noteText) existing.noteSet.add(noteText);
     } else {
+      const noteSet = new Set<string>();
+      if (noteText) noteSet.add(noteText);
       map.set(key, {
         maLo: d.maLo,
         draftIds: [d.id],
@@ -2301,6 +2738,7 @@ function groupPendingDrafts(drafts: ConfirmDraftRow[]): PendingDraftGroup[] {
         totalSoBanh: d.soBanh,
         nganSet: new Set(d.nganMa ? [d.nganMa] : []),
         caSet: new Set([d.ca]),
+        noteSet,
       });
     }
   }
@@ -2312,6 +2750,7 @@ function groupPendingDrafts(drafts: ConfirmDraftRow[]): PendingDraftGroup[] {
     totalSoBanh: g.totalSoBanh,
     nganLabel: g.nganSet.size > 0 ? [...g.nganSet].join(", ") : "—",
     caLetters: [...g.caSet].sort().join("/"),
+    ghiChuQuetList: [...g.noteSet],
   }));
 }
 
@@ -2487,6 +2926,11 @@ function HubView({
                       { icon: <Sun size={13} />, label: tt("caSanXuat"), text: tt("plCaShort", { ca: g.caLetters }) },
                     ]}
                   />
+                  {g.ghiChuQuetList.length > 0 && (
+                    <div className="mt-1 truncate text-[11px] font-medium text-amber-700" title={g.ghiChuQuetList.join("; ")}>
+                      Ghi chú: {g.ghiChuQuetList.join("; ")}
+                    </div>
+                  )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {/* Sửa chỉ khả dụng khi nhóm hiển thị đúng 1 draft gốc — 1 nhóm gộp nhiều kiện
@@ -2620,6 +3064,11 @@ function HubView({
                         { icon: <Clock size={13} />, label: formatHMS(h.createdAt), text: formatHMS(h.createdAt) },
                       ]}
                     />
+                    {h.ghiChuQuet && (
+                      <div className="mt-1 truncate text-[11px] font-medium text-amber-700" title={h.ghiChuQuet}>
+                        Ghi chú: {h.ghiChuQuet}
+                      </div>
+                    )}
                   </div>
                   {deleteConfirmId === h.transactionId ? (
                     <div className="flex shrink-0 items-center gap-1">
@@ -3242,6 +3691,7 @@ function EditDraftModal({
     pallet: string[];
     chiThi: string;
     nap: string;
+    ghiChuQuet: string;
   }) => void;
 }) {
   const [nganId, setNganId] = useState(draft.nganId || "");
@@ -3252,6 +3702,7 @@ function EditDraftModal({
   const [pallet, setPallet] = useState<string[]>(draft.pallet || []);
   const [nap, setNap] = useState<string>(draft.nap || "");
   const [chiThi, setChiThi] = useState(draft.chiThi || "");
+  const [ghiChuQuet, setGhiChuQuet] = useState(draft.ghiChuQuet || "");
   const [nganOptions, setNganOptions] = useState<ActiveNganOption[]>(() => {
     const current = draft.nganId
       ? [{ id: draft.nganId, ma_ngan: draft.nganMa || "—", ten_ngan: draft.nganTen || "", loai_nl: "" }]
@@ -3410,6 +3861,16 @@ function EditDraftModal({
               ))}
             </select>
           </Field>
+          <Field label={tt("ghiChu")}>
+            <input
+              type="text"
+              value={ghiChuQuet}
+              onChange={(e) => setGhiChuQuet(e.target.value)}
+              placeholder={tt("ghiChuPlaceholder")}
+              maxLength={240}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
+            />
+          </Field>
         </div>
 
         {error && (
@@ -3431,7 +3892,17 @@ function EditDraftModal({
             type="button"
             disabled={!canSave || saving}
             onClick={() =>
-              onSave({ nganId, ca, ngaySx, soBanh, boc, pallet, chiThi, nap: palletNeedsNap(packaging, palletComps, pallet) ? nap : "" })
+              onSave({
+                nganId,
+                ca,
+                ngaySx,
+                soBanh,
+                boc,
+                pallet,
+                chiThi,
+                nap: palletNeedsNap(packaging, palletComps, pallet) ? nap : "",
+                ghiChuQuet,
+              })
             }
             className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
           >

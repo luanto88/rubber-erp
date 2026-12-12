@@ -576,6 +576,9 @@ Vi du:
   tổ đánh đông kho KDD + tự lập/huỷ phiếu xuất X-HO + chặn huỷ tay X-HO ở Kho + tab Hóa chất) ĐÃ CODE, CHƯA commit — chạy
   `20261256_latex_tank_chemicals.sql` → `20261257_latex_2b_fixes_and_msds.sql` → `20261258_latex_2b_pr0015_lots.sql` → `20261260_latex_2b_chung_nhan_and_slots.sql` test localhost PASS.
   2026-12-11 (2C + HAS): Đợt 2C (định mức HAS theo mùa `has_kg_per_tan = 1,5 kg/tấn` cho CV50/CV60 ở Ngưỡng kiểm hồ + tự điền form hồ; Phiếu F04 `NMCB-QT01-F04` A4 ngang theo mẫu `F04.png` + Cân đối thành phẩm + Duyệt 2 lần quyền `storage.latex_f04_approve` + Bản cứng `approval_snapshots` & đẩy ISO `iso_generated_records` + trang `/dashboard/storage/f04/[ngay]` + chuông thông báo) ĐÃ CODE, CHƯA commit — chạy `20261261_latex_f04.sql` TRƯỚC deploy, rồi test tay (rule 32 mục "Đợt 2C").
+  2026-12-12: sửa sau test 2C (NH3 cấp xe / ghi ngược Sản lượng tách dây chuyền / chặn trùng chuyến / form hồ "Lưu & đóng hồ" /
+  phân rã dự đoán / ảnh phiếu điều xe song ngữ) — migration 20261265 → 20261267 ĐÃ CHẠY, dữ liệu 10/12 đã sửa, ĐÃ push main.
+  Việc còn treo + Đợt 5 (định mức tách nguồn NT/TM/GC + Mẫu 4b): `.claude/plans/ban-giao-mu-nuoc-sau-2c-2026-12-12.md`.
 
 ## Nhật ký các phiên cũ
 
@@ -584,5 +587,6 @@ Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguy�
 
 ## Prompt mở đầu phiên sau
 
+Mủ nước / Định mức Đợt 5: "Prompt mở đầu phiên sau" trong `.claude/plans/ban-giao-mu-nuoc-sau-2c-2026-12-12.md`.
 Dùng "Prompt phiên sau" trong `.claude/plans/ban-giao-khac-phuc-2026-11-30.md` (kế hoạch khắc phục: test GĐ7 + GĐ10 → commit). Rà soát D:
 "Prompt phiên sau (D)" trong `.claude/plans/ban-giao-u11-kpi-2026-11-28.md` (chỉ khi đã có file quyết định rà soát).

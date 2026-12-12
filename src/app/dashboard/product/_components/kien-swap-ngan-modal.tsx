@@ -22,11 +22,12 @@ type Props = {
   factoryId: string
   maLo: string
   kien: KienLetter
+  loaiCsr?: string | null
   onClose: () => void
   onSwapped: (message: string) => void
 }
 
-export function KienSwapNganModal({ lang, factoryId, maLo, kien, onClose, onSwapped }: Props) {
+export function KienSwapNganModal({ lang, factoryId, maLo, kien, loaiCsr, onClose, onSwapped }: Props) {
   const tt = (key: string, vars?: Record<string, string | number>) => t(lang, key, vars)
   const [ctx, setCtx] = useState<KienSwapContext | null>(null)
   const [loading, setLoading] = useState(true)
@@ -40,7 +41,7 @@ export function KienSwapNganModal({ lang, factoryId, maLo, kien, onClose, onSwap
       setError(null)
       try {
         const session = await getFreshAuthSession()
-        const result = await loadKienSwapContext(session?.access_token ?? null, factoryId, maLo, kien)
+        const result = await loadKienSwapContext(session?.access_token ?? null, factoryId, maLo, kien, loaiCsr)
         if (alive) setCtx(result)
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : "Không tải được danh sách ngăn.")
@@ -52,7 +53,7 @@ export function KienSwapNganModal({ lang, factoryId, maLo, kien, onClose, onSwap
     return () => {
       alive = false
     }
-  }, [factoryId, maLo, kien])
+  }, [factoryId, maLo, kien, loaiCsr])
 
   const handlePick = async (o: SwappableNganOption) => {
     if (!o.fits || savingId) return
@@ -65,6 +66,7 @@ export function KienSwapNganModal({ lang, factoryId, maLo, kien, onClose, onSwap
         factoryId,
         maLo,
         kien,
+        loaiCsr,
         newNganId: o.id,
       })
       if (!result.success) {

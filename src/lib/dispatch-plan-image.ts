@@ -1,5 +1,6 @@
 // Ảnh "Phiếu điều xe" bản KẾ HOẠCH (lập tối hôm trước, gửi tài xế/đội) — mô phỏng mẫu giấy
-// cung_cap_dl/dieu_xe.jpg. Chỉ chạy ở trình duyệt: vẽ bằng Canvas 2D để trình duyệt tự shaping
+// cung_cap_dl/dieu_xe.jpg; đầu phiếu song ngữ theo cung_cap_dl/MN/Phiếu điều xe.pdf (2026-12-12),
+// Mủ nước: "Phiên trút" + cột "NH3 cấp". Chỉ chạy ở trình duyệt: vẽ bằng Canvas 2D để trình duyệt tự shaping
 // chữ Khmer ở dòng tiêu đề (jsPDF không làm được). KHÔNG dùng cho chứng từ ký (đó là "PDF ngày").
 
 import { compareDoiNho, type DiemGN } from "@/lib/dispatch-master"
@@ -14,6 +15,8 @@ export type DispatchPlanTrip = {
   lo_trinh?: string[]
   so_km?: number | string
   ghi_chu_tu_do?: string
+  nh3_cap?: string | number
+  nh3_c_pct?: string | number
 }
 
 export type DispatchPlanImageOptions = {
@@ -23,6 +26,26 @@ export type DispatchPlanImageOptions = {
   points: DiemGN[]
   factoryName: string
   factoryNameKhmer?: string | null
+  /** "Mủ tạp" | "Mủ nước" — Mủ nước đổi "Phiên bốc" → "Phiên trút" và thêm cột "NH3 cấp". */
+  dayChuyen?: string | null
+}
+
+// Chữ song ngữ đầu phiếu theo mẫu cung_cap_dl/MN/Phiếu điều xe.pdf
+const KH_DOI_XE = "ក្រុមរថយន្ត និងគ្រឿងចក្រ"
+const KH_TITLE = "ប័ណ្ណបញ្ជាប្រើប្រាស់រថយន្ត ថ្ងៃទី៖"
+
+/** "NHÀ MÁY CHẾ BIẾN CAO SU PHƯỚC HÒA KAMPONG THOM" từ factories.name (không lặp nếu tên đã có "NHÀ MÁY"). */
+function factoryHeadingVi(name: string): string {
+  const up = (name || "").trim().toUpperCase()
+  if (!up) return ""
+  return up.startsWith("NHÀ MÁY") ? up : `NHÀ MÁY CHẾ BIẾN CAO SU ${up}`
+}
+
+function nh3Text(row: DispatchPlanTrip): string {
+  const cap = Number(String(row.nh3_cap ?? "").replace(",", "."))
+  if (!(cap > 0)) return ""
+  const c = Number(String(row.nh3_c_pct ?? "").replace(",", ".")) || 5
+  return `${cap.toLocaleString("vi-VN")} (${c.toLocaleString("vi-VN")}%)`
 }
 
 const SCALE = 2
@@ -38,6 +61,7 @@ type TripBlock = {
   soXe: string
   taiXe: string
   km: string
+  nh3: string
   ghiChu: string
   ghiChuLines: string[]
   sortDoi: number
@@ -63,8 +87,28 @@ function ensureKhmerFont(): Promise<void> {
 
 function formatTitleDate(ngay: string) {
   const iso = ngay.includes("/") ? ngay.split("/").reverse().join("-") : ngay
-  const [y, m, d] = iso.split("-")
-  return y && m && d ? `${d}.${m}.${y}` : ngay
+  const [y, m, d] = iso.slice(0, 10).split("-")
+  return y && m && d ? `${d}/${m}/${y}` : ngay
+}
+
+/** Vẽ 1 dòng gồm phần Khmer (font Khmer) nối phần Việt; align = vị trí x là mép trái hay tâm của cả dòng. */
+function drawMixedLine(
+  ctx: CanvasRenderingContext2D,
+  parts: Array<{ text: string; font: string }>,
+  x: number,
+  y: number,
+  align: "left" | "center",
+) {
+  const list = parts.filter((p) => p.text)
+  const widthsOf = list.map((p) => { ctx.font = p.font; return ctx.measureText(p.text).width })
+  const total = widthsOf.reduce((a, b) => a + b, 0)
+  let cx = align === "center" ? x - total / 2 : x
+  ctx.textAlign = "left"
+  list.forEach((p, i) => {
+    ctx.font = p.font
+    ctx.fillText(p.text, cx, y)
+    cx += widthsOf[i]
+  })
 }
 
 function shortPhien(phien: string[]) {
@@ -114,6 +158,7 @@ function buildBlocks(rows: DispatchPlanTrip[], points: DiemGN[]): TripBlock[] {
       soXe: row.so_xe,
       taiXe: row.tai_xe || "",
       km: kmNum > 0 ? (Math.round(kmNum * 10) / 10).toLocaleString("vi-VN") : "",
+      nh3: nh3Text(row),
       ghiChu: row.ghi_chu_tu_do || "",
       ghiChuLines: [],
       sortDoi: sorted[0]?.doi || 999,
@@ -176,8 +221,13 @@ export async function renderDispatchPlanImage(opts: DispatchPlanImageOptions): P
   const padX = 10
   const lineH = 26
 
-  const headers = ["Đội lớn", "Đội nhỏ", "Phiên bốc", "Điểm", "Lộ trình", "Số xe", "Tên tài xế", "km", "Ghi chú"]
-  const minW = [64, 64, 78, 90, 130, 64, 140, 50, 170]
+  const isLatex = (opts.dayChuyen || "").trim() === "Mủ nước"
+  const headers = isLatex
+    ? ["Đội lớn", "Đội nhỏ", "Phiên trút", "Điểm", "Lộ trình", "Số xe", "Tên tài xế", "km", "NH3 cấp", "Ghi chú"]
+    : ["Đội lớn", "Đội nhỏ", "Phiên bốc", "Điểm", "Lộ trình", "Số xe", "Tên tài xế", "km", "Ghi chú"]
+  const minW = isLatex ? [64, 64, 78, 90, 130, 64, 140, 50, 80, 170] : [64, 64, 78, 90, 130, 64, 140, 50, 170]
+  const NH3_COL = isLatex ? 8 : -1
+  const NOTE_COL = headers.length - 1
   const widths = minW.slice()
   const fit = (col: number, text: string, bold = false) => {
     mctx.font = bold ? headerFont : bodyFont
@@ -189,16 +239,33 @@ export async function renderDispatchPlanImage(opts: DispatchPlanImageOptions): P
       fit(0, s.doi); fit(1, s.doiNho); fit(2, s.phien); fit(3, s.diem)
     }
     fit(4, b.loTrinh); fit(5, b.soXe); fit(6, b.taiXe); fit(7, b.km)
+    if (NH3_COL >= 0) fit(NH3_COL, b.nh3)
   }
   // Ghi chú: giới hạn bề ngang, xuống dòng tối đa 3 dòng.
-  widths[8] = Math.min(Math.max(widths[8], 170), 260)
+  widths[NOTE_COL] = Math.min(Math.max(widths[NOTE_COL], 170), 260)
   widths[4] = Math.min(widths[4], 260)
   mctx.font = bodyFont
-  for (const b of blocks) b.ghiChuLines = wrapText(mctx, b.ghiChu, widths[8] - padX * 2, 3)
+  for (const b of blocks) b.ghiChuLines = wrapText(mctx, b.ghiChu, widths[NOTE_COL] - padX * 2, 3)
+
+  // Đầu phiếu song ngữ (mẫu cung_cap_dl/MN/Phiếu điều xe.pdf) — bảng phải đủ rộng chứa dòng tiêu đề.
+  const headVi = factoryHeadingVi(opts.factoryName)
+  const khLine1 = opts.factoryNameKhmer ? `${opts.factoryNameKhmer}/` : ""
+  const lineFontKh = `15px ${FONT_KH}`
+  const lineFontVi = `15px ${FONT_VI}`
+  const titleFontKh = `18px ${FONT_KH}`
+  const titleFontVi = `bold 18px ${FONT_VI}`
+  const titleVi = `/Phiếu điều xe ngày: ${formatTitleDate(opts.ngay)}`
+  const measure = (parts: Array<{ text: string; font: string }>) =>
+    parts.reduce((s, p) => { mctx.font = p.font; return s + mctx.measureText(p.text).width }, 0)
+  const titleW = measure([{ text: KH_TITLE, font: titleFontKh }, { text: titleVi, font: titleFontVi }])
+  const head1W = measure([{ text: khLine1, font: lineFontKh }, { text: headVi, font: lineFontVi }])
+  const minTableW = Math.max(titleW, head1W) + 40
+  const sumW = widths.reduce((a, b) => a + b, 0)
+  if (sumW < minTableW) widths[NOTE_COL] += Math.ceil(minTableW - sumW)
 
   const tableW = widths.reduce((a, b) => a + b, 0)
   const margin = 20
-  const titleBlockH = 78
+  const titleBlockH = 112
   const headerRowH = 34
 
   const blockHeights = blocks.map((b) => Math.max(b.sub.length * lineH, b.ghiChuLines.length * (lineH - 6) + 8))
@@ -217,19 +284,15 @@ export async function renderDispatchPlanImage(opts: DispatchPlanImageOptions): P
   ctx.fillRect(0, 0, canvasW, canvasH)
   ctx.textBaseline = "middle"
 
-  // Tiêu đề 2 dòng góc trái
+  // Góc trái: tên nhà máy + Đội xe cơ khí (song ngữ Khmer/Việt)
   ctx.fillStyle = "#000000"
-  ctx.textAlign = "left"
-  ctx.font = `17px ${FONT_VI}`
-  ctx.fillText(opts.factoryName || "", margin, margin + 12)
-  if (opts.factoryNameKhmer) {
-    ctx.font = `bold 16px ${FONT_KH}`
-    ctx.fillText(opts.factoryNameKhmer, margin, margin + 36)
+  drawMixedLine(ctx, [{ text: khLine1, font: lineFontKh }, { text: headVi, font: lineFontVi }], margin, margin + 12, "left")
+  drawMixedLine(ctx, [{ text: `${KH_DOI_XE}/`, font: lineFontKh }, { text: "Đội xe cơ khí", font: `bold 15px ${FONT_VI}` }], margin, margin + 36, "left")
+  // Giữa: "<Khmer>/Phiếu điều xe ngày: dd/mm/yyyy" + "Dây chuyền: …"
+  drawMixedLine(ctx, [{ text: KH_TITLE, font: titleFontKh }, { text: titleVi, font: titleFontVi }], margin + tableW / 2, margin + 66, "center")
+  if (opts.dayChuyen) {
+    drawMixedLine(ctx, [{ text: `Dây chuyền: ${opts.dayChuyen}`, font: `bold 16px ${FONT_VI}` }], margin + tableW / 2, margin + 92, "center")
   }
-  // Giữa: "Điều xe dd.mm.yyyy"
-  ctx.textAlign = "center"
-  ctx.font = `bold 19px ${FONT_VI}`
-  ctx.fillText(`Điều xe ${formatTitleDate(opts.ngay)}`, margin + tableW / 2, margin + titleBlockH - 14)
 
   const x0 = margin
   const colX: number[] = []
@@ -276,6 +339,7 @@ export async function renderDispatchPlanImage(opts: DispatchPlanImageOptions): P
     cellText(b.soXe, 5, y, h)
     cellText(b.taiXe, 6, y, h)
     cellText(b.km, 7, y, h)
+    if (NH3_COL >= 0) cellText(b.nh3, NH3_COL, y, h)
     if (b.ghiChuLines.length > 0) {
       ctx.font = bodyFont
       ctx.fillStyle = "#000000"
@@ -283,7 +347,7 @@ export async function renderDispatchPlanImage(opts: DispatchPlanImageOptions): P
       const lh = lineH - 6
       const startY = y + h / 2 - ((b.ghiChuLines.length - 1) * lh) / 2
       b.ghiChuLines.forEach((line, li) => {
-        ctx.fillText(line, colX[8] + widths[8] / 2, startY + li * lh, widths[8] - 4)
+        ctx.fillText(line, colX[NOTE_COL] + widths[NOTE_COL] / 2, startY + li * lh, widths[NOTE_COL] - 4)
       })
     }
     y += h

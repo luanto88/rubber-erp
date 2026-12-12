@@ -32,6 +32,7 @@ import {
   approveLatexF04TiepNhan,
   closeLatexTank,
   deleteLatexTank,
+  loadTankChemicalKgMap,
   LATEX_TANK_POSITIONS,
   loadLatexDayApprovals,
   loadLatexTankRows,
@@ -41,7 +42,8 @@ import {
   type LatexTankRow,
 } from "@/lib/latex/tanks-client"
 import type { LatexDayApproval } from "@/lib/latex/f04-model"
-import { productionStartAt } from "@/lib/latex/schedule"
+import { isCvGrade, productionStartAt } from "@/lib/latex/schedule"
+import { tankMissingFields } from "@/lib/latex/tank-completeness"
 import { LatexTankForm, fmtTime } from "./latex-tank-form"
 import { LatexLp152Stats } from "./latex-lp152-stats"
 import { LatexMooneyDashboard } from "./latex-mooney-dashboard"
@@ -101,6 +103,22 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal, chun
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<{ ok: boolean; text: string; warn?: boolean } | null>(null)
   const [syncingId, setSyncingId] = useState<string | null>(null)
+  const [chemKgByTank, setChemKgByTank] = useState<Map<string, { acid_formic: number; has: number }> | null>(new Map())
+
+  /** Mục còn thiếu để Đóng hồ (rỗng ⇒ đủ). Khớp form hồ (tank-completeness.ts). */
+  const missingOf = useCallback((row: LatexTankRow): string[] => {
+    const t = row.tank
+    if (!t) return ["hồ"]
+    return tankMissingFields({
+      csr: t.csr_du_kien,
+      isCv: isCvGrade(t.csr_du_kien),
+      trucks: row.trucks.map((x) => ({ so_xe: x.so_xe || "", chuyen: Number(x.chuyen) || 1, kl: Number(x.khoi_luong_kg), nm: x.drc_nha_may_pct, qc: x.drc_qlcl_pct ?? null })),
+      batDauRot: t.gio_bat_dau_rot, soMuong: t.so_muong, gioCan1: t.gio_can_du_kien_1,
+      theTich: t.the_tich_lit, drcHo: t.drc_ho_pct, phDau: t.ph_dau, phHas: t.ph_co_has, mooney: t.mooney_test_nhanh, cFormic: t.c_formic_pct,
+      troughs: row.troughs.map((x) => ({ so_muong: x.so_muong, ma: x.ma_muong, la_bot: x.la_bot })),
+      chemKg: chemKgByTank ? (chemKgByTank.get(t.id) || { acid_formic: 0, has: 0 }) : null,
+    })
+  }, [chemKgByTank])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -113,6 +131,9 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal, chun
       ])
       setRows(tankList)
       setDayApprovals(approvalsMap)
+      // Lượng hóa chất theo hồ — chỉ để kiểm "đủ thông tin" trước khi cho Đóng hồ (lỗi ⇒ không kiểm hóa chất)
+      const receivingIds = tankList.filter((r) => r.tank && r.ngan.trang_thai === STORAGE_STATUS_RECEIVING).map((r) => r.tank!.id)
+      setChemKgByTank(receivingIds.length ? await loadTankChemicalKgMap(factoryId, receivingIds).catch(() => null) : new Map())
     } catch (e) {
       setLoadError((e as Error).message)
     } finally {
@@ -433,9 +454,14 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal, chun
                       onToggle={() => setExpanded((prev) => { const n = new Set(prev); if (n.has(ngan.id)) n.delete(ngan.id); else n.add(ngan.id); return n })}
                       endCell={
                         <IconActionGroup>
-                          {tank && status === STORAGE_STATUS_RECEIVING && canEdit && (
-                            <button onClick={(e) => { e.stopPropagation(); setConfirm({ kind: "close", row }) }} className="rounded-lg px-2 py-1 text-xs font-bold text-brand-700 hover:bg-brand-50">Đóng hồ</button>
-                          )}
+                          {tank && status === STORAGE_STATUS_RECEIVING && canEdit && (() => {
+                            const miss = missingOf(row)
+                            return miss.length === 0 ? (
+                              <button onClick={(e) => { e.stopPropagation(); setConfirm({ kind: "close", row }) }} className="rounded-lg px-2 py-1 text-xs font-bold text-brand-700 hover:bg-brand-50">Đóng hồ</button>
+                            ) : (
+                              <span title={`Chưa đủ thông tin để đóng hồ — còn thiếu: ${miss.join(", ")}`} className="cursor-help rounded-lg px-2 py-1 text-xs font-semibold text-amber-700">Thiếu thông tin</span>
+                            )
+                          })()}
                           <RowAction kind="view" href={`/dashboard/storage/${ngan.id}`} />
                           {editable && <RowAction kind="edit" label="Sửa hồ" onClick={() => setForm({ row })} />}
                           {tank && canEdit && row.trucks.length > 0 && (
