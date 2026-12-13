@@ -16,12 +16,19 @@ import { LINE_MU_NUOC } from "@/lib/storage-status"
 import { fmt2, parseDecimal, toInputText } from "@/lib/latex/num"
 import type { ParemGroup, ParemVersion } from "@/lib/latex/parem"
 import {
+  DEFAULT_NH3_CAP_LIT,
   DEFAULT_THRESHOLD_VERSION,
   findDuplicatePhDauCsr,
   isValidPh,
   normalizeCsrCode,
+  pickTscFactor,
+  TSC_GROUP_LABEL,
+  TSC_GROUPS,
   type PhDauRuleRow,
   type ThresholdVersion,
+  type TscFactors,
+  type TscGroup,
+  type TscKind,
 } from "@/lib/latex/settings-version"
 import type { ChemicalSlotCode, LatexChemicalConfig } from "@/lib/latex/chemicals"
 import {
@@ -55,6 +62,9 @@ type ThresholdDraft = {
   qkLech: string
   lpTol: string
   hasRate: string
+  nh3Cap: string
+  /** Hệ số TSC → DRC dạng chuỗi nhập: tsc[kind][group] */
+  tsc: Record<TscKind, Record<TscGroup, string>>
   phRows: PhDauDraft[]
 }
 
@@ -68,6 +78,11 @@ const toThresholdDraft = (v: ThresholdVersion, isNew = false): ThresholdDraft =>
   qkLech: toInputText(v.qk_lech_pct),
   lpTol: toInputText(v.lp152_dung_sai),
   hasRate: toInputText(v.has_kg_per_tan ?? 1.5, 2),
+  nh3Cap: toInputText(v.nh3_cap_mac_dinh_lit ?? DEFAULT_NH3_CAP_LIT, 2),
+  tsc: {
+    xe: { nt: toInputText(pickTscFactor(v, "nt", "xe"), 4), tm: toInputText(pickTscFactor(v, "tm", "xe"), 4), gc: toInputText(pickTscFactor(v, "gc", "xe"), 4) },
+    ho: { nt: toInputText(pickTscFactor(v, "nt", "ho"), 4), tm: toInputText(pickTscFactor(v, "tm", "ho"), 4), gc: toInputText(pickTscFactor(v, "gc", "ho"), 4) },
+  },
   phRows: (v.ph_dau_rows || []).map((r) => ({
     csr_codes: r.csr_codes.map(normalizeCsrCode).filter(Boolean),
     phMin: toInputText(r.ph_min),
@@ -206,6 +221,22 @@ export function LatexLineSettingsTab({ factoryId, canManage, userId }: { factory
     const qk = parseDecimal(thDraft.qkLech)
     const lp = parseDecimal(thDraft.lpTol)
     const hasRate = parseDecimal(thDraft.hasRate)
+    const nh3Cap = parseDecimal(thDraft.nh3Cap)
+    const tscF: TscFactors = { xe: { nt: 0, tm: 0, gc: 0 }, ho: { nt: 0, tm: 0, gc: 0 } }
+    for (const kind of ["xe", "ho"] as TscKind[]) {
+      for (const g of TSC_GROUPS) {
+        const n = parseDecimal(thDraft.tsc[kind][g])
+        if (n == null || n <= 0 || n > 2) {
+          setMsg({ ok: false, text: `Hệ số TSC → DRC (${kind === "xe" ? "xe" : "hồ"} · ${TSC_GROUP_LABEL[g]}) phải lớn hơn 0 và tối đa 2.` })
+          return
+        }
+        tscF[kind][g] = n
+      }
+    }
+    if (nh3Cap == null || nh3Cap < 0) {
+      setMsg({ ok: false, text: "NH3 cấp mặc định / xe không hợp lệ." })
+      return
+    }
     if (!thDraft.ap_dung_tu || drc == null || drc < 0 || heSo == null || heSo <= 0 || qk == null || qk < 0 || lp == null || lp < 0 || hasRate == null || hasRate < 0) {
       setMsg({ ok: false, text: "Kiểm tra lại ngày áp dụng và các ngưỡng kiểm hồ (số hợp lệ, hệ số > 0, HAS ≥ 0)." })
       return
@@ -248,6 +279,8 @@ export function LatexLineSettingsTab({ factoryId, canManage, userId }: { factory
           qk_lech_pct: qk,
           lp152_dung_sai: lp,
           has_kg_per_tan: hasRate,
+          tsc_he_so: tscF,
+          nh3_cap_mac_dinh_lit: nh3Cap,
           ph_dau_rows: phRows,
         },
         thDraft.isNew,
@@ -446,6 +479,38 @@ export function LatexLineSettingsTab({ factoryId, canManage, userId }: { factory
             <span className="mb-1 block text-xs font-bold text-slate-600">Định mức HAS CV50/60 (kg/tấn)</span>
             <input inputMode="decimal" disabled={!editable} value={d.hasRate} onChange={(e) => patchTh({ hasRate: e.target.value })} className={inputCls} />
           </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-600">NH3 cấp mặc định / xe / ngày (lít)</span>
+            <input inputMode="decimal" disabled={!editable} value={d.nh3Cap} onChange={(e) => patchTh({ nh3Cap: e.target.value })} className={inputCls} />
+          </label>
+        </div>
+
+        <div>
+          <p className="mb-2 text-xs font-black uppercase text-slate-500">
+            Hệ số TSC → DRC
+            <span className="ml-1 font-semibold normal-case text-slate-400">(DRC = gam còn lại sau đốt 10 g ÷ 10 × 100 × hệ số)</span>
+          </p>
+          <div className="overflow-x-auto">
+            <table className="enterprise-table dense min-w-[480px]">
+              <thead>
+                <tr><th>Nguồn</th><th className="w-40 text-right">Xe mủ (tổ đánh đông)</th><th className="w-40 text-right">Hồ hỗn hợp</th></tr>
+              </thead>
+              <tbody>
+                {TSC_GROUPS.map((g) => (
+                  <tr key={g}>
+                    <td className="font-semibold">{TSC_GROUP_LABEL[g]}</td>
+                    {(["xe", "ho"] as TscKind[]).map((kind) => (
+                      <td key={kind} className="text-right">
+                        <input inputMode="decimal" disabled={!editable} value={d.tsc[kind][g]}
+                          onChange={(e) => patchTh({ tsc: { ...d.tsc, [kind]: { ...d.tsc[kind], [g]: e.target.value } } })}
+                          className="h-8 w-28 rounded-lg border border-slate-300 px-2 text-right text-sm outline-none focus:border-mod-600 disabled:bg-slate-50" />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <div>

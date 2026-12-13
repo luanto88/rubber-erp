@@ -10,8 +10,11 @@ import type { LatexDayApproval } from "./f04-model"
 import { isCvGrade, type TroughPlan } from "./schedule"
 import type { ParemFormicRow, ParemPhRow, ParemVersion } from "./parem"
 import {
+  DEFAULT_NH3_CAP_LIT,
   DEFAULT_THRESHOLD_VERSION,
   normalizeCsrCode,
+  readTscFactors,
+  tscFactorColumns,
   type PhDauRuleRow,
   type ThresholdVersion,
 } from "./settings-version"
@@ -39,6 +42,8 @@ export type LatexTank = {
   nguon_goc: string
   chung_nhan?: string | null
   the_tich_lit: number | null
+  /** Gam còn lại sau khi đốt 10 g mủ hồ (20261272); NULL = dữ liệu cũ nhập thẳng DRC hồ */
+  tsc_ho_g?: number | null
   drc_ho_pct?: number | null
   c_formic_pct?: number | null
   ph_dau: number | null
@@ -69,6 +74,8 @@ export type LatexTankTruck = {
   chuyen: number | null
   nguon_goc: string
   khoi_luong_kg: number
+  /** Gam còn lại sau khi đốt 10 g mủ (tổ đánh đông, 20261272); DRC NM tự tính theo hệ số */
+  tsc_nm_g?: number | null
   drc_nha_may_pct: number | null
   /** DRC QLCL nhập tại hồ — trả về Sản lượng (Mủ nước) */
   drc_qlcl_pct?: number | null
@@ -346,6 +353,7 @@ export type SaveTankPayload = {
   ph_dau: number | null
   ph_co_has: number | null
   mooney_test_nhanh: number | null
+  tsc_ho_g?: number | null
   drc_ho_pct: number | null
   c_formic_pct: number | null
   process_param_id: string | null
@@ -404,6 +412,17 @@ export type LatexLineSettings = {
 }
 export const DEFAULT_LATEX_SETTINGS: LatexLineSettings = { drc_lech_max: 0.5, he_so_lit_kg: 0.882, qk_lech_pct: 5, lp152_dung_sai: 2 }
 
+/** Cột thêm sau (has_kg_per_tan 20261261, hệ số TSC + NH3 mặc định 20261272) — chưa chạy migration ⇒ ghi bỏ các cột này. */
+const NEW_THRESHOLD_COLS_RE = /has_kg_per_tan|tsc_he_so|nh3_cap_mac_dinh/i
+function stripNewThresholdCols<T extends Record<string, unknown>>(head: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(head)) {
+    if (k === "has_kg_per_tan" || k.startsWith("tsc_he_so") || k === "nh3_cap_mac_dinh_lit") continue
+    out[k] = v
+  }
+  return out
+}
+
 /** Mọi phiên bản ngưỡng kiểm hồ (mới nhất trước) kèm bảng pH đầu. Bảng chưa có ⇒ [DEFAULT_THRESHOLD_VERSION]. */
 export async function loadThresholdVersions(factoryId: string): Promise<ThresholdVersion[]> {
   const [v, ph] = await Promise.all([
@@ -423,6 +442,8 @@ export async function loadThresholdVersions(factoryId: string): Promise<Threshol
     qk_lech_pct: Number(r.qk_lech_pct),
     lp152_dung_sai: Number(r.lp152_dung_sai),
     has_kg_per_tan: r.has_kg_per_tan == null ? 1.5 : Number(r.has_kg_per_tan),
+    tsc_he_so: readTscFactors(r),
+    nh3_cap_mac_dinh_lit: r.nh3_cap_mac_dinh_lit == null ? DEFAULT_NH3_CAP_LIT : Number(r.nh3_cap_mac_dinh_lit),
     ph_dau_rows: phList
       .filter((x) => x.version_id === r.id)
       .map((x) => ({
@@ -446,13 +467,14 @@ export async function saveThresholdVersion(factoryId: string, v: ThresholdVersio
     qk_lech_pct: v.qk_lech_pct,
     lp152_dung_sai: v.lp152_dung_sai,
     has_kg_per_tan: v.has_kg_per_tan,
+    ...tscFactorColumns(v.tsc_he_so),
+    nh3_cap_mac_dinh_lit: v.nh3_cap_mac_dinh_lit,
   }
   let id = v.id
   if (isNew || id === "default") {
     let { data, error } = await supabase.from("latex_threshold_versions").insert({ ...head, created_by: userId }).select("id").single()
-    if (error && /has_kg_per_tan/i.test(error.message)) {
-      const { has_kg_per_tan: _omit, ...fallbackHead } = head
-      void _omit
+    if (error && NEW_THRESHOLD_COLS_RE.test(error.message)) {
+      const fallbackHead = stripNewThresholdCols(head)
       const fb = await supabase.from("latex_threshold_versions").insert({ ...fallbackHead, created_by: userId }).select("id").single()
       data = fb.data
       error = fb.error
@@ -461,9 +483,8 @@ export async function saveThresholdVersion(factoryId: string, v: ThresholdVersio
     id = String((data as { id: string }).id)
   } else {
     let { error } = await supabase.from("latex_threshold_versions").update(head).eq("id", id).eq("factory_id", factoryId)
-    if (error && /has_kg_per_tan/i.test(error.message)) {
-      const { has_kg_per_tan: _omit, ...fallbackHead } = head
-      void _omit
+    if (error && NEW_THRESHOLD_COLS_RE.test(error.message)) {
+      const fallbackHead = stripNewThresholdCols(head)
       const fb = await supabase.from("latex_threshold_versions").update(fallbackHead).eq("id", id).eq("factory_id", factoryId)
       error = fb.error
     }
@@ -1504,4 +1525,48 @@ export async function unapproveLatexF04(ngay: string, stage: "tiep_nhan" | "can_
   const { data, error } = await supabase.rpc("latex_f04_unapprove", { p_ngay: ngay, p_stage: stage, p_ly_do: lyDo })
   if (error) throw new Error(errMsg(error))
   return data as LatexDayApproval
+}
+
+// ─── NH3 dư mang sang theo xe (20261272) ───
+export type Nh3XeBalance = { so_xe: string; du_quy10: number; da_tra_quy10: number }
+
+/** Dư NH3 (quy 10%) mang sang ĐẦU ngày `ngay` của từng xe. Chưa chạy migration / lỗi ⇒ Map rỗng (coi như không dư). */
+export async function loadNh3XeBalances(ngay: string, soXes: string[]): Promise<Map<string, Nh3XeBalance>> {
+  const out = new Map<string, Nh3XeBalance>()
+  const xes = [...new Set(soXes.map((x) => String(x || "").trim().toUpperCase()).filter(Boolean))]
+  if (!ngay || xes.length === 0) return out
+  const { data, error } = await supabase.rpc("latex_nh3_xe_balances", { p_ngay: ngay, p_so_xes: xes })
+  if (error) return out
+  for (const r of (data || []) as Array<{ so_xe: string; du_quy10: number | string; da_tra_quy10: number | string }>) {
+    out.set(String(r.so_xe).trim().toUpperCase(), {
+      so_xe: String(r.so_xe).trim().toUpperCase(),
+      du_quy10: Number(r.du_quy10) || 0,
+      da_tra_quy10: Number(r.da_tra_quy10) || 0,
+    })
+  }
+  return out
+}
+
+/** "Đã trả": ghi trả toàn bộ NH3 dư mang sang ngày `ngay` của xe. Trả về lượng đã trả (quy 10%). */
+export async function confirmNh3Return(soXe: string, ngay: string): Promise<number> {
+  const { data, error } = await supabase.rpc("latex_nh3_return_confirm", { p_so_xe: soXe, p_ngay: ngay })
+  if (error) throw new Error(errMsg(error))
+  return Number(data) || 0
+}
+
+export type Nh3ReturnRow = { id: string; so_xe: string; ngay: string; luong_quy10: number; xac_nhan_luc: string }
+
+/** Các lần xác nhận "Đã trả" NH3 dư trong kỳ. Chưa chạy migration ⇒ rỗng. */
+export async function loadNh3Returns(factoryId: string, from: string, to: string): Promise<Nh3ReturnRow[]> {
+  const { data, error } = await supabase
+    .from("latex_nh3_returns")
+    .select("id,so_xe,ngay,luong_quy10,xac_nhan_luc")
+    .eq("factory_id", factoryId)
+    .gte("ngay", from)
+    .lte("ngay", to)
+    .order("ngay", { ascending: true })
+  if (error) return []
+  return ((data || []) as Array<Record<string, unknown>>).map((r) => ({
+    id: String(r.id), so_xe: String(r.so_xe), ngay: String(r.ngay), luong_quy10: Number(r.luong_quy10) || 0, xac_nhan_luc: String(r.xac_nhan_luc),
+  }))
 }

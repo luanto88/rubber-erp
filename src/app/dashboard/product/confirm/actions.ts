@@ -11,6 +11,7 @@ import {
 import {
   computeLatexTankScanConstraint,
   isLatexDayChuyen,
+  LATEX_TANK_CAP_RATIO,
   type KienAllocationEntry,
   type KienAllocationsMap,
   type LatexTankBalance,
@@ -131,7 +132,7 @@ async function loadPendingDraftAggregateForKien(
 }
 
 /**
- * Tính quy khô còn lại (100% QK hồ) và số kiện dự đoán chưa quét cho từng Hồ Mủ nước.
+ * Tính quy khô còn lại (105% QK hồ) và số kiện dự đoán chưa quét cho từng Hồ Mủ nước.
  * Luôn tính từ dữ liệu THẬT gắn đúng `ngan_id` của hồ đó (committed lot_transactions + pending drafts),
  * nên khi kiện bị gán sang hồ khác thì QK còn lại của hồ gốc không bị lệch.
  */
@@ -560,7 +561,7 @@ export async function loadActiveNgansForFactory(factoryId: string, dayChuyen?: s
   return rows.map((r) => {
     const bal = balances[r.id];
     const remainingKg = bal
-      ? Math.max(0, Math.round((bal.tongKhoKg - bal.committedKg - bal.pendingDraftKg) * 100) / 100)
+      ? Math.max(0, Math.round((bal.tongKhoKg * LATEX_TANK_CAP_RATIO - bal.committedKg - bal.pendingDraftKg) * 100) / 100)
       : undefined;
     return {
       id: r.id,
@@ -1652,7 +1653,24 @@ export type ShiftReportData = {
   cumulativeNotes?: ProductionCumulativeNote[];
   /** GĐ5 — mã vật tư bọc theo `${loaiCsr}||${boc}` (bảng tổng hợp F09); thiếu ⇒ nhãn rút gọn. */
   bocCodes?: Record<string, string>;
+  /** 2026-12-12 — F09 tách dây chuyền: dây chuyền của phiếu này (null = gộp, dùng cho F11). */
+  dayChuyen?: string | null;
+  /** Dây chuyền có giao dịch trong ngày (trước khi lọc) — UI chọn phiếu F09 Mủ tạp / Mủ nước. */
+  dayChuyens?: string[];
 };
+
+/** Dây chuyền của 1 giao dịch: lots.day_chuyen, thiếu ⇒ suy theo CSR (Quy cách chủng loại). */
+function txDayChuyen(lot: ShiftTxLotInfo | undefined, grade: GradeConfig | null): string {
+  const dc = (lot?.day_chuyen || "").trim();
+  if (dc) return dc;
+  return dayChuyenForCsr(lot?.loai_csr || "", grade);
+}
+
+const DAY_CHUYEN_ORDER = ["Mủ tạp", "Mủ nước"];
+function sortDayChuyens(list: Iterable<string>): string[] {
+  const rank = (d: string) => (DAY_CHUYEN_ORDER.includes(d) ? DAY_CHUYEN_ORDER.indexOf(d) : DAY_CHUYEN_ORDER.length);
+  return [...new Set(list)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "vi"));
+}
 
 function joinUniqueSlash(values: (string | null | undefined)[]): string {
   const out: string[] = [];
@@ -1843,6 +1861,7 @@ export async function loadShiftReportData(
   ngaySx: string,
   accessToken: string | null,
   purpose: "shift" | "daily",
+  opts?: { dayChuyen?: string | null; linesOnly?: boolean },
 ): Promise<ShiftReportData> {
   await assertReportAccess(
     accessToken,
@@ -1850,13 +1869,23 @@ export async function loadShiftReportData(
     purpose === "shift" ? REPORT_SHIFT_PERMISSIONS : REPORT_DAILY_PERMISSIONS,
     purpose === "shift" ? "phiếu báo thành phẩm" : "báo cáo sản xuất hằng ngày",
   );
-  const [rows, shiftNames, completedLots, suffixRes] = await Promise.all([
+  const [allRows0, shiftNames, completedLots, suffixRes, grade] = await Promise.all([
     loadDayTransactions(factoryId, ngaySx),
     loadFactoryShiftNames(factoryId, ngaySx),
     loadCompletedLotsForDay(factoryId, ngaySx),
     getSupabaseAdmin().from("suffixes").select("code,nguon,name").eq("factory_id", factoryId),
+    loadGradeConfigServer(factoryId).catch(() => null),
   ]);
   if (suffixRes.error) throw new Error(suffixRes.error.message);
+  // 2026-12-12 — F09 tách 2 phiếu Mủ tạp / Mủ nước (F11 không truyền dayChuyen ⇒ gộp như cũ).
+  const lotOf = (r: ShiftTxRow) => (Array.isArray(r.lots) ? r.lots[0] : r.lots);
+  const dayChuyens = sortDayChuyens(allRows0.map((r) => txDayChuyen(lotOf(r), grade)));
+  const lineFilter = (opts?.dayChuyen || "").trim() || null;
+  // Chỉ cần biết ngày có những dây chuyền nào (UI chọn phiếu F09) ⇒ trả sớm, không dựng phiếu.
+  if (opts?.linesOnly) {
+    return { ngay: ngaySx, soChiThi: "—", sections: [], tongBanh: 0, tongKg: 0, byGroup: [], completedLots: [], dayChuyen: null, dayChuyens };
+  }
+  const rows = lineFilter ? allRows0.filter((r) => txDayChuyen(lotOf(r), grade) === lineFilter) : allRows0;
   const nguonOfSuffix = makeNguonResolver((suffixRes.data || []) as LotSuffixRow[]);
   const nameMap = await resolveProfileNames(rows.map((r) => r.created_by || ""));
 
@@ -2044,8 +2073,10 @@ export async function loadShiftReportData(
   if (purpose === "shift") {
     try {
       const cum = await loadProductionCumulative(factoryId, ngaySx, accessToken);
-      cumulative = cum.rows;
-      cumulativeNotes = cum.notes;
+      // Phiếu theo dây chuyền ⇒ lũy kế chỉ CSR thuộc dây chuyền đó.
+      const inLine = (csr: string) => !lineFilter || dayChuyenForCsr(csr, grade) === lineFilter;
+      cumulative = cum.rows.filter((r) => inLine(r.loaiCsr));
+      cumulativeNotes = cum.notes.filter((n) => inLine(n.loaiCsr));
     } catch (err) {
       console.warn("[F09] không tính được lũy kế:", err);
     }
@@ -2089,6 +2120,8 @@ export async function loadShiftReportData(
     cumulative,
     cumulativeNotes,
     bocCodes,
+    dayChuyen: lineFilter,
+    dayChuyens,
   };
 }
 
@@ -2370,7 +2403,7 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
       }
     }
 
-    // Thông tin ngăn/hồ nguồn: dùng cho (1) kiểm tra 100% QK hồ Mủ nước & phân bổ bành lẻ, (2) tự điền Mã nguồn gốc.
+    // Thông tin ngăn/hồ nguồn: dùng cho (1) kiểm tra 105% QK hồ Mủ nước & phân bổ bành lẻ, (2) tự điền Mã nguồn gốc.
     const [{ data: targetNgan }, { data: targetTank }] = await Promise.all([
       supabase
         .from("ngans")
@@ -2386,7 +2419,7 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
         .maybeSingle(),
     ]);
 
-    // Chặn cứng vượt 100% quy khô hồ & vượt phân bổ dự kiến (kien_allocations) đối với Hồ Mủ nước ngay lúc Lưu tạm.
+    // Chặn cứng vượt 105% quy khô hồ & vượt phân bổ dự kiến (kien_allocations) đối với Hồ Mủ nước ngay lúc Lưu tạm.
     if (targetNgan?.la_ho || isLatexDayChuyen(input.dayChuyen)) {
       const [tankBalances, { data: kienDraftsOnTank }] = await Promise.all([
         loadLatexTankBalancesServer(input.factoryId, [nganIdToSave]),
@@ -2419,7 +2452,7 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
           error:
             constraint.allocRemainingBanhForTank !== null && constraint.allocRemainingBanhForTank <= constraint.maxBanhForTank
               ? `Hồ ${tankLabel} chỉ được dự kiến tối đa ${constraint.allocBanhForTank} bành cho kiện ${input.kien} lô ${maLo} (còn ${constraint.maxBanhForTank} bành) — không được nhập quá dự kiến.`
-              : `Hồ ${tankLabel} chỉ còn ${remKgTxt} quy khô (tối đa ${constraint.maxBanhForTank} bành) — không được nhập quá 100% quy khô hồ, hãy giảm số bành hoặc tách hồ.`,
+              : `Hồ ${tankLabel} chỉ còn ${remKgTxt} quy khô (tối đa ${constraint.maxBanhForTank} bành) — không được nhập quá 105% quy khô hồ, hãy giảm số bành hoặc tách hồ.`,
         };
       }
     }
@@ -2772,7 +2805,7 @@ export async function updateDraftKien(input: UpdateDraftKienInput): Promise<Upda
       if (!palletNeedsNap(packCfg, compCfg, input.pallet)) napPatch = { nap: null };
     }
 
-    // Chặn vượt 100% quy khô hồ đối với Hồ Mủ nước khi sửa nháp (trừ phần kg của chính nháp đang sửa)
+    // Chặn vượt 105% quy khô hồ đối với Hồ Mủ nước khi sửa nháp (trừ phần kg của chính nháp đang sửa)
     const { data: targetNganForUpd } = await supabase
       .from("ngans")
       .select("id, ma_ngan, la_ho")
@@ -2783,12 +2816,12 @@ export async function updateDraftKien(input: UpdateDraftKienInput): Promise<Upda
       const tankBalances = await loadLatexTankBalancesServer(input.factoryId, [input.nganId], input.draftId);
       const bal = tankBalances[input.nganId];
       if (bal) {
-        const remKg = Math.max(0, bal.tongKhoKg - bal.committedKg - bal.pendingDraftKg);
+        const remKg = Math.max(0, bal.tongKhoKg * LATEX_TANK_CAP_RATIO - bal.committedKg - bal.pendingDraftKg);
         const maxBanh = Math.floor((remKg + 1e-6) / Math.max(0.01, Number(draft.loai_banh) || 35));
         if (input.soBanh > maxBanh) {
           return {
             success: false,
-            error: `Hồ ${targetNganForUpd?.ma_ngan || "này"} chỉ còn ${Math.round(remKg).toLocaleString("vi-VN")} kg quy khô (tối đa ${maxBanh} bành) — không được nhập quá 100% quy khô hồ.`,
+            error: `Hồ ${targetNganForUpd?.ma_ngan || "này"} chỉ còn ${Math.round(remKg).toLocaleString("vi-VN")} kg quy khô (tối đa ${maxBanh} bành) — không được nhập quá 105% quy khô hồ.`,
           };
         }
       }

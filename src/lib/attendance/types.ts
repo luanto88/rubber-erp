@@ -43,6 +43,12 @@ export type AttendanceJobType = {
   an_diem_danh?: boolean
   /** Ô trên Sơ đồ dây chuyền Mủ tạp (A3, migration 20261221). NULL = không có ô. */
   so_do_vi_tri?: string | null
+  /**
+   * Giờ cố định (HH:MM) — việc làm giờ hành chính ở tổ phân ca, vd "Bảo dưỡng máy móc định kỳ" 07:30 – 17:00
+   * (migration 20261269). Có ⇒ dòng điểm danh là phân công "Hành chính" riêng (ca_phan_cong = HANH_CHINH).
+   */
+  gio_co_dinh_bd?: string | null
+  gio_co_dinh_kt?: string | null
 }
 
 export type AttendanceAbsenceReason = {

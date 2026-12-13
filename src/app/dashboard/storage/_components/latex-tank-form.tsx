@@ -17,6 +17,9 @@ import {
   checkPhSauHas,
   isValidPh,
   pickThresholdVersion,
+  pickTscFactor,
+  tscGroupOf,
+  tscToDrc,
   validatePhPair,
   type ThresholdVersion,
 } from "@/lib/latex/settings-version"
@@ -41,6 +44,7 @@ import {
   loadKddLotBalances,
   loadKddStockBalances,
   loadLatexChemicalConfig,
+  loadNh3XeBalances,
   loadParemVersions,
   loadProductionMnForDate,
   loadTankChemicals,
@@ -60,6 +64,7 @@ import {
   type LatexTankTrough,
   type LatexTankTruck,
   type Lp152Suggestion,
+  type Nh3XeBalance,
 } from "@/lib/latex/tanks-client"
 import type { LatestProcessParam } from "@/lib/process-latest"
 import { issueLatexTankChemicals, syncLatexToProduction, type LatexTankChemicalInput } from "../latex-actions"
@@ -127,11 +132,14 @@ type TruckDraft = LatexTankTruck & {
   nh3Cap10Kg: number
   nh3UsedOtherKg: number
   klText: string
+  /** Gam còn lại sau khi đốt 10 g mủ (TSC) — DRC NM tự tính. Rỗng + nmText có số = dữ liệu cũ nhập thẳng DRC. */
+  tscText: string
   nmText: string
   qcText: string
   nh3Text: string
 }
-type TroughExtra = { ma: string; ph: string; thucTe: string; ghiChu: string }
+/** phManual: người dùng đã tự gõ / xoá pH đđ ⇒ không tự điền Parem nữa. */
+type TroughExtra = { ma: string; ph: string; thucTe: string; ghiChu: string; phManual?: boolean }
 type ChemDraft = {
   itemId: string
   cText: string
@@ -222,7 +230,9 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   const [nguon, setNguon] = useState(tank?.nguon_goc || "")
   const [chungNhan, setChungNhan] = useState(() => initial?.ngan.chung_nhan || "PEFC CS")
   const [theTich, setTheTich] = useState(toInputText(tank?.the_tich_lit, 0))
-  const [drcHo, setDrcHo] = useState(toInputText(tank?.drc_ho_pct))
+  // TSC hồ (g còn lại sau đốt 10 g) ⇒ DRC hồ tự tính; hồ cũ chỉ có DRC thẳng giữ ở drcHoLegacy
+  const [tscHo, setTscHo] = useState(toInputText(tank?.tsc_ho_g))
+  const drcHoLegacy = tank && tank.tsc_ho_g == null ? (tank.drc_ho_pct ?? null) : null
   const [cFormic, setCFormic] = useState(toInputText(tank?.c_formic_pct, 3))
   const [phDau, setPhDau] = useState(toInputText(tank?.ph_dau))
   const [phHas, setPhHas] = useState(toInputText(tank?.ph_co_has))
@@ -249,7 +259,8 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
       nh3Cap10Kg: 0,
       nh3UsedOtherKg: 0,
       klText: toInputText(Number(t.khoi_luong_kg), 2),
-      nmText: toInputText(t.drc_nha_may_pct),
+      tscText: toInputText(t.tsc_nm_g),
+      nmText: t.tsc_nm_g == null ? toInputText(t.drc_nha_may_pct) : "",
       qcText: toInputText(t.drc_qlcl_pct),
       nh3Text: Number(t.nh3_cap_xe_kg || 0) > 0 ? toInputText(Number(t.nh3_cap_xe_kg), 2) : "",
     })),
@@ -259,7 +270,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   const [troughExtras, setTroughExtras] = useState<Record<string, TroughExtra>>(() => {
     const out: Record<string, TroughExtra> = {}
     for (const t of initial?.troughs || []) {
-      out[t.so_muong] = { ma: t.ma_muong || "", ph: toInputText(t.ph_danh_dong), thucTe: isoToLocalInput(t.gio_can_thuc_te), ghiChu: t.ghi_chu || "" }
+      out[t.so_muong] = { ma: t.ma_muong || "", ph: toInputText(t.ph_danh_dong), thucTe: isoToLocalInput(t.gio_can_thuc_te), ghiChu: t.ghi_chu || "", phManual: t.ph_danh_dong != null }
     }
     return out
   })
@@ -270,6 +281,8 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   const [trips, setTrips] = useState<AvailableTrip[]>([])
   const [tripsLoading, setTripsLoading] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  /** NH3 dư mang sang (quy 10%) theo "NGÀY|XE" — bể NH3 của xe trong ngày = Σ cấp ngày đó + dư mang sang. */
+  const [nh3Bal, setNh3Bal] = useState<Map<string, Nh3XeBalance>>(new Map())
 
   // Hóa chất tổ đánh đông (Đợt 2B)
   const [chemConfig, setChemConfig] = useState<LatexChemicalConfig | null>(null)
@@ -432,6 +445,35 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   }, [factoryId, ngay, tank?.id])
   useEffect(() => { void loadTrips() }, [loadTrips])
 
+  // Dư NH3 mang sang của mọi xe có chuyến Mủ nước trong ngày (tải trước để gợi ý ngay khi chọn xe)
+  const nh3XeList = useMemo(() => {
+    const byDay = new Map<string, Set<string>>()
+    const add = (day: string | null | undefined, xe: string | null | undefined) => {
+      const d = String(day || ngay).slice(0, 10)
+      const x = String(xe || "").trim().toUpperCase()
+      if (!d || !x) return
+      if (!byDay.has(d)) byDay.set(d, new Set())
+      byDay.get(d)!.add(x)
+    }
+    for (const a of trips) add(a.trip._date || ngay, a.trip.so_xe)
+    for (const t of trucks) add(t.ngay, t.so_xe)
+    return [...byDay.entries()].map(([d, xs]) => `${d}=${[...xs].sort().join(",")}`).sort().join(";")
+  }, [trips, trucks, ngay])
+  useEffect(() => {
+    if (!nh3XeList) { setNh3Bal(new Map()); return }
+    let alive = true
+    void (async () => {
+      const next = new Map<string, Nh3XeBalance>()
+      for (const part of nh3XeList.split(";")) {
+        const [d, xs] = part.split("=")
+        const m = await loadNh3XeBalances(d, (xs || "").split(","))
+        for (const [xe, b] of m) next.set(`${d}|${xe}`, b)
+      }
+      if (alive) setNh3Bal(next)
+    })()
+    return () => { alive = false }
+  }, [nh3XeList])
+
   // Kết thúc rót tự tính = bắt đầu + số mương × 5 phút (khi chưa sửa tay)
   useEffect(() => {
     if (!ketThucAuto) return
@@ -452,15 +494,39 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   }
 
   // ─── Xe ───
+  const tscGroup = tscGroupOf(nguon)
+  const heSoXe = pickTscFactor(settings, tscGroup, "xe")
+  const heSoHo = pickTscFactor(settings, tscGroup, "ho")
+  const xeDayKey = (day: string | null | undefined, xe: string | null | undefined) =>
+    `${String(day || ngay).slice(0, 10)}|${String(xe || "").trim().toUpperCase()}`
+  // Bể NH3 (quy 10%) của xe trong ngày: Σ (cấp − đã dùng ở hồ khác) các chuyến Mủ nước của xe trong ngày + dư mang sang
+  const nh3PoolByXeDay = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const a of trips) {
+      const k = xeDayKey(a.trip._date || ngay, a.trip.so_xe)
+      m.set(k, round3((m.get(k) || 0) + Math.max(0, a.nh3Cap10Kg - a.nh3UsedOtherKg)))
+    }
+    for (const [k, b] of nh3Bal) m.set(k, round3((m.get(k) || 0) + b.du_quy10))
+    return m
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trips, nh3Bal, ngay])
   const truckNums = trucks.map((t) => {
     const kl = parseDecimal(t.klText) ?? 0
-    const nm = parseDecimal(t.nmText)
+    const tsc = parseDecimal(t.tscText)
+    const nmLegacy = t.tscText.trim() ? null : parseDecimal(t.nmText)
+    const nm = tsc != null ? tscToDrc(tsc, heSoXe) : nmLegacy
     const qc = parseDecimal(t.qcText)
     const nh3 = parseDecimal(t.nh3Text) ?? 0
-    const nh3Max = Math.max(0, round3(t.nh3Cap10Kg - t.nh3UsedOtherKg))
-    const lech = nm != null && qc != null ? round2(nm - qc) : null
-    return { kl, nm, qc, nh3, nh3Max, lech, qkNm: nm != null ? (kl * nm) / 100 : 0, qkQc: qc != null ? (kl * qc) / 100 : 0 }
+    return { kl, tsc, nm, nmLegacy, qc, nh3, lech: nm != null && qc != null ? round2(nm - qc) : null, qkNm: nm != null ? (kl * nm) / 100 : 0, qkQc: qc != null ? (kl * qc) / 100 : 0 }
   })
+  /** NH3 tối đa cho dòng i = bể của xe/ngày − NH3 các dòng khác cùng xe/ngày trong form. */
+  const nh3MaxAt = (i: number) => {
+    const t = trucks[i]
+    const k = xeDayKey(t.ngay, t.so_xe)
+    const pool = nh3PoolByXeDay.get(k) || 0
+    const others = trucks.reduce((s, x, j) => (j !== i && xeDayKey(x.ngay, x.so_xe) === k ? s + Math.max(0, truckNums[j].nh3) : s), 0)
+    return Math.max(0, round3(pool - others))
+  }
   const tongTuoi = truckNums.reduce((s, t) => s + t.kl, 0)
   const quyKho = truckNums.reduce((s, t) => s + t.qkNm, 0)
   const quyKhoQc = truckNums.reduce((s, t) => s + t.qkQc, 0)
@@ -472,7 +538,8 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   const stir = stirMinutes(theTichVal)
 
   // ─── Hồ: QK hồ, DRC mục tiêu, pH đầu / pH sau HAS (1–14 & pH sau ≤ pH đầu), C% formic, LP152 ───
-  const drcHoVal = parseDecimal(drcHo)
+  const tscHoVal = parseDecimal(tscHo)
+  const drcHoVal = tscHoVal != null ? tscToDrc(tscHoVal, heSoHo) : drcHoLegacy
   const qkHo = theTichVal != null && drcHoVal != null ? (theTichVal * drcHoVal / 100) * settings.he_so_lit_kg : null
   const qkLechPct = qkHo && qkHo > 0 && quyKho > 0 ? ((quyKho - qkHo) / qkHo) * 100 : null
   const qkWarn = qkLechPct != null && Math.abs(qkLechPct) > settings.qk_lech_pct
@@ -511,6 +578,15 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     congSuatTanGio: process?.cong_suat_tan_gio ?? tank?.cong_suat_tan_gio ?? null,
   }), [batDau, ketThuc, soMuong, quyKho, gioCan1, process, tank?.cong_suat_tan_gio])
 
+  /** pH đđ hiệu lực của mương: người dùng đã gõ / xoá ⇒ đúng ô; chưa động vào ⇒ tự điền pH dự kiến Parem. */
+  const phTextOf = (soMuong: string, expected: number | null): string => {
+    const ex = troughExtras[soMuong]
+    if (ex?.phManual) return ex.ph
+    if (ex?.ph?.trim()) return ex.ph
+    return expected != null ? toInputText(expected, 2) : ""
+  }
+  const phExpectedOf = (r: (typeof schedule)[number]) => (r.la_bot ? null : paremPh(parem, r.tg_thanh_thuc_gio, group))
+
   const pickedRefs = new Set(trucks.map((t) => t.trip_ref))
   // 1 chuyến (ngày + xe + chuyến) chỉ được chọn 1 lần dù có ở 2 phiếu Điều xe
   const tripKeyOf = (a: AvailableTrip) => latexTripBusinessKey(a.trip._date || ngay, a.trip.so_xe, a.trip.chuyen)
@@ -522,14 +598,17 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
       return
     }
     const remain = a.freshKg > 0 ? Math.max(0, a.freshKg - a.usedKg) : 0
-    const nh3Remain = Math.max(0, round3(a.nh3Cap10Kg - a.nh3UsedOtherKg))
+    // NH3 gợi ý = phần còn lại trong bể của xe/ngày (cấp các chuyến trong ngày + dư mang sang) trừ dòng khác cùng xe trong form
+    const k = xeDayKey(a.trip._date || ngay, a.trip.so_xe)
+    const usedInForm = trucks.reduce((sum, x, j) => (xeDayKey(x.ngay, x.so_xe) === k ? sum + Math.max(0, truckNums[j].nh3) : sum), 0)
+    const nh3Remain = Math.max(0, round3((nh3PoolByXeDay.get(k) || 0) - usedInForm))
     setTrucks((prev) => [...prev, {
       trip_ref: a.trip.ref, ngay: a.trip._date || ngay, so_xe: a.trip.so_xe, chuyen: a.trip.chuyen,
       nguon_goc: a.trip.ghi_chu || "", khoi_luong_kg: round2(remain), drc_nha_may_pct: null, drc_qlcl_pct: a.drcQlcl,
       nh3_cap_xe_kg: nh3Remain,
       freshKg: a.freshKg, usedKg: a.usedKg,
       nh3CapRaw: a.nh3CapRaw, nh3CPct: a.nh3CPct, nh3Cap10Kg: a.nh3Cap10Kg, nh3UsedOtherKg: a.nh3UsedOtherKg,
-      klText: remain > 0 ? toInputText(remain, 2) : "", nmText: "",
+      klText: remain > 0 ? toInputText(remain, 2) : "", tscText: "", nmText: "",
       // Mất mạng: kể cả chuyến đã chia hồ khác vẫn kéo DRC QLCL từ Sản lượng
       qcText: a.drcQlcl != null ? toInputText(a.drcQlcl) : "",
       // Tự gợi ý lượng NH3 quy 10% còn lại từ Điều xe
@@ -539,11 +618,11 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   }
   const patchTruck = (ref: string, patch: Partial<TruckDraft>) =>
     setTrucks((prev) => prev.map((t) => (t.trip_ref === ref ? { ...t, ...patch } : t)))
-  const blurTruck = (ref: string, key: "nmText" | "qcText" | "klText" | "nh3Text") =>
+  const blurTruck = (ref: string, key: "tscText" | "nmText" | "qcText" | "klText" | "nh3Text") =>
     setTrucks((prev) => prev.map((t) => {
       if (t.trip_ref !== ref) return t
       const n = parseDecimal(t[key])
-      return n == null ? t : { ...t, [key]: toInputText(n, 2) }
+      return n == null ? t : { ...t, [key]: toInputText(n, key === "tscText" ? 3 : 2) }
     }))
 
   /** Mất mạng: lấy lại KL tươi + DRC QLCL từ Sản lượng cho 1 xe của hồ. */
@@ -585,7 +664,8 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   const truckProblems = trucks.map((t, i) => {
     const n = truckNums[i]
     if (nguonGroup(t.nguon_goc) !== nguonGroup(nguon)) return "Khác mã nguồn gốc với hồ"
-    if (t.nmText.trim() && (n.nm == null || n.nm <= 0 || n.nm > 100)) return "DRC NM không hợp lệ"
+    if (t.tscText.trim() && n.nm == null) return "TSC phải lớn hơn 0 và tối đa 10 g"
+    if (!t.tscText.trim() && t.nmText.trim() && (n.nm == null || n.nm <= 0 || n.nm > 100)) return "DRC NM không hợp lệ"
     if (t.qcText.trim() && (n.qc == null || n.qc <= 0 || n.qc > 100)) return "DRC QLCL không hợp lệ"
     if (n.lech != null && Math.abs(n.lech) > settings.drc_lech_max + 1e-9) return `Lệch DRC ${fmt2(Math.abs(n.lech))} > ${fmt2(settings.drc_lech_max)}`
     return null
@@ -704,9 +784,10 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   const missingFields = tankMissingFields({
     csr, isCv,
     trucks: trucks.map((t, i) => ({ so_xe: t.so_xe || "", chuyen: Number(t.chuyen) || 1, kl: truckNums[i].kl, nm: truckNums[i].nm, qc: truckNums[i].qc })),
+    tscHoMissing: tscHoVal == null && drcHoLegacy == null,
     batDauRot: localInputToIso(batDau), soMuong: Number(soMuong) || 0, gioCan1: localInputToIso(gioCan1),
     theTich: theTichVal, drcHo: drcHoVal, phDau: phDauVal, phHas: phHasVal, mooney: mooneyVal, cFormic: cFormicVal,
-    troughs: schedule.map((r) => ({ so_muong: r.so_muong, ma: troughExtras[r.so_muong]?.ma, la_bot: r.la_bot })),
+    troughs: schedule.map((r) => ({ so_muong: r.so_muong, ma: troughExtras[r.so_muong]?.ma, la_bot: r.la_bot, ph: parseDecimal(phTextOf(r.so_muong, phExpectedOf(r))) })),
     chemKg: {
       acid_formic: computedChemLines.find((l) => l.slot_code === "acid_formic")?.su_dung_kg || 0,
       has: computedChemLines.find((l) => l.slot_code === "has")?.su_dung_kg || 0,
@@ -764,7 +845,8 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     const pos = viTri.trim().toUpperCase()
     if (!pos || pos.length > 10) return setError("Nhập vị trí hồ (vd H11).")
     if (theTichVal !== null && theTichVal <= 0) return setError("Thể tích hồ phải lớn hơn 0.")
-    if (drcHo.trim() && (drcHoVal == null || drcHoVal <= 0 || drcHoVal > 100)) return setError("DRC hồ phải lớn hơn 0 và tối đa 100%.")
+    if (tscHo.trim() && tscHoVal != null && drcHoVal == null) return setError("TSC hồ phải lớn hơn 0 và tối đa 10 g.")
+    if (tscHo.trim() && tscHoVal == null) return setError("TSC hồ không hợp lệ.")
     if (phDauBad) return setError("pH đầu phải trong khoảng 1 – 14.")
     if (phPairErr) return setError(phPairErr)
     const soMuongVal = Number(soMuong) || 0
@@ -781,14 +863,14 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     }
     const bad = truckProblems.findIndex(Boolean)
     if (bad >= 0) return setError(`Xe ${trucks[bad].so_xe} c${trucks[bad].chuyen}: ${truckProblems[bad]} — sửa trước khi lưu.`)
-    const badNh3Idx = truckNums.findIndex((t) => t.nh3 < 0 || (t.nh3 > 0 && t.nh3 > t.nh3Max + 0.001))
+    const badNh3Idx = truckNums.findIndex((t, i) => t.nh3 < 0 || (t.nh3 > 0 && t.nh3 > nh3MaxAt(i) + 0.001))
     if (badNh3Idx >= 0) {
       const tr = trucks[badNh3Idx]
       const tn = truckNums[badNh3Idx]
       return setError(
         tn.nh3 < 0
           ? `Xe ${tr.so_xe} c${tr.chuyen}: NH3 dùng không được âm.`
-          : `Xe ${tr.so_xe} c${tr.chuyen}: NH3 dùng phải ≤ ${fmtKg(tn.nh3Max)} (quy 10%).`,
+          : `Xe ${tr.so_xe} c${tr.chuyen}: NH3 dùng phải ≤ ${fmtKg(nh3MaxAt(badNh3Idx))} (quy 10%, gồm dư mang sang).`,
       )
     }
     if (truckNums.some((t) => !(t.kl > 0))) return setError("KL tươi của xe phải lớn hơn 0.")
@@ -796,8 +878,8 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     if (missingMa) return setError(`Nhập số mương thực tế cho ${missingMa.so_muong}.`)
     if (dupMa.size > 0) return setError(`Số mương ${[...dupMa].join(", ")} bị trùng trong hồ.`)
     for (const r of schedule) {
-      const ex = troughExtras[r.so_muong]
-      if (ex?.ph?.trim() && !isValidPh(parseDecimal(ex.ph))) {
+      const phT = phTextOf(r.so_muong, phExpectedOf(r))
+      if (phT.trim() && !isValidPh(parseDecimal(phT))) {
         return setError(`pH đánh đông của ${r.so_muong} phải trong khoảng 1 – 14.`)
       }
     }
@@ -829,14 +911,14 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
           so_muong: r.so_muong, ma_muong: r.la_bot ? (ex?.ma?.trim().toUpperCase() || null) : troughMa(r.so_muong),
           la_bot: r.la_bot, thoi_luong_rot_phut: r.thoi_luong_rot_phut,
           gio_danh_dong: r.gio_danh_dong, kl_uoc_tinh_kg: r.kl_uoc_tinh_kg, gio_can_du_kien: r.gio_can_du_kien,
-          ph_danh_dong: ex ? parseDecimal(ex.ph) : null, gio_can_thuc_te: ex ? localInputToIso(ex.thucTe) : null, ghi_chu: ex?.ghiChu?.trim() || null,
+          ph_danh_dong: parseDecimal(phTextOf(r.so_muong, phExpectedOf(r))), gio_can_thuc_te: ex ? localInputToIso(ex.thucTe) : null, ghi_chu: ex?.ghiChu?.trim() || null,
         }
       })
       const id = await saveLatexTank({
         id: tank?.id ?? null,
         ngay_danh_dong: ngay, vi_tri: pos,
         csr_du_kien: csr || null, nguon_goc: nguon.trim(), chung_nhan: chungNhan,
-        the_tich_lit: theTichVal, drc_ho_pct: drcHoVal, c_formic_pct: cFormicVal,
+        the_tich_lit: theTichVal, tsc_ho_g: tscHoVal, drc_ho_pct: drcHoVal, c_formic_pct: cFormicVal,
         ph_dau: phDauVal,
         ph_co_has: isCv ? phHasVal : null, mooney_test_nhanh: isCv ? mooneyVal : null,
         process_param_id: process?.id ?? tank?.process_param_id ?? null,
@@ -850,6 +932,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
         trucks: trucks.map((t, i) => ({
           trip_ref: t.trip_ref, ngay: t.ngay, so_xe: t.so_xe, chuyen: t.chuyen, nguon_goc: t.nguon_goc,
           khoi_luong_kg: round2(truckNums[i].kl),
+          tsc_nm_g: truckNums[i].tsc,
           drc_nha_may_pct: truckNums[i].nm != null ? round2(truckNums[i].nm as number) : null,
           drc_qlcl_pct: truckNums[i].qc != null ? round2(truckNums[i].qc as number) : null,
           nh3_cap_xe_kg: round3(Math.max(0, truckNums[i].nh3)),
@@ -959,50 +1042,6 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
               ))}
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <NumField label="Thể tích hồ (lít)" value={theTich} onChange={setTheTich} digits={0} />
-            <NumField label="DRC hồ (%)" value={drcHo} onChange={setDrcHo}
-              hint={drcTarget ? `Mục tiêu ${fmt2(drcTarget.target)} ± ${fmt2(drcTarget.tol)}` : null}
-              warn={drcHoWarn && drcTarget ? `Ngoài mục tiêu ${fmt2(drcTarget.target)} ± ${fmt2(drcTarget.tol)}` : null}
-              tone={drcHoWarn ? "warn" : undefined} />
-            <NumField label="pH đầu" value={phDau} onChange={setPhDau}
-              hint={phDauCheck.hint}
-              warn={phDauBad ? "pH phải trong khoảng 1 – 14" : phDauCheck.message}
-              tone={phDauBad ? "bad" : phDauCheck.warn ? "warn" : undefined} />
-            {isCv && (
-              <NumField label="pH có HAS" value={phHas} onChange={setPhHas}
-                hint={phHasCheck.hint}
-                warn={phHasRangeBad ? "pH phải trong khoảng 1 – 14" : phHasHigherBad ? "pH có HAS không được cao hơn pH đầu" : phHasCheck.message}
-                tone={phHasRangeBad || phHasHigherBad ? "bad" : phHasCheck.warn ? "warn" : undefined} />
-            )}
-            {isCv && <NumField label="Mooney test nhanh" value={mooney} onChange={setMooney} digits={1} />}
-            {isCv && canLp152 && (
-              <NumField label={visDoseLabel} value={lp152}
-                onChange={(v) => { setLp152(v); setLp152Edited(v.trim() !== "") }}
-                hint={lpSuggest ? formatLpSuggestHint(lpSuggest) : null}
-                warn={lpWarn && lpSuggest ? `Lệch gợi ý ${fmt2(lpSuggest.lp152)} quá ± ${fmt2(settings.lp152_dung_sai)}` : null}
-                tone={lpWarn ? "warn" : undefined}
-                extraAction={lpDiffFromSuggest && lpSuggest ? {
-                  label: `Dùng gợi ý ${fmt2(lpSuggest.lp152)}`,
-                  onClick: () => { setLp152(toInputText(lpSuggest.lp152, 2)); setLp152Edited(false) },
-                } : null}
-              />
-            )}
-          </div>
-          <dl className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3 text-sm sm:grid-cols-5">
-            <div><dt className="text-xs text-slate-500">DRC BQ NM · QLCL</dt><dd className="font-bold text-slate-800">{drcBq != null ? fmt2(drcBq) : "—"} · {drcBqQc != null ? fmt2(drcBqQc) : "—"}</dd></div>
-            <div><dt className="text-xs text-slate-500">QK NM (kg)</dt><dd className="font-bold text-slate-800">{quyKho > 0 ? fmtKg(quyKho) : "—"}</dd></div>
-            <div><dt className="text-xs text-slate-500">QK hồ (kg)</dt><dd className={`font-bold ${qkWarn ? "text-amber-700" : "text-slate-800"}`}>
-              {qkHo != null ? fmtKg(qkHo) : "—"}{qkLechPct != null && <span className="ml-1 text-xs">({qkLechPct > 0 ? "+" : ""}{qkLechPct.toFixed(1)}%)</span>}
-            </dd></div>
-            <div><dt className="text-xs text-slate-500">{csr && !isCv ? "Thời gian lắng" : "Thời gian khuấy"}</dt><dd className="font-bold text-slate-800">{stir != null ? `${stir} phút` : "—"}</dd></div>
-            <div><dt className="text-xs text-slate-500">Chế độ sấy</dt><dd className="font-bold text-slate-800">{sayText || "—"}</dd></div>
-          </dl>
-          {qkWarn && (
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-700">
-              <AlertTriangle size={13} className="shrink-0" /> Σ QK NM các xe lệch QK hồ quá {settings.qk_lech_pct}% — kiểm tra lại DRC / thể tích.
-            </p>
-          )}
         </section>
 
         {/* 2. Xe mủ */}
@@ -1056,18 +1095,23 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
           {trucks.length > 0 && (
             <div className="overflow-x-auto">
               <table className="enterprise-table dense min-w-[980px]">
-                <thead><tr><th>Xe</th><th>Mã nguồn gốc</th><th className="text-right">KL tươi (kg)</th><th className="text-right">DRC NM</th><th className="text-right">DRC QLCL</th><th className="text-right">Lệch</th><th className="text-right">QK NM</th><th className="text-right">QK QLCL</th><th className="text-right">NH3 dùng (10%)</th><th className="text-right" /></tr></thead>
+                <thead><tr><th>Xe</th><th>Mã nguồn gốc</th><th className="text-right">KL tươi (kg)</th><th className="text-right" title={`Gam còn lại sau khi đốt 10 g mủ · hệ số ${String(heSoXe).replace(".", ",")}`}>TSC (g)</th><th className="text-right">DRC NM</th><th className="text-right">DRC QLCL</th><th className="text-right">Lệch</th><th className="text-right">QK NM</th><th className="text-right">QK QLCL</th><th className="text-right">NH3 dùng (10%)</th><th className="text-right" /></tr></thead>
                 <tbody>
                   {trucks.map((t, i) => {
                     const n = truckNums[i]
                     const over = n.lech != null && Math.abs(n.lech) > settings.drc_lech_max + 1e-9
-                    const nh3Over = n.nh3 > 0 && n.nh3 > n.nh3Max + 0.001
+                    const nh3Max = nh3MaxAt(i)
+                    const nh3Over = n.nh3 > 0 && n.nh3 > nh3Max + 0.001
                     return (
                       <tr key={t.trip_ref} className={truckProblems[i] ? "bg-red-50" : undefined}>
                         <td className="whitespace-nowrap font-semibold">{t.so_xe} · c{t.chuyen}{truckProblems[i] && <span className="block text-xs font-bold text-red-600">{truckProblems[i]}</span>}</td>
                         <td>{nguonGocLabel(t.nguon_goc)}</td>
                         <td className="text-right"><input data-nav-grid="trucks" data-nav-row={i} data-nav-col="kl" inputMode="decimal" value={t.klText} onChange={(e) => patchTruck(t.trip_ref, { klText: e.target.value })} onBlur={() => blurTruck(t.trip_ref, "klText")} className={`${cellInput} w-28`} /></td>
-                        <td className="text-right"><input data-nav-grid="trucks" data-nav-row={i} data-nav-col="nm" inputMode="decimal" value={t.nmText} onChange={(e) => patchTruck(t.trip_ref, { nmText: e.target.value })} onBlur={() => blurTruck(t.trip_ref, "nmText")} className={`${cellInput} w-20 ${over ? badInput : ""}`} /></td>
+                        <td className="text-right"><input data-nav-grid="trucks" data-nav-row={i} data-nav-col="tsc" inputMode="decimal" value={t.tscText} placeholder={n.nmLegacy != null ? "nhập" : ""} onChange={(e) => patchTruck(t.trip_ref, { tscText: e.target.value })} onBlur={() => blurTruck(t.trip_ref, "tscText")} className={`${cellInput} w-20 ${over ? badInput : ""}`} /></td>
+                        <td className={`text-right font-code ${over ? "font-bold text-red-600" : "font-semibold text-slate-800"}`}
+                          title={n.tsc == null && n.nmLegacy != null ? "DRC nhập thẳng (dữ liệu cũ) — nhập TSC để tính lại" : undefined}>
+                          {n.tsc != null ? (n.nm != null ? fmt2(n.nm) : "—") : n.nmLegacy != null ? <span className="text-slate-400">{fmt2(n.nmLegacy)}</span> : ""}
+                        </td>
                         <td className="text-right"><input data-nav-grid="trucks" data-nav-row={i} data-nav-col="qc" inputMode="decimal" value={t.qcText} onChange={(e) => patchTruck(t.trip_ref, { qcText: e.target.value })} onBlur={() => blurTruck(t.trip_ref, "qcText")} className={`${cellInput} w-20 ${over ? badInput : ""}`} /></td>
                         <td className={`text-right font-code ${over ? "font-bold text-red-600" : "text-slate-500"}`}>{n.lech != null ? fmt2(n.lech) : "—"}</td>
                         <td className="text-right font-code">{n.nm != null ? fmtKg(n.qkNm) : "—"}</td>
@@ -1079,7 +1123,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
                             placeholder="0"
                             className={`${cellInput} w-20 ${nh3Over ? badInput : ""}`} />
                           {nh3Over && (
-                            <span className="block text-[10px] font-bold text-red-600">≤ {fmtKg(n.nh3Max)}</span>
+                            <span className="block text-[10px] font-bold text-red-600">≤ {fmtKg(nh3Max)}</span>
                           )}
                         </td>
                         <td className="whitespace-nowrap text-right">
@@ -1101,7 +1145,153 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
           )}
         </section>
 
-        {/* 3. Hóa chất tổ đánh đông (Đợt 2B) */}
+        {/* 3. Thông số hồ */}
+        <section className="space-y-3">
+          <h3 className="text-sm font-black text-slate-800">Thông số hồ</h3>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <NumField label="Thể tích hồ (lít)" value={theTich} onChange={setTheTich} digits={0} />
+            <NumField label="TSC hồ (g)" value={tscHo} onChange={setTscHo} digits={3}
+              hint={tscHoVal == null && drcHoLegacy != null ? `Dữ liệu cũ: DRC ${fmt2(drcHoLegacy)}% — nhập TSC để tính lại` : `Gam còn lại sau đốt 10 g · hệ số ${String(heSoHo).replace(".", ",")}`} />
+            <div>
+              <span className={labelCls}>DRC hồ (%)</span>
+              <div className={`flex h-10 items-center rounded-xl border px-3 text-sm font-bold ${drcHoWarn ? "border-amber-400 bg-amber-50 text-amber-800" : "border-slate-200 bg-slate-50 text-slate-800"}`}>
+                {drcHoVal != null ? fmt2(drcHoVal) : "—"}
+              </div>
+              {drcTarget && (
+                <span className={`mt-0.5 block text-[11px] ${drcHoWarn ? "font-semibold text-amber-700" : "text-slate-500"}`}>
+                  {drcHoWarn ? "Ngoài mục tiêu" : "Mục tiêu"} {fmt2(drcTarget.target)} ± {fmt2(drcTarget.tol)}
+                </span>
+              )}
+            </div>
+            <NumField label="pH đầu" value={phDau} onChange={setPhDau}
+              hint={phDauCheck.hint}
+              warn={phDauBad ? "pH phải trong khoảng 1 – 14" : phDauCheck.message}
+              tone={phDauBad ? "bad" : phDauCheck.warn ? "warn" : undefined} />
+            {isCv && (
+              <NumField label="pH có HAS" value={phHas} onChange={setPhHas}
+                hint={phHasCheck.hint}
+                warn={phHasRangeBad ? "pH phải trong khoảng 1 – 14" : phHasHigherBad ? "pH có HAS không được cao hơn pH đầu" : phHasCheck.message}
+                tone={phHasRangeBad || phHasHigherBad ? "bad" : phHasCheck.warn ? "warn" : undefined} />
+            )}
+            {isCv && <NumField label="Mooney test nhanh" value={mooney} onChange={setMooney} digits={1} />}
+            {isCv && canLp152 && (
+              <NumField label={visDoseLabel} value={lp152}
+                onChange={(v) => { setLp152(v); setLp152Edited(v.trim() !== "") }}
+                hint={lpSuggest ? formatLpSuggestHint(lpSuggest) : null}
+                warn={lpWarn && lpSuggest ? `Lệch gợi ý ${fmt2(lpSuggest.lp152)} quá ± ${fmt2(settings.lp152_dung_sai)}` : null}
+                tone={lpWarn ? "warn" : undefined}
+                extraAction={lpDiffFromSuggest && lpSuggest ? {
+                  label: `Dùng gợi ý ${fmt2(lpSuggest.lp152)}`,
+                  onClick: () => { setLp152(toInputText(lpSuggest.lp152, 2)); setLp152Edited(false) },
+                } : null}
+              />
+            )}
+          </div>
+          <dl className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3 text-sm sm:grid-cols-5">
+            <div><dt className="text-xs text-slate-500">DRC BQ NM · QLCL</dt><dd className="font-bold text-slate-800">{drcBq != null ? fmt2(drcBq) : "—"} · {drcBqQc != null ? fmt2(drcBqQc) : "—"}</dd></div>
+            <div><dt className="text-xs text-slate-500">QK NM (kg)</dt><dd className="font-bold text-slate-800">{quyKho > 0 ? fmtKg(quyKho) : "—"}</dd></div>
+            <div><dt className="text-xs text-slate-500">QK hồ (kg)</dt><dd className={`font-bold ${qkWarn ? "text-amber-700" : "text-slate-800"}`}>
+              {qkHo != null ? fmtKg(qkHo) : "—"}{qkLechPct != null && <span className="ml-1 text-xs">({qkLechPct > 0 ? "+" : ""}{qkLechPct.toFixed(1)}%)</span>}
+            </dd></div>
+            <div><dt className="text-xs text-slate-500">{csr && !isCv ? "Thời gian lắng" : "Thời gian khuấy"}</dt><dd className="font-bold text-slate-800">{stir != null ? `${stir} phút` : "—"}</dd></div>
+            <div><dt className="text-xs text-slate-500">Chế độ sấy</dt><dd className="font-bold text-slate-800">{sayText || "—"}</dd></div>
+          </dl>
+          {qkWarn && (
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-700">
+              <AlertTriangle size={13} className="shrink-0" /> Σ QK NM các xe lệch QK hồ quá {settings.qk_lech_pct}% — kiểm tra lại DRC / thể tích.
+            </p>
+          )}
+        </section>
+
+        {/* 4. Rót & mương */}
+        <section className="space-y-2">
+          <h3 className="text-sm font-black text-slate-800">Rót & mương</h3>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <label className="block"><span className={labelCls}>Bắt đầu rót</span>
+              <input type="datetime-local" value={batDau} onChange={(e) => setBatDau(e.target.value)} className={inputCls} /></label>
+            <label className="block"><span className={labelCls}>Kết thúc rót</span>
+              <input type="datetime-local" value={ketThuc} onChange={(e) => { setKetThucAuto(false); setKetThuc(e.target.value) }} className={`${inputCls} ${rotTimeInvalid ? badInput : ""}`} />
+              {ketThucAuto ? (
+                <span className="mt-0.5 block text-[10px] font-semibold text-slate-500">= bắt đầu + {Number(soMuong) || 0} mương × {ROT_MINUTES_PER_TROUGH} phút</span>
+              ) : (
+                <button type="button" onClick={() => setKetThucAuto(true)} className="mt-0.5 block text-[10px] font-bold text-brand-700 hover:underline">tự tính lại</button>
+              )}
+            </label>
+            <label className="block"><span className={labelCls}>Số mương</span>
+              <input type="number" min={0} max={60} value={soMuong} onChange={(e) => setSoMuong(e.target.value)} className={inputCls} /></label>
+            <label className="block"><span className={labelCls}>Giờ cán mương 1</span>
+              <input type="datetime-local" value={gioCan1} onChange={(e) => setGioCan1(e.target.value)} className={`${inputCls} ${canTimeInvalid ? badInput : ""}`} /></label>
+          </div>
+          {rotTimeInvalid && <p className="text-xs font-semibold text-red-600">Giờ kết thúc rót đang nhỏ hơn giờ bắt đầu rót — nếu rót qua 00:00 hãy tăng sang ngày hôm sau.</p>}
+          {canTimeInvalid && <p className="text-xs font-semibold text-red-600">Giờ cán mương 1 phải sau giờ rót — kiểm tra lại ngày (thường là sáng hôm sau).</p>}
+          {schedule.length > 0 && (
+            <>
+              <div className="flex items-center justify-end gap-3">
+                {firstMaNumeric && <button type="button" onClick={fillSequential} className="text-xs font-bold text-brand-700 hover:underline">Điền số mương liên tiếp từ M1</button>}
+                <button type="button" onClick={() => setShowActual((v) => !v)} className="text-xs font-bold text-brand-700 hover:underline">
+                  {showActual ? "Ẩn giờ cán thực tế" : "Ghi giờ cán thực tế"}
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="enterprise-table dense min-w-[900px]">
+                  <thead><tr><th>Mương</th><th>Số mương</th><th>Giờ đánh đông</th><th className="text-right">KL ước tính (kg)</th><th>Cán dự kiến</th><th className="text-right">Thành thục</th><th>pH đđ</th>{showActual && <th>Cán thực tế</th>}</tr></thead>
+                  <tbody>
+                    {schedule.map((r, rowIdx) => {
+                      const ex = troughExtras[r.so_muong] || { ma: "", ph: "", thucTe: "", ghiChu: "" }
+                      const setEx = (patch: Partial<TroughExtra>) => setTroughExtras((prev) => ({ ...prev, [r.so_muong]: { ...(prev[r.so_muong] || ex), ...patch } }))
+                      const tgtt = r.tg_thanh_thuc_gio
+                      const phExpected = phExpectedOf(r)
+                      const phText = phTextOf(r.so_muong, phExpected)
+                      const phNum = parseDecimal(phText)
+                      const phBad = phText.trim() !== "" && !isValidPh(phNum)
+                      const phMissing = !r.la_bot && phText.trim() === ""
+                      const phWarn = !phBad && !!(parem && outOfTol(phNum, phExpected, parem.ph_dung_sai))
+                      const thucTeIso = localInputToIso(ex.thucTe)
+                      const tgttTt = thucTeIso && r.gio_danh_dong ? (new Date(thucTeIso).getTime() - new Date(r.gio_danh_dong).getTime()) / 3_600_000 : null
+                      const tgttWarn = !!(parem && tgtt != null && tgttTt != null && Math.abs(tgttTt - tgtt) > parem.tgtt_dung_sai_gio + 1e-9)
+                      const ma = troughMa(r.so_muong)
+                      const maBad = !r.la_bot && (!ma || dupMa.has(ma))
+                      return (
+                        <tr key={r.so_muong} className={r.la_bot ? "bg-slate-50" : undefined}>
+                          <td className="font-semibold">{r.so_muong}</td>
+                          <td><input data-nav-grid="troughs" data-nav-row={rowIdx} data-nav-col="ma" value={ex.ma} onChange={(e) => setEx({ ma: e.target.value.toUpperCase() })} maxLength={8}
+                            className={`h-8 w-20 rounded-lg border px-2 text-sm outline-none focus:border-mod-600 ${maBad ? badInput : "border-slate-300"}`} /></td>
+                          <td className="font-code">{r.la_bot ? "" : fmtTime(r.gio_danh_dong)}</td>
+                          <td className="text-right font-code">{r.kl_uoc_tinh_kg != null ? fmtKg(r.kl_uoc_tinh_kg) : ""}</td>
+                          <td className="font-code">{r.la_bot ? "" : fmtTime(r.gio_can_du_kien, true)}</td>
+                          <td className={`whitespace-nowrap text-right font-code ${tgtt != null && tgtt < 0 ? "font-bold text-red-600" : ""}`}>{r.la_bot ? "" : fmtHours(tgtt)}</td>
+                          <td>{!r.la_bot && (
+                            <input data-nav-grid="troughs" data-nav-row={rowIdx} data-nav-col="ph" inputMode="decimal" value={phText}
+                              onChange={(e) => setEx({ ph: e.target.value, phManual: true })}
+                              onBlur={() => { if (!ex.phManual) return; const n = parseDecimal(phText); if (n != null) setEx({ ph: toInputText(n, 2) }) }}
+                              title={phBad ? "pH phải trong khoảng 1 – 14" : phWarn && phExpected != null ? `Lệch Parem ${fmt2(phExpected)} quá ± ${fmt2(parem?.ph_dung_sai ?? 0)}` : phMissing ? "Chưa nhập pH đđ" : phExpected != null && !ex.phManual ? `Tự điền theo Parem ${fmt2(phExpected)}` : undefined}
+                              className={`h-8 w-20 rounded-lg border px-2 text-sm outline-none focus:border-mod-600 ${phBad || phMissing ? badInput : phWarn ? warnInput : "border-slate-300"}`} />
+                          )}
+                          {!r.la_bot && phWarn && phExpected != null && (
+                            <span className="block whitespace-nowrap text-[10px] font-bold text-amber-700">
+                              Lệch Parem {fmt2(phExpected)} ± {String(parem?.ph_dung_sai ?? 0).replace(".", ",")}
+                            </span>
+                          )}
+                          {!r.la_bot && phBad && <span className="block whitespace-nowrap text-[10px] font-bold text-red-600">pH 1 – 14</span>}</td>
+                          {showActual && <td>{!r.la_bot && (
+                            <div>
+                              <input type="datetime-local" value={ex.thucTe} onChange={(e) => setEx({ thucTe: e.target.value })} className={`h-8 rounded-lg border px-2 text-sm ${tgttWarn ? warnInput : "border-slate-300"}`} />
+                              {tgttTt != null && <span className={`block text-[11px] ${tgttWarn ? "font-semibold text-amber-700" : "text-slate-500"}`}>Thành thục thực tế {fmtHours(tgttTt)}</span>}
+                            </div>
+                          )}</td>}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+          <label className="block"><span className={labelCls}>Ghi chú</span>
+            <textarea rows={2} value={ghiChu} onChange={(e) => setGhiChu(e.target.value)} className="w-full resize-none rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-mod-600" /></label>
+        </section>
+
+        {/* 5. Hóa chất tổ đánh đông (Đợt 2B) */}
         {chemConfig && (
           <section className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/60 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1329,85 +1519,6 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
             )}
           </section>
         )}
-
-        {/* 4. Rót & mương */}
-        <section className="space-y-2">
-          <h3 className="text-sm font-black text-slate-800">Rót & mương</h3>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <label className="block"><span className={labelCls}>Bắt đầu rót</span>
-              <input type="datetime-local" value={batDau} onChange={(e) => setBatDau(e.target.value)} className={inputCls} /></label>
-            <label className="block"><span className={labelCls}>Kết thúc rót</span>
-              <input type="datetime-local" value={ketThuc} onChange={(e) => { setKetThucAuto(false); setKetThuc(e.target.value) }} className={`${inputCls} ${rotTimeInvalid ? badInput : ""}`} />
-              {ketThucAuto ? (
-                <span className="mt-0.5 block text-[10px] font-semibold text-slate-500">= bắt đầu + {Number(soMuong) || 0} mương × {ROT_MINUTES_PER_TROUGH} phút</span>
-              ) : (
-                <button type="button" onClick={() => setKetThucAuto(true)} className="mt-0.5 block text-[10px] font-bold text-brand-700 hover:underline">tự tính lại</button>
-              )}
-            </label>
-            <label className="block"><span className={labelCls}>Số mương</span>
-              <input type="number" min={0} max={60} value={soMuong} onChange={(e) => setSoMuong(e.target.value)} className={inputCls} /></label>
-            <label className="block"><span className={labelCls}>Giờ cán mương 1</span>
-              <input type="datetime-local" value={gioCan1} onChange={(e) => setGioCan1(e.target.value)} className={`${inputCls} ${canTimeInvalid ? badInput : ""}`} /></label>
-          </div>
-          {rotTimeInvalid && <p className="text-xs font-semibold text-red-600">Giờ kết thúc rót đang nhỏ hơn giờ bắt đầu rót — nếu rót qua 00:00 hãy tăng sang ngày hôm sau.</p>}
-          {canTimeInvalid && <p className="text-xs font-semibold text-red-600">Giờ cán mương 1 phải sau giờ rót — kiểm tra lại ngày (thường là sáng hôm sau).</p>}
-          {schedule.length > 0 && (
-            <>
-              <div className="flex items-center justify-end gap-3">
-                {firstMaNumeric && <button type="button" onClick={fillSequential} className="text-xs font-bold text-brand-700 hover:underline">Điền số mương liên tiếp từ M1</button>}
-                <button type="button" onClick={() => setShowActual((v) => !v)} className="text-xs font-bold text-brand-700 hover:underline">
-                  {showActual ? "Ẩn giờ cán thực tế" : "Ghi giờ cán thực tế"}
-                </button>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="enterprise-table dense min-w-[900px]">
-                  <thead><tr><th>Mương</th><th>Số mương</th><th>Giờ đánh đông</th><th className="text-right">Rót (ph)</th><th className="text-right">KL ước tính (kg)</th><th>Cán dự kiến</th><th className="text-right">Thành thục</th><th className="text-right">pH đđ Parem</th><th>pH đđ</th>{showActual && <th>Cán thực tế</th>}</tr></thead>
-                  <tbody>
-                    {schedule.map((r, rowIdx) => {
-                      const ex = troughExtras[r.so_muong] || { ma: "", ph: "", thucTe: "", ghiChu: "" }
-                      const setEx = (patch: Partial<TroughExtra>) => setTroughExtras((prev) => ({ ...prev, [r.so_muong]: { ...(prev[r.so_muong] || ex), ...patch } }))
-                      const tgtt = r.tg_thanh_thuc_gio
-                      const phExpected = r.la_bot ? null : paremPh(parem, tgtt, group)
-                      const phNum = parseDecimal(ex.ph)
-                      const phBad = ex.ph.trim() !== "" && !isValidPh(phNum)
-                      const phWarn = !phBad && !!(parem && outOfTol(phNum, phExpected, parem.ph_dung_sai))
-                      const thucTeIso = localInputToIso(ex.thucTe)
-                      const tgttTt = thucTeIso && r.gio_danh_dong ? (new Date(thucTeIso).getTime() - new Date(r.gio_danh_dong).getTime()) / 3_600_000 : null
-                      const tgttWarn = !!(parem && tgtt != null && tgttTt != null && Math.abs(tgttTt - tgtt) > parem.tgtt_dung_sai_gio + 1e-9)
-                      const ma = troughMa(r.so_muong)
-                      const maBad = !r.la_bot && (!ma || dupMa.has(ma))
-                      return (
-                        <tr key={r.so_muong} className={r.la_bot ? "bg-slate-50" : undefined}>
-                          <td className="font-semibold">{r.so_muong}</td>
-                          <td><input data-nav-grid="troughs" data-nav-row={rowIdx} data-nav-col="ma" value={ex.ma} onChange={(e) => setEx({ ma: e.target.value.toUpperCase() })} maxLength={8}
-                            className={`h-8 w-20 rounded-lg border px-2 text-sm outline-none focus:border-mod-600 ${maBad ? badInput : "border-slate-300"}`} /></td>
-                          <td className="font-code">{r.la_bot ? "" : fmtTime(r.gio_danh_dong)}</td>
-                          <td className="text-right font-code">{r.thoi_luong_rot_phut ?? ""}</td>
-                          <td className="text-right font-code">{r.kl_uoc_tinh_kg != null ? fmtKg(r.kl_uoc_tinh_kg) : ""}</td>
-                          <td className="font-code">{r.la_bot ? "" : fmtTime(r.gio_can_du_kien, true)}</td>
-                          <td className={`whitespace-nowrap text-right font-code ${tgtt != null && tgtt < 0 ? "font-bold text-red-600" : ""}`}>{r.la_bot ? "" : fmtHours(tgtt)}</td>
-                          <td className="text-right font-code text-slate-500">{phExpected != null ? fmt2(phExpected) : ""}</td>
-                          <td><input data-nav-grid="troughs" data-nav-row={rowIdx} data-nav-col="ph" inputMode="decimal" value={ex.ph} onChange={(e) => setEx({ ph: e.target.value })}
-                            onBlur={() => { const n = parseDecimal(ex.ph); if (n != null) setEx({ ph: toInputText(n, 2) }) }}
-                            title={phBad ? "pH phải trong khoảng 1 – 14" : phWarn && phExpected != null ? `Lệch Parem ${fmt2(phExpected)} quá ± ${fmt2(parem?.ph_dung_sai ?? 0)}` : undefined}
-                            className={`h-8 w-20 rounded-lg border px-2 text-sm outline-none focus:border-mod-600 ${phBad ? badInput : phWarn ? warnInput : "border-slate-300"}`} /></td>
-                          {showActual && <td>{!r.la_bot && (
-                            <div>
-                              <input type="datetime-local" value={ex.thucTe} onChange={(e) => setEx({ thucTe: e.target.value })} className={`h-8 rounded-lg border px-2 text-sm ${tgttWarn ? warnInput : "border-slate-300"}`} />
-                              {tgttTt != null && <span className={`block text-[11px] ${tgttWarn ? "font-semibold text-amber-700" : "text-slate-500"}`}>Thành thục thực tế {fmtHours(tgttTt)}</span>}
-                            </div>
-                          )}</td>}
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-          <label className="block"><span className={labelCls}>Ghi chú</span>
-            <textarea rows={2} value={ghiChu} onChange={(e) => setGhiChu(e.target.value)} className="w-full resize-none rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-mod-600" /></label>
-        </section>
       </div>
     </ModalShell>
   )

@@ -34,6 +34,7 @@ import { useIsDesktop } from "@/app/dashboard/_components/doc-ui/use-is-desktop"
 import { InspectorCard, MetaList, MetaRow, StatusSummaryBar } from "@/app/dashboard/_components/doc-ui/inspector-card"
 import { SignActionBox, type SignAction } from "@/app/dashboard/_components/doc-ui/sign-action-box"
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
+import { dayChuyenForCsr } from "@/lib/product-lot-config"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 import { authFetch } from "@/lib/auth-fetch"
@@ -69,8 +70,18 @@ type DayTx = {
   so_banh: number | null
   so_kg: number | null
   created_at: string | null
-  lots: { id: string; ma_lo: string; loai_csr: string | null; loai_banh: number | null; boc: string | null; trang_thai: string | null } | null
+  lots: {
+    id: string
+    ma_lo: string
+    loai_csr: string | null
+    loai_banh: number | null
+    boc: string | null
+    trang_thai: string | null
+    day_chuyen?: string | null
+  } | null
 }
+
+const LINE_ORDER = ["Mủ tạp", "Mủ nước"]
 
 type LotSummary = {
   lotId: string
@@ -176,7 +187,7 @@ export default function ProductDayDetailPage() {
         fetchAllPaginated<DayTx>((from, to) =>
           supabase
             .from("lot_transactions")
-            .select("id, ca, ngan_id, so_banh, so_kg, created_at, lots!inner(id, ma_lo, loai_csr, loai_banh, boc, trang_thai)")
+            .select("id, ca, ngan_id, so_banh, so_kg, created_at, lots!inner(id, ma_lo, loai_csr, loai_banh, boc, trang_thai, day_chuyen)")
             .eq("lots.factory_id", fid)
             .eq("ngay_nhap", date)
             .order("created_at", { ascending: true })
@@ -236,6 +247,23 @@ export default function ProductDayDetailPage() {
     return [...out.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([ca, lots]) => ({ ca, lots: [...lots.values()] }))
   }, [txs])
 
+  // F09 tách dây chuyền (2026-12-12): dây chuyền có thành phẩm trong ngày; ngày có bản cứng F09 GỘP cũ ⇒ 1 phiếu.
+  const f09Lines = useMemo(() => {
+    const set = new Set<string>()
+    for (const t of txs) if (t.lots) set.add((t.lots.day_chuyen || "").trim() || dayChuyenForCsr(t.lots.loai_csr || ""))
+    const rank = (d: string) => (LINE_ORDER.includes(d) ? LINE_ORDER.indexOf(d) : LINE_ORDER.length)
+    return [...set].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "vi"))
+  }, [txs])
+  const f09Legacy = !!(lockState?.fullyLocked && lockState.current?.F09)
+  const [f09LinePick, setF09LinePick] = useState<string | null>(null)
+  const f09Line = f09LinePick && f09Lines.includes(f09LinePick) ? f09LinePick : f09Lines[0] || "Mủ tạp"
+  // Đổi dây chuyền ⇒ bỏ bundle cũ (Tải PDF / Chia sẻ lấy đúng phiếu đang xem).
+  useEffect(() => {
+    bundleRef.current = null
+    setBundle(null)
+    setBundleEmpty(false)
+  }, [f09Line])
+
   const totalBanh = txs.reduce((s, t) => s + num(t.so_banh), 0)
   const totalKg = txs.reduce((s, t) => s + num(t.so_kg), 0)
   const lotCount = new Set(txs.map((t) => t.lots?.id).filter(Boolean)).size
@@ -243,16 +271,17 @@ export default function ProductDayDetailPage() {
 
   const loadPdfBytes = useCallback(async () => {
     if (!factoryId) throw new Error("Chưa xác định nhà máy.")
-    const b = await resolveShiftReport(factoryId, date)
+    const b = await resolveShiftReport(factoryId, date, f09Line)
     bundleRef.current = b
     setBundle(b)
     setBundleEmpty(!b)
     if (!b) throw new Error("Ngày này chưa có dữ liệu thành phẩm.")
     return shiftBundleBytes(b)
-  }, [factoryId, date])
+  }, [factoryId, date, f09Line])
 
   // Bản cứng F09 hiện hành (ngày đã phê duyệt đủ ca) — ai có product.view cũng xem / tải được (2026-12-07).
-  const f09Saved = lockState?.fullyLocked ? lockState.current?.F09 || null : null
+  // Ngày cũ có bản GỘP ⇒ bản gộp; ngày mới ⇒ bản của dây chuyền đang chọn.
+  const f09Saved = lockState?.fullyLocked ? lockState.current?.F09 || lockState.f09ByLine?.[f09Line] || null : null
   const f09SavedId = f09Saved?.id || null
   const loadF09SnapshotBytes = useCallback(async () => {
     if (!factoryId || !f09SavedId) throw new Error("Chưa có bản cứng.")
@@ -347,7 +376,7 @@ export default function ProductDayDetailPage() {
       bundleRef.current = b
       return b
     }
-    const b = await resolveShiftReport(factoryId, date)
+    const b = await resolveShiftReport(factoryId, date, f09Line)
     bundleRef.current = b
     setBundle(b)
     setBundleEmpty(!b)
@@ -434,7 +463,10 @@ export default function ProductDayDetailPage() {
     : docTab === "F11" || docTab === "F12"
       ? !!tabDocItem?.request?.file_hien_tai || !!tabDocItem?.snapshotId || canReportDaily
       : false
-  const tabPdfName = docTab === "file" ? "F09" : docTab === "F11" || docTab === "F12" ? docTab : ""
+  const tabPdfName =
+    docTab === "file"
+      ? f09Legacy || f09Lines.length < 2 ? "F09" : `F09 ${f09Line}`
+      : docTab === "F11" || docTab === "F12" ? docTab : ""
   if (canTabPdf) {
     secondary.push({ key: "download", label: `Tải PDF ${tabPdfName}`, icon: <Download size={16} />, onClick: () => void handleDownload(), disabled: busy })
     secondary.push({ key: "share", label: `Chia sẻ ảnh ${tabPdfName}`, icon: <Share2 size={16} />, onClick: () => void handleShare(), disabled: busy })
@@ -546,7 +578,7 @@ export default function ProductDayDetailPage() {
       signActions.push({ key: "file", label: st === "da_ky" ? "Xem file đã ký" : "Xem file đang ký", icon: <FileText size={16} />, onClick: () => void openSignedFile(it) })
     }
   }
-  const f09Snapshot = lockState?.current?.F09 || null
+  const f09Snapshot = f09Saved
 
   const lotsTable = (
     <div className="space-y-4">
@@ -647,16 +679,27 @@ export default function ProductDayDetailPage() {
                 { key: "lots", label: "Danh sách lô", icon: Boxes, count: lotCount },
               ]}
             />
+            {docTab === "file" && f09Lines.length > 1 && !f09Legacy && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-500">Phiếu F09 theo dây chuyền:</span>
+                <SegmentedTabs
+                  ariaLabel="Chọn dây chuyền phiếu F09"
+                  value={f09Line}
+                  onChange={(v) => setF09LinePick(v)}
+                  items={f09Lines.map((dc) => ({ key: dc, label: dc }))}
+                />
+              </div>
+            )}
             {docTab === "file" ? (
               canReport ? (
                 <DocViewer
-                  key={`day-${date}`}
+                  key={`day-${date}-${f09Line}`}
                   active={isDesktop || mobileTab === "doc"}
                   loadBytes={loadPdfBytes}
-                  sourceKey={`day-${date}-${txs.length}-${totalBanh}-${lockedCas.join(",")}`}
+                  sourceKey={`day-${date}-${f09Line}-${txs.length}-${totalBanh}-${lockedCas.join(",")}`}
                   kind="pdf"
                   fileExt="pdf"
-                  label={`Phiếu thành phẩm ngày ${ngayLabel}`}
+                  label={`Phiếu thành phẩm ngày ${ngayLabel}${f09Legacy ? "" : ` · ${f09Line}`}`}
                 />
               ) : f09Saved ? (
                 <DocViewer
@@ -666,7 +709,7 @@ export default function ProductDayDetailPage() {
                   sourceKey={`day-snap-${f09Saved.id}`}
                   kind="pdf"
                   fileExt="pdf"
-                  label={`Phiếu thành phẩm ngày ${ngayLabel} · bản cứng`}
+                  label={`Phiếu thành phẩm ngày ${ngayLabel}${f09Legacy ? "" : ` · ${f09Line}`} · bản cứng`}
                 />
               ) : (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">

@@ -15,8 +15,10 @@ import { getFactoryTodayISO } from "@/lib/date-utils"
 import { round3 } from "@/lib/latex/chemicals"
 import {
   loadLatexChemicalsLedger,
+  loadNh3Returns,
   loadNh3VehicleReport,
   nguonGocLabel,
+  type Nh3ReturnRow,
   type LatexChemicalsLedgerData,
   type Nh3VehicleReportRow,
 } from "@/lib/latex/tanks-client"
@@ -43,6 +45,7 @@ export function LatexChemicalsLedger({
   const [subTab, setSubTab] = useState<"f14" | "kdd" | "nh3">("f14")
   const [ledger, setLedger] = useState<LatexChemicalsLedgerData | null>(null)
   const [nh3Rows, setNh3Rows] = useState<Nh3VehicleReportRow[]>([])
+  const [nh3Returns, setNh3Returns] = useState<Nh3ReturnRow[]>([])
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -58,12 +61,14 @@ export function LatexChemicalsLedger({
     setLoading(true)
     setError(null)
     try {
-      const [led, nh3] = await Promise.all([
+      const [led, nh3, rets] = await Promise.all([
         loadLatexChemicalsLedger(factoryId, from, to),
         loadNh3VehicleReport(factoryId, from, to),
+        loadNh3Returns(factoryId, from, to),
       ])
       setLedger(led)
       setNh3Rows(nh3)
+      setNh3Returns(rets)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -345,8 +350,8 @@ export function LatexChemicalsLedger({
                     <th className="text-right">Quy 10% (kg)</th>
                     <th>Hồ tiếp nhận</th>
                     <th className="text-right">Đã dùng (10%)</th>
-                    <th className="text-right">Trả lại (10%)</th>
-                    <th className="text-right">Trả lại theo C%</th>
+                    <th className="text-right">Dư (10%)</th>
+                    <th className="text-right">Dư theo C%</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -382,6 +387,26 @@ export function LatexChemicalsLedger({
                 </tbody>
               </table>
             </ResponsiveTableWrapper>
+          )}
+          {nh3Returns.length > 0 && (
+            <section className="space-y-2">
+              <h3 className="text-sm font-black text-slate-800">Đã xác nhận trả NH3 dư (nút &quot;Đã trả&quot; ở Điều xe)</h3>
+              <ResponsiveTableWrapper>
+                <table className="enterprise-table dense min-w-[520px]">
+                  <thead><tr><th>Ngày</th><th>Xe</th><th className="text-right">Lượng trả (10%)</th><th>Xác nhận lúc</th></tr></thead>
+                  <tbody>
+                    {nh3Returns.map((r) => (
+                      <tr key={r.id}>
+                        <td>{fmtDate(r.ngay)}</td>
+                        <td className="font-bold">{r.so_xe}</td>
+                        <td className="text-right font-code">{fmt3(r.luong_quy10)}</td>
+                        <td className="text-xs text-slate-500">{new Date(r.xac_nhan_luc).toLocaleString("vi-VN")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </ResponsiveTableWrapper>
+            </section>
           )}
         </>
       )}

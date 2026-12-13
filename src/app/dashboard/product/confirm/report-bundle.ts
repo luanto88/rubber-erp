@@ -50,6 +50,8 @@ import { signBoxesOf } from "@/lib/system-report-sign/pdf-block";
 
 const SNAPSHOT_BUCKET = "product-shift-reports";
 
+export type { ReportSnapshotInfo, DayLockState };
+
 export type ShiftReportBundle = {
   doc: PdfSource;
   fileName: string;
@@ -117,16 +119,28 @@ async function saveReportSnapshot(
   fileName: string,
   inputs?: Record<string, unknown> | null,
   verifyToken?: string | null,
+  dayChuyen: string | null = null,
 ): Promise<ReportSnapshotInfo> {
   // Khung ký F11/F12 do builder gắn kèm doc (pdf-block.ts) — lưu cùng bản cứng để gửi ký số sau này.
   const signBoxes = loai === "F11" || loai === "F12" ? signBoxesOf(doc) : null;
   const token = await getAccessToken();
-  const { path, token: uploadToken } = await prepareReportSnapshotUpload(token, factoryId, ngay, loai);
+  const { path, token: uploadToken } = await prepareReportSnapshotUpload(token, factoryId, ngay, loai, dayChuyen);
   const { error } = await supabase.storage
     .from(SNAPSHOT_BUCKET)
     .uploadToSignedUrl(path, uploadToken, pdfSourceToBlob(doc), { contentType: "application/pdf" });
   if (error) throw new Error(error.message);
-  return finalizeReportSnapshot(await getAccessToken(), factoryId, ngay, loai, path, fileName, inputs ?? null, signBoxes, verifyToken ?? null);
+  return finalizeReportSnapshot(
+    await getAccessToken(),
+    factoryId,
+    ngay,
+    loai,
+    path,
+    fileName,
+    inputs ?? null,
+    signBoxes,
+    verifyToken ?? null,
+    dayChuyen,
+  );
 }
 
 async function fetchSnapshotBlob(factoryId: string, snapshotId: string): Promise<Blob> {
@@ -148,8 +162,22 @@ export async function openReportSnapshot(factoryId: string, snapshotId: string):
 
 // ── A. Phiếu thành phẩm F09 ─────────────────────────────────────────────────────────────────────
 
-export async function loadShiftReport(factoryId: string, ngay: string): Promise<ShiftReportData> {
-  return loadShiftReportData(factoryId, ngay, await getAccessToken(), "shift");
+/** `dayChuyen` null = gộp mọi dây chuyền (chỉ dùng nội bộ / F11). F09 luôn truyền dây chuyền (2026-12-12). */
+export async function loadShiftReport(factoryId: string, ngay: string, dayChuyen: string | null): Promise<ShiftReportData> {
+  return loadShiftReportData(factoryId, ngay, await getAccessToken(), "shift", { dayChuyen });
+}
+
+/**
+ * Các phiếu F09 của 1 ngày: `lines` = dây chuyền có thành phẩm (Mủ tạp trước); `legacy` = ngày đã có bản cứng F09
+ * GỘP lưu trước khi tách dây chuyền ⇒ chỉ 1 phiếu (giữ bản đó). Lỗi ⇒ ném.
+ */
+export async function loadShiftReportLines(factoryId: string, ngay: string): Promise<{ lines: string[]; legacy: boolean }> {
+  const [lockState, data] = await Promise.all([
+    loadReportLockState(factoryId, ngay),
+    loadShiftReportData(factoryId, ngay, await getAccessToken(), "shift", { linesOnly: true }),
+  ]);
+  const legacy = !!(lockState?.fullyLocked && lockState.current.F09);
+  return { lines: data.dayChuyens || [], legacy };
 }
 
 /** Dựng F09 từ dữ liệu sống (luồng "Kết thúc ca" — ca chưa khóa, không lưu bản cứng). */
@@ -160,33 +188,36 @@ export async function buildShiftReport(shift: ShiftReportData): Promise<ShiftRep
 }
 
 /**
- * Mở Phiếu thành phẩm của 1 ngày ở tab mới (xem `resolveShiftReport`). `null` = ngày không có dữ liệu.
+ * Mở Phiếu thành phẩm của 1 ngày + 1 dây chuyền ở tab mới (xem `resolveShiftReport`). `null` = không có dữ liệu.
  */
-export async function openShiftReport(factoryId: string, ngay: string): Promise<ShiftReportBundle | null> {
-  const bundle = await resolveShiftReport(factoryId, ngay);
+export async function openShiftReport(factoryId: string, ngay: string, dayChuyen: string): Promise<ShiftReportBundle | null> {
+  const bundle = await resolveShiftReport(factoryId, ngay, dayChuyen);
   if (bundle) openShiftReportPdfInNewTab(bundle.doc);
   return bundle;
 }
 
 /**
- * Lấy Phiếu thành phẩm của 1 ngày KHÔNG mở tab (dùng cho khung xem nhúng ở trang chi tiết ngày):
- * ngày đã khóa đủ ca + có bản cứng → bản cứng; đã khóa + chưa có → dựng rồi lưu bản cứng; chưa khóa
- * → dựng sống. `null` = ngày không có dữ liệu.
+ * Lấy Phiếu thành phẩm của 1 ngày + 1 dây chuyền KHÔNG mở tab (khung xem nhúng ở trang chi tiết ngày):
+ * ngày đã khóa đủ ca + có bản cứng → bản cứng (ngày cũ có bản GỘP ⇒ trả bản gộp cho mọi dây chuyền); đã khóa + chưa có
+ * → dựng rồi lưu bản cứng theo dây chuyền; chưa khóa → dựng sống. `null` = dây chuyền đó không có dữ liệu.
  */
-export async function resolveShiftReport(factoryId: string, ngay: string): Promise<ShiftReportBundle | null> {
+export async function resolveShiftReport(factoryId: string, ngay: string, dayChuyen: string): Promise<ShiftReportBundle | null> {
   const lockState = await loadReportLockState(factoryId, ngay);
-  const saved = lockState?.fullyLocked ? lockState.current.F09 : undefined;
+  const legacy = lockState?.fullyLocked ? lockState.current.F09 : undefined;
+  const saved = legacy || (lockState?.fullyLocked ? lockState.f09ByLine?.[dayChuyen] : undefined);
   if (saved) {
     try {
       const blob = await fetchSnapshotBlob(factoryId, saved.id);
       return {
         doc: blob,
         fileName: saved.fileName,
-        hint: `Bản cứng ngày đã khoá đủ ca · ${formatStamp(saved)}.`,
+        hint: legacy
+          ? `Bản cứng GỘP 2 dây chuyền (lưu trước khi tách phiếu) · ${formatStamp(saved)}.`
+          : `Bản cứng ngày đã khoá đủ ca · ${formatStamp(saved)}.`,
       };
     } catch (err) {
       // Không đọc được bản cứng → vẫn dựng sống để người dùng có phiếu, kèm cảnh báo rõ.
-      const live = await buildLiveShift(factoryId, ngay);
+      const live = await buildLiveShift(factoryId, ngay, dayChuyen);
       return live && { ...live, warning: `Không mở được bản cứng: ${errorText(err)}. Đang hiển thị bản dựng lại.` };
     }
   }
@@ -197,14 +228,14 @@ export async function resolveShiftReport(factoryId: string, ngay: string): Promi
     willSnapshot && lockState?.lastLockAt ? { ten: lockState.lastLockName || "—", luc: lockState.lastLockAt } : null;
   // Mã xác thực công khai in vào link dấu bảo chứng — sinh TRƯỚC khi dựng PDF, lưu cùng bản cứng.
   const verifyToken = willSnapshot ? crypto.randomUUID() : null;
-  const live = await buildLiveShift(factoryId, ngay, approval, verifyToken);
+  const live = await buildLiveShift(factoryId, ngay, dayChuyen, approval, verifyToken);
   if (!live) return null;
   if (!lockState?.fullyLocked) return live;
   if (lockState.unavailable) {
     return { ...live, warning: "Ngày đã khóa đủ ca nhưng chưa bật lưu bản cứng (chưa chạy migration 20261003)." };
   }
   try {
-    const info = await saveReportSnapshot(factoryId, ngay, "F09", live.doc, live.fileName, null, verifyToken);
+    const info = await saveReportSnapshot(factoryId, ngay, "F09", live.doc, live.fileName, null, verifyToken, dayChuyen);
     return { ...live, hint: `Bản cứng ngày đã khoá đủ ca · ${formatStamp(info)}.` };
   } catch (err) {
     return { ...live, warning: `Chưa lưu được bản cứng: ${errorText(err)}. Mở lại phiếu để thử lại.` };
@@ -219,10 +250,11 @@ export async function shiftBundleBytes(bundle: ShiftReportBundle): Promise<Uint8
 async function buildLiveShift(
   factoryId: string,
   ngay: string,
+  dayChuyen: string,
   approval?: { ten: string; luc: string } | null,
   verifyToken?: string | null,
 ): Promise<ShiftReportBundle | null> {
-  const shift = await loadShiftReport(factoryId, ngay);
+  const shift = await loadShiftReport(factoryId, ngay, dayChuyen);
   if (shift.sections.length === 0) return null;
   const doc = await buildShiftReportPdf(shift, approval, verifyToken);
   return { doc, fileName: buildShiftReportFileName(shift) };

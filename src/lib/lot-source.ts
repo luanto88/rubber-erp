@@ -91,3 +91,43 @@ export function nguonShortCode(label: string | null | undefined): string {
   if (v === "Thanh lý") return "TL";
   return v || "NT";
 }
+
+// ─── Hậu tố mã lô của HỒ Mủ nước (sau test 2026-12-13): khoá theo (nhóm nguồn hồ, chứng nhận hồ) ───
+export type SuffixWithCert = { code: string | null; name?: string | null; nguon: string | null; chung_nhan?: string | null }
+export type TankSuffixResult = { ok: true; code: string; name: string } | { ok: false; reason: string }
+
+const normCert = (v: string | null | undefined) => String(v || "").trim().toUpperCase().replace(/\s+/g, " ")
+const isNonCert = (v: string | null | undefined) => {
+  const c = normCert(v)
+  return !c || c === "KHÔNG" || c === "KHONG" || c.startsWith("NON")
+}
+
+/**
+ * Hậu tố bắt buộc cho lô làm từ hồ: Mã nguồn gốc hồ TM… ⇒ hậu tố nguồn TM / Thu mua; GC… ⇒ hậu tố có mã = mã nguồn gốc
+ * (vd GCTPK ⇒ gctpk); còn lại (Nông trường) ⇒ hậu tố nguồn NT có chứng nhận khớp chứng nhận hồ (PEFC CS ⇒ cs,
+ * Non PEFC / Không ⇒ hậu tố NT không chứng nhận). 0 hoặc ≥ 2 mã khác nhau ⇒ lỗi (cấu hình Cài đặt → Danh mục → Hậu tố lô).
+ */
+export function resolveTankSuffix(nguonGoc: string | null | undefined, chungNhan: string | null | undefined, suffixes: SuffixWithCert[]): TankSuffixResult {
+  const ng = String(nguonGoc || "").trim().toUpperCase()
+  const nguonOf = (s: SuffixWithCert) => String(s.nguon || "").trim().toUpperCase()
+  let hits: SuffixWithCert[]
+  let what: string
+  if (ng.startsWith("TM")) {
+    hits = suffixes.filter((s) => ["TM", "M", "THU MUA"].includes(nguonOf(s)))
+    what = "Thu mua"
+  } else if (ng.startsWith("GC")) {
+    hits = suffixes.filter((s) => String(s.code || "").trim().toUpperCase() === ng)
+    what = `Gia công ${ng}`
+  } else {
+    const cert = chungNhan
+    hits = suffixes.filter((s) => ["NT", "CS"].includes(nguonOf(s)) && (isNonCert(cert) ? isNonCert(s.chung_nhan) : normCert(s.chung_nhan) === normCert(cert)))
+    what = `Nông trường · ${String(chungNhan || "").trim() || "không chứng nhận"}`
+  }
+  const codes = [...new Set(hits.map((s) => String(s.code ?? "").trim().toLowerCase()))]
+  if (codes.length === 1) {
+    const hit = hits.find((s) => String(s.code ?? "").trim().toLowerCase() === codes[0])
+    return { ok: true, code: codes[0], name: String(hit?.name || "") }
+  }
+  if (codes.length === 0) return { ok: false, reason: `Chưa có hậu tố lô cho ${what} — thêm ở Cài đặt → Danh mục → Hậu tố lô.` }
+  return { ok: false, reason: `Có ${codes.length} hậu tố lô cùng ứng với ${what} (${codes.map((c) => c || "trống").join(", ")}) — sửa Cài đặt → Danh mục → Hậu tố lô cho chỉ còn 1.` }
+}

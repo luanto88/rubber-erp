@@ -67,7 +67,15 @@ export type SnapshotRow = {
   sha256: string | null;
   /** Toạ độ khung ký (migration 20261246) — NULL ở bản cứng tạo trước khi có ký số ⇒ không ký được. */
   sign_boxes: SnapshotSignBoxes | null;
+  /** 2026-12-12 (migration 20261268) — F09 tách dây chuyền; NULL = bản F09 gộp cũ / F11 / F12. */
+  day_chuyen: string | null;
 };
+
+/** Dây chuyền hợp lệ của F09 tách. */
+export const F09_LINES = ["Mủ tạp", "Mủ nước"] as const;
+export function isF09Line(v: string | null | undefined): v is (typeof F09_LINES)[number] {
+  return !!v && (F09_LINES as readonly string[]).includes(v);
+}
 
 function isMissingColumn(err: { code?: string; message?: string } | null | undefined): boolean {
   return !!err && (err.code === "42703" || /column .* does not exist/i.test(err.message || ""));
@@ -78,24 +86,41 @@ export async function loadCurrentSnapshots(
   factoryId: string,
   ngay: string,
   lockIds: string[],
-): Promise<{ missing: boolean; rows: Partial<Record<ReportSnapshotKind, SnapshotRow>> }> {
+): Promise<{
+  missing: boolean;
+  /** F09 ở đây CHỈ là bản gộp cũ (day_chuyen NULL). */
+  rows: Partial<Record<ReportSnapshotKind, SnapshotRow>>;
+  /** F09 tách theo dây chuyền (Mủ tạp / Mủ nước). */
+  f09ByLine: Record<string, SnapshotRow>;
+}> {
   const supabase = getSupabaseAdmin();
   const base = "id, loai, lock_ids, file_name, storage_path, inputs, created_by, created_at, sha256";
   const query = (cols: string) =>
     supabase.from(TABLE).select(cols).eq("factory_id", factoryId).eq("ngay_sx", ngay).order("created_at", { ascending: false });
-  let { data, error } = await query(`${base}, sign_boxes`);
-  // Migration 20261246 chưa chạy ⇒ chưa có cột sign_boxes: đọc như cũ (không ký được).
+  // Thử đủ cột → bỏ day_chuyen (migration 20261268 chưa chạy) → bỏ sign_boxes (20261246 chưa chạy).
+  let { data, error } = await query(`${base}, sign_boxes, day_chuyen`);
+  if (error && isMissingColumn(error)) ({ data, error } = await query(`${base}, sign_boxes`));
   if (error && isMissingColumn(error)) ({ data, error } = await query(base));
   if (error) {
-    if (isMissingRelation(error)) return { missing: true, rows: {} };
+    if (isMissingRelation(error)) return { missing: true, rows: {}, f09ByLine: {} };
     throw new Error(error.message);
   }
   const rows: Partial<Record<ReportSnapshotKind, SnapshotRow>> = {};
+  const f09ByLine: Record<string, SnapshotRow> = {};
   for (const raw of (data || []) as unknown as SnapshotRow[]) {
-    const r: SnapshotRow = { ...raw, sign_boxes: raw.sign_boxes ?? null, sha256: raw.sha256 ?? null };
-    if (rows[r.loai]) continue;
-    if (sameIds(r.lock_ids, lockIds)) rows[r.loai] = r;
+    const r: SnapshotRow = {
+      ...raw,
+      sign_boxes: raw.sign_boxes ?? null,
+      sha256: raw.sha256 ?? null,
+      day_chuyen: raw.day_chuyen ?? null,
+    };
+    if (!sameIds(r.lock_ids, lockIds)) continue;
+    if (r.loai === "F09" && r.day_chuyen) {
+      if (!f09ByLine[r.day_chuyen]) f09ByLine[r.day_chuyen] = r;
+      continue;
+    }
+    if (!rows[r.loai]) rows[r.loai] = r;
   }
-  return { missing: false, rows };
+  return { missing: false, rows, f09ByLine };
 }
 

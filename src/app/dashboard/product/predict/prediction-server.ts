@@ -309,7 +309,7 @@ export async function getNganReservedKg(factoryId: string, nganId: string): Prom
 }
 
 // Sức chứa đã dùng / còn lại của từng ngăn — real + dự kiến + giữ chỗ.
-// useLinePredictCap = true (màn Dự đoán): Mủ nước dùng 100% QK hồ, Mủ tạp dùng 110%.
+// useLinePredictCap = true (màn Dự đoán): Mủ nước dùng 105% QK hồ, Mủ tạp dùng 110%.
 export async function computeNganCapacities(
   factoryId: string,
   ngans: PredictAvailableNgan[],

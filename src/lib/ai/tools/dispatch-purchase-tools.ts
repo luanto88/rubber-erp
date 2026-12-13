@@ -722,7 +722,7 @@ async function handleQueryDispatchPlan(
       { key: "fresh_kg", header: "KL tươi (kg)", width: 14, align: "right", numFmt: "#,##0.00" },
       { key: "dry_kg", header: "KL khô (kg)", width: 14, align: "right", numFmt: "#,##0.00" },
       { key: "ngan_ref", header: "Ngăn / Hồ", width: 14 },
-      { key: "ghi_chu", header: "Ghi chú", width: 24 },
+      { key: "ghi_chu", header: "Mã nguồn gốc", width: 24 },
     ]
 
     const periodLabel = [

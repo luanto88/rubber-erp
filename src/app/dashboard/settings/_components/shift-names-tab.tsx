@@ -4,9 +4,12 @@
 // Đổi ca trưởng = THÊM một mốc mới "từ ngày X", không sửa đè mốc cũ — nhờ vậy in lại phiếu báo
 // thành phẩm (F09) / báo cáo sản xuất hằng ngày (F12) của ngày cũ vẫn ra đúng tên ca trưởng lúc đó.
 // Thay cho 3 ô text cũ factories.ca_a_ten/ca_b_ten/ca_c_ten (nay chỉ còn làm dự phòng).
+// 2026-12-13: nằm ở Cài đặt → Hệ thống → Nhân sự; ca trưởng CHỌN từ danh sách nhân sự (không gõ tay), gợi ý người có
+// "Vai trò trong ca/tổ" = trưởng của đúng Ca. Bảng vẫn lưu tên (bản chụp) như cũ.
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Plus, Sun, Trash2 } from "lucide-react"
+import { Check, Plus, Search, Sun, Trash2 } from "lucide-react"
+import { normalizeSearchText } from "@/lib/text-normalize"
 import { supabase } from "@/lib/supabase"
 import { getFreshAuthSession } from "@/lib/auth"
 import { getFactoryTodayISO } from "@/lib/date-utils"
@@ -21,6 +24,8 @@ type ShiftNameRow = {
 }
 
 const CA_LIST = ["A", "B", "C"] as const
+
+type StaffOption = { id: string; ten: string; to_vai_tro: string | null; ca_mac_dinh: string | null }
 
 const fmtDate = (iso: string) => {
   const [y, m, d] = iso.split("-")
@@ -37,6 +42,8 @@ export function ShiftNamesTab({ factoryId, canManage }: { factoryId: string; can
   const [formError, setFormError] = useState("")
   const [deleteTarget, setDeleteTarget] = useState<ShiftNameRow | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [staff, setStaff] = useState<StaffOption[]>([])
+  const [staffSearch, setStaffSearch] = useState("")
 
   const today = getFactoryTodayISO()
 
@@ -68,6 +75,37 @@ export function ShiftNamesTab({ factoryId, canManage }: { factoryId: string; can
     void loadRows()
   }, [loadRows])
 
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      const { data, error } = await supabase
+        .from("maintenance_staff")
+        .select("id, ten, to_vai_tro, ca_mac_dinh")
+        .eq("factory_id", factoryId)
+        .eq("active", true)
+        .order("ten")
+      if (!alive) return
+      if (error) {
+        // Thiếu cột vai trò (DB cũ) ⇒ vẫn lấy được tên.
+        const { data: d2 } = await supabase.from("maintenance_staff").select("id, ten").eq("factory_id", factoryId).eq("active", true).order("ten")
+        if (alive) setStaff(((d2 ?? []) as { id: string; ten: string }[]).map((x) => ({ ...x, to_vai_tro: null, ca_mac_dinh: null })))
+        return
+      }
+      setStaff((data ?? []) as StaffOption[])
+    })()
+    return () => {
+      alive = false
+    }
+  }, [factoryId])
+
+  /** Danh sách chọn trong modal: người là trưởng của Ca đang đổi lên đầu, lọc theo ô tìm. */
+  const staffChoices = useMemo(() => {
+    const q = normalizeSearchText(staffSearch)
+    const list = staff.filter((x) => !q || normalizeSearchText(x.ten).includes(q))
+    const isLead = (x: StaffOption) => x.to_vai_tro === "to_truong" && x.ca_mac_dinh === modalCa
+    return [...list.filter(isLead), ...list.filter((x) => !isLead(x))].slice(0, 40)
+  }, [staff, staffSearch, modalCa])
+
   // Mỗi ca: các mốc (mới → cũ) + id mốc đang áp dụng hôm nay (hieu_luc_tu ≤ hôm nay, mới nhất).
   const byCa = useMemo(() => {
     const out: Record<string, { list: ShiftNameRow[]; activeId: string | null }> = {}
@@ -80,7 +118,9 @@ export function ShiftNamesTab({ factoryId, canManage }: { factoryId: string; can
   }, [rows, today])
 
   const openAdd = (ca: string) => {
-    setForm({ ca_truong: "", hieu_luc_tu: today, ghi_chu: "" })
+    const lead = staff.find((x) => x.to_vai_tro === "to_truong" && x.ca_mac_dinh === ca)
+    setForm({ ca_truong: lead?.ten || "", hieu_luc_tu: today, ghi_chu: "" })
+    setStaffSearch("")
     setFormError("")
     setModalCa(ca)
   }
@@ -88,7 +128,8 @@ export function ShiftNamesTab({ factoryId, canManage }: { factoryId: string; can
   const handleSave = async () => {
     if (!modalCa || !canManage) return
     const name = form.ca_truong.trim()
-    if (!name) { setFormError("Nhập tên ca trưởng."); return }
+    if (!name) { setFormError("Chọn ca trưởng trong danh sách nhân sự."); return }
+    if (staff.length > 0 && !staff.some((x) => x.ten === name)) { setFormError("Ca trưởng phải chọn từ danh sách nhân sự."); return }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(form.hieu_luc_tu)) { setFormError("Chọn ngày hiệu lực."); return }
     setSaving(true)
     setFormError("")
@@ -240,13 +281,42 @@ export function ShiftNamesTab({ factoryId, canManage }: { factoryId: string; can
         >
           <div className="space-y-4">
             <div>
-              <label className="text-xs font-bold text-slate-600 block mb-1.5">Tên ca trưởng *</label>
-              <input
-                value={form.ca_truong}
-                onChange={(e) => setForm((p) => ({ ...p, ca_truong: e.target.value }))}
-                placeholder="Vd: Sok Khum"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500"
-              />
+              <label className="text-xs font-bold text-slate-600 block mb-1.5">
+                Ca trưởng * {form.ca_truong ? <span className="font-extrabold text-emerald-700">— {form.ca_truong}</span> : null}
+              </label>
+              <div className="flex items-center gap-2 rounded-xl border border-slate-300 px-3 focus-within:border-emerald-500">
+                <Search size={14} className="shrink-0 text-slate-400" />
+                <input
+                  value={staffSearch}
+                  onChange={(e) => setStaffSearch(e.target.value)}
+                  placeholder="Tìm tên nhân sự..."
+                  className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none"
+                />
+              </div>
+              <div className="mt-1.5 max-h-56 overflow-y-auto rounded-xl border border-slate-200">
+                {staffChoices.length === 0 ? (
+                  <div className="px-3 py-3 text-xs text-slate-400">Không có nhân sự khớp.</div>
+                ) : (
+                  staffChoices.map((x) => {
+                    const on = form.ca_truong === x.ten
+                    const lead = x.to_vai_tro === "to_truong" && x.ca_mac_dinh === modalCa
+                    return (
+                      <button
+                        key={x.id}
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, ca_truong: x.ten }))}
+                        className={`flex w-full items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 text-left text-sm last:border-b-0 ${on ? "bg-emerald-50 font-bold text-emerald-800" : "hover:bg-slate-50"}`}
+                      >
+                        <span className="min-w-0 truncate">{x.ten}</span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {lead ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700">Trưởng Ca {modalCa} (hồ sơ)</span> : null}
+                          {on ? <Check size={14} className="text-emerald-600" /> : null}
+                        </span>
+                      </button>
+                    )
+                  })
+                )}
+              </div>
             </div>
             <div>
               <label className="text-xs font-bold text-slate-600 block mb-1.5">Hiệu lực từ ngày *</label>

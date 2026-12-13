@@ -1,6 +1,6 @@
 // Kiểm thử đơn vị cho:
 // 1) Tự động suy diễn Mã nguồn gốc (`resolveAutoOriginCode`)
-// 2) Chặn vượt 100% quy khô hồ Mủ nước & điều kiện bật nút Tách hồ (`computeLatexTankScanConstraint`, `pickActiveTankForKienScan`)
+// 2) Chặn vượt 105% quy khô hồ Mủ nước & điều kiện bật nút Tách hồ (`computeLatexTankScanConstraint`, `pickActiveTankForKienScan`)
 // Chạy: node --experimental-strip-types scripts/check-latex-confirm-split.mjs
 
 import assert from "node:assert/strict";
@@ -78,8 +78,9 @@ test("Hồ 1/1 (7.013 kg) quét kiện đầu 01cs/26 A: cho đủ 36 bành và 
     claimedBanhOnTankForKien: 0,
   });
   assert.equal(c.isLatex, true);
-  assert.equal(c.tankRemainingKg, 7013);
-  assert.equal(c.tankRemainingBanh, 200);
+  // 2026-12-13: trần hồ Mủ nước = 105% QK ⇒ 7.013 × 1,05 = 7.363,65 kg (210 bành)
+  assert.equal(c.tankRemainingKg, 7363.65);
+  assert.equal(c.tankRemainingBanh, 210);
   assert.equal(c.maxBanhForTank, 36);
   assert.equal(c.exceedsTankIfFull, false);
   assert.equal(c.canShowSplitTank, false);
@@ -102,8 +103,8 @@ test("Hồ 1/1 (7.013 kg) quét kiện cuối 02cs/26 B (dự kiến B=20): gợ
     claimedBanhOnTankForKien: 0,
     claimedBanhByNganOnKien: {},
   });
-  assert.equal(c.tankRemainingKg, 713);
-  assert.equal(c.tankRemainingBanh, 20);
+  assert.equal(c.tankRemainingKg, 1063.65);
+  assert.equal(c.tankRemainingBanh, 30);
   assert.equal(c.allocBanhForTank, 20);
   assert.equal(c.maxBanhForTank, 20);
   assert.equal(c.canShowSplitTank, true);
@@ -127,7 +128,7 @@ test("Hồ 1/1 quét 02cs/26 B (B=20) NGAY CẢ KHI chưa quét 01cs ABCD trư�
   assert.equal(c.canShowSplitTank, true);
 });
 
-test("Kịch bản sự cố: Hồ 1/1 quét 01cs ABCD (5.040 kg) rồi dừng, 02cs A/B gán sang Hồ 2/1 ⇒ QK còn lại Hồ 1/1 = 1.973 kg (56 bành)", () => {
+test("Kịch bản sự cố: Hồ 1/1 quét 01cs ABCD (5.040 kg) rồi dừng, 02cs A/B gán sang Hồ 2/1 ⇒ QK còn lại Hồ 1/1 = 2.323,65 kg (66 bành, trần 105%)", () => {
   // Vì 02cs A/B gắn ngan_id = H21 nên committedKg của H11 vẫn đúng 5.040 kg
   const cH11 = computeLatexTankScanConstraint({
     dayChuyen: "Mủ nước",
@@ -139,8 +140,8 @@ test("Kịch bản sự cố: Hồ 1/1 quét 01cs ABCD (5.040 kg) rồi dừng, 
     kienAllocations: null,
     claimedBanhOnTankForKien: 0,
   });
-  assert.equal(cH11.tankRemainingKg, 1973);
-  assert.equal(cH11.tankRemainingBanh, 56);
+  assert.equal(cH11.tankRemainingKg, 2323.65);
+  assert.equal(cH11.tankRemainingBanh, 66);
   assert.equal(cH11.maxBanhForTank, 36);
   assert.equal(cH11.canShowSplitTank, false);
 
@@ -151,13 +152,14 @@ test("Kịch bản sự cố: Hồ 1/1 quét 01cs ABCD (5.040 kg) rồi dừng, 
     maxPerKien: 36,
     kienRemainingBanh: 36,
     tankId: "H11",
-    tankBalance: { tongKhoKg: 6000, committedKg: 5040, pendingDraftKg: 0, remainingPredictedKiens: 2 },
+    tankBalance: { tongKhoKg: 5800, committedKg: 5040, pendingDraftKg: 0, remainingPredictedKiens: 2 },
     kienAllocations: null,
     claimedBanhOnTankForKien: 0,
   });
-  assert.equal(cEarlyCap.tankRemainingKg, 960);
-  assert.equal(cEarlyCap.tankRemainingBanh, 27);
-  assert.equal(cEarlyCap.maxBanhForTank, 27);
+  // 5.800 × 1,05 = 6.090 − 5.040 = 1.050 kg (30 bành)
+  assert.equal(cEarlyCap.tankRemainingKg, 1050);
+  assert.equal(cEarlyCap.tankRemainingBanh, 30);
+  assert.equal(cEarlyCap.maxBanhForTank, 30);
   assert.equal(cEarlyCap.exceedsTankIfFull, true);
   assert.equal(cEarlyCap.canShowSplitTank, true);
 });
@@ -193,7 +195,7 @@ test("pickActiveTankForKienScan: quét lần 2 sau khi Hồ 1/1 đủ 20/20 ⇒ 
   assert.deepEqual(pick2, { tankId: null, needsManualNextTank: true });
 });
 
-test("Mủ tạp: không áp giới hạn 100% QK hồ và không bật nút Tách hồ", () => {
+test("Mủ tạp: không áp giới hạn 105% QK hồ và không bật nút Tách hồ", () => {
   const c = computeLatexTankScanConstraint({
     dayChuyen: "Mủ tạp",
     loaiBanh: 35,

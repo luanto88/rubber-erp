@@ -115,7 +115,7 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal, chun
       trucks: row.trucks.map((x) => ({ so_xe: x.so_xe || "", chuyen: Number(x.chuyen) || 1, kl: Number(x.khoi_luong_kg), nm: x.drc_nha_may_pct, qc: x.drc_qlcl_pct ?? null })),
       batDauRot: t.gio_bat_dau_rot, soMuong: t.so_muong, gioCan1: t.gio_can_du_kien_1,
       theTich: t.the_tich_lit, drcHo: t.drc_ho_pct, phDau: t.ph_dau, phHas: t.ph_co_has, mooney: t.mooney_test_nhanh, cFormic: t.c_formic_pct,
-      troughs: row.troughs.map((x) => ({ so_muong: x.so_muong, ma: x.ma_muong, la_bot: x.la_bot })),
+      troughs: row.troughs.map((x) => ({ so_muong: x.so_muong, ma: x.ma_muong, la_bot: x.la_bot, ph: x.ph_danh_dong })),
       chemKg: chemKgByTank ? (chemKgByTank.get(t.id) || { acid_formic: 0, has: 0 }) : null,
     })
   }, [chemKgByTank])

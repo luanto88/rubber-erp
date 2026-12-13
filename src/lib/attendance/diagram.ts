@@ -3,7 +3,7 @@
 // Ô ↔ việc qua attendance_job_types.so_do_vi_tri (migration 20261221).
 
 import type { AttendanceJobType } from "./types"
-import { CA_NGAY, assignToProductionCa, emptyLine, genderRank, type AttendanceUnit, type SheetLineDraft } from "./shift"
+import { CA_HANH_CHINH, CA_NGAY, jobFixedHours, assignToProductionCa, emptyLine, genderRank, type AttendanceUnit, type SheetLineDraft } from "./shift"
 
 export const STATION_KEYS = [
   "truc_ca", "lo_say", "bao_tri", "xlnt", "co_khi", "xe_nang",
@@ -123,7 +123,10 @@ export function workOverlapsWindow(ngay: string, bd: string, kt: string, w: Prod
  */
 export function toLineVisible(unit: AttendanceUnit, line: DiagramLine, chipCa: string, windows: ProdWindow[], ngay: string): boolean {
   // A4 — tổ phân ca: theo ca của dòng (Cả ngày luôn hiện). Dòng cũ chưa có ca ⇒ quy tắc giờ giao việc bên dưới.
-  if (unit.phan_ca && line.ca_phan_cong) return line.ca_phan_cong === chipCa || line.ca_phan_cong === CA_NGAY
+  // 2026-12-12: Hành chính (bảo dưỡng giờ cố định) hiện ở mọi chip ca như Cả ngày.
+  if (unit.phan_ca && line.ca_phan_cong) {
+    return line.ca_phan_cong === chipCa || line.ca_phan_cong === CA_NGAY || line.ca_phan_cong === CA_HANH_CHINH
+  }
   const w = windows.find((x) => x.ca === chipCa)
   if (!w) return true
   if (unit.khung_mac_dinh) {
@@ -267,7 +270,10 @@ function withJob(l: SheetLineDraft, jobId: string, opt: LineEditOptions, workerI
 }
 
 /** Giao 1 việc cho người: có dòng có mặt / đang là người thay ⇒ thêm việc; đang vắng ⇒ từ chối; chưa có ⇒ dòng mới. */
-export function addJobForWorker(lines: SheetLineDraft[], workerId: string, jobId: string, opt: LineEditOptions): LineEditResult {
+export function addJobForWorker(lines: SheetLineDraft[], workerId: string, jobId: string, opt0: LineEditOptions): LineEditResult {
+  // 2026-12-12 — việc giờ cố định ở tổ phân ca ⇒ luôn vào dòng "Hành chính" với giờ của việc (không theo chip ca).
+  const fx = opt0.caPhanCong !== undefined ? jobFixedHours(opt0.jobById.get(jobId)) : null
+  const opt: LineEditOptions = fx ? { ...opt0, caPhanCong: CA_HANH_CHINH, hours: fx } : opt0
   const ca = opt.caPhanCong
   const can = opt.canEdit || (() => true)
   const sameCa = (l: SheetLineDraft) => ca === undefined || (l.ca_phan_cong || "") === ca
@@ -328,7 +334,7 @@ export function lineOfWorkerJob(lines: SheetLineDraft[], workerId: string, jobId
   return lines.find(
     (l) =>
       l.cong_viec_ids.includes(jobId) &&
-      (ca === undefined || (l.ca_phan_cong || "") === ca || l.ca_phan_cong === CA_NGAY) &&
+      (ca === undefined || (l.ca_phan_cong || "") === ca || l.ca_phan_cong === CA_NGAY || l.ca_phan_cong === CA_HANH_CHINH) &&
       ((l.diem_danh === "co" && l.staff_id === workerId) || (l.diem_danh === "vang" && l.thay_the_staff_id === workerId)),
   )
 }

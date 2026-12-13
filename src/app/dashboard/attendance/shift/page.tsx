@@ -26,6 +26,8 @@ import {
   applyPositionChange,
   buildRosterTabs,
   CA_NGAY,
+  CA_HANH_CHINH,
+  jobFixedHours,
   caPhanCongLabel,
   classifyTile,
   classifyTiles,
@@ -435,13 +437,19 @@ export default function AttendanceShiftPage() {
   /** A4 — phiếu đang mở là tổ phân ca (Tổ cơ điện – bảo trì – xe nâng). */
   const phanCa = !!currentUnit && currentUnit.loai === "to" && !!currentUnit.phan_ca
   const caOrder = useMemo(() => units.filter((u) => u.loai === "ca").map((u) => u.code), [units])
-  const phanCaOptions = useMemo(
-    () => [
+  // 2026-12-12: tổ có việc giờ cố định (vd "Bảo dưỡng máy móc định kỳ" 07:30–17:00) ⇒ thêm lựa chọn "Hành chính".
+  const fixedJob = useMemo(
+    () => jobs.find((j) => j.is_active && j.unit_code === ca && !!jobFixedHours(j)) || null,
+    [jobs, ca],
+  )
+  const phanCaOptions = useMemo(() => {
+    const fx = jobFixedHours(fixedJob)
+    return [
+      ...(fx ? [{ code: CA_HANH_CHINH, label: `${at(lang, "caHanhChinh")} ${fx.bd}–${fx.kt}` }] : []),
       ...units.filter((u) => u.is_active && u.loai === "ca").map((u) => ({ code: u.code, label: bilingual(lang, u.ten, u.ten_khmer) })),
       { code: CA_NGAY, label: at(lang, "caNgay") },
-    ],
-    [units, lang],
-  )
+    ]
+  }, [units, lang, fixedJob])
   /** A4 — ca mặc định khi giao ở tổ phân ca: Ca người đăng nhập đang trực (phân công → Ca mặc định trong hồ sơ). */
   const defaultPhanCa = useMemo(() => {
     if (myCaCodes[0]) return myCaCodes[0]
@@ -668,7 +676,8 @@ export default function AttendanceShiftPage() {
       ? section.trang_thai !== "da_duyet" && toEditor
       : (section.trang_thai === "dang_lam" || section.trang_thai === "tra_ve") && (canEditAny || isMine))
   /** A4b — tổ phân ca: được giao MỚI cho ca này (người được phân công tổ / người chấm công / admin ⇒ mọi ca). */
-  const canCreateCa = (code: string) => !isToSection || toFullScope || myCaCodes.includes(code)
+  // "Hành chính" (việc giờ cố định): ai mở được phiếu tổ đều giao được (server 20261269 không giới hạn theo ca mình).
+  const canCreateCa = (code: string) => !isToSection || toFullScope || code === CA_HANH_CHINH || myCaCodes.includes(code)
   /** A4b — quyền sửa dòng (giữ chỗ theo người giao) cho phiếu Ca/Tổ `unitCode` có trạng thái `status`. */
   const ctxFor = (unitCode: string, status: string) => {
     const u = unitByCode.get(unitCode)
@@ -726,7 +735,7 @@ export default function AttendanceShiftPage() {
   const stuckTotalCount = stuckOthers.reduce((s, x) => s + x.count, 0)
   /** L3 — câu báo trùng của dòng `l` với dòng `o` (người khác đã chấm). */
   const conflictText = (o: SheetLineDraft, pc: boolean = phanCa) => {
-    const when = pc ? caPhanCongLabel(o.ca_phan_cong, unitByCode, T("caNgay")) : workHoursLabel(o.gio_bd, o.gio_kt)
+    const when = pc ? caPhanCongLabel(o.ca_phan_cong, unitByCode, T("caNgay"), T("caHanhChinh")) : workHoursLabel(o.gio_bd, o.gio_kt)
     if (isCrossLine(o)) {
       return T("trungDayChuyenKhac", {
         nguoi: staffById.get(o.staff_id)?.ten || "?",
@@ -757,7 +766,7 @@ export default function AttendanceShiftPage() {
     const own = crossLines.filter((l) => l.staff_id === staffId && (l.diem_danh === "vang" || l.cong_viec_ids.length > 0))
     if (own.length === 0) return ""
     const when = own
-      .map((l) => (phanCa ? caPhanCongLabel(l.ca_phan_cong, unitByCode, T("caNgay")) : l.diem_danh === "vang" ? T("vang") : workHoursLabel(l.gio_bd, l.gio_kt)))
+      .map((l) => (phanCa ? caPhanCongLabel(l.ca_phan_cong, unitByCode, T("caNgay"), T("caHanhChinh")) : l.diem_danh === "vang" ? T("vang") : workHoursLabel(l.gio_bd, l.gio_kt)))
       .filter(Boolean)
       .join(", ")
     return T("daDdDayChuyenKhac", { dc: dcLabel(own[0].crossDayChuyen), gio: when })
@@ -2515,7 +2524,7 @@ export default function AttendanceShiftPage() {
                   const firstJob = line?.cong_viec_ids[0] ? jobById.get(line.cong_viec_ids[0]) : undefined
                   const allJobs = Array.from(new Set(own.filter((l) => l.diem_danh === "co").flatMap((l) => l.cong_viec_ids)))
                   const caLabel = phanCa
-                    ? personCaCodes(own, id, caOrder).map((c) => caPhanCongLabel(c, unitByCode, T("caNgay"))).join(" + ")
+                    ? personCaCodes(own, id, caOrder).map((c) => caPhanCongLabel(c, unitByCode, T("caNgay"), T("caHanhChinh"))).join(" + ")
                     : khungTileLabel(line)
                   const posKeys = positionsOfStaff(positions, id)
                   const roleLabel = posKeys.length > 0 ? T(positionLabelKey(posKeys[0], currentUnit?.loai)) + (posKeys.length > 1 ? ` +${posKeys.length - 1}` : "") : ""
@@ -2834,7 +2843,7 @@ export default function AttendanceShiftPage() {
             const noXe = linesMissingVehicle(myLines, jobById)
             return noXe.length > 0 ? T("chuaCoXe", { ten: noXe.map((l) => `${workerNameOf(l)} (${vehicleJobNames(l, jobById)})`).join(", ") }) : undefined
           })()}
-          khungLabelOf={phanCa ? (l) => caPhanCongLabel(l.ca_phan_cong, unitByCode, T("caNgay")) : khungMode ? khungTileLabel : undefined}
+          khungLabelOf={phanCa ? (l) => caPhanCongLabel(l.ca_phan_cong, unitByCode, T("caNgay"), T("caHanhChinh")) : khungMode ? khungTileLabel : undefined}
           missingQrUnits={qrMissingExceptCurrent}
           offQrUnits={qrOffLabels}
           onGoUnit={goUnit}

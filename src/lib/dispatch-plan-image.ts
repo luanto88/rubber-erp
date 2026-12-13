@@ -33,6 +33,8 @@ export type DispatchPlanImageOptions = {
 // Chữ song ngữ đầu phiếu theo mẫu cung_cap_dl/MN/Phiếu điều xe.pdf
 const KH_DOI_XE = "ក្រុមរថយន្ត និងគ្រឿងចក្រ"
 const KH_TITLE = "ប័ណ្ណបញ្ជាប្រើប្រាស់រថយន្ត ថ្ងៃទី៖"
+const KH_MU_NUOC = "ជ័រទឹក"
+const KH_MU_TAP = "ជ័រកក"
 
 /** "NHÀ MÁY CHẾ BIẾN CAO SU PHƯỚC HÒA KAMPONG THOM" từ factories.name (không lặp nếu tên đã có "NHÀ MÁY"). */
 function factoryHeadingVi(name: string): string {
@@ -288,10 +290,19 @@ export async function renderDispatchPlanImage(opts: DispatchPlanImageOptions): P
   ctx.fillStyle = "#000000"
   drawMixedLine(ctx, [{ text: khLine1, font: lineFontKh }, { text: headVi, font: lineFontVi }], margin, margin + 12, "left")
   drawMixedLine(ctx, [{ text: `${KH_DOI_XE}/`, font: lineFontKh }, { text: "Đội xe cơ khí", font: `bold 15px ${FONT_VI}` }], margin, margin + 36, "left")
-  // Giữa: "<Khmer>/Phiếu điều xe ngày: dd/mm/yyyy" + "Dây chuyền: …"
+  // Giữa: "<Khmer>/Phiếu điều xe ngày: dd/mm/yyyy" + "ជ័រទឹក/Mủ nước" | "ជ័រកក/Mủ tạp" (song ngữ, người dùng chốt 2026-12-12)
   drawMixedLine(ctx, [{ text: KH_TITLE, font: titleFontKh }, { text: titleVi, font: titleFontVi }], margin + tableW / 2, margin + 66, "center")
   if (opts.dayChuyen) {
-    drawMixedLine(ctx, [{ text: `Dây chuyền: ${opts.dayChuyen}`, font: `bold 16px ${FONT_VI}` }], margin + tableW / 2, margin + 92, "center")
+    const khLine = opts.dayChuyen === "Mủ nước" ? KH_MU_NUOC : opts.dayChuyen === "Mủ tạp" ? KH_MU_TAP : ""
+    drawMixedLine(
+      ctx,
+      khLine
+        ? [{ text: `${khLine}/`, font: `16px ${FONT_KH}` }, { text: opts.dayChuyen, font: `bold 16px ${FONT_VI}` }]
+        : [{ text: opts.dayChuyen, font: `bold 16px ${FONT_VI}` }],
+      margin + tableW / 2,
+      margin + 92,
+      "center",
+    )
   }
 
   const x0 = margin

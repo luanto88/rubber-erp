@@ -19,8 +19,8 @@ type RequiredNoteSelectProps = {
   onError?: (message: string) => void
 }
 
-// Dropdown chọn Ký hiệu kỹ thuật (RequiredNoteSelect) — chỉ cho chọn từ danh mục required_notes
-// (Cài đặt → Danh mục → Ký hiệu kỹ thuật), không cho gõ tự do các sự cố vận hành vào đây.
+// Dropdown chọn Mã nguồn gốc (RequiredNoteSelect) — chỉ cho chọn từ danh mục required_notes
+// (Cài đặt → Danh mục → Mã nguồn gốc), không cho gõ tự do các sự cố vận hành vào đây.
 export function RequiredNoteSelect({
   factoryId,
   value,

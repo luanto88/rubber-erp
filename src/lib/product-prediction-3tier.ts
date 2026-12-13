@@ -13,7 +13,9 @@ export type KienAllocationEntry = {
 
 export type KienAllocationsMap = Partial<Record<KienLetterLower, KienAllocationEntry[]>>
 
-export const LATEX_PREDICTION_CAP_RATIO = 1.0
+/** 2026-12-13 — hồ Mủ nước: dự đoán + quét tối đa 105% quy khô ước tính (QK chỉ là ước tính). Khớp SQL 20261270. */
+export const LATEX_TANK_CAP_RATIO = 1.05
+export const LATEX_PREDICTION_CAP_RATIO = LATEX_TANK_CAP_RATIO
 export const CUP_LUMP_PREDICTION_CAP_RATIO = 1.1
 
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -286,7 +288,7 @@ export function pickActiveTankForKienScan(params: {
     if (allocRem <= 0) continue
     const bal = params.tankBalances[g.nganId]
     if (bal) {
-      const remKg = Math.max(0, r2(bal.tongKhoKg - bal.committedKg - bal.pendingDraftKg))
+      const remKg = Math.max(0, r2(bal.tongKhoKg * LATEX_TANK_CAP_RATIO - bal.committedKg - bal.pendingDraftKg))
       const remBanh = Math.floor((remKg + 1e-6) / banhKg)
       if (remBanh <= 0) continue
     }
@@ -329,7 +331,7 @@ export function computeLatexTankScanConstraint(input: LatexTankScanConstraintInp
   }
 
   const tankRemainingKg = input.tankBalance
-    ? Math.max(0, r2(input.tankBalance.tongKhoKg - input.tankBalance.committedKg - input.tankBalance.pendingDraftKg))
+    ? Math.max(0, r2(input.tankBalance.tongKhoKg * LATEX_TANK_CAP_RATIO - input.tankBalance.committedKg - input.tankBalance.pendingDraftKg))
     : null
   const tankRemainingBanh =
     tankRemainingKg !== null ? Math.max(0, Math.floor((tankRemainingKg + 1e-6) / banhKg)) : null

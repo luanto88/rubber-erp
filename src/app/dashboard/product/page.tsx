@@ -12,9 +12,11 @@ import {
   loadReportLockState,
   openReportSnapshot,
   openShiftReport,
+  loadShiftReportLines,
   prepareDailyReport,
   type DailyReportBundle,
   type DailyReportDraft,
+  type ReportSnapshotInfo,
   type ShiftReportBundle,
 } from "@/app/dashboard/product/confirm/report-bundle";
 import {
@@ -127,7 +129,9 @@ import {
   Loader2,
   ScanLine,
   ShieldCheck,
+  Droplets,
 } from "lucide-react";
+import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs";
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner";
 import { QrScanButton, QrScanPortal } from "@/app/dashboard/_components/qr-scan-portal";
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge";
@@ -1459,7 +1463,16 @@ export default function ProductPage() {
   const [filterLoai, setFilterLoai] = useState("");
   const [filterTT, setFilterTT] = useState("");
   const [filterCa, setFilterCa] = useState("");
-  const [filterDC, setFilterDC] = useState("");
+  // 2026-12-13 — Mủ tạp / Mủ nước hoạt động độc lập ⇒ 2 tab (không còn "Tất cả dây chuyền"). `?dc=Mủ nước` mở tab Mủ nước.
+  const [filterDC, setFilterDC] = useState<string>(DAY_CHUYEN_TAP);
+  useEffect(() => {
+    try {
+      const dc = new URLSearchParams(window.location.search).get("dc");
+      if (dc && normalizeDayChuyen(dc) === normalizeDayChuyen(DAY_CHUYEN_NUOC)) setFilterDC(DAY_CHUYEN_NUOC);
+    } catch {
+      /* bỏ qua */
+    }
+  }, []);
   const [filterBoc, setFilterBoc] = useState("");
   const [filterGhiChu, setFilterGhiChu] = useState<string[]>([]);
   // Mặc định = đầu tháng → hôm nay (chốt 1 lần lúc mở trang). "Xóa lọc" đưa về lại đúng mốc này,
@@ -1511,6 +1524,8 @@ export default function ProductPage() {
   const [pdfReportLoading, setPdfReportLoading] = useState(false);
   const [pdfReportError, setPdfReportError] = useState<string | null>(null);
   const [pdfShiftPreview, setPdfShiftPreview] = useState<ShiftReportBundle | null>(null);
+  /** F09 tách dây chuyền (2026-12-12): ngày có cả Mủ tạp lẫn Mủ nước ⇒ chọn phiếu. */
+  const [pdfLineChoice, setPdfLineChoice] = useState<string[] | null>(null);
   const [pdfDailyPreview, setPdfDailyPreview] = useState<DailyReportBundle | null>(null);
   // Bước nhập dầu DO cho F12 (chỉ "Báo cáo ngày") — giữa lúc nạp dữ liệu và dựng PDF.
   const [pdfReportDraft, setPdfReportDraft] = useState<DailyReportDraft | null>(null);
@@ -1914,7 +1929,12 @@ export default function ProductPage() {
     setFilterFrom("");
     setFilterTo("");
     const key = value.toLowerCase();
-    const dates = [...new Set(contributions.filter((c) => c.ma_lo.toLowerCase() === key).map((c) => c.ngay_sx || "Chưa có ngày"))];
+    const hits = contributions.filter((c) => c.ma_lo.toLowerCase() === key);
+    // Lô thuộc dây chuyền kia ⇒ chuyển tab cho lô hiện ra.
+    if (hits.length > 0 && hits.every((c) => normalizeDayChuyen(c.day_chuyen) !== normalizeDayChuyen(filterDC))) {
+      setFilterDC(normalizeDayChuyen(hits[0].day_chuyen) === normalizeDayChuyen(DAY_CHUYEN_NUOC) ? DAY_CHUYEN_NUOC : DAY_CHUYEN_TAP);
+    }
+    const dates = [...new Set(hits.map((c) => c.ngay_sx || "Chưa có ngày"))];
     if (dates.length) setExpandedDates(dates);
     else if (lo) setSaveError(`Không tìm thấy lô ${lo} trong danh sách thành phẩm.`);
   };
@@ -3672,7 +3692,7 @@ export default function ProductPage() {
   // Mục 7: "Xem phiếu PDF" — dựng phiếu báo thành phẩm của đúng ngày này (gồm tất cả ca có phát
   // sinh trong ngày, giống hệt "Xem/Tạo lại phiếu" ở Hub quét QR), mở xem trước ở tab mới trước
   // khi cho Chia sẻ/Tải xuống — không điều hướng sang route confirm.
-  const openReportPdfModal = async (date: string, kind: "shift" | "daily") => {
+  const openReportPdfModal = async (date: string, kind: "shift" | "daily", pickedLine?: string) => {
     if (!factoryId || date === "Chưa có ngày") return;
     setPdfReportDate(date);
     setPdfReportKind(kind);
@@ -3681,10 +3701,35 @@ export default function ProductPage() {
     setPdfShiftPreview(null);
     setPdfDailyPreview(null);
     setPdfReportDraft(null);
+    setPdfLineChoice(null);
     try {
       // GĐ7b: ngày đã khóa đủ ca → bản cứng (mở lại hoặc tạo ở lần render đầu), xem report-bundle.ts.
       if (kind === "shift") {
-        const bundle = await openShiftReport(factoryId, date);
+        // F09 tách Mủ tạp / Mủ nước: ngày có cả 2 (và chưa có bản cứng gộp cũ) ⇒ cho chọn phiếu.
+        let line = pickedLine || "";
+        if (!line) {
+          const info = await loadShiftReportLines(factoryId, date);
+          if (info.lines.length === 0) {
+            setPdfReportError("Ngày này chưa có dữ liệu để lập phiếu báo thành phẩm.");
+            return;
+          }
+          // Sau test 2026-12-13: đang ở tab nào thì lập phiếu dây chuyền đó, không hỏi chọn
+          // (ngày có bản F09 GỘP cũ vẫn mở bản gộp).
+          const tabLine = filterDC ? info.lines.find((l) => normalizeDayChuyen(l) === normalizeDayChuyen(filterDC)) : undefined;
+          if (filterDC && !info.legacy) {
+            if (!tabLine) {
+              setPdfReportError(`Ngày này chưa có thành phẩm ${filterDC} để lập phiếu báo thành phẩm.`);
+              return;
+            }
+            line = tabLine;
+          } else if (info.lines.length > 1 && !info.legacy) {
+            setPdfLineChoice(info.lines);
+            return;
+          } else {
+            line = info.lines[0];
+          }
+        }
+        const bundle = await openShiftReport(factoryId, date, line);
         if (!bundle) {
           setPdfReportError("Ngày này chưa có dữ liệu để lập phiếu báo thành phẩm.");
           return;
@@ -5366,6 +5411,22 @@ export default function ProductPage() {
         </div>
       )}
 
+      <div className="mb-4">
+        <SegmentedTabs
+          ariaLabel="Chọn dây chuyền thành phẩm"
+          value={filterDC === DAY_CHUYEN_NUOC ? DAY_CHUYEN_NUOC : DAY_CHUYEN_TAP}
+          onChange={(k) => {
+            setFilterDC(k);
+            setFilterLoai("");
+            setFilterBoc("");
+          }}
+          items={[
+            { key: DAY_CHUYEN_TAP, label: DAY_CHUYEN_TAP, icon: Layers },
+            { key: DAY_CHUYEN_NUOC, label: DAY_CHUYEN_NUOC, icon: Droplets },
+          ]}
+        />
+      </div>
+
       <StatGrid cols={5} className="mb-6">
         <StatCard icon={Package} label="Tổng lô" value={stats.total} />
         <StatCard icon={CheckCircle} label="Hoàn thành" value={stats.hoanThanh} valueTone="good" />
@@ -5417,7 +5478,7 @@ export default function ProductPage() {
       <FilterBar
         layout="grid"
         activeCount={
-          [search, filterDC, filterLoai, filterBoc, filterTT, filterCa].filter(Boolean).length +
+          [search, filterLoai, filterBoc, filterTT, filterCa].filter(Boolean).length +
           (filterGhiChu.length > 0 ? 1 : 0) +
           (isDateFilterCustom ? 1 : 0)
         }
@@ -5427,7 +5488,7 @@ export default function ProductPage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm mã lô, ngăn..."
+            placeholder={filterDC === DAY_CHUYEN_NUOC ? "Tìm mã lô, hồ..." : "Tìm mã lô, ngăn..."}
             className="min-w-0 flex-1 bg-transparent text-sm outline-none"
           />
           <QrScanButton onClick={() => setScanning(true)} title="Quét QR nhãn kiện / chi tiết lô" />
@@ -5451,15 +5512,6 @@ export default function ProductPage() {
           title="Đến ngày"
           className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-mod-600"
         />
-        <select
-          value={filterDC}
-          onChange={(e) => setFilterDC(e.target.value)}
-          className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-mod-600"
-        >
-          <option value="">Tất cả dây chuyền</option>
-          <option value={DAY_CHUYEN_TAP}>{DAY_CHUYEN_TAP}</option>
-          <option value={DAY_CHUYEN_NUOC}>{DAY_CHUYEN_NUOC}</option>
-        </select>
         <select
           value={filterLoai}
           onChange={(e) => setFilterLoai(e.target.value)}
@@ -5518,7 +5570,7 @@ export default function ProductPage() {
         <button
           type="button"
           disabled={
-            !(filterLoai || filterBoc || filterTT || filterCa || filterGhiChu.length > 0 || isDateFilterCustom || search || filterDC)
+            !(filterLoai || filterBoc || filterTT || filterCa || filterGhiChu.length > 0 || isDateFilterCustom || search)
           }
           onClick={() => {
             setFilterLoai("");
@@ -5529,7 +5581,6 @@ export default function ProductPage() {
             setFilterFrom(defaultDateRange.from);
             setFilterTo(defaultDateRange.to);
             setSearch("");
-            setFilterDC("");
           }}
           className="flex h-10 w-full items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-600 hover:border-red-300 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:text-slate-600"
         >
@@ -5911,6 +5962,7 @@ export default function ProductPage() {
             setPdfDailyPreview(null);
             setPdfReportDraft(null);
             setPdfReportError(null);
+            setPdfLineChoice(null);
           }}
           maxWidth="sm"
         >
@@ -5921,6 +5973,22 @@ export default function ProductPage() {
           ) : pdfReportError ? (
             <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-600">
               {pdfReportError}
+            </div>
+          ) : pdfLineChoice ? (
+            <div className="space-y-3">
+              <p className="text-sm text-slate-600">Ngày này có thành phẩm cả 2 dây chuyền — mỗi dây chuyền một phiếu F09 riêng:</p>
+              <div className="grid grid-cols-2 gap-2">
+                {pdfLineChoice.map((dc) => (
+                  <button
+                    key={dc}
+                    type="button"
+                    onClick={() => pdfReportDate && void openReportPdfModal(pdfReportDate, "shift", dc)}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-bold text-slate-700 hover:border-brand-300 hover:bg-brand-50"
+                  >
+                    <FileDown size={16} /> F09 {dc}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : pdfShiftPreview ? (
             <ShiftReportPreviewBar {...pdfShiftPreview} />
@@ -7524,11 +7592,15 @@ function ShiftLockModal({
                 Chưa bật lưu bản cứng (migration 20261003 chưa chạy).
               </p>
             ) : (
+              // F09 tách dây chuyền (2026-12-12): ngày cũ có bản gộp ⇒ 1 dòng "F09"; ngày mới ⇒ mỗi dây chuyền đã lập 1 dòng.
               ([
-                ["F09", "Phiếu thành phẩm (F09)"],
-                ["F11_F12", "Báo cáo lô + Báo cáo ngày (F11 + F12)"],
-              ] as const).map(([kind, label]) => {
-                const snap = dayState.current[kind];
+                ...(dayState.current.F09
+                  ? [{ key: "F09", label: "Phiếu thành phẩm (F09, gộp)", snap: dayState.current.F09 }]
+                  : Object.keys(dayState.f09ByLine || {}).length > 0
+                    ? Object.entries(dayState.f09ByLine).map(([dc, s]) => ({ key: `F09-${dc}`, label: `Phiếu thành phẩm F09 · ${dc}`, snap: s }))
+                    : [{ key: "F09", label: "Phiếu thành phẩm (F09)", snap: undefined }]),
+                { key: "F11_F12", label: "Báo cáo lô + Báo cáo ngày (F11 + F12)", snap: dayState.current.F11_F12 },
+              ] as { key: string; label: string; snap: ReportSnapshotInfo | undefined }[]).map(({ key: kind, label, snap }) => {
                 return (
                   <div key={kind} className="flex items-center justify-between gap-2 text-xs">
                     <span className="text-slate-700">

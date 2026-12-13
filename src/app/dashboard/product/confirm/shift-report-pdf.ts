@@ -72,7 +72,7 @@ function ensurePageSpace(doc: jsPDF, y: number, minSpace: number): number {
 
 function renderHeader(
   doc: jsPDF,
-  meta: { ngay: string; soChiThi: string; csrList: string[] },
+  meta: { ngay: string; soChiThi: string; csrList: string[]; dayChuyen?: string | null },
 ): number {
   const pageWidth = doc.internal.pageSize.getWidth();
 
@@ -87,7 +87,8 @@ function renderHeader(
   doc.text(`${TITLE_BASE}${titleSuffix}`, pageWidth / 2, 21.5, { align: "center", maxWidth: pageWidth - 24 });
 
   return renderMetaBox(doc, 26.5, {
-    ngay: `Ngày: ${formatDateDisplay(meta.ngay) || meta.ngay}`,
+    // 2026-12-12: F09 tách 2 phiếu Mủ tạp / Mủ nước ⇒ ghi dây chuyền ngay ô Ngày.
+    ngay: `Ngày: ${formatDateDisplay(meta.ngay) || meta.ngay}${meta.dayChuyen ? `   ·   Dây chuyền: ${meta.dayChuyen}` : ""}`,
     soChiThi: `Số chỉ thị: ${meta.soChiThi}`,
   });
 }
@@ -418,7 +419,7 @@ export async function buildShiftReportPdf(
   await ensurePdfFont(doc);
 
   const csrList = [...new Set(data.sections.flatMap((s) => s.rows.map((r) => r.loaiCsr)).filter(Boolean))].sort();
-  let y = renderHeader(doc, { ngay: data.ngay, soChiThi: data.soChiThi, csrList });
+  let y = renderHeader(doc, { ngay: data.ngay, soChiThi: data.soChiThi, csrList, dayChuyen: data.dayChuyen });
 
   for (const section of data.sections) {
     y = renderCaSection(doc, y + 4, section, data.bocCodes);
@@ -620,7 +621,8 @@ function renderSummaryTable(doc: jsPDF, startY: number, data: ShiftReportData): 
 
 export function buildShiftReportFileName(data: ShiftReportData): string {
   const day = data.ngay.replace(/-/g, "");
-  return `phieu-bao-thanh-pham-${safeName(day)}.pdf`;
+  const line = data.dayChuyen === "Mủ nước" ? "mu-nuoc-" : data.dayChuyen === "Mủ tạp" ? "mu-tap-" : "";
+  return `phieu-bao-thanh-pham-${line}${safeName(day)}.pdf`;
 }
 
 // Mục 7 (2026-07-15): tách "xem trước" khỏi "chia sẻ/tải xuống" — trước đây bấm 1 nút là share/

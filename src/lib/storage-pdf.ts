@@ -227,7 +227,7 @@ async function buildStorageDetailDoc(detail: StorageDetailData) {
           ? `${lotSummary.tronLoCount} tròn, ${lotSummary.doDangCount} dở dang`
           : `${lotSummary.tronLoCount} tròn`,
       ],
-      ["Ghi chú", detail.ngan.ghi_chu || "—", "Trạng thái", detail.ngan.trang_thai || "—"],
+      ["Mã nguồn gốc", detail.ngan.ghi_chu || "—", "Trạng thái", detail.ngan.trang_thai || "—"],
     ],
   })
 
@@ -367,7 +367,7 @@ export async function downloadStoragePeriodReportPdf(params: {
       "Loại NL",
       "Ngày nguyên liệu",
       "Ngày xé",
-      "Ghi chú",
+      "Mã nguồn gốc",
       "KL nguyên liệu khô",
       "KL thành phẩm",
       "Tỷ lệ TP/QK",

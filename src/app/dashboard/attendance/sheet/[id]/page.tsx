@@ -535,7 +535,7 @@ export default function AttendanceSheetDetailPage() {
                         {secIsTo ? (
                           <td className="whitespace-nowrap">
                             {secPhanCa && l.ca_phan_cong ? (
-                              <span className="text-xs font-semibold text-sky-700">{caPhanCongLabel(l.ca_phan_cong, units, "Cả ngày (24h)")}</span>
+                              <span className="text-xs font-semibold text-sky-700">{caPhanCongLabel(l.ca_phan_cong, units, "Cả ngày (24h)", `Hành chính${l.gio_bd && l.gio_kt ? ` ${l.gio_bd}–${l.gio_kt}` : ""}`)}</span>
                             ) : jobIdsOf(l).length > 0 ? (
                               khungMode ? (
                                 <span className={l.gio_bd ? "text-xs font-semibold text-sky-700" : "text-slate-400"}>

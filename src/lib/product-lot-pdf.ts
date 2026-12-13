@@ -96,7 +96,7 @@ async function buildProductLotDoc(input: ProductLotPdfInput) {
       ["Ca", input.ca || "—", "Ngăn nguồn", input.ngan || "—"],
       ["Tổng bành", `${input.tong_banh.toLocaleString("vi-VN")} bành`, "Tổng KL", fmtKg(input.tong_kg)],
       ["Chỉ thị", input.chi_thi || "—", "Kiểm nghiệm", input.qcText || "—"],
-      ["Ghi chú", { content: input.ghi_chu || "—", colSpan: 3 }],
+      ["Mã nguồn gốc", { content: input.ghi_chu || "—", colSpan: 3 }],
     ],
   })
 

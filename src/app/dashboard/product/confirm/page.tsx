@@ -37,6 +37,7 @@ import {
   User,
   Warehouse,
   Weight,
+  X as XIcon,
 } from "lucide-react";
 import { ReasonConfirmBanner } from "@/app/dashboard/product/_components/reason-confirm-banner";
 import {
@@ -111,6 +112,7 @@ import {
   buildDailyReport,
   buildShiftReport,
   loadShiftReport,
+  loadShiftReportLines,
   openShiftReport,
   prepareDailyReport,
   type DailyReportBundle,
@@ -119,10 +121,21 @@ import {
 } from "@/app/dashboard/product/confirm/report-bundle";
 import { DailyReportInputForm } from "@/app/dashboard/product/confirm/daily-report-input-form";
 import type { DailyReportInputs } from "@/app/dashboard/product/confirm/daily-report-pdf";
-import { loadStoredLang, storeLang, t, palletLabel, LANG_OPTIONS, type Lang } from "@/app/dashboard/product/confirm/i18n";
+import { loadStoredLang, storeLang, t, tUnit, palletLabel, LANG_OPTIONS, type Lang } from "@/app/dashboard/product/confirm/i18n";
 import { KpiLinkPrompt } from "@/app/dashboard/_components/kpi-link-prompt";
+import { dayChuyenForCsr } from "@/lib/product-lot-config";
 
 const LAST_CA_STORAGE_KEY = "product_confirm_last_ca";
+
+/** Dây chuyền của kiện quét gần nhất trong lịch sử ca (chỉ nhận dây chuyền có trong `lines`). */
+function lastScannedLine(history: ShiftHistoryEntry[], lines: string[]): string | null {
+  const latest = [...history]
+    .filter((h) => h.createdAt)
+    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))[0];
+  if (!latest) return null;
+  const dc = dayChuyenForCsr(latest.loaiCsr);
+  return lines.includes(dc) ? dc : null;
+}
 const CA_STORAGE_VALUES = ["A", "B", "C"] as const;
 
 // Mục 6 (2026-07-15): gợi ý "Ca sản xuất" — ưu tiên phân công trực ca cố định theo tài khoản
@@ -215,6 +228,27 @@ function parseScannedQr(text: string): { lo: string; kien: KienLetter; f?: strin
   const f = params.get("f") || undefined;
   const csr = (params.get("csr") || "").trim() || undefined;
   return { lo, kien, f, csr };
+}
+
+// 2026-12-13 — Ô "Ghi chú" khi quét nhớ 5 ghi chú gần nhất theo tài khoản (localStorage, không lưu DB nghiệp vụ).
+const RECENT_NOTE_LIMIT = 5;
+const recentNoteKey = (uid: string) => `confirm_note_recent:${uid}`;
+function loadRecentNotes(uid: string): string[] {
+  if (!uid) return [];
+  try {
+    const v = JSON.parse(window.localStorage.getItem(recentNoteKey(uid)) || "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()).slice(0, RECENT_NOTE_LIMIT) : [];
+  } catch {
+    return [];
+  }
+}
+function saveRecentNotes(uid: string, list: string[]) {
+  if (!uid) return;
+  try {
+    window.localStorage.setItem(recentNoteKey(uid), JSON.stringify(list.slice(0, RECENT_NOTE_LIMIT)));
+  } catch {
+    /* WebView chặn localStorage — bỏ qua */
+  }
 }
 
 export default function ConfirmKienProductionPage() {
@@ -433,6 +467,7 @@ export default function ConfirmKienProductionPage() {
   const [ghiChu, setGhiChu] = useState("");
   // Ghi chú văn bản tự do khi quét thành phẩm (vd "pallet chưa nghiệm thu"), tách biệt với Mã nguồn gốc (`ghiChu`).
   const [ghiChuQuet, setGhiChuQuet] = useState("");
+  const [recentNotes, setRecentNotes] = useState<string[]>([]);
   const [manualNganId, setManualNganId] = useState("");
   const [activeNgans, setActiveNgans] = useState<ActiveNganOption[]>([]);
   // Thao tác "Tách hồ" cho dây chuyền Mủ nước (chỉ hiện khi quét đến kiện cuối hoặc gán đủ kiện vượt QK hồ).
@@ -505,6 +540,8 @@ export default function ConfirmKienProductionPage() {
   const [reportGenerating, setReportGenerating] = useState<"shift" | "daily" | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
   const [reportPreview, setReportPreview] = useState<ShiftReportBundle | null>(null);
+  /** F09 tách dây chuyền: ngày có cả 2 ⇒ danh sách để chọn. */
+  const [reportLineChoice, setReportLineChoice] = useState<string[] | null>(null);
   const [dailyPreview, setDailyPreview] = useState<DailyReportBundle | null>(null);
   const [reportDraft, setReportDraft] = useState<DailyReportDraft | null>(null);
 
@@ -598,6 +635,23 @@ export default function ConfirmKienProductionPage() {
   }, []);
 
   const isAdmin = currentUser?.role === "admin";
+  useEffect(() => {
+    setRecentNotes(loadRecentNotes(currentUser?.id || ""));
+  }, [currentUser?.id]);
+  const rememberNote = (note: string) => {
+    const uid = currentUser?.id || "";
+    const v = note.trim();
+    if (!uid || !v) return;
+    const next = [v, ...loadRecentNotes(uid).filter((x) => x.trim().toLowerCase() !== v.toLowerCase())].slice(0, RECENT_NOTE_LIMIT);
+    saveRecentNotes(uid, next);
+    setRecentNotes(next);
+  };
+  const forgetNote = (note: string) => {
+    const uid = currentUser?.id || "";
+    const next = recentNotes.filter((x) => x !== note);
+    saveRecentNotes(uid, next);
+    setRecentNotes(next);
+  };
 
   // GĐ-B: khi có mạng, nạp sẵn chunk máy quét QR (nạp lười qua next/dynamic) rồi nhờ service worker
   // lưu HTML trang quét + mọi chunk đã tải vào cache. Không dựa vào việc SW chặn điều hướng: lần mở đầu
@@ -742,7 +796,7 @@ export default function ConfirmKienProductionPage() {
     }
 
     const userId = currentUser?.id || "";
-    // Cộng thêm kg trên máy chưa đồng bộ vào tankBalances để chặn 100% QK hồ ngay cả khi mất mạng.
+    // Cộng thêm kg trên máy chưa đồng bộ vào tankBalances để chặn 105% QK hồ ngay cả khi mất mạng.
     const adjustedBalances = pack.ctx.tankBalances ? { ...pack.ctx.tankBalances } : undefined;
     if (adjustedBalances) {
       for (const q of offline.queue) {
@@ -925,7 +979,7 @@ export default function ConfirmKienProductionPage() {
     : Math.max(0, lookup?.remainingBanh ?? maxPerKien);
 
   // Trần bành thực tế cho Hồ/Ngăn hiện tại:
-  // - Mủ nước (hồ đã xác định): bị khóa theo 100% quy khô còn lại của hồ & kien_allocations (không nhập quá dự kiến).
+  // - Mủ nước (hồ đã xác định): bị khóa theo 105% quy khô còn lại của hồ & kien_allocations (không nhập quá dự kiến).
   // - Mủ nước (chọn tay hồ tiếp theo khi needsManualNextTank / !lookup.nganId): bị khóa theo remainingKg của hồ chọn.
   // - Mủ tạp: giữ nguyên theo kienRemaining.
   const manualNganObj = useMemo(
@@ -1096,6 +1150,7 @@ export default function ConfirmKienProductionPage() {
         draftKeyRef.current = null;
         splitDraftKeyRef.current = null;
         setToast({ message, variant: "success" });
+        if (trimmedNoteQuet) rememberNote(trimmedNoteQuet);
         if (!assignedCa) storeCa(ca);
         setView("hub");
       };
@@ -1435,15 +1490,31 @@ export default function ConfirmKienProductionPage() {
     setReportPreview(null);
     setDailyPreview(null);
     setReportDraft(null);
+    setReportLineChoice(null);
   };
 
-  const handleGenerateReportNow = async () => {
+  // 2026-12-12: F09 tách Mủ tạp / Mủ nước. Bấm "Phiếu TP" ⇒ ngày chỉ 1 dây chuyền (hoặc có bản cứng gộp cũ) mở luôn;
+  // có cả 2 ⇒ hiện 2 nút chọn (`reportLineChoice`). Truyền `pickedLine` = mở đúng phiếu dây chuyền đó.
+  const handleGenerateReportNow = async (pickedLine?: string) => {
     if (!factoryId) return;
     resetReportState();
     setReportGenerating("shift");
     try {
+      let line = pickedLine || "";
+      if (!line) {
+        const info = await loadShiftReportLines(factoryId, historyNgay);
+        if (info.lines.length === 0) {
+          setReportError(tt("endShiftNoData"));
+          return;
+        }
+        if (info.lines.length > 1 && !info.legacy) {
+          setReportLineChoice(info.lines);
+          return;
+        }
+        line = info.lines[0];
+      }
       // GĐ7b: ngày đã khóa đủ ca → bản cứng (report-bundle.ts).
-      const bundle = await openShiftReport(factoryId, historyNgay);
+      const bundle = await openShiftReport(factoryId, historyNgay, line);
       if (!bundle) {
         setReportError(tt("endShiftNoData"));
         return;
@@ -1508,7 +1579,11 @@ export default function ConfirmKienProductionPage() {
     setEndShiftGenerating(true);
     setEndShiftError(null);
     try {
-      const shift = await loadShiftReport(factoryId, historyNgay);
+      // F09 tách dây chuyền: "Kết thúc ca" in phiếu của dây chuyền có kiện quét gần nhất trong ca (lịch sử ca
+      // đang hiển thị); không xác định được ⇒ dây chuyền đầu tiên có dữ liệu.
+      const info = await loadShiftReportLines(factoryId, historyNgay);
+      const lastLine = lastScannedLine(history, info.lines);
+      const shift = await loadShiftReport(factoryId, historyNgay, lastLine || info.lines[0] || "Mủ tạp");
       if (shift.sections.length === 0) {
         setEndShiftError(tt("endShiftNoData"));
         setEndShiftPhase("confirm");
@@ -1836,7 +1911,9 @@ export default function ConfirmKienProductionPage() {
                 reportDraft={reportDraft}
                 canReportDaily={hasPermission(currentUser, "product.report_daily")}
                 onReportInputsSubmit={(inputs) => void handleReportInputsSubmit(inputs)}
-                onGenerateReport={handleGenerateReportNow}
+                onGenerateReport={() => void handleGenerateReportNow()}
+                reportLineChoice={reportLineChoice}
+                onPickReportLine={(dc) => void handleGenerateReportNow(dc)}
                 onGenerateDailyReport={handleGenerateDailyReport}
                 onScan={() => {
                   setScanError(null);
@@ -2210,7 +2287,7 @@ export default function ConfirmKienProductionPage() {
                     label={
                       lookup.needsManualNextTank
                         ? tt("hoTiepTheo")
-                        : tt("chonNganNguon")
+                        : tUnit(lang, "chonNganNguon", lookup.dayChuyen === "Mủ nước")
                     }
                     icon={<Warehouse size={13} />}
                   >
@@ -2304,7 +2381,7 @@ export default function ConfirmKienProductionPage() {
                         href={buildProductLabelLookupPath(factoryId, lookup.maLo, lookup.kien, lookup.loaiCsr)}
                         className="flex items-center gap-1.5 px-1 text-xs font-semibold text-emerald-700 hover:underline"
                       >
-                        <ArrowLeftRight size={12} /> {tt("doiNganHuongDan")}
+                        <ArrowLeftRight size={12} /> {tUnit(lang, "doiNganHuongDan", lookup.dayChuyen === "Mủ nước")}
                       </a>
                     )}
                   </div>
@@ -2474,6 +2551,23 @@ export default function ConfirmKienProductionPage() {
                     maxLength={240}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-emerald-500"
                   />
+                  {recentNotes.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {recentNotes.map((n) => (
+                        <span
+                          key={n}
+                          className={`inline-flex max-w-full items-center rounded-full border text-xs font-semibold ${ghiChuQuet.trim() === n ? "border-emerald-500 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-600"}`}
+                        >
+                          <button type="button" onClick={() => setGhiChuQuet(n)} title={n} className="max-w-[14rem] truncate py-1 pl-2.5 pr-1">
+                            {n}
+                          </button>
+                          <button type="button" onClick={() => forgetNote(n)} aria-label="Xoá" className="py-1 pl-0.5 pr-2 text-slate-400 hover:text-red-500">
+                            <XIcon size={11} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </Field>
 
                 {draftSaveError && (
@@ -2779,6 +2873,8 @@ function HubView({
   canReportDaily,
   onReportInputsSubmit,
   onGenerateReport,
+  reportLineChoice,
+  onPickReportLine,
   onGenerateDailyReport,
   onScan,
   onEndShift,
@@ -2829,6 +2925,9 @@ function HubView({
   canReportDaily: boolean;
   onReportInputsSubmit: (inputs: DailyReportInputs) => void;
   onGenerateReport: () => void;
+  /** F09 tách dây chuyền — ngày có cả 2 dây chuyền ⇒ hiện nút chọn. */
+  reportLineChoice: string[] | null;
+  onPickReportLine: (dayChuyen: string) => void;
   onGenerateDailyReport: () => void;
   onScan: () => void;
   onEndShift: () => void;
@@ -3152,6 +3251,29 @@ function HubView({
             </button>
           )}
         </div>
+        {reportLineChoice && reportLineChoice.length > 1 && (
+          <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
+            <p className="mb-1.5 text-center text-[11px] font-semibold text-slate-500">{tt("chooseReportLine")}</p>
+            <div className="grid grid-cols-2 gap-2">
+              {reportLineChoice.map((dc) => (
+                <button
+                  key={dc}
+                  type="button"
+                  disabled={reportGenerating !== null}
+                  onClick={() => onPickReportLine(dc)}
+                  className={HUB_SECONDARY_BTN}
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+                    <FileDown size={15} />
+                  </span>
+                  <span className="min-w-0 leading-tight">
+                    F09 · {dc === "Mủ nước" ? tt("lineMuNuoc") : dc === "Mủ tạp" ? tt("lineMuTap") : dc}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <p className="mt-1.5 text-center text-[11px] text-slate-400" title={tt("reportCoversWholeDayHint")}>
           {tt("reportHintShort")}
         </p>
@@ -3466,6 +3588,7 @@ function EditEntryModal({
   const grade = useGradeConfig(factoryId);
   const PALLET_OPTS = useMemo(() => resolvePalletOptions(packaging), [packaging]);
   const palletComps = usePalletComponents(factoryId);
+  const isTankLine = (entry.dayChuyen || dayChuyenForCsr(entry.loaiCsr)) === "Mủ nước";
   const bocOptions = useMemo(
     () => mergeWithLegacy(getBocsForLoaiCSR(entry.dayChuyen || "Mủ tạp", entry.loaiCsr, packaging), entry.boc),
     [entry.dayChuyen, entry.loaiCsr, entry.boc, packaging],
@@ -3578,13 +3701,13 @@ function EditEntryModal({
               hint={tt("napHint")}
             />
           )}
-          <Field label={tt("nganNguon")} icon={<Warehouse size={13} />}>
+          <Field label={tUnit(lang, "nganNguon", isTankLine)} icon={<Warehouse size={13} />}>
             <select
               value={nganId}
               onChange={(e) => setNganId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
             >
-              <option value="">{tt("chonNgan")}</option>
+              <option value="">{tUnit(lang, "chonNgan", isTankLine)}</option>
               {nganOptions.map((n) => (
                 <option key={n.id} value={n.id}>
                   {n.ma_ngan} {n.ten_ngan ? `— ${n.ten_ngan}` : ""}
@@ -3735,6 +3858,7 @@ function EditDraftModal({
   const grade = useGradeConfig(factoryId);
   const PALLET_OPTS = useMemo(() => resolvePalletOptions(packaging), [packaging]);
   const palletComps = usePalletComponents(factoryId, palletCompsOverride);
+  const isTankLine = (draft.dayChuyen || dayChuyenForCsr(draft.loaiCsr)) === "Mủ nước";
   const bocOptions = useMemo(
     () => mergeWithLegacy(getBocsForLoaiCSR(draft.dayChuyen || "Mủ tạp", draft.loaiCsr, packaging), draft.boc),
     [draft.dayChuyen, draft.loaiCsr, draft.boc, packaging],
@@ -3847,13 +3971,13 @@ function EditDraftModal({
               hint={tt("napHint")}
             />
           )}
-          <Field label={tt("nganNguon")} icon={<Warehouse size={13} />}>
+          <Field label={tUnit(lang, "nganNguon", isTankLine)} icon={<Warehouse size={13} />}>
             <select
               value={nganId}
               onChange={(e) => setNganId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
             >
-              <option value="">{tt("chonNgan")}</option>
+              <option value="">{tUnit(lang, "chonNgan", isTankLine)}</option>
               {nganOptions.map((n) => (
                 <option key={n.id} value={n.id}>
                   {n.ma_ngan} {n.ten_ngan ? `— ${n.ten_ngan}` : ""}

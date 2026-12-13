@@ -76,7 +76,9 @@ export async function loadProductDaySigning(factoryId: string, ngay: string): Pr
 }> {
   const supabase = getSupabaseAdmin()
   const locks = await computeDayLocks(factoryId, ngay)
-  const current = locks.fullyLocked ? await loadCurrentSnapshots(factoryId, ngay, locks.lockIds) : { missing: false, rows: {} }
+  const current: Awaited<ReturnType<typeof loadCurrentSnapshots>> = locks.fullyLocked
+    ? await loadCurrentSnapshots(factoryId, ngay, locks.lockIds)
+    : { missing: false, rows: {}, f09ByLine: {} }
   const { data: reqs, error } = await supabase
     .from(PRODUCT_SIGN_TABLE)
     .select(COLS)

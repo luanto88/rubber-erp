@@ -220,6 +220,8 @@ export default function InventoryDocumentDetailPage() {
 
   const doc = loaded.document
   const lines = loaded.lines
+  // Đợt 5A — chỉ phiếu Xuất có cột Mã nguồn gốc / Dây chuyền; hiện khi ít nhất 1 dòng đã ghi.
+  const showTags = docType === "export" && lines.some((l) => !!l.ky_hieu_kt || !!l.day_chuyen)
   const route = ROUTE_BY_TYPE[docType]
   const title = inventoryDocumentTitle(docType)
   const supportsApproval = docType !== "transfer"
@@ -368,12 +370,14 @@ export default function InventoryDocumentDetailPage() {
             <th>ĐVT</th>
             <th>Số lô</th>
             <th>Hạn sử dụng</th>
+            {showTags ? <th>Mã nguồn gốc</th> : null}
+            {showTags ? <th>Dây chuyền</th> : null}
             <th>Ghi chú</th>
           </tr>
         </thead>
         <tbody>
           {lines.length === 0 ? (
-            <ListState kind="empty" message="Phiếu chưa có dòng vật tư" asRow colSpan={8} />
+            <ListState kind="empty" message="Phiếu chưa có dòng vật tư" asRow colSpan={showTags ? 10 : 8} />
           ) : lines.map((l, idx) => (
             <tr key={l.id}>
               <td className="text-right text-slate-500">{idx + 1}</td>
@@ -383,6 +387,8 @@ export default function InventoryDocumentDetailPage() {
               <td className="whitespace-nowrap">{l.unit || "—"}</td>
               <td className="whitespace-nowrap">{l.lot_no || "—"}</td>
               <td className="whitespace-nowrap">{l.expiry_date ? formatDateDisplay(l.expiry_date.slice(0, 10)) : "—"}</td>
+              {showTags ? <td className="whitespace-nowrap">{l.ky_hieu_kt || "NT"}</td> : null}
+              {showTags ? <td className="whitespace-nowrap">{l.day_chuyen || "Mủ tạp"}</td> : null}
               <td>{l.line_notes || ""}</td>
             </tr>
           ))}

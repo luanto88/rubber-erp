@@ -36,6 +36,8 @@ import { FALLBACK_DRIVERS, FALLBACK_VEHICLES } from "@/lib/dispatch-vehicle-mast
 import { EMPTY_NOTE_FILTER, matchesNoteFilterMulti } from "@/lib/note-filter"
 import { createRequiredNote, loadRequiredNotes } from "@/lib/required-notes"
 import { DateTextInput } from "@/app/dashboard/_components/date-text-input"
+import { confirmNh3Return, loadNh3XeBalances, loadThresholdVersions, type Nh3XeBalance } from "@/lib/latex/tanks-client"
+import { DEFAULT_NH3_CAP_LIT, pickThresholdVersion, type ThresholdVersion } from "@/lib/latex/settings-version"
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select"
 import { FilterBar } from "@/app/dashboard/_components/filter-bar"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
@@ -810,6 +812,94 @@ export default function DispatchPage() {
   const [toast, setToast]         = useState<string|null>(null)
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(null), 3000) }
 
+  // NH3 cấp xe Mủ nước (20261272): mặc định theo Cài đặt (30 lít) trừ phần dư mang sang của XE chưa xác nhận trả
+  const [nh3Thresholds, setNh3Thresholds] = useState<ThresholdVersion[]>([])
+  const [nh3Bal, setNh3Bal] = useState<Map<string, Nh3XeBalance>>(new Map())
+  const [nh3Returning, setNh3Returning] = useState<string | null>(null)
+  const nh3FilledRef = useRef<Set<string>>(new Set())
+  const [nh3BalFor, setNh3BalFor] = useState("")
+  const nh3FormActive = (view === "add" || view === "edit") && formDayChuyen === "Mủ nước"
+  const nh3XeKey = (xe: string | null | undefined) => String(xe || "").trim().toUpperCase()
+  const nh3Num = (v: string | null | undefined) => {
+    const n = parseFloat(String(v || "").replace(",", "."))
+    return Number.isFinite(n) ? n : 0
+  }
+  const nh3CPctOf = (r: DxRow) => nh3Num((r.nh3_c_pct || "").trim() || "5") || 5
+  const nh3DefaultLit = useMemo(
+    () => pickThresholdVersion(nh3Thresholds, formNgay).nh3_cap_mac_dinh_lit ?? DEFAULT_NH3_CAP_LIT,
+    [nh3Thresholds, formNgay],
+  )
+  /** Trần NH3 (lít thực pha, theo C% dòng) cấp cho xe trong ngày = mặc định − dư mang sang chưa trả. */
+  const nh3LimitLit = (xe: string, cPct: number) => {
+    const du = nh3Bal.get(nh3XeKey(xe))?.du_quy10 || 0
+    return Math.max(0, Math.round((nh3DefaultLit - (du * 10) / (cPct || 5)) * 100) / 100)
+  }
+  /** Dư mang sang (lít theo C% dòng) của xe. */
+  const nh3DuLit = (xe: string, cPct: number) =>
+    Math.round((((nh3Bal.get(nh3XeKey(xe))?.du_quy10 || 0) * 10) / (cPct || 5)) * 100) / 100
+  /** Trần NH3 (lít) của 1 dòng: MỖI CHUYẾN tối đa mặc định (30 lít); chuyến đầu tiên của xe trong ngày trừ phần dư chưa trả. */
+  const nh3RowLimit = (rows: DxRow[], idx: number) => {
+    const r = rows[idx]
+    const xe = nh3XeKey(r.so_xe)
+    if (!xe) return nh3DefaultLit
+    const first = rows.findIndex((x) => nh3XeKey(x.so_xe) === xe) === idx
+    return first ? nh3LimitLit(xe, nh3CPctOf(r)) : nh3DefaultLit
+  }
+  const nh3XeList = useMemo(
+    () => (nh3FormActive ? [...new Set(formRows.map((r) => nh3XeKey(r.so_xe)).filter(Boolean))].sort().join(",") : ""),
+    [nh3FormActive, formRows],
+  )
+  useEffect(() => {
+    if (!nh3FormActive || !factoryId || nh3Thresholds.length > 0) return
+    let alive = true
+    void loadThresholdVersions(factoryId).then((v) => { if (alive) setNh3Thresholds(v) })
+    return () => { alive = false }
+  }, [nh3FormActive, factoryId, nh3Thresholds.length])
+  const reloadNh3Bal = useCallback(async () => {
+    if (!nh3XeList || !formNgay) { setNh3Bal(new Map()); setNh3BalFor(""); return }
+    const key = `${formNgay}#${nh3XeList}`
+    setNh3Bal(await loadNh3XeBalances(formNgay, nh3XeList.split(",")))
+    setNh3BalFor(key)
+  }, [nh3XeList, formNgay])
+  useEffect(() => { void reloadNh3Bal() }, [reloadNh3Bal])
+  // Dòng MỚI (chưa lưu) chưa có NH3: tự điền trần của chuyến (chỉ sau khi đã tải xong phần dư của các xe)
+  useEffect(() => {
+    if (!nh3FormActive || nh3BalFor !== `${formNgay}#${nh3XeList}` || nh3Thresholds.length === 0) return
+    let changed = false
+    const next = formRows.map((r) => {
+      const xe = nh3XeKey(r.so_xe)
+      if (!xe) return r
+      const key = r.uid || ""
+      if (r.locked || r.row_id || !key || nh3FilledRef.current.has(key) || (r.nh3_cap || "").trim()) return r
+      nh3FilledRef.current.add(key)
+      const lim = nh3RowLimit(formRows, formRows.indexOf(r))
+      if (lim <= 0) return r
+      changed = true
+      return { ...r, nh3_cap: String(Math.round(lim * 100) / 100).replace(".", ",") }
+    })
+    if (changed) setFormRows(next)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nh3FormActive, formRows, nh3Bal, nh3BalFor, nh3DefaultLit])
+  const handleNh3Return = async (xe: string) => {
+    setNh3Returning(xe)
+    try {
+      const q10 = await confirmNh3Return(xe, formNgay)
+      await reloadNh3Bal()
+      // Đã trả hết dư ⇒ dòng mới đầu tiên của xe được cấp đủ mặc định (trừ các dòng khác cùng xe)
+      setFormRows((prev) => {
+        const idx = prev.findIndex((r) => nh3XeKey(r.so_xe) === nh3XeKey(xe) && !r.locked && !r.row_id)
+        if (idx < 0) return prev
+        const val = nh3DefaultLit
+        return prev.map((r, i) => (i === idx ? { ...r, nh3_cap: String(val).replace(".", ",") } : r))
+      })
+      showToast(`Đã xác nhận trả NH3 dư xe ${xe} (${q10.toLocaleString("vi-VN")} quy 10%)`)
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "Không xác nhận được")
+    } finally {
+      setNh3Returning(null)
+    }
+  }
+
   // Deep-link `?entry=<uuid>` (QR in trên phiếu) — đọc 1 lần lúc vào trang.
   useEffect(() => {
     try {
@@ -1393,6 +1483,8 @@ export default function DispatchPage() {
       kl_dkt: "", drc_dk: "", kl_dkk: "",
       kl_dt: "", kl_dk: "",
       kl_mn: "", drc_mn: "", kl_mnk: "",
+      // NH3 cấp tính lại theo dư mang sang của ngày mới (tự điền)
+      nh3_cap: "",
       ghi_chu: "",
       ghi_chu_tu_do: "",
       locked: false, _warn: undefined,
@@ -1527,6 +1619,7 @@ export default function DispatchPage() {
       kl_dkt: "", drc_dk: "", kl_dkk: "",
       kl_dt: "", kl_dk: "",
       kl_mn: "", drc_mn: "", kl_mnk: "",
+      nh3_cap: "",
       ghi_chu: "",
       ghi_chu_tu_do: "",
       locked: false, _warn: undefined,
@@ -1569,6 +1662,21 @@ export default function DispatchPage() {
     if (editingEntry && currentUser?.role !== "admin" && editingEntry.trang_thai_duyet === "da_duyet") {
       showToast("Phiếu này đã duyệt — chỉ admin được sửa (Huỷ duyệt trước)")
       return
+    }
+    if (formDayChuyen === "Mủ nước") {
+      for (let i = 0; i < formRows.length; i++) {
+        const r = formRows[i]
+        const xe = nh3XeKey(r.so_xe)
+        if (!xe || r.locked) continue
+        const cap = nh3Num(r.nh3_cap)
+        const lim = nh3RowLimit(formRows, i)
+        if (cap > lim + 0.001) {
+          const du = nh3DuLit(xe, nh3CPctOf(r))
+          const first = formRows.findIndex((x) => nh3XeKey(x.so_xe) === xe) === i
+          showToast(`Xe ${xe} chuyến ${r.chuyen}: NH3 cấp ${cap.toLocaleString("vi-VN")} lít vượt tối đa ${lim.toLocaleString("vi-VN")} lít${first && du > 0 ? ` (còn dư ${du.toLocaleString("vi-VN")} lít chưa trả — bấm "Đã trả" nếu xe đã trả)` : ""}`)
+          return
+        }
+      }
     }
     setSaving(true)
     try {
@@ -2981,6 +3089,11 @@ export default function DispatchPage() {
                   const std10 = Number.isFinite(capNum) && capNum > 0 && Number.isFinite(cNum) && cNum > 0
                     ? Math.round(((capNum * cNum) / 10) * 100) / 100
                     : null
+                  const xeK = nh3XeKey(row.so_xe)
+                  const firstOfXe = !!xeK && formRows.findIndex((r) => nh3XeKey(r.so_xe) === xeK) === idx
+                  const duLit = xeK ? nh3DuLit(xeK, nh3CPctOf(row)) : 0
+                  const limLit = xeK ? nh3RowLimit(formRows, idx) : nh3DefaultLit
+                  const overLim = !!xeK && !row.locked && nh3Num(row.nh3_cap) > limLit + 0.001
                   return (
                     <>
                       <td className="px-2 py-1.5 whitespace-nowrap">
@@ -2992,12 +3105,27 @@ export default function DispatchPage() {
                             value={row.nh3_cap || ""}
                             onChange={e => updateRow(idx, "nh3_cap", e.target.value)}
                             placeholder="0"
-                            title="Lượng dung dịch NH3 cấp cho xe (vd 20)"
-                            className="w-16 px-2 py-1 border border-slate-300 rounded-lg text-xs text-right outline-none focus:border-blue-500"
+                            title={xeK ? `Tối đa ${limLit.toLocaleString("vi-VN")} lít cho xe ${xeK} trong ngày` : "Lượng dung dịch NH3 cấp cho xe"}
+                            className={`w-16 px-2 py-1 border rounded-lg text-xs text-right outline-none focus:border-blue-500 ${overLim ? "border-red-400 bg-red-50" : "border-slate-300"}`}
                           />
                         )}
-                        {std10 != null && (
+                        {overLim ? (
+                          <span className="block text-[10px] font-bold text-red-600">≤ {limLit.toLocaleString("vi-VN")}</span>
+                        ) : std10 != null ? (
                           <span className="block text-[10px] font-semibold text-blue-700">= {std10} (10%)</span>
+                        ) : null}
+                        {firstOfXe && duLit > 0 && (
+                          <span className="mt-0.5 flex items-center gap-1">
+                            <span className="rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-800" title={`NH3 còn dư trên xe ${xeK} từ ngày trước (chưa xác nhận trả)`}>
+                              Dư {duLit.toLocaleString("vi-VN")}
+                            </span>
+                            <button type="button" disabled={nh3Returning === xeK}
+                              onClick={() => void handleNh3Return(xeK)}
+                              title="Xác nhận xe đã trả hết NH3 dư về kho ⇒ được cấp đủ mặc định"
+                              className="rounded border border-amber-300 bg-white px-1 text-[10px] font-bold text-amber-800 hover:bg-amber-50 disabled:opacity-50">
+                              {nh3Returning === xeK ? "..." : "Đã trả"}
+                            </button>
+                          </span>
                         )}
                       </td>
                       <td className="px-2 py-1.5 whitespace-nowrap">

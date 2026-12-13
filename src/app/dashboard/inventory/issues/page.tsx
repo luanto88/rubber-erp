@@ -1,5 +1,7 @@
 "use client"
 
+import { RequiredNoteSelect } from "@/app/dashboard/_components/required-note-select"
+import { EXPORT_LINE_DAY_CHUYEN } from "@/lib/norms/types"
 import { Suspense, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -66,6 +68,9 @@ type IssueLineDraft = {
   expiryDate: string
   note: string
   imageUrls: string[]
+  /** Đợt 5A: Mã nguồn gốc (trống = NT) + Dây chuyền dùng vật tư (trống = Mủ tạp). */
+  kyHieuKt: string
+  dayChuyen: string
 }
 
 type IssueDraftState = {
@@ -87,6 +92,8 @@ type PersistableLine = {
   expiryDate: string | null
   note: string | null
   imageUrls: string[]
+  kyHieuKt: string | null
+  dayChuyen: string | null
 }
 
 type BalanceRow = {
@@ -161,6 +168,8 @@ function makeLine(itemId = "", warehouseId = ""): IssueLineDraft {
     expiryDate: "",
     note: "",
     imageUrls: [],
+    kyHieuKt: "",
+    dayChuyen: "",
   }
 }
 
@@ -189,6 +198,8 @@ function draftFromLoaded(loaded: LoadedIssue, warehouses: InventoryWarehouseOpti
       expiryDate: line.expiry_date || "",
       note: line.line_notes || "",
       imageUrls: line.image_urls || [],
+      kyHieuKt: line.ky_hieu_kt || "",
+      dayChuyen: line.day_chuyen || "",
     })),
   }
 }
@@ -227,6 +238,8 @@ function normalizeDraftState(value: unknown): IssueDraftState {
             imageUrls: Array.isArray(entry.imageUrls)
               ? entry.imageUrls.filter((u): u is string => typeof u === "string")
               : [],
+            kyHieuKt: typeof entry.kyHieuKt === "string" ? entry.kyHieuKt : "",
+            dayChuyen: typeof entry.dayChuyen === "string" ? entry.dayChuyen : "",
           }
         })
         .filter((line): line is IssueLineDraft => Boolean(line))
@@ -252,6 +265,17 @@ function formatDocCode(warehouseCode: string, date: string, sequence = 1) {
   if (!warehouseCode || !date) return "X-____-DDMMYY/001"
   const [yyyy, mm, dd] = date.split("-")
   return `X-${warehouseCode}-${dd}${mm}${yyyy.slice(2)}/${String(sequence).padStart(3, "0")}`
+}
+
+/**
+ * Đợt 5A — chỉ gửi 2 cột mới khi có giá trị: phiếu không dùng tới vẫn lưu được khi DB chưa chạy migration 20261271.
+ * Mủ tạp là mặc định (NULL), không ghi.
+ */
+function exportLineExtraColumns(entry: PersistableLine): { ky_hieu_kt?: string; day_chuyen?: string } {
+  const out: { ky_hieu_kt?: string; day_chuyen?: string } = {}
+  if (entry.kyHieuKt) out.ky_hieu_kt = entry.kyHieuKt
+  if (entry.dayChuyen && entry.dayChuyen !== "Mủ tạp") out.day_chuyen = entry.dayChuyen
+  return out
 }
 
 function buildPersistableLines(lines: IssueLineDraft[], items: InventoryItemOption[]) {
@@ -292,6 +316,8 @@ function buildPersistableLines(lines: IssueLineDraft[], items: InventoryItemOpti
       expiryDate,
       note: line.note.trim() || null,
       imageUrls: line.imageUrls,
+      kyHieuKt: line.kyHieuKt.trim() || null,
+      dayChuyen: line.dayChuyen.trim() || null,
     })
   }
 
@@ -725,6 +751,13 @@ function InventoryIssuesPageForm() {
     }))
   }
 
+  /** Đợt 5A — áp Mã nguồn gốc + Dây chuyền của 1 dòng cho mọi dòng của phiếu. */
+  const applyLineTagsToAll = (src: IssueLineDraft) =>
+    setDraft((prev) => ({
+      ...prev,
+      lines: prev.lines.map((l) => ({ ...l, kyHieuKt: src.kyHieuKt, dayChuyen: src.dayChuyen })),
+    }))
+
   const updateLine = (lineId: string, patch: Partial<IssueLineDraft>) => {
     setDraft((prev) => ({
       ...prev,
@@ -1008,6 +1041,7 @@ function InventoryIssuesPageForm() {
         location_code: warehouse.code,
         line_notes: entry.note,
         image_urls: entry.imageUrls,
+        ...exportLineExtraColumns(entry),
       }))
 
       const insertLinesResult = await supabase.from("inventory_document_lines").insert(linesPayload)
@@ -1276,6 +1310,7 @@ function InventoryIssuesPageForm() {
           location_code: warehouse.code,
           line_notes: entry.note,
           image_urls: entry.imageUrls,
+          ...exportLineExtraColumns(entry),
         }))
 
         const insertLinesResult = await supabase.from("inventory_document_lines").insert(linesPayload)
@@ -2023,6 +2058,42 @@ function InventoryIssuesPageForm() {
                         images={detail.line.imageUrls}
                         onChange={(urls) => updateLine(detail.line.id, { imageUrls: urls })}
                       />
+                    </div>
+
+                    {/* Đợt 5A — tách định mức theo nguồn: Mã nguồn gốc (trống = NT) + Dây chuyền dùng vật tư. */}
+                    <div>
+                      <label className="mb-1.5 block text-xs font-bold text-slate-600">Mã nguồn gốc</label>
+                      <RequiredNoteSelect
+                        factoryId={factoryId}
+                        value={detail.line.kyHieuKt}
+                        onChange={(v) => updateLine(detail.line.id, { kyHieuKt: v })}
+                        emptyLabel="Trống (Nông trường)"
+                        placeholder="Trống (Nông trường)"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 flex items-center justify-between gap-2 text-xs font-bold text-slate-600">
+                        <span>Dây chuyền</span>
+                        <button
+                          type="button"
+                          onClick={() => applyLineTagsToAll(detail.line)}
+                          className="text-[11px] font-semibold text-amber-700 hover:underline"
+                          title="Áp Mã nguồn gốc + Dây chuyền của dòng này cho mọi dòng của phiếu"
+                        >
+                          Áp cho cả phiếu
+                        </button>
+                      </label>
+                      <select
+                        value={detail.line.dayChuyen || "Mủ tạp"}
+                        onChange={(e) => updateLine(detail.line.id, { dayChuyen: e.target.value })}
+                        className={INPUT_CLASS}
+                      >
+                        {EXPORT_LINE_DAY_CHUYEN.map((d) => (
+                          <option key={d} value={d}>
+                            {d}
+                          </option>
+                        ))}
+                      </select>
                     </div>
 
                     <div className="md:col-span-2">

@@ -580,6 +580,24 @@ Vi du:
   phân rã dự đoán / ảnh phiếu điều xe song ngữ) — migration 20261265 → 20261267 ĐÃ CHẠY, dữ liệu 10/12 đã sửa, ĐÃ push main.
   Việc còn treo + Đợt 5 (định mức tách nguồn NT/TM/GC + Mẫu 4b): `.claude/plans/ban-giao-mu-nuoc-sau-2c-2026-12-12.md`.
 
+- 2026-12-12 (phiên sau 2C): test 3–5 ĐẠT, dữ liệu test 10/12 đã xoá. ĐÃ CODE, CHƯA commit: F09 tách 2 phiếu Mủ tạp / Mủ nước
+  (rule 06 mục 4.34, migration `20261268`), việc giờ cố định "Hành chính" ở Tổ cơ điện — Bảo dưỡng máy móc định kỳ 07:30–17:00
+  (rule 31 mục cuối, migration `20261269`), nút Trợ lý AI tròn kéo được + avatar giới tính ngược (rule 34 mục 5), ảnh phiếu điều
+  xe dòng dây chuyền song ngữ. Chạy 20261268 → 20261269 TRƯỚC deploy, test tay theo
+  `.claude/plans/ban-giao-f09-hanh-chinh-ai-va-dot5a-2026-12-12.md`. Kế tiếp: Đợt 5A định mức tách nguồn (cùng file, đã chốt).
+
+- 2026-12-13 (sửa sau test F09 / Hành chính / nút AI, test 1–5 ĐẠT): 2 tab Mủ tạp | Mủ nước ở Thành phẩm + Phiếu điểm danh, màn quét
+  Mủ nước chữ "Hồ", ô Ghi chú nhớ 5 mục, nhãn "Mã nguồn gốc" ở PDF / Excel AI, nút AI Sparkles kéo tự do + thu gọn, ca trưởng chọn từ
+  nhân sự (chuyển sang Cài đặt → Nhân sự), hồ Mủ nước trần 105% QK, Bảo dưỡng định kỳ không còn chip ca + giờ sửa được — ĐÃ CODE, CHƯA
+  commit; chạy `20261270_fixes_after_test_f09.sql` (sau 20261268 → 20261269) TRƯỚC deploy rồi test tay (rule 06 mục 4.35, 31 / 32 / 34
+  mục cuối). Đợt 5A bước 1–3 (migration `20261271_tech_norms_group_split.sql`, cột Mã nguồn gốc / Dây chuyền ở dòng xuất kho, khung
+  Nháp tách nguồn) ĐÃ CODE, CHƯA commit; bước 4–8 + test: `.claude/plans/ban-giao-dot5a-buoc4-8-2026-12-13.md`.
+
+- 2026-12-13 (sau test T1–T10): ĐÃ CODE, CHƯA commit — TSC → DRC (hệ số NT/TM/GC × xe/hồ theo mùa), form hồ sắp lại + pH đđ tự điền
+  Parem & bắt buộc, NH3 cấp xe 30 lít trừ dư theo xe + nút "Đã trả", Dự đoán hồ khoá CSR + hậu tố, chặn ngày SX trước ngày đánh đông,
+  F09 theo tab — chạy `20261272_latex_tsc_nh3_carry.sql` (sau 20261271) TRƯỚC deploy, test tay (rule 32 mục cuối). Kế tiếp (sau khi test
+  PASS): Đợt 5A bước 4–8 `.claude/plans/ban-giao-dot5a-buoc4-8-2026-12-13.md`.
+
 ## Nhật ký các phiên cũ
 
 Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguyên văn sang
@@ -587,6 +605,7 @@ Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguy�
 
 ## Prompt mở đầu phiên sau
 
-Mủ nước / Định mức Đợt 5: "Prompt mở đầu phiên sau" trong `.claude/plans/ban-giao-mu-nuoc-sau-2c-2026-12-12.md`.
+Định mức Đợt 5A bước 4–8 (sau test T1–T10): "Prompt mở đầu phiên sau" trong
+`.claude/plans/ban-giao-dot5a-buoc4-8-2026-12-13.md`.
 Dùng "Prompt phiên sau" trong `.claude/plans/ban-giao-khac-phuc-2026-11-30.md` (kế hoạch khắc phục: test GĐ7 + GĐ10 → commit). Rà soát D:
 "Prompt phiên sau (D)" trong `.claude/plans/ban-giao-u11-kpi-2026-11-28.md` (chỉ khi đã có file quyết định rà soát).

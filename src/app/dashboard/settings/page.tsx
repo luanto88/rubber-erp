@@ -4223,6 +4223,11 @@ export default function SettingsPage() {
           </div>
           )}
 
+          {/* 2026-12-13 — Tên ca theo ca trưởng chuyển từ Danh mục → Thông tin công ty sang Nhân sự (chọn từ danh sách nhân sự). */}
+          {systemTab === "personnel" && canViewMaintenanceConfig && factoryId && (
+            <ShiftNamesTab factoryId={factoryId} canManage={canManageSettings} />
+          )}
+
           {systemTab === "permissions" && (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-md overflow-hidden">
             <div className="bg-gradient-to-r from-indigo-50 to-sky-50 px-6 py-4 border-b border-slate-200 flex items-center gap-2">
@@ -4898,9 +4903,6 @@ export default function SettingsPage() {
           </div>
           )}
 
-          {masterDataTab === "company" && factoryId && (
-            <ShiftNamesTab factoryId={factoryId} canManage={canManageSettings} />
-          )}
 
           {masterDataTab === "company" && (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-md overflow-hidden mt-4">

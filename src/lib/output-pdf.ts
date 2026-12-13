@@ -171,7 +171,7 @@ async function buildOutputDayDocAt(params: OutputDayPdfParams, density: (typeof 
       ...materialHead,
       "Tổng tươi",
       "Tổng khô",
-      "Ghi chú",
+      "Mã nguồn gốc",
       "Cảnh báo",
     ]],
     body: records.map((record) => [

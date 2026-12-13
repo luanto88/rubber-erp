@@ -1021,3 +1021,24 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
   (hộp Báo cáo ngày + thẻ Ký số trang ngày, quyền `product.report_daily` | admin) — `rebuildSignableDaily` dựng lại từ dữ liệu
   hiện tại, dầu DO + ghi chú lấy từ bản cũ, lưu bản mới; server (`canSupersedeUnsignable` trong `report-snapshots.ts`) chỉ cho
   thay F11/F12 chưa có khung, F11_F12 khi cũ hơn F11/F12 hiện hành. Bản cũ giữ làm lịch sử.
+
+## 4.34. F09 tách 2 phiếu Mủ tạp / Mủ nước (2026-12-12, chờ chạy migration 20261268 + test tay)
+- Người dùng chốt: F09 = 2 phiếu riêng theo dây chuyền (lô `lots.day_chuyen`, thiếu ⇒ `dayChuyenForCsr`); F11 / F12 GIỮ CHUNG.
+- `loadShiftReportData(..., { dayChuyen })` lọc giao dịch + lũy kế theo CSR của dây chuyền; `{ linesOnly: true }` chỉ trả
+  `dayChuyens`. PDF ghi "Dây chuyền: …" ở ô Ngày, tên file `phieu-bao-thanh-pham-mu-tap|mu-nuoc-<ngày>.pdf`.
+- Bản cứng: `product_shift_report_snapshots.day_chuyen` (migration `20261268_product_f09_day_chuyen.sql`, chạy tay TRƯỚC deploy).
+  `loadCurrentSnapshots` trả `rows` (F09 = CHỈ bản gộp cũ day_chuyen NULL) + `f09ByLine`; `DayLockState.f09ByLine`. Ngày đã có
+  bản F09 GỘP cũ ⇒ giữ bản đó cho cả 2 dây chuyền, không lập thêm. Mỗi bản F09 theo dây chuyền ⇒ 1 phiếu hệ thống ISO
+  (`registerGeneratedRecord` có `dayChuyen`).
+- `report-bundle.ts`: `loadShiftReport(fid, ngay, dc)`, `resolveShiftReport / openShiftReport(fid, ngay, dc)`, `loadShiftReportLines`.
+  Hub màn quét + danh sách Thành phẩm: ngày có cả 2 dây chuyền ⇒ chọn "F09 Mủ tạp / Mủ nước"; "Kết thúc ca" in phiếu của dây
+  chuyền có kiện quét gần nhất. Trang ngày: tab F09 có chọn dây chuyền; modal Phê duyệt ca liệt kê bản cứng từng dây chuyền.
+
+## 4.35. Sửa sau test F09 (2026-12-13, chờ chạy migration 20261270 + test tay)
+- Trang Thành phẩm có 2 tab Mủ tạp | Mủ nước (`filterDC`, mặc định Mủ tạp, `?dc=Mủ nước`; bỏ ô "Tất cả dây chuyền"); quét QR lô của
+  dây chuyền kia ⇒ tự chuyển tab.
+- Màn quét / tra cứu nhãn / modal đổi ngăn: kiện Mủ nước đổi chữ "ngăn" → "hồ" (Khmer "ផ្លង់" → "អាង") qua `tUnit` / `tankWording`
+  (`confirm/i18n.ts`) — thêm khoá *Ngan* mới thì gọi `tUnit` ở chỗ dùng.
+- Ô "Ghi chú" khi quét nhớ 5 ghi chú gần nhất theo tài khoản (`localStorage confirm_note_recent:{uid}`), chip chạm = điền, × = bỏ.
+- Trần hồ Mủ nước 105% QK (dự đoán + quét + RPC gửi nháp) — `LATEX_TANK_CAP_RATIO` (`product-prediction-3tier.ts`) khớp SQL 20261270.
+- PDF chi tiết lô: dòng `lots.ghi_chu` ghi "Mã nguồn gốc". F11 / F12 giữ cột "Ghi chú" theo mẫu giấy ISO.

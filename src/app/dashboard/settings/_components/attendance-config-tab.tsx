@@ -49,6 +49,9 @@ type JobForm = {
   an_diem_danh: boolean
   /** A3 — ô trên Sơ đồ dây chuyền ("" = không có ô). */
   so_do_vi_tri: string
+  /** 2026-12-12 — giờ cố định (HH:MM, "" = theo ca), vd Bảo dưỡng máy móc định kỳ 07:30 – 17:00. */
+  gio_co_dinh_bd: string
+  gio_co_dinh_kt: string
 }
 
 type ReasonForm = {
@@ -132,6 +135,8 @@ export function AttendanceConfigTab({ factoryId, canManage, isAdmin = false }: {
   const hasAnDiemDanhCol = jobs.length === 0 || "an_diem_danh" in jobs[0]
   // Cột có từ migration 20261221 (A3) — chưa chạy thì ẩn ô "Vị trí trên sơ đồ".
   const hasSoDoCol = jobs.length > 0 && "so_do_vi_tri" in jobs[0]
+  // Cột có từ migration 20261269 — chưa chạy thì ẩn ô "Giờ cố định".
+  const hasGioCoDinhCol = jobs.length > 0 && "gio_co_dinh_bd" in jobs[0]
 
   // Lựa chọn "Thuộc": việc ca SX theo từng dây chuyền + mỗi Tổ (+ "Chưa xếp" khi còn dữ liệu cũ).
   const scopeOptions = useMemo(() => {
@@ -167,6 +172,8 @@ export function AttendanceConfigTab({ factoryId, canManage, isAdmin = false }: {
       is_active: true,
       an_diem_danh: false,
       so_do_vi_tri: "",
+      gio_co_dinh_bd: "",
+      gio_co_dinh_kt: "",
     })
   }
 
@@ -193,6 +200,12 @@ export function AttendanceConfigTab({ factoryId, canManage, isAdmin = false }: {
     } else {
       place = { unit_code: null, day_chuyen: jobForm.day_chuyen, to_nhom: jobForm.to_nhom }
     }
+    const gioBd = jobForm.gio_co_dinh_bd.trim()
+    const gioKt = jobForm.gio_co_dinh_kt.trim()
+    if (!!gioBd !== !!gioKt) {
+      setFormError("Giờ cố định cần đủ cả giờ bắt đầu và giờ kết thúc (hoặc để trống cả hai).")
+      return
+    }
     const soDo = jobForm.so_do_vi_tri || null
     if (soDo && jobForm.is_active) {
       const clash = jobs.find((j) => j.id !== jobForm.id && j.is_active && j.so_do_vi_tri === soDo)
@@ -216,6 +229,7 @@ export function AttendanceConfigTab({ factoryId, canManage, isAdmin = false }: {
         // Cột có từ migration 20261207 — chưa chạy thì không gửi (giữ form chạy như cũ).
         ...(hasAnDiemDanhCol ? { an_diem_danh: jobForm.an_diem_danh } : {}),
         ...(hasSoDoCol ? { so_do_vi_tri: soDo } : {}),
+        ...(hasGioCoDinhCol ? { gio_co_dinh_bd: gioBd || null, gio_co_dinh_kt: gioKt || null } : {}),
       }
       const { error: err } = jobForm.id
         ? await supabase.from("attendance_job_types").update(payload).eq("id", jobForm.id).eq("factory_id", factoryId)
@@ -401,6 +415,11 @@ export function AttendanceConfigTab({ factoryId, canManage, isAdmin = false }: {
                           {r.is_active ? "Đang dùng" : "Đã tắt"}
                           {r.an_diem_danh ? <span className="ml-1.5 rounded bg-slate-100 px-1.5 text-[11px] font-semibold text-slate-500">Ẩn ở điểm danh</span> : null}
                           {isStationKey(r.so_do_vi_tri) ? <span className="ml-1.5 rounded bg-teal-50 px-1.5 text-[11px] font-semibold text-teal-700">Sơ đồ: {STATION_LABEL[r.so_do_vi_tri]}</span> : null}
+                          {r.gio_co_dinh_bd && r.gio_co_dinh_kt ? (
+                            <span className="ml-1.5 rounded bg-sky-50 px-1.5 text-[11px] font-semibold text-sky-700">
+                              Hành chính {r.gio_co_dinh_bd}–{r.gio_co_dinh_kt}
+                            </span>
+                          ) : null}
                         </td>
                         {canManage ? (
                           <td className="text-right">
@@ -423,6 +442,8 @@ export function AttendanceConfigTab({ factoryId, canManage, isAdmin = false }: {
                                     is_active: r.is_active,
                                     an_diem_danh: !!r.an_diem_danh,
                                     so_do_vi_tri: r.so_do_vi_tri || "",
+                                    gio_co_dinh_bd: r.gio_co_dinh_bd || "",
+                                    gio_co_dinh_kt: r.gio_co_dinh_kt || "",
                                   })
                                 }}
                                 className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
@@ -616,6 +637,32 @@ export function AttendanceConfigTab({ factoryId, canManage, isAdmin = false }: {
                   })}
                 </select>
                 <span className="mt-1 block text-xs text-slate-500">Sơ đồ ở màn điểm danh (dây chuyền Mủ tạp). Mỗi ô 1 việc đang dùng.</span>
+              </div>
+            ) : null}
+            {hasGioCoDinhCol ? (
+              <div>
+                <label className={labelCls}>Giờ cố định (giờ hành chính)</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="time"
+                    value={jobForm.gio_co_dinh_bd}
+                    onChange={(e) => setJobForm({ ...jobForm, gio_co_dinh_bd: e.target.value })}
+                    className={inputCls}
+                    aria-label="Giờ bắt đầu cố định"
+                  />
+                  <span className="text-slate-400">–</span>
+                  <input
+                    type="time"
+                    value={jobForm.gio_co_dinh_kt}
+                    onChange={(e) => setJobForm({ ...jobForm, gio_co_dinh_kt: e.target.value })}
+                    className={inputCls}
+                    aria-label="Giờ kết thúc cố định"
+                  />
+                </div>
+                <span className="mt-1 block text-xs text-slate-500">
+                  Để trống = việc theo ca. Có giờ (vd Bảo dưỡng máy móc định kỳ 07:30 – 17:00) ⇒ ở tổ phân ca, việc này là phân công
+                  &quot;Hành chính&quot; riêng; người làm vẫn được giao thêm Ca A/B/C (vd tối trực ca 17:00 – 05:00).
+                </span>
               </div>
             ) : null}
             <label className="flex items-center gap-2 text-sm font-semibold text-slate-600">

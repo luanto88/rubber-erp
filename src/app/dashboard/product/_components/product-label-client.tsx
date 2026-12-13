@@ -25,7 +25,7 @@ import type { StatusTone } from "@/app/dashboard/_components/doc-ui/status-regis
 import { buildNganLookupPath, fetchProductLabelLookupPublic, type KienLetter, type ProductLabelLookupResult } from "@/lib/product-label"
 import { formatStorageDate } from "@/lib/storage-detail"
 import { ProductLabelSkeletonCard } from "@/app/dashboard/product/_components/product-label-skeleton"
-import { loadStoredLang, storeLang, t, palletLabel, LANG_OPTIONS, type Lang } from "@/app/dashboard/product/confirm/i18n"
+import { loadStoredLang, storeLang, t, tUnit, palletLabel, LANG_OPTIONS, type Lang } from "@/app/dashboard/product/confirm/i18n"
 import { KienSwapNganModal } from "@/app/dashboard/product/_components/kien-swap-ngan-modal"
 import { getFreshAuthSession, hasPermission, hydrateActiveSession } from "@/lib/auth"
 
@@ -236,6 +236,8 @@ export function ProductLabelClient({ factoryId, maLo, kien, loaiCsr }: ProductLa
   const isRecorded =
     !!data && (data.status === "produced" || data.status === "partial_kien" || data.status === "exported")
   const gioSx = formatStorageTime(data?.gioSx)
+  // 2026-12-13 — kiện Mủ nước (CV50/CV60/L/3L/5): chữ "ngăn" ⇒ "hồ".
+  const isTankLabel = /CV\s*\d|^(CSR|SVR)?\s*(L|3L|5S?|10L)$/i.test(String(data?.loaiCsr || loaiCsr || "").trim())
 
   return (
     <div>
@@ -373,14 +375,14 @@ export function ProductLabelClient({ factoryId, maLo, kien, loaiCsr }: ProductLa
             <div className="mt-3 flex items-stretch gap-2">
               <a
                 href={buildNganLookupPath(data.nganId, data.nganMa)}
-                title={tt("plXemChiTietNgan", { nganTen: data.nganTen || data.nganMa || "—" })}
-                aria-label={tt("plXemChiTietNgan", { nganTen: data.nganTen || data.nganMa || "—" })}
+                title={tUnit(lang, "plXemChiTietNgan", isTankLabel, { nganTen: data.nganTen || data.nganMa || "—" })}
+                aria-label={tUnit(lang, "plXemChiTietNgan", isTankLabel, { nganTen: data.nganTen || data.nganMa || "—" })}
                 className="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-bold text-slate-700 transition-colors hover:bg-slate-50"
               >
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
                   <Warehouse size={16} />
                 </span>
-                <span className="min-w-0 flex-1 truncate">{tt(/CV\s*\d|^(CSR|SVR)?\s*(L|3L|5S?|10L)$/i.test(String(data.loaiCsr || "").trim()) ? "plHoNguonGoc" : "plNganNguonGoc")}</span>
+                <span className="min-w-0 flex-1 truncate">{tt(isTankLabel ? "plHoNguonGoc" : "plNganNguonGoc")}</span>
                 <span className="inline-flex max-w-[45%] shrink-0 items-center gap-0.5 rounded-full border border-slate-200 bg-slate-50 py-0.5 pl-2.5 pr-1.5 text-xs font-bold text-slate-700">
                   <span className="truncate">{data.nganTen || data.nganMa || "—"}</span>
                   <ChevronRight size={14} className="shrink-0 text-slate-400" />
@@ -395,8 +397,8 @@ export function ProductLabelClient({ factoryId, maLo, kien, loaiCsr }: ProductLa
                     setSwapNotice(null)
                     setSwapOpen(true)
                   }}
-                  title={tt("doiNgan")}
-                  aria-label={tt("doiNgan")}
+                  title={tUnit(lang, "doiNgan", isTankLabel)}
+                  aria-label={tUnit(lang, "doiNgan", isTankLabel)}
                   className="flex shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-slate-600 hover:bg-slate-50"
                 >
                   <ArrowLeftRight size={16} />

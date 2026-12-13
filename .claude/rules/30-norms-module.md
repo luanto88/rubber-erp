@@ -178,3 +178,16 @@ Còn: GĐ2b ghi đồng hồ offline. Báo cáo ngày 55/46 đã làm ở Kho v�
 - Đã ghi 133 (có ghi đè ĐH-01 27/07, 27/08 đang = 0). 28 lần ghi 27/09 + 27/10 từng bị khoá bởi báo cáo test 56/BC-NMCB;
   người dùng đã xoá báo cáo đó 2026-11-16 ⇒ `--apply` ghi 28/28, chạy thử lại "mới 0, giữ nguyên 165". Kiểm bằng
   `consumptionBetween` thật: 09 T5 điện 19.509; T9 điện 217.927; T10 điện 286.821 / nước 17.379 / nước thải 18.607 — KHỚP giấy.
+
+## Đợt 5A — tách nguồn NT / TM / GC (2026-12-13, bước 1–3 ĐÃ CODE, CHƯA commit; chờ chạy migration 20261271)
+- Migration `20261271_tech_norms_group_split.sql` (chạy SAU 20261270): `inventory_document_lines.ky_hieu_kt` (Mã nguồn gốc, trống = NT) +
+  `day_chuyen` (Mủ tạp | Mủ nước | XLNT | Chung, NULL = Mủ tạp; phiếu X-HO tự ghi Mủ nước bằng trigger); bảng `tech_norm_export_tags`
+  (sửa 2 thông tin đó cho dòng xuất đã ghi sổ — `movement_id` hoặc `legacy_id` = id dòng cũ, khoá ngày, RLS xem norms.view / ghi
+  norms.report); `tech_norm_items.allocation_mode` (chung: DIEN, NUOC, XE_NANG, đồng hồ… · theo_ho_mu_nuoc: FORMIC, NH3, HAS, LP152,
+  META · phan_bo_dinh_muc: DAU_CS, SUT · còn lại theo_phieu_xuat), `split_by_csr` (LP152), `unit_conversion_factor`;
+  `tech_norm_rows.report_cluster` (hàm `tech_norm_cluster_of`, backfill mọi khung); khung Nháp mới `DM2026-TACH-NGUON` (chép khung
+  2026, NT = cong_ty, TM = thu_mua + gia_cong — GC dùng định mức TM, thêm dòng 5S / 10L, hoá chất theo bảng 4.1).
+- `src/lib/norms/types.ts`: `NormSourceGroup`, `NormScope`, `normGroupFromKyHieu`, `normGroupOf`, `EXPORT_LINE_DAY_CHUYEN`, nhãn.
+- Form Xuất kho: mỗi dòng có "Mã nguồn gốc" (`RequiredNoteSelect`, trống = NT) + "Dây chuyền" + "Áp cho cả phiếu"; chỉ gửi 2 cột khi có
+  giá trị (chưa chạy migration vẫn lưu được phiếu thường). Chi tiết phiếu xuất hiện 2 cột khi có dòng đã ghi. PDF A5 CHƯA in.
+- Còn lại (bước 4–8): `.claude/plans/ban-giao-dot5a-buoc4-8-2026-12-13.md`.

@@ -212,7 +212,7 @@ async function approvalOf(sections: ApprovalSection[], ctx: ApprovalCtx): Promis
 function phanCaMap(lines: { section_id: string; ca_phan_cong?: string | null }[]): Map<string, Set<string>> {
   const m = new Map<string, Set<string>>()
   for (const l of lines) {
-    if (!l.ca_phan_cong || l.ca_phan_cong === "CA_NGAY") continue
+    if (!l.ca_phan_cong || l.ca_phan_cong === "CA_NGAY" || l.ca_phan_cong === "HANH_CHINH") continue
     const s = m.get(l.section_id) || new Set<string>()
     s.add(l.ca_phan_cong)
     m.set(l.section_id, s)
@@ -610,11 +610,25 @@ export async function loadF01Model(accessToken: string | null, factoryId: string
         .sort((a, b) => a.sort_order - b.sort_order)
         .map((u) => u.code)
       const out: F01JobGroup[] = []
+      // 2026-12-12: "Hành chính" (việc giờ cố định, vd Bảo dưỡng máy móc định kỳ) — nhóm riêng đứng đầu, ghi giờ thật.
+      const hc = byKey.get("HANH_CHINH") || []
+      const hcRows = clean(buildRows(unit, hc))
+      if (hcRows.length > 0) {
+        const gio = workHoursLabel(hc.find((l) => l.gio_bd && l.gio_kt)?.gio_bd, hc.find((l) => l.gio_bd && l.gio_kt)?.gio_kt)
+        out.push({ label: `Hành chính${gio ? ` (${gio})` : ""}`, rows: hcRows })
+      }
       for (const code of [...caCodes, "CA_NGAY"]) {
         const rows = clean(buildRows(unit, byKey.get(code) || []))
         if (rows.length > 0) out.push({ label: code === "CA_NGAY" ? "Cả ngày (24h)" : prodCaLabel(code), rows })
       }
-      const rest = clean(buildRows(unit, Array.from(byKey.entries()).filter(([k]) => k !== "CA_NGAY" && !caCodes.includes(k)).flatMap(([, v]) => v)))
+      const rest = clean(
+        buildRows(
+          unit,
+          Array.from(byKey.entries())
+            .filter(([k]) => k !== "CA_NGAY" && k !== "HANH_CHINH" && !caCodes.includes(k))
+            .flatMap(([, v]) => v),
+        ),
+      )
       if (rest.length > 0) out.push({ label: "", rows: rest })
       return out.length > 0 ? out : undefined
     }

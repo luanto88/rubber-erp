@@ -5,6 +5,7 @@
 // predict/prediction-server.ts (không phải server action).
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { resolveTankSuffix, type SuffixWithCert } from "@/lib/lot-source";
 import { getLoaiBanhConfig, kienWeightKg as calcKienWeightKg } from "@/lib/product-lot-config";
 import { loadGradeConfigServer } from "@/lib/product-grade-server";
 import { fetchAllPaginated } from "@/lib/supabase-helpers";
@@ -518,6 +519,29 @@ async function cleanupEmptyBatches(batchIds: string[]): Promise<void> {
 
 // Xử lý tuần tự nhiều ngăn: dùng hết ngăn 1 rồi mới sang ngăn 2 (gọi lại RPC 1-ngăn). Carry-over phát sinh
 // trong cùng thao tác tự "continue"; chỉ ngăn ĐẦU TIÊN có thể cần hỏi người dùng (needsCarryDecision).
+async function checkTankCsrSuffix(factoryId: string, nganIds: string[], loaiCsr: string, suffix: string): Promise<string | null> {
+  const supabase = getSupabaseAdmin();
+  const { data: tanks, error } = await supabase
+    .from("latex_tanks")
+    .select("ngan_id,ma_ho,csr_du_kien,nguon_goc")
+    .eq("factory_id", factoryId)
+    .in("ngan_id", nganIds);
+  if (error || !tanks || tanks.length === 0) return null;
+  const { data: ngRows } = await supabase.from("ngans").select("id,chung_nhan").in("id", tanks.map((t) => t.ngan_id));
+  const certOf = new Map((ngRows || []).map((n) => [n.id as string, (n.chung_nhan as string | null) ?? null]));
+  const { data: sfx } = await supabase.from("suffixes").select("code,name,nguon,chung_nhan").eq("factory_id", factoryId);
+  for (const t of tanks) {
+    if (!t.csr_du_kien) return `Hồ ${t.ma_ho} chưa chọn chủng loại dự kiến — chọn ở form hồ trước khi dự đoán.`;
+    if (t.csr_du_kien !== loaiCsr) return `Hồ ${t.ma_ho} dự kiến ${t.csr_du_kien} — không dự đoán ${loaiCsr} được.`;
+    const r = resolveTankSuffix(t.nguon_goc, certOf.get(t.ngan_id as string), (sfx || []) as SuffixWithCert[]);
+    if (!r.ok) return `Hồ ${t.ma_ho}: ${r.reason}`;
+    if (r.code !== String(suffix || "").trim().toLowerCase()) {
+      return `Hồ ${t.ma_ho} phải dùng hậu tố "${r.code || "trống"}" (theo nguồn gốc + chứng nhận của hồ).`;
+    }
+  }
+  return null;
+}
+
 export async function createLotPredictionBatchMulti(
   token: Token,
   input: CreateLotPredictionBatchMultiInput,
@@ -533,6 +557,9 @@ export async function createLotPredictionBatchMulti(
   if (owned.length !== new Set(input.nganIds).size) {
     return { ok: false, emptyResult: true, message: "Có ngăn không thuộc nhà máy hiện tại — tải lại trang." };
   }
+  // Hồ Mủ nước (sau test 2026-12-13): CSR = chủng loại dự kiến của hồ, hậu tố = theo (nguồn gốc, chứng nhận) hồ.
+  const tankErr = await checkTankCsrSuffix(input.factoryId, input.nganIds, input.loaiCsr, input.suffix);
+  if (tankErr) return { ok: false, emptyResult: true, message: tankErr };
 
   const results: Array<CreateLotPredictionBatchResult & { ok: true }> = [];
   let remainingCap = input.requestedLotCount;

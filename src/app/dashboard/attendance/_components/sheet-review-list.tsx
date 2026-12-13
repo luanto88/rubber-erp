@@ -4,7 +4,8 @@
 // phiếu CA (Ca A/B/C) với trạng thái + số có mặt / vắng / người thay. Con mắt ⇒ chi tiết phiếu (duyệt / trả về từng ca).
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ClipboardList, Clock3, CheckCircle2, Undo2 } from "lucide-react"
+import { ClipboardList, Clock3, CheckCircle2, Droplets, Layers, Undo2 } from "lucide-react"
+import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { supabase } from "@/lib/supabase"
 import { getErrorMessage } from "@/lib/error-message"
 import { getFactoryTodayISO } from "@/lib/date-utils"
@@ -47,7 +48,8 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
   const today = getFactoryTodayISO()
   const [from, setFrom] = useState(addDays(today, -13))
   const [to, setTo] = useState(today)
-  const [dayChuyen, setDayChuyen] = useState("")
+  // 2026-12-13 — Mủ tạp / Mủ nước độc lập ⇒ 2 tab (phiếu TKSXMT / TKSXMN).
+  const [dayChuyen, setDayChuyen] = useState<string>(ATTENDANCE_DAY_CHUYEN[0])
   const [status, setStatus] = useState("")
   const [sheets, setSheets] = useState<SheetRow[]>([])
   const [sections, setSections] = useState<AttendanceSection[]>([])
@@ -170,11 +172,14 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
     return m
   }, [counts])
 
-  const filtered = sheets.filter((s) => (!dayChuyen || s.day_chuyen === dayChuyen) && (!status || s.trang_thai === status || (secBySheet.get(s.id) || []).some((x) => x.trang_thai === status)))
+  const lineSheets = sheets.filter((s) => s.day_chuyen === dayChuyen)
+  const lineSheetIds = new Set(lineSheets.map((s) => s.id))
+  const lineSections = sections.filter((x) => lineSheetIds.has(x.sheet_id))
+  const filtered = lineSheets.filter((s) => !status || s.trang_thai === status || (secBySheet.get(s.id) || []).some((x) => x.trang_thai === status))
   /** Chờ văn phòng: đã gửi + báo nghỉ chưa duyệt xác nhận (20261235). */
-  const pending = sections.filter((s) => s.trang_thai === "da_gui" || (s.trang_thai === "nghi" && !s.duyet_luc)).length
-  const returned = sections.filter((s) => s.trang_thai === "tra_ve").length
-  const approved = sections.filter((s) => s.trang_thai === "da_duyet").length
+  const pending = lineSections.filter((s) => s.trang_thai === "da_gui" || (s.trang_thai === "nghi" && !s.duyet_luc)).length
+  const returned = lineSections.filter((s) => s.trang_thai === "tra_ve").length
+  const approved = lineSections.filter((s) => s.trang_thai === "da_duyet").length
 
   const toggle = (id: string) =>
     setExpanded((prev) => {
@@ -184,7 +189,7 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
       return n
     })
 
-  const activeCount = (dayChuyen ? 1 : 0) + (status ? 1 : 0)
+  const activeCount = status ? 1 : 0
 
   const downloadSheet = async (s: SheetRow) => {
     setActionError(null)
@@ -232,8 +237,18 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
 
   return (
     <div className="space-y-4">
+      <SegmentedTabs
+        ariaLabel="Chọn dây chuyền phiếu điểm danh"
+        value={dayChuyen}
+        onChange={setDayChuyen}
+        items={ATTENDANCE_DAY_CHUYEN.map((d) => ({
+          key: d as string,
+          label: `${d} (${sheets.filter((s) => s.day_chuyen === d).length})`,
+          icon: d === "Mủ nước" ? Droplets : Layers,
+        }))}
+      />
       <StatGrid cols={4}>
-        <StatCard icon={ClipboardList} label="Phiếu trong kỳ" value={sheets.length} loading={loading} />
+        <StatCard icon={ClipboardList} label="Phiếu trong kỳ" value={lineSheets.length} loading={loading} />
         <StatCard icon={Clock3} label="Phần chờ duyệt" value={pending} valueTone={pending > 0 ? "warn" : "default"} loading={loading} onClick={() => setStatus("da_gui")} active={status === "da_gui"} />
         <StatCard icon={Undo2} label="Phần bị trả về" value={returned} valueTone={returned > 0 ? "danger" : "default"} loading={loading} onClick={() => setStatus("tra_ve")} active={status === "tra_ve"} />
         <StatCard icon={CheckCircle2} label="Phần đã duyệt" value={approved} valueTone="good" loading={loading} />
@@ -247,17 +262,6 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
         <label>
           <span className="mb-1 block text-xs font-bold text-slate-500">Đến ngày</span>
           <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
-        </label>
-        <label>
-          <span className="mb-1 block text-xs font-bold text-slate-500">Dây chuyền</span>
-          <select value={dayChuyen} onChange={(e) => setDayChuyen(e.target.value)} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm">
-            <option value="">Tất cả</option>
-            {ATTENDANCE_DAY_CHUYEN.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
         </label>
         <label>
           <span className="mb-1 block text-xs font-bold text-slate-500">Trạng thái phiếu ca</span>

@@ -11,6 +11,7 @@ import { visChemCode } from "@/lib/latex/regression"
 import { chemAvgKgPerTon, lp152KgFromDose, round3, type ChemicalSlotCode } from "@/lib/latex/chemicals"
 import {
   DEFAULT_THRESHOLD_VERSION,
+  readTscFactors,
   pickThresholdVersion,
   type ThresholdVersion,
 } from "@/lib/latex/settings-version"
@@ -279,7 +280,7 @@ export async function loadLatexF04DayData(
       .eq("lots.factory_id", factoryId),
     admin
       .from("latex_threshold_versions")
-      .select("id,ap_dung_tu,ghi_chu,drc_lech_max,he_so_lit_kg,qk_lech_pct,lp152_dung_sai,has_kg_per_tan")
+      .select("*")
       .eq("factory_id", factoryId)
       .order("ap_dung_tu", { ascending: false }),
   ])
@@ -293,6 +294,8 @@ export async function loadLatexF04DayData(
     qk_lech_pct: Number(v.qk_lech_pct ?? DEFAULT_THRESHOLD_VERSION.qk_lech_pct),
     lp152_dung_sai: Number(v.lp152_dung_sai ?? DEFAULT_THRESHOLD_VERSION.lp152_dung_sai),
     has_kg_per_tan: Number(v.has_kg_per_tan ?? DEFAULT_THRESHOLD_VERSION.has_kg_per_tan),
+    tsc_he_so: readTscFactors(v as Record<string, unknown>),
+    nh3_cap_mac_dinh_lit: Number(v.nh3_cap_mac_dinh_lit ?? DEFAULT_THRESHOLD_VERSION.nh3_cap_mac_dinh_lit),
     ph_dau_rows: [],
   }))
   const activeThreshold = pickThresholdVersion(thresholdVersions, ngay)

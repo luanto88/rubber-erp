@@ -8,6 +8,8 @@ import {
   Archive,
   Bell,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   FileSpreadsheet,
   Loader2,
@@ -23,7 +25,10 @@ import {
   VolumeX,
   X,
 } from "lucide-react"
-import { hasPermission, type SessionUser } from "@/lib/auth"
+import { hasPermission, readCachedSessionUser, type SessionUser } from "@/lib/auth"
+import { supabase } from "@/lib/supabase"
+import { AiAssistantAvatar, assistantKindForUser, type AiAvatarKind } from "@/app/dashboard/_components/ai-assistant-avatar"
+import { genderKind } from "@/app/dashboard/attendance/shift/_components/gender-icon"
 import { authFetch } from "@/lib/auth-fetch"
 import { fetchSecureUrl } from "@/app/dashboard/_components/secure-file-open"
 import { DocCodePill } from "@/app/dashboard/_components/doc-ui/doc-code-pill"
@@ -288,11 +293,20 @@ function prepareSpeechText(raw: string): string {
   return lastSentence > 180 ? cut.slice(0, lastSentence + 1) : `${cut}...`
 }
 
-function pickVietnameseVoice(): SpeechSynthesisVoice | null {
+// Tên giọng đọc vi-VN hay gặp (Edge / Windows / Chrome / iOS) — chỉ để ưu tiên đúng giới tính trợ lý, không có thì giữ mặc định.
+const VI_FEMALE_VOICE = /hoaimy|hoài my|linh|an\b|female|nữ|woman/i
+const VI_MALE_VOICE = /namminh|nam minh|minh|male|nam\b|man\b/i
+
+function pickVietnameseVoice(prefer?: "nam" | "nu"): SpeechSynthesisVoice | null {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null
   const voices = window.speechSynthesis.getVoices() || []
   const viVoices = voices.filter((v) => (v.lang || "").toLowerCase().startsWith("vi"))
   if (viVoices.length === 0) return null
+  if (prefer) {
+    const re = prefer === "nu" ? VI_FEMALE_VOICE : VI_MALE_VOICE
+    const hit = viVoices.find((v) => re.test(v.name) && !(prefer === "nu" ? VI_MALE_VOICE : VI_FEMALE_VOICE).test(v.name))
+    if (hit) return hit
+  }
   return (
     viVoices.find((v) => /google|hoaimy|linh|natural|online/i.test(v.name)) ||
     viVoices.find((v) => v.localService) ||
@@ -333,12 +347,190 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 const CHAT_SESSION_STORAGE_KEY = "erp_ai_chat_session_v1"
 
+// ── Nút tròn kéo được (2026-12-12) ──
+type FabPos = { x: number; y: number }
+// 2026-12-13 — kéo tự do 2 chiều (bỏ hít mép), lề 16px theo khung nhìn thật (không tính thanh cuộn), thu gọn sát mép.
+const FAB_SIZE = 52
+const FAB_MARGIN = 16
+const FAB_TOP_RESERVED = 64 // chừa header dashboard
+const FAB_DRAG_THRESHOLD = 5
+const FAB_POS_STORAGE_KEY = "erp_ai_fab_pos"
+const FAB_COLLAPSED_STORAGE_KEY = "erp_ai_fab_collapsed"
+const FAB_BLUE = "#2563EB"
+const AVATAR_KIND_STORAGE_KEY = "erp_ai_avatar_kind"
+
+/** Bề rộng / cao khung nhìn KHÔNG gồm thanh cuộn (window.innerWidth gồm thanh cuộn ⇒ nút lẹm mép phải). */
+function viewportSize(): { w: number; h: number } {
+  const de = document.documentElement
+  const vv = window.visualViewport
+  return { w: de.clientWidth || window.innerWidth, h: vv?.height || de.clientHeight || window.innerHeight }
+}
+
+function clampFabPos(p: FabPos): FabPos {
+  if (typeof window === "undefined") return p
+  const { w, h } = viewportSize()
+  const maxX = w - FAB_SIZE - FAB_MARGIN
+  const maxY = h - FAB_SIZE - FAB_MARGIN
+  return {
+    x: Math.min(Math.max(FAB_MARGIN, p.x), Math.max(FAB_MARGIN, maxX)),
+    y: Math.min(Math.max(FAB_TOP_RESERVED, p.y), Math.max(FAB_TOP_RESERVED, maxY)),
+  }
+}
+
+/** Nút đang ở nửa trái màn hình (thu gọn về mép trái, tooltip / khung chat bên phải). */
+function fabOnLeftHalf(p: FabPos | null): boolean {
+  if (!p || typeof window === "undefined") return false
+  return p.x + FAB_SIZE / 2 < viewportSize().w / 2
+}
+
+function loadFabPos(): FabPos | null {
+  try {
+    const raw = localStorage.getItem(FAB_POS_STORAGE_KEY)
+    if (!raw) return null
+    const v = JSON.parse(raw) as Partial<FabPos>
+    if (typeof v.x !== "number" || typeof v.y !== "number" || !Number.isFinite(v.x) || !Number.isFinite(v.y)) return null
+    return clampFabPos({ x: v.x, y: v.y })
+  } catch {
+    return null
+  }
+}
+
+function saveFabPos(p: FabPos) {
+  try {
+    localStorage.setItem(FAB_POS_STORAGE_KEY, JSON.stringify(p))
+  } catch {
+    // WebView chặn storage ⇒ bỏ qua
+  }
+}
+
+/** Giới tính trợ lý = ngược giới tính người đăng nhập (maintenance_staff.gioi_tinh theo profile_id); lỗi / chưa khai ⇒ nữ. */
+async function loadAssistantKind(): Promise<AiAvatarKind> {
+  try {
+    const cached = sessionStorage.getItem(AVATAR_KIND_STORAGE_KEY)
+    if (cached === "nam" || cached === "nu") return cached
+  } catch {
+    // ignore
+  }
+  const user = readCachedSessionUser()
+  if (!user?.id) return "nu"
+  try {
+    const { data } = await supabase.from("maintenance_staff").select("gioi_tinh").eq("profile_id", user.id).limit(1)
+    const g = (data?.[0] as { gioi_tinh?: string | null } | undefined)?.gioi_tinh
+    const kind = assistantKindForUser(genderKind(g))
+    try {
+      sessionStorage.setItem(AVATAR_KIND_STORAGE_KEY, kind)
+    } catch {
+      // ignore
+    }
+    return kind
+  } catch {
+    return "nu"
+  }
+}
+
 export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModule }) {
   const pathname = usePathname() || ""
   const activeModule: AssistantModule = moduleProp || resolveAssistantModuleFromPath(pathname)
   const elevatedMobile = isDetailRoute(pathname)
 
   const [open, setOpen] = useState(false)
+
+  // ── 2026-12-12: nút tròn KÉO ĐƯỢC (không che nút thao tác) + avatar giới tính ngược người dùng ──
+  const [avatarKind, setAvatarKind] = useState<AiAvatarKind>("nu")
+  const avatarKindRef = useRef<AiAvatarKind>("nu")
+  avatarKindRef.current = avatarKind
+  const [fabPos, setFabPos] = useState<FabPos | null>(null)
+  const [fabDragging, setFabDragging] = useState(false)
+  const [fabCollapsed, setFabCollapsed] = useState(false)
+  const fabRef = useRef<HTMLButtonElement>(null)
+  const dragRef = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null)
+
+  useEffect(() => {
+    setFabPos(loadFabPos())
+    try {
+      setFabCollapsed(localStorage.getItem(FAB_COLLAPSED_STORAGE_KEY) === "1")
+    } catch {
+      // ignore
+    }
+    const onResize = () => setFabPos((p) => (p ? clampFabPos(p) : p))
+    window.addEventListener("resize", onResize)
+    window.addEventListener("orientationchange", onResize)
+    return () => {
+      window.removeEventListener("resize", onResize)
+      window.removeEventListener("orientationchange", onResize)
+    }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      const kind = await loadAssistantKind()
+      if (alive) setAvatarKind(kind)
+    })()
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const onFabPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    dragRef.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: rect.left, oy: rect.top, moved: false }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // ignore
+    }
+  }
+  const onFabPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = dragRef.current
+    if (!d || d.id !== e.pointerId) return
+    const dx = e.clientX - d.sx
+    const dy = e.clientY - d.sy
+    if (!d.moved && Math.hypot(dx, dy) < FAB_DRAG_THRESHOLD) return
+    if (!d.moved) {
+      d.moved = true
+      setFabDragging(true)
+    }
+    setFabPos(clampFabPos({ x: d.ox + dx, y: d.oy + dy }))
+  }
+  const onFabPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = dragRef.current
+    if (!d || d.id !== e.pointerId) return
+    dragRef.current = null
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      // ignore
+    }
+    if (d.moved) {
+      // Thả ra ⇒ đứng YÊN đúng chỗ thả (đã kẹp lề 16px), lưu vị trí cho lần sau.
+      setFabDragging(false)
+      setFabPos((p) => {
+        if (p) saveFabPos(p)
+        return p
+      })
+      return
+    }
+    setOpen(true)
+  }
+  const setCollapsed = (v: boolean) => {
+    setFabCollapsed(v)
+    try {
+      localStorage.setItem(FAB_COLLAPSED_STORAGE_KEY, v ? "1" : "0")
+    } catch {
+      // ignore
+    }
+  }
+  const onFabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault()
+      setOpen(true)
+    }
+  }
+  /** Khung chat mở về phía mép nút đang đứng (máy tính). */
+  const panelOnLeft = fabOnLeftHalf(fabPos)
+
   const [messages, setMessages] = useState<AssistantChatMessage[]>([])
   const [input, setInput] = useState("")
   const [sending, setSending] = useState(false)
@@ -398,7 +590,7 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
         utter.lang = "vi-VN"
         utter.rate = 1.12
         utter.pitch = 1
-        const viVoice = pickVietnameseVoice()
+        const viVoice = pickVietnameseVoice(avatarKindRef.current)
         if (viVoice) utter.voice = viVoice
         utter.onstart = () => setSpeakingMsgId(msgId)
         utter.onend = () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur))
@@ -1197,50 +1389,95 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
   return (
     <>
       {/* Nút nổi mở / khôi phục Trợ lý AI */}
-      {!open && (
+      {!open && fabCollapsed && (
+        // 2026-12-13: đã thu gọn ⇒ thẻ hẹp sát mép gần nhất, chạm để hiện lại đúng vị trí cũ.
         <button
           type="button"
-          onClick={() => setOpen(true)}
-          aria-label="Mở Trợ lý AI ERP"
-          className={`fixed right-4 z-40 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-brand-700 to-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg ring-1 ring-white/25 transition-all hover:scale-[1.02] hover:shadow-xl active:scale-95 sm:right-6 ${
-            elevatedMobile ? "bottom-24 sm:bottom-6" : "bottom-5 sm:bottom-6"
-          }`}
+          onClick={() => setCollapsed(false)}
+          aria-label="Hiện lại nút Trợ lý AI"
+          title="Hiện lại Trợ lý AI"
+          style={{ top: fabPos ? fabPos.y + 8 : undefined, color: FAB_BLUE }}
+          className={`fixed z-40 flex h-9 w-5 items-center justify-center border border-slate-200 bg-white shadow-md transition hover:w-7 ${
+            panelOnLeft ? "left-0 rounded-r-lg border-l-0" : "right-0 rounded-l-lg border-r-0"
+          } ${fabPos ? "" : elevatedMobile ? "bottom-28 sm:bottom-8" : "bottom-8"}`}
         >
-          {sending ? (
-            <>
-              <Loader2 size={16} className="shrink-0 animate-spin" />
-              <span>AI đang xử lý...</span>
-            </>
-          ) : (
-            <>
-              <Sparkles size={16} className="shrink-0" />
-              <span>Trợ lý AI</span>
-              {input.trim() ? (
-                <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold leading-none">
-                  Đang soạn
-                </span>
-              ) : messages.length > 0 ? (
-                <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold leading-none">
-                  {messages.length}
-                </span>
-              ) : null}
-            </>
-          )}
+          <Sparkles size={13} />
         </button>
+      )}
+      {!open && !fabCollapsed && (
+        // 2026-12-13: nút tròn trắng viền xám, ngôi sao AI xanh; kéo tự do 2 chiều; rê chuột phóng nhẹ + tooltip + nút thu gọn.
+        <div
+          className={`group fixed z-40 ${fabPos ? "" : `right-4 sm:right-6 ${elevatedMobile ? "bottom-24 sm:bottom-6" : "bottom-5 sm:bottom-6"}`}`}
+          style={{ width: FAB_SIZE, height: FAB_SIZE, ...(fabPos ? { left: fabPos.x, top: fabPos.y } : {}) }}
+        >
+          <button
+            ref={fabRef}
+            type="button"
+            onPointerDown={onFabPointerDown}
+            onPointerMove={onFabPointerMove}
+            onPointerUp={onFabPointerUp}
+            onPointerCancel={() => {
+              dragRef.current = null
+              setFabDragging(false)
+            }}
+            onKeyDown={onFabKeyDown}
+            aria-label="Mở Trợ lý AI ERP (kéo để di chuyển)"
+            style={{ width: FAB_SIZE, height: FAB_SIZE, touchAction: "none", color: FAB_BLUE }}
+            className={`relative flex select-none items-center justify-center rounded-full border border-slate-200 bg-white shadow-[0_4px_14px_rgba(15,23,42,0.12)] transition duration-150 hover:scale-[1.08] hover:shadow-[0_10px_28px_rgba(37,99,235,0.22)] focus-visible:scale-[1.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 active:scale-[1.08] ${
+              fabDragging ? "scale-[1.08] cursor-grabbing shadow-[0_14px_32px_rgba(15,23,42,0.22)]" : "cursor-grab"
+            }`}
+          >
+            <Sparkles size={24} strokeWidth={1.75} className="pointer-events-none" />
+            {sending ? (
+              <span className="pointer-events-none absolute -inset-1 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
+            ) : null}
+            {input.trim() ? (
+              <span className="pointer-events-none absolute -right-0.5 -top-0.5 h-3.5 w-3.5 rounded-full border-2 border-white bg-amber-400" title="Đang soạn" />
+            ) : messages.length > 0 ? (
+              <span className="pointer-events-none absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-white bg-blue-600 px-1 text-[10px] font-extrabold leading-none text-white">
+                {messages.length > 99 ? "99+" : messages.length}
+              </span>
+            ) : null}
+          </button>
+          {!fabDragging ? (
+            <>
+              <span
+                className={`pointer-events-none absolute top-1/2 hidden -translate-y-1/2 whitespace-nowrap rounded-lg bg-slate-800 px-2 py-1 text-xs font-semibold text-white opacity-0 shadow transition-opacity group-hover:opacity-100 sm:block ${
+                  panelOnLeft ? "left-full ml-2.5" : "right-full mr-2.5"
+                }`}
+              >
+                Trợ lý AI
+              </span>
+              <button
+                type="button"
+                onClick={() => setCollapsed(true)}
+                aria-label="Thu gọn nút Trợ lý AI vào mép màn hình"
+                title="Thu gọn vào mép màn hình"
+                className={`absolute -bottom-1 flex h-5 w-5 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-sm transition hover:text-slate-800 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 ${
+                  panelOnLeft ? "-left-1" : "-right-1"
+                }`}
+              >
+                {panelOnLeft ? <ChevronLeft size={12} /> : <ChevronRight size={12} />}
+              </button>
+            </>
+          ) : null}
+        </div>
       )}
 
       {/* Drawer hội thoại chuẩn Doc-UI */}
       {open && (
         <div
-          className="fixed inset-x-3 bottom-3 top-16 z-50 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:inset-x-auto sm:bottom-6 sm:right-6 sm:top-auto sm:h-[640px] sm:max-h-[calc(100vh-3rem)] sm:w-[440px]"
+          className={`fixed inset-x-3 bottom-3 top-16 z-50 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:inset-x-auto sm:bottom-6 sm:top-auto sm:h-[640px] sm:max-h-[calc(100vh-3rem)] sm:w-[440px] ${
+            panelOnLeft ? "sm:left-6" : "sm:right-6"
+          }`}
           role="dialog"
           aria-label="Trợ lý AI ERP"
         >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-gradient-to-r from-brand-700 to-emerald-700 px-4 py-3 text-white">
             <div className="flex min-w-0 items-center gap-2.5">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/25">
-                <Sparkles size={16} />
+              <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full ring-2 ring-white/40">
+                <AiAssistantAvatar kind={avatarKind} size={36} busy={sending} />
               </div>
               <div className="min-w-0">
                 <div className="truncate text-sm font-extrabold leading-tight">Trợ lý AI ERP</div>

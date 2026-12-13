@@ -62,3 +62,17 @@ Bổ sung và mở rộng trực tiếp từ `.claude/rules/33-iso-vanban-ai-ass
 - **Giọng nói 2 chiều**:
   - **Đầu vào (STT 2 lớp)**: Lớp 1 Web Speech API (`vi-VN`, tự gửi sau 1.5s im lặng); Lớp 2 `MediaRecorder` gửi Audio Multimodal lên Gemini (≤ 25s / ≤ 2 MB).
   - **Đầu ra (Trả lời nhanh bằng giọng nói — TTS `vi-VN`)**: Khi người dùng hỏi bằng micro và bật loa (`autoSpeakOnVoice`, mặc định bật, lưu `localStorage`), widget tự động đọc to câu trả lời tiếng Việt ngắn gọn qua `window.speechSynthesis` (chọn giọng `vi-VN`, tốc độ `1.12x`, tự làm sạch Markdown/URL). Mỗi tin nhắn AI đều có nút **Nghe / Dừng đọc**, và tự động ngắt đọc khi người dùng bấm Micro, gửi câu mới hoặc đóng drawer.
+
+## 5. Nút Trợ lý AI tròn, kéo được (2026-12-12, chờ test tay)
+- Nút nổi = vòng tròn 56px avatar (`_components/ai-assistant-avatar.tsx`), giới tính NGƯỢC người dùng (`maintenance_staff.gioi_tinh`
+  theo profile_id; nam ⇒ trợ lý nữ, nữ ⇒ trợ lý nam, chưa khai ⇒ nữ; cache sessionStorage `erp_ai_avatar_kind`).
+- Kéo bằng Pointer Events (> 6px = kéo, ngược lại = mở chat; Enter/Space mở), thả hít mép trái/phải, kẹp khung nhìn (chừa header 64px),
+  vị trí lưu `localStorage erp_ai_fab_pos`, tự kẹp lại khi đổi kích thước. Chưa kéo lần nào ⇒ góc phải dưới như cũ. Khung chat mở
+  bên mép nút đang đứng (máy tính). Badge số tin / chấm vàng "đang soạn"; vòng quay khi AI xử lý.
+- Giọng đọc TTS ưu tiên giọng vi-VN cùng giới tính trợ lý nếu trình duyệt có (`pickVietnameseVoice(prefer)`).
+
+## 6. Nút nổi Enterprise (2026-12-13, chờ test tay — thay mục 5 phần nút)
+Nút tròn 52px nền trắng viền `slate-200`, icon `Sparkles` #2563EB; kéo tự do 2 chiều (ngưỡng 5px, KHÔNG hít mép), lề 16px theo
+`documentElement.clientWidth` / `visualViewport` (không lẹm thanh cuộn), chừa header 64px; hover/focus phóng 1.08 + bóng sâu + tooltip
+"Trợ lý AI" phía còn chỗ; nút nhỏ ‹/› thu gọn thành thẻ hẹp sát mép (`erp_ai_fab_collapsed`), chạm thẻ ⇒ hiện lại đúng chỗ. Avatar giới
+tính chỉ còn ở đầu khung chat (giọng TTS vẫn theo).

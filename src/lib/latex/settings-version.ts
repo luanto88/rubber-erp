@@ -21,7 +21,25 @@ export type ThresholdVersion = {
   lp152_dung_sai: number
   /** Định mức HAS cho CV50/CV60 (kg / tấn quy khô), đổi được theo mùa qua phiên bản ngày áp dụng. */
   has_kg_per_tan: number
+  /** Hệ số TSC → DRC theo nhóm nguồn, riêng xe và hồ (20261272). DRC = g / 10 × 100 × hệ số. */
+  tsc_he_so: TscFactors
+  /** NH3 (lít thực pha) cấp mặc định / xe / ngày trước khi trừ phần dư chưa trả (20261272). */
+  nh3_cap_mac_dinh_lit: number
   ph_dau_rows: PhDauRuleRow[]
+}
+
+export type TscGroup = "nt" | "tm" | "gc"
+export type TscKind = "xe" | "ho"
+export type TscFactors = Record<TscKind, Record<TscGroup, number>>
+
+export const TSC_GROUPS: TscGroup[] = ["nt", "tm", "gc"]
+export const TSC_GROUP_LABEL: Record<TscGroup, string> = { nt: "Nông trường (NT)", tm: "Thu mua (TM)", gc: "Gia công (GC)" }
+/** Khối lượng mẫu mủ đem đốt (g) — cố định 10 g. */
+export const TSC_SAMPLE_G = 10
+export const DEFAULT_NH3_CAP_LIT = 30
+export const DEFAULT_TSC_FACTORS: TscFactors = {
+  xe: { nt: 0.89, tm: 0.89, gc: 0.89 },
+  ho: { nt: 0.882, tm: 0.882, gc: 0.882 },
 }
 
 export const DEFAULT_PH_DAU_ROWS: PhDauRuleRow[] = [
@@ -39,7 +57,47 @@ export const DEFAULT_THRESHOLD_VERSION: ThresholdVersion = {
   qk_lech_pct: 5,
   lp152_dung_sai: 2,
   has_kg_per_tan: 1.5,
+  tsc_he_so: DEFAULT_TSC_FACTORS,
+  nh3_cap_mac_dinh_lit: DEFAULT_NH3_CAP_LIT,
   ph_dau_rows: DEFAULT_PH_DAU_ROWS,
+}
+
+/** Nhóm nguồn theo Mã nguồn gốc (khớp SQL latex_nguon_group): TM… ⇒ tm, GC… ⇒ gc, còn lại ⇒ nt. */
+export function tscGroupOf(nguonGoc: string | null | undefined): TscGroup {
+  const n = String(nguonGoc || "").trim().toUpperCase()
+  if (n.startsWith("TM")) return "tm"
+  if (n.startsWith("GC")) return "gc"
+  return "nt"
+}
+
+/** Hệ số TSC → DRC của phiên bản cho nhóm nguồn + loại (xe / hồ). */
+export function pickTscFactor(version: ThresholdVersion | null | undefined, group: TscGroup, kind: TscKind): number {
+  const f = version?.tsc_he_so?.[kind]?.[group]
+  return f != null && Number.isFinite(f) && f > 0 ? f : DEFAULT_TSC_FACTORS[kind][group]
+}
+
+/** DRC (%) từ số gam còn lại sau đốt mẫu 10 g: g / 10 × 100 × hệ số, làm tròn 2 số lẻ. Gam không hợp lệ ⇒ null. */
+export function tscToDrc(gram: number | null | undefined, factor: number): number | null {
+  if (gram == null || !Number.isFinite(gram) || gram <= 0 || gram > TSC_SAMPLE_G) return null
+  return Math.round((gram / TSC_SAMPLE_G) * 100 * factor * 100) / 100
+}
+
+/** Đọc 6 cột hệ số từ 1 dòng latex_threshold_versions (thiếu cột ⇒ mặc định). */
+export function readTscFactors(r: Record<string, unknown>): TscFactors {
+  const num = (k: string, d: number) => (r[k] == null || !Number.isFinite(Number(r[k])) ? d : Number(r[k]))
+  return {
+    xe: { nt: num("tsc_he_so_xe_nt", 0.89), tm: num("tsc_he_so_xe_tm", 0.89), gc: num("tsc_he_so_xe_gc", 0.89) },
+    ho: { nt: num("tsc_he_so_ho_nt", 0.882), tm: num("tsc_he_so_ho_tm", 0.882), gc: num("tsc_he_so_ho_gc", 0.882) },
+  }
+}
+
+/** 6 cột ghi DB từ bộ hệ số. */
+export function tscFactorColumns(f: TscFactors | null | undefined): Record<string, number> {
+  const v = f || DEFAULT_TSC_FACTORS
+  return {
+    tsc_he_so_xe_nt: v.xe.nt, tsc_he_so_xe_tm: v.xe.tm, tsc_he_so_xe_gc: v.xe.gc,
+    tsc_he_so_ho_nt: v.ho.nt, tsc_he_so_ho_tm: v.ho.tm, tsc_he_so_ho_gc: v.ho.gc,
+  }
 }
 
 /** Tính lượng HAS gợi ý (kg) cho CV50/CV60 từ định mức (kg/tấn) × quy khô (kg). */

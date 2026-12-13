@@ -37,6 +37,7 @@ import { DEFAULT_PACKAGING, defaultTham, resolveThamOptions, type PackagingConfi
 import { loadPackagingConfig } from "@/lib/product-packaging-client";
 import { resolveFactoryPrefix, type GradeConfig } from "@/lib/product-grade";
 import { loadGradeConfig } from "@/lib/product-grade-client";
+import { resolveTankSuffix, type SuffixWithCert } from "@/lib/lot-source";
 import {
   downloadProductLabelPdf,
   downloadProductLabelSmallQrPdf,
@@ -126,7 +127,9 @@ const KIEN_COLS: {
   { key: "kien_d_ngan_id", batchKey: "kien_d_batch_id", letter: "D" },
 ];
 
-type SuffixOption = { code: string; name: string; nguon?: string | null };
+type SuffixOption = { code: string; name: string; nguon?: string | null; chung_nhan?: string | null };
+/** Hồ Mủ nước: CSR + hậu tố bị khoá theo hồ (sau test 2026-12-13). error ⇒ chặn tạo dự đoán. */
+type TankLock = { csr: string | null; suffix: string | null; suffixName: string; label: string; error: string | null };
 
 // Tự nhận diện hậu tố mã lô từ nguồn gốc ngăn / hồ (NT, Thu mua, Gia công, Thanh lý, Mủ nước).
 function detectSuffixForNgan(
@@ -317,13 +320,38 @@ export default function ProductPredictPage() {
     });
   }, [selectedNganIds, ngansById]);
 
+  // Hồ Mủ nước: nhãn kèm chủng loại dự kiến + ngày đánh đông (vd "H11 · CV60 · 14/12/2026 — H11 (Đóng · còn 10538 kg)")
+  const [tankInfoById, setTankInfoById] = useState<Record<string, { ma_ho: string; csr: string | null; ngay: string }>>({});
+  const nganIdsKey = useMemo(() => ngans.map((n) => n.id).sort().join(","), [ngans]);
+  useEffect(() => {
+    if (!factoryId || !nganIdsKey) return;
+    let alive = true;
+    void supabase
+      .from("latex_tanks")
+      .select("ngan_id,ma_ho,csr_du_kien,ngay_danh_dong")
+      .eq("factory_id", factoryId)
+      .in("ngan_id", nganIdsKey.split(","))
+      .then(({ data }) => {
+        if (!alive) return;
+        const m: Record<string, { ma_ho: string; csr: string | null; ngay: string }> = {};
+        for (const t of (data || []) as Array<{ ngan_id: string; ma_ho: string; csr_du_kien: string | null; ngay_danh_dong: string }>) {
+          m[t.ngan_id] = { ma_ho: t.ma_ho, csr: t.csr_du_kien, ngay: t.ngay_danh_dong };
+        }
+        setTankInfoById(m);
+      });
+    return () => { alive = false; };
+  }, [factoryId, nganIdsKey]);
   const nganLabels = useMemo(() => {
     const map: Record<string, string> = {};
     ngans.forEach((n) => {
-      map[n.id] = `${n.ma_ngan} — ${n.ten_ngan} (${n.trang_thai} · còn ${Math.round(n.tong_kho)} kg)`;
+      const t = tankInfoById[n.id];
+      const head = t
+        ? [t.ma_ho, t.csr ? t.csr.replace(/^(CSR|SVR)/i, "") : "chưa chọn chủng loại", t.ngay.split("-").reverse().join("/")].join(" · ")
+        : n.ma_ngan;
+      map[n.id] = `${head} — ${n.ten_ngan} (${n.trang_thai} · còn ${Math.round(n.tong_kho)} kg)`;
     });
     return map;
-  }, [ngans]);
+  }, [ngans, tankInfoById]);
 
   // day_chuyen dùng chung cho cả nhóm ngăn đã chọn — lấy theo ngăn đầu tiên (đã đảm bảo
   // cùng loại nguyên liệu ở bước chọn, vì UI không cho trộn Mủ tạp/Mủ nước — xem canCreate)
@@ -346,6 +374,52 @@ export default function ProductPredictPage() {
     () => (loaiCsr ? getBocsForLoaiCSR(dayChuyen, loaiCsr, packaging) : []),
     [dayChuyen, loaiCsr, packaging],
   );
+  // Hồ Mủ nước: khoá Loại CSR = chủng loại dự kiến của hồ, hậu tố = theo (nguồn gốc, chứng nhận) của hồ
+  const [tankLock, setTankLock] = useState<TankLock | null>(null);
+  const tankIdsKey = lineFilter === "Mủ nước" ? [...selectedNganIds].sort().join(",") : "";
+  useEffect(() => {
+    if (!tankIdsKey || !factoryId) { setTankLock(null); return; }
+    let alive = true;
+    void (async () => {
+      const ids = tankIdsKey.split(",");
+      const { data } = await supabase
+        .from("latex_tanks")
+        .select("ngan_id,ma_ho,csr_du_kien,nguon_goc")
+        .eq("factory_id", factoryId)
+        .in("ngan_id", ids);
+      if (!alive) return;
+      const tanks = (data || []) as Array<{ ngan_id: string; ma_ho: string; csr_du_kien: string | null; nguon_goc: string | null }>;
+      if (tanks.length === 0) { setTankLock(null); return; }
+      const label = tanks.map((t) => t.ma_ho).join(", ");
+      let error: string | null = null;
+      const csrs = [...new Set(tanks.map((t) => t.csr_du_kien || ""))];
+      if (csrs.includes("")) error = `Hồ ${tanks.filter((t) => !t.csr_du_kien).map((t) => t.ma_ho).join(", ")} chưa chọn chủng loại dự kiến (form hồ).`;
+      else if (csrs.length > 1) error = `Các hồ đã chọn khác chủng loại dự kiến (${csrs.join(", ")}) — chọn hồ cùng chủng loại.`;
+      const sfx: string[] = [];
+      let sfxName = "";
+      for (const t of tanks) {
+        const cert = ngansById.get(t.ngan_id)?.chung_nhan ?? null;
+        const r = resolveTankSuffix(t.nguon_goc, cert, suffixOptions as SuffixWithCert[]);
+        if (!r.ok) { error = error || `Hồ ${t.ma_ho}: ${r.reason}`; continue; }
+        sfx.push(r.code);
+        sfxName = r.name;
+      }
+      if (!error && new Set(sfx).size > 1) error = "Các hồ đã chọn khác hậu tố (nguồn gốc / chứng nhận) — chọn hồ cùng nguồn.";
+      const csr = csrs.length === 1 && csrs[0] ? csrs[0] : null;
+      const suffixCode = !error && sfx.length > 0 ? sfx[0] : null;
+      setTankLock({ csr, suffix: suffixCode, suffixName: sfxName, label, error });
+      if (csr) {
+        setLoaiCsr((prev) => {
+          if (prev !== csr) setLoaiBanh(getLoaiBanhOptions(csr, grade)[0] || 35);
+          return csr;
+        });
+      }
+      setSuffix(suffixCode);
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tankIdsKey, factoryId, suffixOptions, grade]);
+
   const canManage = hasPermission(currentUser, "product.predict_manage");
   const isAdmin = currentUser?.role === "admin";
 
@@ -418,7 +492,7 @@ export default function ProductPredictPage() {
       setFactoryPrefix(resolveFactoryPrefix(factory?.prefix, factory?.name));
       const { data: suffixRows } = await supabase
         .from("suffixes")
-        .select("code,name,nguon")
+        .select("code,name,nguon,chung_nhan")
         .eq("factory_id", fid)
         .order("code");
       const suffixList = (suffixRows as SuffixOption[]) || [];
@@ -518,7 +592,7 @@ export default function ProductPredictPage() {
     [pendingCarry, carryResolution, loaiBanh, activeMaxPerKien, activeKienWeightKg],
   );
 
-  // Bước 2 → tính preview N_max (Mủ nước: 3 tầng lô/kiện/bành trên 100% QK hồ; Mủ tạp: 2 tầng trên 110%).
+  // Bước 2 → tính preview N_max (Mủ nước: 3 tầng lô/kiện/bành trên 105% QK hồ; Mủ tạp: 2 tầng trên 110%).
   useEffect(() => {
     if (!factoryId || selectedNgans.length === 0 || !loaiCsr || !loaiBanh) {
       setPreview(null);
@@ -567,7 +641,7 @@ export default function ProductPredictPage() {
         });
         if (selectedNgans.length === 1) {
           if (isLatexLine) {
-            // Mủ nước: tự đề xuất đủ 3 tầng (lô · kiện · bành) trên 100% QK hồ
+            // Mủ nước: tự đề xuất đủ 3 tầng (lô · kiện · bành) trên 105% QK hồ
             setRequestedLotCount(totalBd.maxFullLots);
             setTrailingKienCount(totalBd.maxTrailingKien);
             setTrailingBanhCount(totalBd.maxTrailingBanh);
@@ -758,6 +832,7 @@ export default function ProductPredictPage() {
     !!boc &&
     !!tham &&
     suffix !== null &&
+    !tankLock?.error &&
     !outOfCapacity &&
     !singleNganZeroZero &&
     !overrideStartNumError &&
@@ -1300,9 +1375,12 @@ export default function ProductPredictPage() {
                 {selectedNgans.length > 0 && !mixedDayChuyen && (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1.5 block text-xs font-bold text-slate-600">2. Loại CSR</label>
+                      <label className="mb-1.5 block text-xs font-bold text-slate-600">
+                        2. Loại CSR{tankLock?.csr ? <span className="ml-1 font-semibold text-slate-400">· theo {tankLock.label}</span> : null}
+                      </label>
                       <select
                         value={loaiCsr}
+                        disabled={!!tankLock}
                         onChange={(e) => {
                           setLoaiCsr(e.target.value);
                           setLoaiBanh(getLoaiBanhOptions(e.target.value, grade)[0] || 35);
@@ -1367,6 +1445,7 @@ export default function ProductPredictPage() {
                       <label className="mb-1.5 block text-xs font-bold text-slate-600">Hậu tố mã lô *</label>
                       <select
                         value={suffix ?? SUFFIX_UNSET}
+                        disabled={!!tankLock}
                         onChange={(e) => setSuffix(e.target.value === SUFFIX_UNSET ? null : e.target.value)}
                         className={`w-full min-h-[42px] rounded-xl border px-3 py-2 text-sm outline-none focus:border-emerald-500 ${suffix === null ? "border-amber-400" : "border-slate-300"}`}
                       >
@@ -1380,6 +1459,14 @@ export default function ProductPredictPage() {
                           </option>
                         ))}
                       </select>
+                      {tankLock && !tankLock.error && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          Theo nguồn gốc + chứng nhận của {tankLock.label}{tankLock.suffixName ? ` (${tankLock.suffixName})` : ""} — sửa ở form hồ hoặc Cài đặt → Danh mục → Hậu tố lô.
+                        </p>
+                      )}
+                      {tankLock?.error && (
+                        <p className="mt-1 text-xs font-semibold text-red-600">{tankLock.error}</p>
+                      )}
                       {suffixOptions.length === 0 && (
                         <p className="mt-1 text-xs text-slate-400">
                           Chưa có hậu tố nào trong danh mục — vào Cài đặt → Danh mục → Hậu tố lô để thêm.
@@ -1492,7 +1579,7 @@ export default function ProductPredictPage() {
                               ? `Hồ đã chọn không còn đủ quy khô để tạo thêm dù chỉ 1 bành (còn khả dụng ~${Math.round(preview.availableKg)} kg, cần tối thiểu ~${preview.loaiBanh} kg/bành).`
                               : `Ngăn đã chọn không còn đủ dung lượng để tạo thêm dù chỉ 1 kiện (còn khả dụng ~${Math.round(preview.availableKg)} kg, cần tối thiểu ~${Math.round(preview.kienWeightKg)} kg/kiện).`
                             : isLatexLine
-                              ? `Đề xuất tối đa (100% QK hồ): ${format3TierSummary(preview.suggestedLotCount, preview.suggestedTrailingKien, preview.suggestedTrailingBanh)} (KL kiện ${Math.round(preview.kienWeightKg).toLocaleString("vi-VN")} kg = ${preview.maxPerKien} bành × ${preview.loaiBanh} kg, khả dụng ${Math.round(preview.availableKg).toLocaleString("vi-VN")} kg qua ${selectedNgans.length} hồ)`
+                              ? `Đề xuất tối đa (105% QK hồ): ${format3TierSummary(preview.suggestedLotCount, preview.suggestedTrailingKien, preview.suggestedTrailingBanh)} (KL kiện ${Math.round(preview.kienWeightKg).toLocaleString("vi-VN")} kg = ${preview.maxPerKien} bành × ${preview.loaiBanh} kg, khả dụng ${Math.round(preview.availableKg).toLocaleString("vi-VN")} kg qua ${selectedNgans.length} hồ)`
                               : preview.suggestedLotCount > 0
                                 ? `Đề xuất tối đa (ước tính): ${preview.suggestedLotCount} lô (KL kiện ~${Math.round(preview.kienWeightKg)} kg, tổng khả dụng ~${Math.round(preview.availableKg)} kg qua ${selectedNgans.length} ngăn)`
                                 : `Chưa đủ dung lượng cho 1 lô đầy đủ (4 kiện), nhưng vẫn có thể tạo lô lẻ dưới 4 kiện (khả dụng ~${Math.round(preview.availableKg)} kg, ~${Math.round(preview.availableKg / preview.kienWeightKg)} kiện).`}
@@ -1500,7 +1587,7 @@ export default function ProductPredictPage() {
                         {!outOfCapacity && singleNgan && liveCalc && (
                           <div className="mt-1 text-xs font-bold text-emerald-700">
                             {isLatexLine
-                              ? `Tỷ lệ hồ sau khi tạo: ~${liveCalc.livePct.toFixed(1)}% (${Math.round(liveCalc.allocatedKg).toLocaleString("vi-VN")} kg · hạn mức dự đoán ≤ 100% QK hồ)`
+                              ? `Tỷ lệ hồ sau khi tạo: ~${liveCalc.livePct.toFixed(1)}% (${Math.round(liveCalc.allocatedKg).toLocaleString("vi-VN")} kg · hạn mức dự đoán ≤ 105% QK hồ)`
                               : `Tỷ lệ ngăn sau khi tạo: ~${liveCalc.livePct.toFixed(1)}% (mục tiêu 100-105%)`}
                           </div>
                         )}
@@ -1514,7 +1601,7 @@ export default function ProductPredictPage() {
                           const unit = isLatexLine ? "hồ" : "ngăn";
                           return (
                             <div className="mt-2 space-y-0.5 rounded-lg border border-emerald-200 bg-white/70 px-3 py-2 text-xs text-slate-700">
-                              <div>Trần dự đoán {unit}{isLatexLine ? " (100% QK)" : ` (${Math.round(preview.capRatio * 100)}%)`}: <b>{fmt(preview.capKg)} kg</b></div>
+                              <div>Trần dự đoán {unit}{isLatexLine ? " (105% QK)" : ` (${Math.round(preview.capRatio * 100)}%)`}: <b>{fmt(preview.capKg)} kg</b></div>
                               {preview.existingRealKg > 0 && <div>− Thành phẩm đã quét vào {unit}: {fmt(preview.existingRealKg)} kg</div>}
                               {preview.predictedKg > 0 && <div>− Đã dự kiến ở đợt trước: {fmt(preview.predictedKg)} kg</div>}
                               {preview.reservedKg > 0 && <div>− Giữ chỗ phần còn thiếu của lô dở dang: {fmt(preview.reservedKg)} kg</div>}

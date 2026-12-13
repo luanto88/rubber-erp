@@ -504,7 +504,7 @@ async function handleQueryRawMaterialOutput(
       { key: "tuoi_kg", header: `${loaiMu === "all" ? "Tổng" : activeDefs[0].shortLabel} Tươi (kg)`, width: 16, align: "right", numFmt: "#,##0.00" },
       { key: "drc", header: "DRC (%)", width: 11, align: "right", numFmt: "#,##0.00" },
       { key: "kho_kg", header: `${loaiMu === "all" ? "Tổng" : activeDefs[0].shortLabel} Khô (kg)`, width: 16, align: "right", numFmt: "#,##0.00" },
-      { key: "ghi_chu", header: "Ghi chú", width: 24 },
+      { key: "ghi_chu", header: "Mã nguồn gốc", width: 24 },
     ]
 
     const s2Rows = filtered.map((r, idx) => {

@@ -13,7 +13,8 @@ import {
   type KienSwapContext,
   type SwappableNganOption,
 } from "@/app/dashboard/product/confirm/actions"
-import { t, type Lang } from "@/app/dashboard/product/confirm/i18n"
+import { tUnit, type Lang } from "@/app/dashboard/product/confirm/i18n"
+import { dayChuyenForCsr } from "@/lib/product-lot-config"
 import { getFreshAuthSession } from "@/lib/auth"
 import type { KienLetter } from "@/lib/product-label"
 
@@ -28,7 +29,9 @@ type Props = {
 }
 
 export function KienSwapNganModal({ lang, factoryId, maLo, kien, loaiCsr, onClose, onSwapped }: Props) {
-  const tt = (key: string, vars?: Record<string, string | number>) => t(lang, key, vars)
+  // 2026-12-13 — kiện Mủ nước: "ngăn" ⇒ "hồ" trong mọi câu.
+  const isTank = !!loaiCsr && dayChuyenForCsr(loaiCsr) === "Mủ nước"
+  const tt = (key: string, vars?: Record<string, string | number>) => tUnit(lang, key, isTank, vars)
   const [ctx, setCtx] = useState<KienSwapContext | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -85,7 +88,7 @@ export function KienSwapNganModal({ lang, factoryId, maLo, kien, loaiCsr, onClos
     ctx && !ctx.canSwap
       ? (() => {
           const key = `doiNganLyDo_${ctx.code}`
-          const translated = t(lang, key)
+          const translated = tt(key)
           return translated === key ? ctx.reason : translated
         })()
       : null

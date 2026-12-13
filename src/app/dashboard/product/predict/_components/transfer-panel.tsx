@@ -222,7 +222,7 @@ export function TransferPanel({
   const overCap = !!target && pctAfter > capPct + 0.05;
   const draftedSelected = order.filter((o) => selected.has(o.key) && cellState(o.cell) === "drafted");
 
-  // Gợi ý điểm cắt: chọn K kiện CUỐI dãy vừa đủ ≤ trần ngăn/hồ đích (Mủ nước 100%, Mủ tạp 110%).
+  // Gợi ý điểm cắt: chọn K kiện CUỐI dãy vừa đủ ≤ trần ngăn/hồ đích (Mủ nước 105%, Mủ tạp 110%).
   const suggestCut = () => {
     if (!target) return;
     const avail = Math.max(0, target.tong_kho * (capPct / 100) - target.usedKg);

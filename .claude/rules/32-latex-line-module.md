@@ -174,3 +174,39 @@ Kế hoạch: `.claude/plans/ke-hoach-sua-sau-test-2c-2026-12-12.md`.
 - **Dự đoán hồ**: khối phân rã "Trần dự đoán − thành phẩm đã quét − đã dự kiến − giữ chỗ − tiếp tục lô dở dang = còn cho lô
   mới → lô mới tối đa" (`PredictPreview.capKg/existingRealKg/predictedKg/reservedKg/continuationKg`). Ví dụ thật H11 10/12:
   12.127,6 − 560 − tiếp tục 2cs C+D 2.520 = 9.047 ⇒ lô mới 1 lô 3 kiện 6 bành (9.030) — không phải lỗi tính.
+
+## Sau test 2C — kết quả (2026-12-12)
+Test mục 3–5 bàn giao ĐẠT. Dữ liệu test 10/12 người dùng đã tự xoá ⇒ việc treo H11 thiếu DRC / phiếu Mủ tạp trùng ĐÓNG. Ảnh
+"Phiếu điều xe" dòng dây chuyền đổi song ngữ "ជ័រទឹក/Mủ nước" | "ជ័រកក/Mủ tạp" (`dispatch-plan-image.ts`).
+
+## Trần 105% QK hồ (2026-12-13, chờ chạy migration 20261270)
+Dự đoán + quét + gửi nháp hồ Mủ nước tối đa 105% quy khô (trước 100%) — QK chỉ là ước tính. Không bấm "Tách hồ" thì mọi bành quét
+vẫn ghi vào hồ đó ⇒ Cân đối F04 đủ số. Hồ B chưa dự kiến mà nhận phần tách từ hồ A: dự kiến hồ B = 105% QK B − TP đã quét (gồm bành
+tách) − phần còn lại của lô dở dang (kiện còn lại làm tiếp ở B) ⇒ phần dư mới chia lô mới. Mọi `CREATE OR REPLACE
+submit_confirm_draft_batch / create_lot_prediction_batch` về sau chép từ 20261270.
+
+## Sửa sau test T1–T10 (2026-12-13, chờ chạy migration 20261272 + test tay)
+Migration `20261272_latex_tsc_nh3_carry.sql` (chạy SAU 20261271, TRƯỚC deploy; mọi `CREATE OR REPLACE latex_tank_save / latex_tank_close`
+về sau chép từ file này).
+- **TSC → DRC**: xe (cột "TSC (g)") và hồ ("TSC hồ (g)") nhập GAM còn lại sau đốt mẫu 10 g; DRC = g / 10 × 100 × hệ số, chỉ đọc.
+  Hệ số theo nhóm nguồn NT / TM / GC, riêng xe và hồ, theo phiên bản ngày áp dụng (`latex_threshold_versions.tsc_he_so_{xe|ho}_{nt|tm|gc}`,
+  mặc định xe 0,89 / hồ 0,882; Cài đặt → Dây chuyền Mủ nước → Ngưỡng kiểm hồ). RPC tự tính lại DRC khi có TSC (không tin client).
+  DRC QLCL vẫn nhập thẳng %. Hồ / xe cũ không có TSC giữ DRC cũ (hiện xám). Thuần: `tscToDrc`, `pickTscFactor`, `tscGroupOf`
+  (`settings-version.ts`).
+- **Form hồ**: Hồ → Xe mủ → Thông số hồ → Rót & mương → Hóa chất. Bảng mương bỏ cột "Rót (ph)" và "pH đđ Parem"; ô pH đđ tự điền
+  pH Parem (tới khi sửa tay, cờ `phManual`), lệch quá dung sai ⇒ viền vàng; trống ⇒ đỏ + "Còn thiếu: pH đđ M…" ⇒ "Lưu & đóng hồ" mờ;
+  `latex_tank_close` cũng chặn mương thường chưa có pH.
+- **NH3 cấp xe** (sửa sau test 2026-12-13): MỖI CHUYẾN tối đa `nh3_cap_mac_dinh_lit` (30 lít); chuyến ĐẦU của xe trong ngày tối đa
+  30 − phần DƯ mang sang của XE (lít theo C% dòng). Kiểm mọi dòng chưa khoá khi lưu (kể cả dòng đã lưu); tự điền chỉ sau khi tải xong dư. Dư (quy 10%)
+  = cấp các ngày trước − dùng tại hồ các ngày trước − đã trả (`latex_nh3_xe_balance`). Điều xe: dòng mới đầu tiên của xe tự điền trần,
+  chip "Dư N" + nút "Đã trả" (`latex_nh3_return_confirm` ⇒ `latex_nh3_returns`), vượt trần ⇒ đỏ + chặn lưu. Hồ: NH3 dùng tính theo
+  "bể" xe/ngày = Σ cấp chuyến trong ngày + dư mang sang − đã dùng ở hồ khác (client + RPC). Tab Hóa chất: bảng "Đã xác nhận trả".
+- **Dự đoán số lô hồ**: Loại CSR khoá = `csr_du_kien` của hồ; hậu tố khoá theo (nguồn gốc, chứng nhận hồ) tra bảng `suffixes`
+  (`resolveTankSuffix` trong `src/lib/lot-source.ts`: NT ⇒ nguồn NT + chứng nhận khớp, TM ⇒ nguồn TM / Thu mua, GC… ⇒ mã = mã nguồn gốc);
+  0 / nhiều kết quả ⇒ chặn. Server `createLotPredictionBatchMulti` kiểm lại.
+- **Ngày SX ≥ ngày đánh đông**: trigger `trg_lot_transactions_tank_date` + `trg_product_confirm_drafts_tank_date` (mọi đường ghi: quét,
+  gửi nháp, nhập tay, admin sửa, đổi hồ).
+- Thành phẩm: F09 ở dòng ngày lập theo tab đang xem (Mủ tạp | Mủ nước), không hỏi chọn.
+- Dự đoán: nhãn hồ "H11 · CV60 · 14/12/2026 — H11 (Đóng · còn … kg)". Mương: pH đđ lệch Parem ⇒ chữ "Lệch Parem 5,30 ± 0,2".
+- Kiểm: `node --experimental-strip-types scripts/check-latex-tsc.mjs` (15/15).
+- Chưa làm: F04 / PDF hồ chưa in cột TSC (g).

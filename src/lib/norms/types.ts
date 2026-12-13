@@ -21,6 +21,10 @@ export type NormItem = {
   is_active: boolean
   /** GĐ2 (migration 20261122): true ⇒ Thực tế = Tồn xưởng đầu + Xuất − Tồn xưởng cuối. */
   kiem_ke_ton_xuong?: boolean
+  /** Đợt 5A (migration 20261271): cách tách thực tế theo nguồn. Thiếu (DB cũ) ⇒ theo_phieu_xuat. */
+  allocation_mode?: NormAllocationMode
+  /** Đợt 5A: tách dòng theo CSR trong cùng cụm (vd LP152 CV50 / CV60). */
+  split_by_csr?: boolean
 }
 
 export type NormVersion = {
@@ -56,6 +60,8 @@ export type NormRow = {
   nguon_codes: NguonCode[]
   label: string | null
   sort_order: number
+  /** Đợt 5A (migration 20261271): CV | L_3L_5 | 5S | 10L | TAP. */
+  report_cluster?: NormReportCluster | null
 }
 
 export type NormValue = {
@@ -244,4 +250,48 @@ export type NormFloorCount = {
 export function fmtQty(v: number | null | undefined, digits = 3): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return ""
   return v.toLocaleString("vi-VN", { maximumFractionDigits: digits })
+}
+
+// ── Đợt 5A — tách định mức theo nguồn NT / TM / GC + chỉ tiêu chung (rule 30, migration 20261271) ──
+export type NormAllocationMode = "chung" | "theo_phieu_xuat" | "theo_ho_mu_nuoc" | "phan_bo_dinh_muc"
+export type NormReportCluster = "CV" | "L_3L_5" | "5S" | "10L" | "TAP"
+/** Nhóm nguồn của thực tế / cơ sở tính: Nông trường (Chế biến), Thu mua, Gia công. */
+export type NormSourceGroup = "nt" | "tm" | "gc"
+/** Phạm vi báo cáo tách nguồn: 3 nhóm nguồn + chỉ tiêu chung toàn nhà máy. */
+export type NormScope = NormSourceGroup | "chung"
+
+export const NORM_SOURCE_GROUPS: NormSourceGroup[] = ["nt", "tm", "gc"]
+export const NORM_SCOPE_LABEL: Record<NormScope, string> = {
+  nt: "Chế biến (NT)",
+  tm: "Thu mua (TM)",
+  gc: "Gia công (GC)",
+  chung: "Chỉ tiêu chung",
+}
+export const NORM_ALLOCATION_LABEL: Record<NormAllocationMode, string> = {
+  chung: "Chung toàn nhà máy",
+  theo_phieu_xuat: "Theo Mã nguồn gốc phiếu xuất",
+  theo_ho_mu_nuoc: "Theo hồ Mủ nước",
+  phan_bo_dinh_muc: "Phân bổ theo định mức",
+}
+/** Dây chuyền ghi trên dòng phiếu xuất kho (NULL = Mủ tạp). */
+export const EXPORT_LINE_DAY_CHUYEN = ["Mủ tạp", "Mủ nước", "XLNT", "Chung"] as const
+export type ExportLineDayChuyen = (typeof EXPORT_LINE_DAY_CHUYEN)[number]
+
+/** Mã nguồn gốc ⇒ nhóm nguồn: bắt đầu "TM" ⇒ tm, "GC" ⇒ gc, còn lại / trống ⇒ null (để quyết theo nguồn lô). */
+export function normGroupFromKyHieu(note: string | null | undefined): NormSourceGroup | null {
+  const v = (note || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .trim()
+    .toUpperCase()
+  if (!v) return null
+  if (v.startsWith("TM")) return "tm"
+  if (v.startsWith("GC")) return "gc"
+  return null
+}
+
+/** Nhóm nguồn của 1 dòng dữ liệu: Mã nguồn gốc trước, rồi nguồn lô (hậu tố); trống ⇒ NT. */
+export function normGroupOf(input: { kyHieu?: string | null; nguon?: NguonCode | null }): NormSourceGroup {
+  return normGroupFromKyHieu(input.kyHieu) ?? (input.nguon === "thu_mua" ? "tm" : input.nguon === "gia_cong" ? "gc" : "nt")
 }

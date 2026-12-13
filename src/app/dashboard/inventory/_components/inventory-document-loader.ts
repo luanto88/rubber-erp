@@ -40,6 +40,9 @@ type InventoryDocumentLine = {
   expiry_date: string | null
   line_notes: string | null
   image_urls: string[] | null
+  /** Đợt 5A (20261271): Mã nguồn gốc / Dây chuyền của dòng xuất. NULL khi chưa chạy migration. */
+  ky_hieu_kt?: string | null
+  day_chuyen?: string | null
 }
 
 export async function fetchInventoryDocumentByReference(
@@ -121,12 +124,17 @@ export async function fetchInventoryDocumentByReference(
     docData.posted_by_name = null
   }
 
-  const lineResult = await supabase
-    .from("inventory_document_lines")
-    .select("id, item_id, item_code, item_name, unit, specification, quantity, lot_no, expiry_date, line_notes, image_urls")
-    .eq("factory_id", factoryId)
-    .eq("document_id", docData.id)
-    .order("created_at", { ascending: true })
+  const LINE_FIELDS = "id, item_id, item_code, item_name, unit, specification, quantity, lot_no, expiry_date, line_notes, image_urls"
+  const queryLines = (fields: string) =>
+    supabase
+      .from("inventory_document_lines")
+      .select(fields)
+      .eq("factory_id", factoryId)
+      .eq("document_id", docData.id)
+      .order("created_at", { ascending: true })
+  // Đợt 5A: thử kèm 2 cột mới; chưa chạy migration 20261271 ⇒ đọc như cũ.
+  let lineResult = await queryLines(`${LINE_FIELDS}, ky_hieu_kt, day_chuyen`)
+  if (lineResult.error) lineResult = await queryLines(LINE_FIELDS)
 
   if (lineResult.error) {
     return null
@@ -134,6 +142,6 @@ export async function fetchInventoryDocumentByReference(
 
   return {
     document: docData,
-    lines: (lineResult.data || []) as InventoryDocumentLine[],
+    lines: (lineResult.data || []) as unknown as InventoryDocumentLine[],
   }
 }

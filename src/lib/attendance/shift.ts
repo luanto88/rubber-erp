@@ -84,6 +84,16 @@ export const UNIT_SELECT = "id, code, ten, ten_khmer, loai, to_nhom, day_chuyen,
 // ── A4: Tổ phân ca (Tổ cơ điện – bảo trì – xe nâng) ──
 /** Mã "Cả ngày (24h)" của ca_phan_cong. */
 export const CA_NGAY = "CA_NGAY"
+/**
+ * 2026-12-12 (migration 20261269) — phân công "Hành chính": việc GIỜ CỐ ĐỊNH (vd "Bảo dưỡng máy móc định kỳ" 07:30 – 17:00).
+ * Cùng người vẫn được giao thêm Ca A/B/C (vd tối trực Ca B); chỉ trùng với HANH_CHINH khác hoặc Cả ngày.
+ */
+export const CA_HANH_CHINH = "HANH_CHINH"
+
+/** Giờ cố định của 1 việc ("07:30" – "17:00"); null = việc theo ca. */
+export function jobFixedHours(j: { gio_co_dinh_bd?: string | null; gio_co_dinh_kt?: string | null } | null | undefined): { bd: string; kt: string } | null {
+  return j?.gio_co_dinh_bd && j?.gio_co_dinh_kt ? { bd: j.gio_co_dinh_bd, kt: j.gio_co_dinh_kt } : null
+}
 
 // ── Vị trí phụ trách: trưởng / phó của CHÍNH ca/tổ (người dùng chốt 2026-11-23/24) ──
 // (a) người giữ vị trí tính CÓ MẶT A dù không có việc; (b) người gốc bị thay ⇒ tự VẮNG, người thay = người giữ mới.
@@ -821,17 +831,18 @@ export function isLineLocked(l: Pick<SheetLineDraft, "gui_luc">, isAdmin: boolea
   return !!l.gui_luc && !isAdmin
 }
 
-/** Nhãn ca của 1 dòng: "Ca A" / "Cả ngày". */
-export function caPhanCongLabel(code: string, units: Map<string, { ten: string }>, caNgayLabel = "Cả ngày"): string {
+/** Nhãn ca của 1 dòng: "Ca A" / "Cả ngày" / "Hành chính". */
+export function caPhanCongLabel(code: string, units: Map<string, { ten: string }>, caNgayLabel = "Cả ngày", hanhChinhLabel = "Hành chính"): string {
   if (!code) return ""
   if (code === CA_NGAY) return caNgayLabel
+  if (code === CA_HANH_CHINH) return hanhChinhLabel
   return units.get(code)?.ten || `Ca ${code}`
 }
 
-/** Các ca của 1 người trên phiếu tổ phân ca (có mặt có việc hoặc vắng), theo thứ tự đơn vị — "Ca A + Ca B" / "Cả ngày". */
+/** Các ca của 1 người trên phiếu tổ phân ca (có mặt có việc hoặc vắng), theo thứ tự đơn vị — "HC + Ca B" / "Cả ngày". */
 export function personCaCodes(lines: SheetLineDraft[], staffId: string, order: string[]): string[] {
   const set = new Set(lines.filter((l) => l.staff_id === staffId && l.ca_phan_cong && (l.diem_danh === "vang" || l.cong_viec_ids.length > 0)).map((l) => l.ca_phan_cong))
-  const rank = (c: string) => (c === CA_NGAY ? 999 : order.indexOf(c) < 0 ? 500 : order.indexOf(c))
+  const rank = (c: string) => (c === CA_HANH_CHINH ? -1 : c === CA_NGAY ? 999 : order.indexOf(c) < 0 ? 500 : order.indexOf(c))
   return Array.from(set).sort((a, b) => rank(a) - rank(b))
 }
 

@@ -589,3 +589,24 @@ có link annotation trỏ `/dashboard/attendance/sheet/<id>`. `pdf-approval-stam
 - (Sau test 2026-12-06) Dấu bảo chứng F01/F02 bản cứng mới trỏ `/xac-thuc-ban-cung/<verify_token>` (`attendance_sheet_snapshots.verify_token`,
   migration 20261247) thay trang chi tiết phiếu.
 - (GĐ5, 2026-12-07) Bản cứng F01/F02 lưu xong tự đăng ký sang Thực hiện hồ sơ ISO ("Phiếu hệ thống", Đã phê duyệt) — rule 20 mục GĐ5.
+
+## Việc giờ cố định — "Hành chính" ở tổ phân ca (2026-12-12, chờ chạy migration 20261269 + test tay)
+Người dùng chốt: việc "Bảo dưỡng máy móc định kỳ" (Tổ cơ điện, 1 ngày / tuần ngưng máy) 07:30 – 17:00; người làm vẫn trực Ca
+A/B/C (vd 17:00 – 05:00), KHÔNG chặn.
+- Migration `20261269_attendance_job_fixed_hours.sql` (chạy tay TRƯỚC deploy): `attendance_job_types.gio_co_dinh_bd/kt` (seed việc
+  "Bảo dưỡng máy móc định kỳ" 07:30–17:00); `attendance_save_section` chép 20261238 + mã ca giả `HANH_CHINH` (dòng chỉ chứa việc giờ
+  cố định, giờ lấy theo việc; ai mở được phiếu tổ đều giao được). Trùng: 2 dòng HANH_CHINH cùng người, HANH_CHINH + Cả ngày.
+  Mọi `CREATE OR REPLACE attendance_save_section` về sau chép từ 20261269.
+- Client: `CA_HANH_CHINH`, `jobFixedHours` (shift.ts); tấm chọn việc có chip "Hành chính 07:30–17:00" (đi chung Ca A/B/C, không chung
+  Cả ngày), việc giờ cố định tự vào dòng Hành chính kèm giờ; sơ đồ: dòng Hành chính hiện ở mọi chip ca, kéo việc giờ cố định vào
+  ô ⇒ dòng Hành chính. TKSX nhóm "Hành chính (07:30 – 17:00)" đứng đầu khối tổ. Cài đặt → Chấm công → Công việc: ô "Giờ cố định".
+
+## Sửa sau test Hành chính (2026-12-13, chờ chạy migration 20261270 + test tay)
+- Tấm chọn việc tổ phân ca: hàng Ca chỉ Ca A · B · C · Cả ngày (bỏ chip "Hành chính" — từng đè chữ "Ca:"). Việc thường mờ tới khi chọn ca;
+  việc giờ cố định (Bảo dưỡng máy móc định kỳ) luôn chọn được ⇒ tự thêm dòng HANH_CHINH + khung "Từ giờ – Đến giờ" (mặc định giờ cố
+  định, SỬA ĐƯỢC); bỏ hết việc giờ cố định ⇒ bỏ dòng. Trùng: chỉ chặn chung "Cả ngày" (người dùng chốt).
+- `attendance_save_section` (20261270, chép 20261269) nhận `gio_bd/gio_kt` của dòng HANH_CHINH, sai / thiếu ⇒ giờ cố định của việc.
+  Mọi `CREATE OR REPLACE attendance_save_section` về sau chép từ 20261270.
+- Phiếu điểm danh (tab "Phiếu điểm danh"): 2 tab Mủ tạp | Mủ nước thay ô lọc dây chuyền, thẻ số liệu theo tab.
+- Tên ca theo ca trưởng (`production_shift_names`) chuyển sang Cài đặt → Hệ thống → Nhân sự; ca trưởng CHỌN từ danh sách nhân sự
+  (gợi ý người có vai trò `to_truong` + `ca_mac_dinh` = Ca), vẫn lưu tên (bản chụp).

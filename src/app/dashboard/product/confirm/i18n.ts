@@ -89,8 +89,8 @@ const DICT: Record<Lang, Record<string, string>> = {
     chonHoTiepTheo: "-- Chọn hồ đang sản xuất --",
     soBanhHo2: "Số bành tách sang hồ này",
     hoConLaiHint: "Hồ {ho}: còn {kg} kg QK · tối đa {banh} bành (không vượt dự kiến)",
-    hoHetQuyKho: "Hồ {ho} đã đạt 100% quy khô dự kiến — hãy tách sang hồ khác.",
-    hoTachHint: "Tách 1 kiện giữa 2 hồ: tổng số bành ≤ {max}, mỗi hồ không vượt 100% QK hồ.",
+    hoHetQuyKho: "Hồ {ho} đã đạt 105% quy khô dự kiến — hãy tách sang hồ khác.",
+    hoTachHint: "Tách 1 kiện giữa 2 hồ: tổng số bành ≤ {max}, mỗi hồ không vượt 105% QK hồ.",
     lotExistsNote: "Lô đã tồn tại — bọc/pallet/số chỉ thị đã tự gợi ý theo kiện gần nhất, bạn vẫn có thể sửa lại.",
     guiDuLieu: "GỬI DỮ LIỆU",
     dangGui: "Đang gửi...",
@@ -193,6 +193,9 @@ const DICT: Record<Lang, Record<string, string>> = {
     pendingChip: "{count} chờ gửi",
     sentChip: "Đã gửi · {count}",
     reportShiftShort: "Phiếu TP (PDF)",
+    chooseReportLine: "Ngày có cả 2 dây chuyền — chọn phiếu:",
+    lineMuTap: "Mủ tạp",
+    lineMuNuoc: "Mủ nước",
     dailyReportShort: "Báo cáo ngày",
     reportHintShort: "Gồm mọi ca có dữ liệu trong ngày đã chọn.",
     // Quét khi mất mạng (GĐ-A)
@@ -281,7 +284,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     chonHoTiepTheo: "-- ជ្រើសរើសអាងកំពុងផលិត --",
     soBanhHo2: "ចំនួនបន្ទះបំបែកទៅអាងនេះ",
     hoConLaiHint: "អាង {ho}៖ នៅសល់ {kg} kg · អតិបរមា {banh} បន្ទះ",
-    hoHetQuyKho: "អាង {ho} ពេញ 100% ហើយ — សូមបំបែកទៅអាងផ្សេង។",
+    hoHetQuyKho: "អាង {ho} ពេញ 105% ហើយ — សូមបំបែកទៅអាងផ្សេង។",
     hoTachHint: "បំបែក ១ ឡាំងរវាង ២ អាង៖ សរុប ≤ {max} បន្ទះ។",
     lotExistsNote: "ឡូត៍មានរួចហើយ — ស្រោប/ប៉ាឡែតរក្សាដដែលតាមឡូត៍ គ្រាន់តែកត់ត្រាបន្ថែមចំនួនបន្ទះឡាំងនេះ។",
     guiDuLieu: "ផ្ញើទិន្នន័យ",
@@ -381,6 +384,9 @@ const DICT: Record<Lang, Record<string, string>> = {
     pendingChip: "រង់ចាំផ្ញើ {count}",
     sentChip: "បានផ្ញើ · {count}",
     reportShiftShort: "របាយការណ៍ផលិតផល (PDF)",
+    chooseReportLine: "ថ្ងៃនេះមានខ្សែផលិតកម្មទាំងពីរ — ជ្រើសរើសប័ណ្ណ៖",
+    lineMuTap: "ជ័រកក",
+    lineMuNuoc: "ជ័រទឹក",
     dailyReportShort: "របាយការណ៍ប្រចាំថ្ងៃ",
     reportHintShort: "រួមគ្រប់វេនដែលមានទិន្នន័យក្នុងថ្ងៃដែលបានជ្រើសរើស។",
     doiNgan: "ប្តូរផ្លង់",
@@ -445,6 +451,21 @@ export function t(lang: Lang, key: string, vars?: Record<string, string | number
     (acc, [k, v]) => acc.replaceAll(`{${k}}`, String(v)),
     raw,
   );
+}
+
+/**
+ * 2026-12-13 — Dây chuyền Mủ nước dùng HỒ thay NGĂN: đổi chữ trong câu đã dịch (Việt "ngăn" → "hồ", Khmer "ផ្លង់" → "អាង").
+ * Dùng cho mọi khoá *Ngan* khi kiện / lô thuộc Mủ nước; Mủ tạp giữ nguyên.
+ */
+export function tankWording(lang: Lang, text: string): string {
+  if (lang === "km") return text.replaceAll("ផ្លង់", "អាង");
+  return text.replaceAll("Ngăn", "Hồ").replaceAll("ngăn", "hồ").replaceAll("NGĂN", "HỒ");
+}
+
+/** `t()` + đổi "ngăn" → "hồ" khi `isTank` (dây chuyền Mủ nước). */
+export function tUnit(lang: Lang, key: string, isTank: boolean, vars?: Record<string, string | number>): string {
+  const raw = t(lang, key, vars);
+  return isTank ? tankWording(lang, raw) : raw;
 }
 
 export function loadStoredLang(): Lang {

@@ -14,8 +14,10 @@ import { GenderIcon } from "./gender-icon"
 import { bilingual, type AttLang } from "@/lib/attendance/i18n"
 import type { AttendanceJobType } from "@/lib/attendance/types"
 import {
+  CA_HANH_CHINH,
   CA_NGAY,
   emptyLine,
+  jobFixedHours,
   jobVehicleTypes,
   lineConflicts,
   lineNeedsVehicle,
@@ -176,8 +178,13 @@ export function JobSheet({
   const setDraft = (fn: (d: SheetLineDraft) => SheetLineDraft) => updateCas(attCas, fn)
   const caDisabled = (code: string) => {
     if (selCas.includes(code)) return false
+    // 2026-12-12 — "Hành chính" (việc giờ cố định) đi chung được Ca A/B/C, KHÔNG đi chung "Cả ngày" (trùng 24h).
+    if (code === CA_HANH_CHINH) return hasContent(drafts[CA_NGAY])
+    if (code === CA_NGAY && hasContent(drafts[CA_HANH_CHINH])) return true
     // Cả ngày không đi chung ca khác: chỉ chặn khi ca kia đã GỬI (khoá) — chưa khoá thì bấm sẽ chuyển việc sang.
-    const lockedOthers = Object.entries(drafts).filter(([k, d]) => k && k !== code && hasContent(d) && isLockedDraft(d))
+    const lockedOthers = Object.entries(drafts).filter(
+      ([k, d]) => k && k !== code && k !== CA_HANH_CHINH && hasContent(d) && isLockedDraft(d),
+    )
     if (code === CA_NGAY) return lockedOthers.length > 0
     return lockedOthers.some(([k]) => k === CA_NGAY)
   }
@@ -188,14 +195,22 @@ export function JobSheet({
       setSelCas(selCas.filter((c) => c !== code))
       return
     }
+    if (code === CA_HANH_CHINH) {
+      // Hành chính: dòng riêng, KHÔNG chép việc của ca khác sang (chỉ nhận việc giờ cố định).
+      setDrafts((all) => (all[CA_HANH_CHINH] ? all : { ...all, [CA_HANH_CHINH]: blank(CA_HANH_CHINH) }))
+      setSelCas((prev) => [...prev.filter((c) => c !== CA_NGAY), CA_HANH_CHINH])
+      return
+    }
     setDrafts((all0) => {
       let all = absorbLegacy(all0, code)
-      const src = all[curCa] ?? all[code]
+      const srcCa = selCas.find((c) => c !== CA_HANH_CHINH)
+      const src = (srcCa ? all[srcCa] : undefined) ?? all[code]
       const copyOf = (ca: string): SheetLineDraft =>
         src && src !== all[ca]
           ? { ...src, id: emptyLine().id, ca_phan_cong: ca, gui_luc: "", lap_boi: "", gui_boi: "", chot_ca: false }
           : all[ca] ?? blank(ca)
-      const exclusive = code === CA_NGAY ? (k: string) => k !== CA_NGAY : (k: string) => k === CA_NGAY
+      const exclusive =
+        code === CA_NGAY ? (k: string) => k !== CA_NGAY && k !== CA_HANH_CHINH : (k: string) => k === CA_NGAY
       const movable = Object.keys(all).filter((k) => k && exclusive(k) && hasContent(all[k]) && !isLockedDraft(all[k]))
       if (movable.length > 0) {
         // Cả ngày ↔ Ca A/B/C: chuyển việc của ca bị loại sang ca vừa chọn, bỏ dòng cũ (chưa gửi).
@@ -210,6 +225,7 @@ export function JobSheet({
       return all
     })
     setSelCas((prev) => {
+      // Hành chính giữ nguyên khi chọn thêm Ca A/B/C; chọn Cả ngày (chỉ khi Hành chính trống) ⇒ bỏ chọn hết.
       const excl = code === CA_NGAY ? prev.filter((c) => c === CA_NGAY) : prev.filter((c) => c !== CA_NGAY)
       return [...excl, code]
     })
@@ -218,6 +234,7 @@ export function JobSheet({
   const [search, setSearch] = useState(draft.thay_the_ten || "")
 
   const jobById = useMemo(() => new Map(jobs.map((j) => [j.id, j])), [jobs])
+  const hasFixedJobs = phanCa && jobs.some((j) => !!jobFixedHours(j))
   const hasReplacement = !!(draft.thay_the_staff_id || draft.thay_the_ten)
 
   const grouped = useMemo(() => {
@@ -244,16 +261,58 @@ export function JobSheet({
   }, [vehicles, vehicleTypes, draft.vehicle_id])
 
   /** Việc đang tick ở MỌI ca chọn ⇒ "on"; chỉ một số ca ⇒ "part". */
+  /** 2026-12-12 — việc giờ cố định (vd Bảo dưỡng máy móc định kỳ 07:30–17:00) ở tổ phân ca ⇒ chỉ thuộc dòng "Hành chính". */
+  const isFixedJob = (id: string) => phanCa && !!jobFixedHours(jobById.get(id))
+  /** Các ca (đang chọn) mà việc `id` áp vào: việc giờ cố định ⇒ chỉ Hành chính; việc thường ⇒ các ca khác Hành chính. */
+  const casForJob = (id: string, cas: string[]) =>
+    isFixedJob(id) ? [CA_HANH_CHINH] : phanCa ? cas.filter((c) => c !== CA_HANH_CHINH) : cas
   const jobState = (id: string): "on" | "part" | "off" => {
-    const cas = phanCa ? selCas : [""]
+    const cas = casForJob(id, phanCa ? selCas : [""])
+    if (cas.length === 0) return "off"
     const n = cas.filter((c) => (drafts[c] ?? blank(c)).cong_viec_ids.includes(id)).length
     return n === 0 ? "off" : n === cas.length ? "on" : "part"
   }
 
-  const toggleJob = (id: string) => {
-    if (jobsReadOnly) return
+  const toggleFixedJob = (id: string) => {
+    if (readOnly || !editableCa(CA_HANH_CHINH) || caDisabled(CA_HANH_CHINH)) return
+    const fx = jobFixedHours(jobById.get(id))!
     const adding = jobState(id) !== "on"
-    updateCas(jobCas, (d) => {
+    const cur = drafts[CA_HANH_CHINH] ?? blank(CA_HANH_CHINH)
+    const ids = adding ? Array.from(new Set([...cur.cong_viec_ids, id])) : cur.cong_viec_ids.filter((x) => x !== id)
+    // 2026-12-13 — Hành chính không còn là chip ca: tick việc giờ cố định ⇒ tự thêm dòng Hành chính; bỏ hết ⇒ bỏ dòng.
+    setSelCas((prev) =>
+      ids.length > 0
+        ? prev.includes(CA_HANH_CHINH) ? prev : [...prev.filter((c) => c !== CA_NGAY), CA_HANH_CHINH]
+        : prev.filter((c) => c !== CA_HANH_CHINH),
+    )
+    setDrafts((all) => {
+      const d = all[CA_HANH_CHINH] ?? blank(CA_HANH_CHINH)
+      // Giờ làm: giữ giờ người dùng đã sửa; chưa có ⇒ giờ cố định của việc (07:30–17:00).
+      const gio = ids.length === 0 ? { gio_bd: "", gio_kt: "" } : { gio_bd: d.gio_bd || fx.bd, gio_kt: d.gio_kt || fx.kt }
+      return { ...all, [CA_HANH_CHINH]: { ...d, cong_viec_ids: ids, vehicle_id: "", ...gio } }
+    })
+  }
+  const setHanhChinhHours = (patch: Partial<Pick<SheetLineDraft, "gio_bd" | "gio_kt">>) =>
+    setDrafts((all) => {
+      const d = all[CA_HANH_CHINH]
+      return d ? { ...all, [CA_HANH_CHINH]: { ...d, ...patch } } : all
+    })
+  /** Ca A/B/C / Cả ngày đang chọn (không tính dòng Hành chính). */
+  const regularSel = selCas.filter((c) => c !== CA_HANH_CHINH)
+  const hcDraft = drafts[CA_HANH_CHINH]
+  const hcActive = phanCa && selCas.includes(CA_HANH_CHINH) && !!hcDraft && hcDraft.cong_viec_ids.length > 0
+  const hcLocked = readOnly || !editableCa(CA_HANH_CHINH) || caDisabled(CA_HANH_CHINH)
+
+  const toggleJob = (id: string) => {
+    if (isFixedJob(id)) {
+      toggleFixedJob(id)
+      return
+    }
+    if (jobsReadOnly) return
+    const targetCas = casForJob(id, jobCas)
+    if (targetCas.length === 0) return
+    const adding = jobState(id) !== "on"
+    updateCas(targetCas, (d) => {
       const has = d.cong_viec_ids.includes(id)
       if (adding === has) return d
       const ids = adding ? [...d.cong_viec_ids, id] : d.cong_viec_ids.filter((x) => x !== id)
@@ -423,7 +482,7 @@ export function JobSheet({
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <div className="flex min-w-[14rem] flex-[3_1_0%] items-center gap-1">
                   <span className="shrink-0 text-xs font-bold text-slate-500">{T("caLam")}:</span>
-                  {caOptions!.map((o) => {
+                  {caOptions!.filter((o) => o.code !== CA_HANH_CHINH).map((o) => {
                     const d = drafts[o.code]
                     const on = selCas.includes(o.code)
                     const used = hasContent(d)
@@ -462,7 +521,7 @@ export function JobSheet({
                   </div>
                 ) : null}
               </div>
-              {selCas.length === 0 ? <div className="text-xs font-semibold text-orange-600">{T("chonCaTruoc")}</div> : null}
+              {regularSel.length === 0 ? <div className="text-xs font-semibold text-orange-600">{T("chonCaTruoc")}</div> : null}
               {selCas.length > 0 && !caAllowed ? <div className="text-xs font-semibold text-slate-500">{T("caKhacChiXem")}</div> : null}
             </section>
           ) : null}
@@ -497,8 +556,11 @@ export function JobSheet({
               <Lock size={13} className="mt-0.5 shrink-0" /> {T("phanCongKhongSua")}
             </div>
           ) : null}
-          <section className={phanCa && selCas.length === 0 ? "pointer-events-none opacity-40" : undefined}>
+          <section className={phanCa && selCas.length === 0 && !hasFixedJobs ? "pointer-events-none opacity-40" : undefined}>
                 <div className="mb-1.5 text-xs font-bold text-slate-500">{hasReplacement ? T("viecNguoiThay") : T("chonViec")}</div>
+                {hasFixedJobs && hasContent(drafts[CA_NGAY]) ? (
+                  <div className="mb-1.5 text-[11px] font-semibold text-orange-600">{T("boCaNgayTruoc")}</div>
+                ) : null}
                 <div className="space-y-2.5">
                   {grouped.map((g) => (
                     <div key={g.to}>
@@ -511,14 +573,18 @@ export function JobSheet({
                           const names = on ? [person.ten, ...others] : others
                           const n = names.length
                           const shortNames = n > 2 ? `${names.slice(0, 2).join(", ")} +${n - 2}` : names.join(", ")
+                          // 2026-12-13 — việc thường mờ tới khi chọn Ca; việc giờ cố định (Bảo dưỡng định kỳ) luôn chọn được.
+                          const fixed = isFixedJob(j.id)
+                          const tileOff = fixed ? hcLocked : jobsReadOnly || (phanCa && regularSel.length === 0)
+                          const hcGio = fixed && on && hcDraft ? workHoursLabel(hcDraft.gio_bd, hcDraft.gio_kt) : ""
                           return (
                             <button
                               key={j.id}
                               type="button"
-                              disabled={jobsReadOnly}
+                              disabled={tileOff}
                               onClick={() => toggleJob(j.id)}
                               title={[bilingual(lang, j.ten, j.ten_khmer), ...names].join("\n")}
-                              className={`relative flex min-h-[44px] w-full flex-col items-center justify-center rounded-xl border px-3 py-1.5 text-center text-sm font-semibold leading-tight ${on ? "border-emerald-600 bg-emerald-600 text-white" : st === "part" ? "border-emerald-500 border-dashed bg-emerald-50 text-emerald-800" : "border-slate-300 bg-white text-slate-700"} ${jobsReadOnly && !on ? "opacity-50" : ""}`}
+                              className={`relative flex min-h-[44px] w-full flex-col items-center justify-center rounded-xl border px-3 py-1.5 text-center text-sm font-semibold leading-tight ${on ? "border-emerald-600 bg-emerald-600 text-white" : st === "part" ? "border-emerald-500 border-dashed bg-emerald-50 text-emerald-800" : "border-slate-300 bg-white text-slate-700"} ${tileOff && !on ? "opacity-40" : ""}`}
                             >
                               {n > 0 ? (
                                 <span className={`absolute left-1 top-1 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-black ${on ? "bg-white text-emerald-700" : "bg-emerald-100 text-emerald-700"}`} title={T("soNguoiViec", { n })}>
@@ -531,6 +597,11 @@ export function JobSheet({
                                 </span>
                               ) : null}
                               <span className="line-clamp-2 px-2">{bilingual(lang, j.ten, j.ten_khmer)}</span>
+                              {fixed ? (
+                                <span className={`mt-0.5 rounded-full px-1.5 text-[10px] font-bold ${on ? "bg-white/25 text-white" : "bg-sky-100 text-sky-700"}`}>
+                                  {T("caHanhChinh")} {hcGio || `${j.gio_co_dinh_bd}–${j.gio_co_dinh_kt}`}
+                                </span>
+                              ) : null}
                               {n > 0 ? (
                                 <span className={`mt-0.5 block w-full truncate px-2 text-[10px] font-medium ${on ? "text-emerald-50" : "text-slate-500"}`}>{shortNames}</span>
                               ) : null}
@@ -542,6 +613,34 @@ export function JobSheet({
                   ))}
                 </div>
           </section>
+
+          {hcActive ? (
+            // 2026-12-13 — giờ làm của phân công Hành chính (mặc định giờ cố định của việc, sửa được).
+            <section>
+              <div className="mb-1.5 text-xs font-bold text-slate-500">
+                {T("caHanhChinh")} · {T("gioLam")}
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="time"
+                  value={hcDraft!.gio_bd}
+                  disabled={hcLocked}
+                  onChange={(e) => setHanhChinhHours({ gio_bd: e.target.value })}
+                  aria-label={T("tuGio")}
+                  className="h-11 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-base"
+                />
+                <span className="text-slate-400">–</span>
+                <input
+                  type="time"
+                  value={hcDraft!.gio_kt}
+                  disabled={hcLocked}
+                  onChange={(e) => setHanhChinhHours({ gio_kt: e.target.value })}
+                  aria-label={T("denGio")}
+                  className="h-11 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-base"
+                />
+              </div>
+            </section>
+          ) : null}
 
           {isKhung && draft.cong_viec_ids.length > 0 ? (
             // A2 — giờ làm của người (tự điền theo giờ điểm danh / XLNT 05–05 / cơ khí 05–17), sửa được.
