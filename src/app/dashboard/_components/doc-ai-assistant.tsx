@@ -140,7 +140,11 @@ const ASSISTANT_MODULE_ORDER: Array<{
   { module: "iso", shortLabel: "ISO", check: (u) => hasPermission(u, "iso.view") },
   { module: "documents", shortLabel: "Văn bản", check: (u) => hasPermission(u, "documents.view") },
   { module: "notes", shortLabel: "Ghi chú", check: (u) => hasPermission(u, "notes.view") },
-  { module: "eudr", shortLabel: "Bản đồ lô & EUDR", check: (u) => u.role !== "customer" },
+  {
+    module: "eudr",
+    shortLabel: "Bản đồ lô & EUDR",
+    check: (u) => hasPermission(u, "map.view") || hasPermission(u, "eudr.view"),
+  },
 ]
 
 export const MODULE_SHORT_LABELS: Record<AssistantModule, string> = Object.fromEntries(
@@ -172,6 +176,8 @@ const AI_SUPPORTED_PERMISSIONS = [
   "attendance.view",
   "kpi.view",
   "notes.view",
+  "map.view",
+  "eudr.view",
 ] as const
 
 export function canUserUseErpAiAssistant(user: SessionUser | null | undefined): boolean {
@@ -320,7 +326,7 @@ function getPromptChipsForModule(mod: AssistantModule, user: SessionUser | null 
       c.includes("KQKN") ? "Tổng sản lượng thành phẩm tuần này theo dây chuyền và số kiện" : c,
     )
   }
-  if (mod === "eudr" && !isAdmin && !hasPermission(user, "export.view")) {
+  if (mod === "eudr" && !isAdmin && (!hasPermission(user, "eudr.view") || !hasPermission(user, "export.view"))) {
     return base.map((c) =>
       c.includes("đơn hàng xuất khẩu") ? "Kiểm tra danh sách lô vườn cao su đang khai thác và diện tích theo đội" : c,
     )

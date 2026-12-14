@@ -322,6 +322,10 @@ body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
   animation: launcherLivePulse 2.4s ease-in-out infinite;
 }
 
+.font-khmer-ui {
+  font-family: "Noto Sans Khmer", "Plus Jakarta Sans", "Inter", sans-serif;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .doc-pulse-dot,
   .doc-pulse-ring,

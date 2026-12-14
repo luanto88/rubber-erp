@@ -703,6 +703,8 @@ const PERMISSION_MODULE_LABELS: Record<string, string> = {
   suffixes: "Hậu tố",
   users: "Người dùng",
   warehouse: "Kho thành phẩm",
+  map: "Bản đồ lô",
+  eudr: "Truy xuất EUDR",
 }
 
 const PERMISSION_ACTION_LABELS: Record<string, string> = {
@@ -809,6 +811,8 @@ const PERMISSION_CODE_LABELS: Record<string, string> = {
   "norms.approve": "áp dụng / hủy áp dụng khung định mức",
   "norms.periodic_entry": "nhập kiểm kê tồn xưởng / chỉ số đồng hồ",
   "norms.report": "lập & gửi ký báo cáo định mức",
+  "map.view": "xem bản đồ lô",
+  "eudr.view": "truy xuất EUDR",
   ...ATTENDANCE_PERMISSION_LABELS,
 }
 

@@ -573,24 +573,16 @@ function LoginPageContent() {
         </div>
 
         <div className="relative z-10">
-          <div className="mb-6 flex items-center gap-3">
-            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white/30 bg-white shadow-md">
+          <div className="mb-6 flex items-center">
+            <div className="inline-flex items-center justify-center rounded-2xl bg-white/95 px-3.5 py-2 shadow-md">
               <Image
-                src="/logo-nha-may-5.jpg"
-                alt="Logo nhà máy Phước Hòa KPT"
-                width={56}
-                height={56}
-                className="h-11 w-11 object-contain"
+                src="/logo-phk-2.png"
+                alt="VRG Rubber - Phước Hòa Kampong Thom"
+                width={220}
+                height={76}
+                className="h-10 w-auto object-contain"
                 priority
               />
-            </div>
-            <div className="min-w-0">
-              <div className="truncate text-sm font-extrabold uppercase tracking-tight">
-                CTY TNHH PTCS PHƯỚC HÒA
-              </div>
-              <div className="truncate text-[11px] font-semibold uppercase tracking-[0.2em] text-emerald-200">
-                Kampong Thom
-              </div>
             </div>
           </div>
           <h1 className="text-2xl font-extrabold leading-snug sm:text-3xl">{t("factorySubtitle")}</h1>
@@ -639,24 +631,16 @@ function LoginPageContent() {
 
       <div className="relative z-10 hidden h-screen max-w-[540px] flex-col justify-between py-11 pl-12 text-white lg:flex">
         <div>
-          <div className="mb-6 flex items-center gap-3">
-            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white/30 bg-white shadow-md">
+          <div className="mb-6 flex items-center">
+            <div className="inline-flex items-center justify-center rounded-2xl bg-white/95 px-4 py-2.5 shadow-md">
               <Image
-                src="/logo-nha-may-5.jpg"
-                alt="Logo nhà máy Phước Hòa KPT"
-                width={56}
-                height={56}
-                className="h-11 w-11 object-contain"
+                src="/logo-phk-2.png"
+                alt="VRG Rubber - Phước Hòa Kampong Thom"
+                width={240}
+                height={83}
+                className="h-11 w-auto object-contain"
                 priority
               />
-            </div>
-            <div className="min-w-0">
-              <div className="truncate text-sm font-extrabold uppercase tracking-tight">
-                CTY TNHH PTCS PHƯỚC HÒA
-              </div>
-              <div className="truncate text-[11px] font-semibold uppercase tracking-[0.2em] text-emerald-200">
-                Kampong Thom
-              </div>
             </div>
           </div>
           <h1 className="text-[44px] font-extrabold leading-[1.12]">{t("factorySubtitle")}</h1>

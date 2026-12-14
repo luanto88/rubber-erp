@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import {
   Activity,
+  ArrowLeft,
   CalendarCheck,
   BarChart3,
   Bell,
@@ -59,6 +60,13 @@ import {
   type CustomerPortalLang,
 } from "@/lib/customer-portal-i18n"
 import { CustomerPortalLangToggle } from "./customer-portal/_components/lang-toggle"
+import {
+  LAUNCHER_UI,
+  getStoredLauncherLang,
+  onLauncherLangChange,
+  setStoredLauncherLang,
+  type LauncherLang,
+} from "@/lib/launcher-i18n"
 import { authFetch } from "@/lib/auth-fetch"
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
@@ -135,8 +143,8 @@ const NAV: NavItem[] = [
   },
   { key: "/dashboard/notes", label: "Ghi chú nhanh", icon: NotebookPen, permission: "notes.view" },
   { key: "/dashboard/kpi", label: "Công việc & KPI", icon: Target, permission: "kpi.view" },
-  { key: "/dashboard/map", label: "Bản đồ lô", icon: Map, hiddenForRoles: ["customer"] },
-  { key: "/dashboard/eudr", label: "EUDR / Truy xuất", icon: Shield, hiddenForRoles: ["customer"] },
+  { key: "/dashboard/map", label: "Bản đồ lô", icon: Map, permission: "map.view", hiddenForRoles: ["customer"] },
+  { key: "/dashboard/eudr", label: "EUDR / Truy xuất", icon: Shield, permission: "eudr.view", hiddenForRoles: ["customer"] },
   {
     key: "production",
     label: "Quản lý sản xuất",
@@ -242,10 +250,32 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // (dùng chung key lưu trữ với Customer Portal để đồng bộ lựa chọn ngôn ngữ giữa 2 nơi).
   // Nhân viên nội bộ luôn thấy tiếng Việt như trước, không bị ảnh hưởng gì.
   const isCustomer = user?.role === "customer"
+  const hideSidebar = !isCustomer && !hasPermission(user, "dashboard.view")
   const [customerLang, setCustomerLang] = useState<CustomerPortalLang>("en")
   const chromeLang: CustomerPortalLang = isCustomer ? customerLang : "vi"
   const tc = (key: Parameters<typeof tCustomerPortal>[1]) => tCustomerPortal(chromeLang, key)
   const navLabel = (label: string) => translateNavLabel(label, chromeLang)
+
+  const [launcherLangState, setLauncherLangState] = useState<{ uid: string; lang: LauncherLang } | null>(null)
+  useEffect(() => {
+    const uid = user?.id || ""
+    const unsub = onLauncherLangChange((l) => setLauncherLangState({ uid, lang: l }))
+    let alive = true
+    void Promise.resolve().then(() => {
+      if (!alive) return
+      setLauncherLangState({ uid, lang: getStoredLauncherLang(uid) })
+    })
+    return () => {
+      alive = false
+      unsub()
+    }
+  }, [user?.id])
+  const launcherLang: LauncherLang =
+    launcherLangState && launcherLangState.uid === (user?.id || "") ? launcherLangState.lang : "vi"
+  const switchLauncherLang = (next: LauncherLang) => {
+    setLauncherLangState({ uid: user?.id || "", lang: next })
+    setStoredLauncherLang(next, user?.id)
+  }
 
   useEffect(() => {
     setCustomerLang(getStoredCustomerPortalLang())
@@ -772,13 +802,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     // font-doc (Plus Jakarta Sans) cho toàn dashboard — U0 đồng bộ giao diện 2026-10-14.
     // Các nhánh /print, /product/confirm, /ky/ ở trên KHÔNG đổi font (PDF/in giữ nguyên).
     <div className="font-doc flex min-h-screen">
-      {mobileNavOpen && (
+      {!hideSidebar && mobileNavOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/50 md:hidden"
           onClick={() => setMobileNavOpen(false)}
           aria-hidden="true"
         />
       )}
+      {!hideSidebar && (
       <aside
         className={
           "fixed inset-y-0 left-0 z-50 flex w-72 flex-shrink-0 flex-col bg-brand text-white transition-transform duration-300 md:relative md:z-auto md:w-auto md:translate-x-0 md:transition-all " +
@@ -820,39 +851,31 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             }}
           />
         </div>
-        <div className="relative flex items-center gap-3 border-b border-white/10 p-4">
+        <div className="relative flex items-center justify-between gap-2 border-b border-white/10 p-3.5">
           {!collapsed ? (
-            <>
-              <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border border-emerald-500/40 bg-white">
-                <Image
-                  src="/logo-nha-may-5.jpg"
-                  alt="Logo nhà máy"
-                  width={48}
-                  height={48}
-                  className="h-8 w-8 object-contain"
-                  priority
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-extrabold leading-tight">{tc("factoryNameShort")}</div>
-                <div className="truncate text-[9.5px] font-bold uppercase tracking-wider text-emerald-300">
-                  {tc("factorySystemShort")}
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-emerald-500/40 bg-white">
+            <div className="min-w-0 flex-1 rounded-xl bg-white px-2.5 py-1.5 shadow-sm">
               <Image
-                src="/logo-nha-may-5.jpg"
-                alt="Logo nhà máy"
-                width={40}
-                height={40}
+                src="/logo-phk-2.png"
+                alt="VRG Rubber - Phước Hòa Kampong Thom"
+                width={200}
+                height={69}
+                className="h-8 w-full object-contain object-left"
+                priority
+              />
+            </div>
+          ) : (
+            <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl border border-emerald-500/40 bg-white p-1 shadow-sm">
+              <Image
+                src="/logo-phk-mark.png"
+                alt="Logo VRG PHK"
+                width={36}
+                height={36}
                 className="h-7 w-7 object-contain"
                 priority
               />
             </div>
           )}
-          <button onClick={() => setCollapsed(!collapsed)} className="hidden text-white/60 hover:text-white md:flex">
+          <button onClick={() => setCollapsed(!collapsed)} className="hidden shrink-0 text-white/70 hover:text-white md:flex">
             <Menu size={18} />
           </button>
         </div>
@@ -939,16 +962,85 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </nav>
 
       </aside>
+      )}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-emerald-100 bg-white/95 px-4 py-2.5 shadow-sm md:px-6">
-          <button
-            onClick={() => setMobileNavOpen(true)}
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 transition-colors md:hidden"
-            aria-label={tc("openNav")}
-          >
-            <Menu size={18} />
-          </button>
+          {!hideSidebar ? (
+            <button
+              onClick={() => setMobileNavOpen(true)}
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 transition-colors md:hidden"
+              aria-label={tc("openNav")}
+            >
+              <Menu size={18} />
+            </button>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard")}
+                className="flex items-center gap-2 rounded-xl border border-emerald-200/80 bg-white px-2 py-1 shadow-2xs transition-colors hover:border-emerald-300"
+                title={LAUNCHER_UI[launcherLang].backToLauncher}
+              >
+                <Image
+                  src="/logo-phk-mark.png"
+                  alt="Logo VRG PHK"
+                  width={28}
+                  height={28}
+                  className="h-7 w-7 object-contain sm:hidden"
+                  priority
+                />
+                <Image
+                  src="/logo-phk-2.png"
+                  alt="VRG Rubber - Phước Hòa Kampong Thom"
+                  width={150}
+                  height={52}
+                  className="hidden h-7 w-auto object-contain sm:block"
+                  priority
+                />
+              </button>
+              {pathname !== "/dashboard" && (
+                <button
+                  type="button"
+                  onClick={() => router.push("/dashboard")}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#aed1c4] bg-[#eef5f2] px-3 py-1.5 text-xs font-bold text-[#1c3a32] transition-colors hover:bg-[#d6e8e1]"
+                >
+                  <ArrowLeft size={14} />
+                  <span>{LAUNCHER_UI[launcherLang].backToLauncher}</span>
+                </button>
+              )}
+            </div>
+          )}
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+          {hideSidebar && (
+            <div
+              className="inline-flex shrink-0 items-center rounded-xl border border-slate-200 bg-[#eef5f2] p-0.5"
+              role="group"
+              aria-label="Ngôn ngữ"
+            >
+              <button
+                type="button"
+                onClick={() => switchLauncherLang("vi")}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-all ${
+                  launcherLang === "vi"
+                    ? "bg-[#2f5d52] text-white shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                VI
+              </button>
+              <button
+                type="button"
+                onClick={() => switchLauncherLang("km")}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-all ${
+                  launcherLang === "km"
+                    ? "bg-[#2f5d52] text-white shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                ខ្មែរ
+              </button>
+            </div>
+          )}
           {isCustomer && (
             <CustomerPortalLangToggle lang={customerLang} onChange={broadcastCustomerPortalLangChange} />
           )}
@@ -1211,7 +1303,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </header>
         {myDevicesOpen && <MyDevicesModal userId={user.id} onClose={() => setMyDevicesOpen(false)} />}
         <main className="flex-1 overflow-y-auto">
-          <div className="p-6">{children}</div>
+          <div className={hideSidebar ? "p-4 sm:p-6" : "p-6"}>{children}</div>
         </main>
         {canUserUseErpAiAssistant(user) && !(pathname || "").includes("/print") && <DocAiAssistant user={user} />}
       </div>

@@ -70,12 +70,14 @@ export default function DashboardPage() {
           <p className="text-sm text-slate-500 mt-1">{factoryName || "—"}</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            onClick={() => router.push("/dashboard/map")}
-            className="flex items-center gap-2 px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold rounded-xl text-sm transition-all"
-          >
-            <Map size={16} /> Bản đồ lô
-          </button>
+          {hasPermission(currentUser, "map.view") && (
+            <button
+              onClick={() => router.push("/dashboard/map")}
+              className="flex items-center gap-2 px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold rounded-xl text-sm transition-all"
+            >
+              <Map size={16} /> Bản đồ lô
+            </button>
+          )}
           {hasPermission(currentUser, "settings.manage_config") && (
             <button
               onClick={() => router.push("/dashboard/settings?tab=cau_hinh_nha_may&sub=lo_vuon&action=add")}

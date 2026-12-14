@@ -55,8 +55,8 @@ export type ExportOrderPdfInput = {
 // Loại pallet xuất "Rời" (tên) — không có nắp đi kèm nên không in dòng "Kèm nắp".
 const isRoiName = (s: string | null | undefined) => String(s || "").normalize("NFC").trim().toLowerCase() === "rời"
 
-const LOGO_PATH = "/logo-phk-moi.png"
-const LOGO_ASPECT = 631 / 809 // width / height gốc — xem product-label-pdf.ts
+const LOGO_PATH = "/logo-phk-1.png"
+const LOGO_ASPECT = 2090 / 1378 // width / height gốc — logo PHK_mới 1.png
 const DEFAULT_FACTORY_NAME = "CÔNG TY TNHH PTCS PHƯỚC HÒA KAMPONG THOM"
 
 const INK: [number, number, number] = [15, 23, 42]
@@ -154,19 +154,19 @@ async function buildExportOrderDoc(order: ExportOrderPdfInput, factoryName?: str
 
   // ── Header: logo + tên công ty + QR ──────────────────────────────────────
   const logoBoxSize = 20
+  const logoW = 28
+  const logoH = logoW / LOGO_ASPECT
   if (logoDataUrl) {
-    const logoH = logoBoxSize
-    const logoW = logoBoxSize * LOGO_ASPECT
-    doc.addImage(logoDataUrl, "PNG", MARGIN, y, logoW, logoH)
+    doc.addImage(logoDataUrl, "PNG", MARGIN, y + (logoBoxSize - logoH) / 2, logoW, logoH)
   }
   doc.setFont(PDF_FONT_NAME, "bold")
   doc.setFontSize(12)
   doc.setTextColor(...INK)
-  doc.text(factoryName?.trim() || DEFAULT_FACTORY_NAME, MARGIN + logoBoxSize * LOGO_ASPECT + 4, y + 6)
+  doc.text(factoryName?.trim() || DEFAULT_FACTORY_NAME, MARGIN + logoW + 5, y + 6)
   doc.setFont(PDF_FONT_NAME, "normal")
   doc.setFontSize(9)
   doc.setTextColor(...GRAY)
-  doc.text("Nhà máy chế biến mủ cao su", MARGIN + logoBoxSize * LOGO_ASPECT + 4, y + 11)
+  doc.text("Nhà máy chế biến mủ cao su", MARGIN + logoW + 5, y + 11)
 
   const qrSize = 20
   const qrOrigin = typeof window !== "undefined" ? window.location.origin : ""

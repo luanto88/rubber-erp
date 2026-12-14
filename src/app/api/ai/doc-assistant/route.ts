@@ -94,11 +94,11 @@ function resolveAllowedModuleForActor(
   if (ctx.canNormsView) allowed.push("norms")
   if (ctx.canAttendanceView) allowed.push("attendance")
   if (ctx.canKpiView) allowed.push("kpi")
-  if (ctx.canEudrView) allowed.push("eudr")
+  if (ctx.canMapView || ctx.canEudrView) allowed.push("eudr")
   if (ctx.canNotesView) allowed.push("notes")
 
   if (requested && allowed.includes(requested)) return requested
-  return allowed[0] || "eudr"
+  return allowed[0] || "notes"
 }
 
 function buildSystemInstruction(ctx: AssistantActorContext, moduleName: AssistantModule, hasAudio: boolean): string {
@@ -162,8 +162,8 @@ function buildSystemInstruction(ctx: AssistantActorContext, moduleName: Assistan
         ? "Công việc & KPI (Giao việc, tiến độ quá hạn, bảng điểm KPI tháng & điều chỉnh/khiếu nại — toàn nhà máy)"
         : "Công việc & KPI (Giao việc, tiến độ quá hạn, bảng điểm KPI tháng — phạm vi cá nhân / phòng ban phụ trách)"
       : null,
-    ctx.canEudrView
-      ? ctx.canExportView
+    ctx.canMapView || ctx.canEudrView
+      ? ctx.canEudrView && ctx.canExportView
         ? "Bản đồ lô & EUDR (Danh mục lô vườn cao su, diện tích, giống, năm trồng & Truy xuất chuỗi EUDR đầy đủ cho đơn hàng xuất khẩu)"
         : "Bản đồ lô (Danh mục lô vườn cao su, diện tích, giống, năm trồng theo đội)"
       : null,
@@ -224,8 +224,8 @@ function buildSystemInstruction(ctx: AssistantActorContext, moduleName: Assistan
     .join("; ")
 
   const guide3iParts = [
-    ctx.canEudrView
-      ? ctx.canExportView
+    ctx.canMapView || ctx.canEudrView
+      ? ctx.canEudrView && ctx.canExportView
         ? "hỏi thống kê/tra cứu lô vườn cao su, diện tích, giống, năm trồng theo đội -> gọi `query_forest_plots`; hỏi truy xuất chuỗi EUDR cho 1 đơn hàng xuất khẩu -> gọi `query_eudr_order_trace`"
         : "hỏi thống kê/tra cứu lô vườn cao su, diện tích, giống, năm trồng theo đội -> gọi `query_forest_plots`"
       : null,

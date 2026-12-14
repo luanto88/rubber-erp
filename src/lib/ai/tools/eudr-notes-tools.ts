@@ -52,7 +52,7 @@ export function getEudrNotesFunctionDeclarations(
 ): Array<Record<string, unknown>> {
   const decls: Array<Record<string, unknown>> = []
 
-  if (ctx.canEudrView) {
+  if (ctx.canMapView || ctx.canEudrView) {
     decls.push({
       name: "query_forest_plots",
       description:
@@ -169,7 +169,7 @@ async function handleQueryForestPlots(
   ctx: AssistantActorContext,
   args: Record<string, unknown>,
 ): Promise<ToolExecutionOutput> {
-  if (!ctx.canEudrView) {
+  if (!ctx.canMapView && !ctx.canEudrView) {
     return {
       toolName: "query_forest_plots",
       modelResponse: { error: "Tài khoản không có quyền truy cập Bản đồ lô & EUDR." },

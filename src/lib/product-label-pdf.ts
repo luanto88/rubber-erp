@@ -39,8 +39,8 @@ export type ProductLabelPdfOptions = {
 // logoSize x logoSize — nhưng crop đó vô tình cắt mất dòng chữ viết tắt. Fix đúng: dùng lại
 // ảnh gốc đầy đủ, vẽ theo ĐÚNG tỷ lệ khung hình gốc (LOGO_ASPECT) thay vì ép vuông — vừa giữ
 // vòng tròn không méo, vừa giữ nguyên dòng chữ viết tắt (dù nhỏ do khung header thấp).
-const LOGO_PATH = "/logo-phk-moi.png"
-const LOGO_ASPECT = 631 / 809 // width / height gốc
+const LOGO_PATH = "/logo-phk-1.png"
+const LOGO_ASPECT = 2090 / 1378 // width / height gốc của logo PHK_mới 1.png
 const DEFAULT_COMPANY_LINE_1 = COMPANY_HEADING_LINE_1
 const DEFAULT_COMPANY_LINE_2 = COMPANY_HEADING_LINE_2
 const DEFAULT_COMPANY_LINE_3 = COMPANY_HEADING_LINE_3
@@ -238,10 +238,11 @@ async function renderLabelCell(
   const padX = 3.5
   doc.setTextColor(0, 0, 0)
 
-  // ── Khối 1: logo (tỷ lệ gốc) + 3 dòng tên công ty / nhà máy (chữ thường, không đậm) ──
+  // ── Khối 1: logo đứng PHK mới (tỷ lệ gốc, giới hạn rộng tối đa 28% ô) + 3 dòng tên công ty / nhà máy ──
   const headerHeight = cellHeight * 0.21
-  const logoHeight = headerHeight - 3
-  const logoWidth = logoHeight * LOGO_ASPECT
+  const maxLogoW = cellWidth * 0.28
+  const logoWidth = Math.min((headerHeight - 3) * LOGO_ASPECT, maxLogoW)
+  const logoHeight = logoWidth / LOGO_ASPECT
   const logoX = cellX + padX + 2
   if (logoDataUrl) {
     try {
@@ -250,7 +251,7 @@ async function renderLabelCell(
       // bỏ qua nếu logo lỗi định dạng — không chặn in nhãn
     }
   }
-  const companyTextX = logoX + logoWidth + 7
+  const companyTextX = logoX + logoWidth + 5
   const companyTextWidth = cellX + cellWidth - padX - companyTextX
   doc.setFont(PDF_FONT_NAME, "normal")
   const companyLines = [opts.companyLine1, opts.companyLine2, opts.companyLine3].filter(Boolean)

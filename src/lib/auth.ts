@@ -702,6 +702,9 @@ export const DEFAULT_PERMISSION_CODES = [
   "attendance.approve",
   "attendance.manage_config",
   "attendance.close_month", "attendance.audit",
+  // Bản đồ lô & Truy xuất EUDR (migration 20261276)
+  "map.view",
+  "eudr.view",
 ]
 
 export const ROLE_DEFAULTS: Record<AppRole, string[]> = {

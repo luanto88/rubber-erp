@@ -342,17 +342,17 @@ export default function LandingPage() {
       <nav className="fixed top-0 left-0 right-0 z-50 bg-white/80 backdrop-blur-lg border-b border-slate-200/60" style={{ transition: "all 0.3s" }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="shrink-0 flex h-11 w-11 items-center justify-center rounded-full border border-emerald-200 bg-white p-1 shadow-sm">
+            <div className="shrink-0 flex items-center justify-center rounded-xl border border-emerald-200/80 bg-white px-2.5 py-1 shadow-sm">
               <Image
-                src="/logo-phk-moi.png"
-                alt="Logo PHK"
-                width={36}
-                height={36}
-                className="h-8 w-8 object-contain"
+                src="/logo-phk-2.png"
+                alt="Logo VRG Rubber PHK"
+                width={150}
+                height={52}
+                className="h-8 w-auto object-contain"
                 priority
               />
             </div>
-            <span className="hidden sm:block truncate font-bold text-slate-800 text-sm md:text-base tracking-tight">
+            <span className="hidden lg:block truncate font-bold text-slate-800 text-sm md:text-base tracking-tight">
               {s.companyName[lang]}
             </span>
           </div>
@@ -649,13 +649,13 @@ export default function LandingPage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-12 mb-12">
             <div>
               <div className="flex flex-wrap items-center gap-3 mb-4">
-                <div className="shrink-0 flex h-11 w-11 items-center justify-center rounded-full border border-emerald-700/60 bg-white p-1">
+                <div className="shrink-0 inline-flex items-center justify-center rounded-xl border border-emerald-700/40 bg-white px-3 py-1.5 shadow-sm">
                   <Image
-                    src="/logo-phk-moi.png"
-                    alt="Logo PHK"
-                    width={36}
-                    height={36}
-                    className="h-8 w-8 object-contain"
+                    src="/logo-phk-2.png"
+                    alt="Logo VRG Rubber PHK"
+                    width={160}
+                    height={55}
+                    className="h-8 w-auto object-contain"
                   />
                 </div>
                 <span className="min-w-0 break-words font-bold text-white text-lg">{s.companyName[lang]}</span>

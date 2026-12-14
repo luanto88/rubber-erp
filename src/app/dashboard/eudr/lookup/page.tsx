@@ -50,7 +50,7 @@ function EudrLookupContent() {
         return
       }
 
-      if (hasPermission(user, "export.view")) {
+      if (hasPermission(user, "eudr.view") || hasPermission(user, "export.view")) {
         router.replace(`/dashboard/eudr?order=${encodeURIComponent(orderCode)}`)
         return
       }

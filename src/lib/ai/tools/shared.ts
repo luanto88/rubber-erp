@@ -66,6 +66,7 @@ export type AssistantActorContext = {
   canKpiView: boolean
   canKpiViewAll: boolean
   // GĐ 9 — Bản đồ lô / EUDR & Ghi chú nhanh
+  canMapView: boolean
   canEudrView: boolean
   canNotesView: boolean
 }
@@ -418,7 +419,8 @@ export async function loadAssistantActorContext(actor: IsoActor): Promise<Assist
     canAttendanceAll: has("attendance.mark_all") || has("attendance.audit") || has("attendance.approve"),
     canKpiView: has("kpi.view"),
     canKpiViewAll: has("kpi.view_all") || has("kpi.evaluate"),
-    canEudrView: !isCustomer,
+    canMapView: has("map.view"),
+    canEudrView: has("eudr.view"),
     canNotesView: has("notes.view"),
   }
 }
