@@ -9,7 +9,8 @@ import { getFreshAuthSession } from "@/lib/auth"
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { parseVehicleCode } from "@/app/dashboard/output/_components/output-types"
 import { isCvGrade, stirMinutes, troughSchedule } from "@/lib/latex/schedule"
-import { fmt2, fmtHours, parseDecimal, round2, toInputText } from "@/lib/latex/num"
+import { fmt2, fmtHours, parseDecimal, round2, toFixedInputText, toInputText } from "@/lib/latex/num"
+import { calcMetaKg, tankQkHoKg } from "@/lib/latex/f04-model"
 import { outOfTol, paremDrcTarget, paremFormic, paremGroup, paremPh, pickParemVersion, type ParemVersion } from "@/lib/latex/parem"
 import {
   calcHasKgFromRate,
@@ -45,6 +46,7 @@ import {
   loadKddStockBalances,
   loadLatexChemicalConfig,
   loadNh3XeBalances,
+  loadNh3XePools,
   loadParemVersions,
   loadProductionMnForDate,
   loadTankChemicals,
@@ -65,6 +67,7 @@ import {
   type LatexTankTruck,
   type Lp152Suggestion,
   type Nh3XeBalance,
+  type Nh3XePool,
 } from "@/lib/latex/tanks-client"
 import type { LatestProcessParam } from "@/lib/process-latest"
 import { issueLatexTankChemicals, syncLatexToProduction, type LatexTankChemicalInput } from "../latex-actions"
@@ -172,11 +175,14 @@ const badInput = "border-red-400 bg-red-50 focus:border-red-500"
 const labelCls = "mb-1 block text-xs font-bold text-slate-600"
 const cellInput = "h-8 rounded-lg border border-slate-300 px-2 text-right text-sm outline-none focus:border-mod-600"
 
-function NumField({ label, value, onChange, digits = 2, hint, warn, tone, extraAction }: {
+function NumField({ label, value, onChange, digits = 2, fixed = false, compact = false, hint, warn, tone, extraAction }: {
   label: string
   value: string
   onChange: (v: string) => void
   digits?: number
+  fixed?: boolean
+  /** Gợi ý chữ 10px, tối đa 2 dòng (hàng thông số hồ). */
+  compact?: boolean
   hint?: string | null
   warn?: string | null
   tone?: "warn" | "bad"
@@ -186,10 +192,10 @@ function NumField({ label, value, onChange, digits = 2, hint, warn, tone, extraA
     <label className="block">
       <span className={labelCls}>{label}</span>
       <input data-nav-seq="" inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)}
-        onBlur={() => { const n = parseDecimal(value); if (n != null) onChange(toInputText(n, digits)) }}
+        onBlur={() => { const n = parseDecimal(value); if (n != null) onChange(fixed ? toFixedInputText(n, digits) : toInputText(n, digits)) }}
         className={`${inputCls} ${tone === "bad" ? badInput : tone === "warn" ? warnInput : ""}`} />
       {warn ? (
-        <span className={`mt-0.5 block text-[11px] font-semibold ${tone === "bad" ? "text-red-600" : "text-amber-700"}`}>
+        <span className={`mt-0.5 block ${compact ? "line-clamp-2 text-[10px] leading-tight" : "text-[11px]"} font-semibold ${tone === "bad" ? "text-red-600" : "text-amber-700"}`} title={compact ? warn : undefined}>
           {warn}
           {extraAction && (
             <button type="button" onClick={extraAction.onClick} className="ml-1.5 font-bold text-brand-700 underline">
@@ -198,7 +204,7 @@ function NumField({ label, value, onChange, digits = 2, hint, warn, tone, extraA
           )}
         </span>
       ) : hint ? (
-        <span className="mt-0.5 block text-[11px] text-slate-500">
+        <span className={`mt-0.5 block ${compact ? "line-clamp-2 text-[10px] leading-tight" : "text-[11px]"} text-slate-500`} title={compact ? hint : undefined}>
           {hint}
           {extraAction && (
             <button type="button" onClick={extraAction.onClick} className="ml-1.5 font-bold text-brand-700 underline">
@@ -231,11 +237,11 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   const [chungNhan, setChungNhan] = useState(() => initial?.ngan.chung_nhan || "PEFC CS")
   const [theTich, setTheTich] = useState(toInputText(tank?.the_tich_lit, 0))
   // TSC hồ (g còn lại sau đốt 10 g) ⇒ DRC hồ tự tính; hồ cũ chỉ có DRC thẳng giữ ở drcHoLegacy
-  const [tscHo, setTscHo] = useState(toInputText(tank?.tsc_ho_g))
+  const [tscHo, setTscHo] = useState(toFixedInputText(tank?.tsc_ho_g, 2))
   const drcHoLegacy = tank && tank.tsc_ho_g == null ? (tank.drc_ho_pct ?? null) : null
-  const [cFormic, setCFormic] = useState(toInputText(tank?.c_formic_pct, 3))
-  const [phDau, setPhDau] = useState(toInputText(tank?.ph_dau))
-  const [phHas, setPhHas] = useState(toInputText(tank?.ph_co_has))
+  const [cFormic, setCFormic] = useState(toFixedInputText(tank?.c_formic_pct, 2))
+  const [phDau, setPhDau] = useState(toFixedInputText(tank?.ph_dau, 2))
+  const [phHas, setPhHas] = useState(toFixedInputText(tank?.ph_co_has, 2))
   const [mooney, setMooney] = useState(toInputText(tank?.mooney_test_nhanh, 1))
   const [lp152, setLp152] = useState("")
   const [lp152Loaded, setLp152Loaded] = useState<number | null>(null)
@@ -259,9 +265,9 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
       nh3Cap10Kg: 0,
       nh3UsedOtherKg: 0,
       klText: toInputText(Number(t.khoi_luong_kg), 2),
-      tscText: toInputText(t.tsc_nm_g),
-      nmText: t.tsc_nm_g == null ? toInputText(t.drc_nha_may_pct) : "",
-      qcText: toInputText(t.drc_qlcl_pct),
+      tscText: toFixedInputText(t.tsc_nm_g, 2),
+      nmText: t.tsc_nm_g == null ? toFixedInputText(t.drc_nha_may_pct, 2) : "",
+      qcText: toFixedInputText(t.drc_qlcl_pct, 2),
       nh3Text: Number(t.nh3_cap_xe_kg || 0) > 0 ? toInputText(Number(t.nh3_cap_xe_kg), 2) : "",
     })),
   )
@@ -270,7 +276,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   const [troughExtras, setTroughExtras] = useState<Record<string, TroughExtra>>(() => {
     const out: Record<string, TroughExtra> = {}
     for (const t of initial?.troughs || []) {
-      out[t.so_muong] = { ma: t.ma_muong || "", ph: toInputText(t.ph_danh_dong), thucTe: isoToLocalInput(t.gio_can_thuc_te), ghiChu: t.ghi_chu || "", phManual: t.ph_danh_dong != null }
+      out[t.so_muong] = { ma: t.ma_muong || "", ph: toFixedInputText(t.ph_danh_dong, 2), thucTe: isoToLocalInput(t.gio_can_thuc_te), ghiChu: t.ghi_chu || "", phManual: t.ph_danh_dong != null }
     }
     return out
   })
@@ -283,6 +289,11 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   const [pickerOpen, setPickerOpen] = useState(false)
   /** NH3 dư mang sang (quy 10%) theo "NGÀY|XE" — bể NH3 của xe trong ngày = Σ cấp ngày đó + dư mang sang. */
   const [nh3Bal, setNh3Bal] = useState<Map<string, Nh3XeBalance>>(new Map())
+  /** Bể NH3 theo "NGÀY|XE" đúng công thức máy chủ (20261274); null = chưa có RPC ⇒ dùng cách tính cũ. */
+  const [nh3Pools, setNh3Pools] = useState<Map<string, Nh3XePool> | null>(null)
+  /** Khoá dữ liệu đã tải xong (chuyến theo ngày + hồ; bể NH3 theo danh sách xe) — chưa khớp ⇒ chưa đánh giá giới hạn. */
+  const [tripsReadyKey, setTripsReadyKey] = useState<string | null>(null)
+  const [nh3ReadyKey, setNh3ReadyKey] = useState<string | null>(null)
 
   // Hóa chất tổ đánh đông (Đợt 2B)
   const [chemConfig, setChemConfig] = useState<LatexChemicalConfig | null>(null)
@@ -354,7 +365,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
               ? (ex.do_ho_kg > 0 ? toInputText(ex.do_ho_kg, 3) : "")
               : (ex.su_dung_kg > 0 ? toInputText(ex.su_dung_kg, 3) : ""),
             loHc: ex.lo_hc || defaultLot,
-            manualKg: s.slot_code === "lp152" || s.slot_code === "has" ? true : undefined,
+            manualKg: s.slot_code === "lp152" || s.slot_code === "has" || s.slot_code === "meta_10" ? true : undefined,
           }
         } else {
           if (s.default_open && !initialOpen.includes(s.slot_code)) initialOpen.push(s.slot_code)
@@ -441,6 +452,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
       setError((e as Error).message)
     } finally {
       setTripsLoading(false)
+      setTripsReadyKey(`${ngay}|${tank?.id ?? ""}`)
     }
   }, [factoryId, ngay, tank?.id])
   useEffect(() => { void loadTrips() }, [loadTrips])
@@ -460,19 +472,29 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     return [...byDay.entries()].map(([d, xs]) => `${d}=${[...xs].sort().join(",")}`).sort().join(";")
   }, [trips, trucks, ngay])
   useEffect(() => {
-    if (!nh3XeList) { setNh3Bal(new Map()); return }
+    const readyKey = `${nh3XeList}|${tank?.id ?? ""}`
+    if (!nh3XeList) { setNh3Bal(new Map()); setNh3Pools(new Map()); setNh3ReadyKey(readyKey); return }
     let alive = true
     void (async () => {
       const next = new Map<string, Nh3XeBalance>()
-      for (const part of nh3XeList.split(";")) {
-        const [d, xs] = part.split("=")
-        const m = await loadNh3XeBalances(d, (xs || "").split(","))
-        for (const [xe, b] of m) next.set(`${d}|${xe}`, b)
+      let pools: Map<string, Nh3XePool> | null = new Map()
+      try {
+        for (const part of nh3XeList.split(";")) {
+          const [d, xs] = part.split("=")
+          const xeArr = (xs || "").split(",")
+          const m = await loadNh3XeBalances(d, xeArr)
+          for (const [xe, b] of m) next.set(`${d}|${xe}`, b)
+          const pm = await loadNh3XePools(d, xeArr, tank?.id)
+          if (pm == null) pools = null
+          else if (pools) for (const [xe, v] of pm) pools.set(`${d}|${xe}`, v)
+        }
+      } catch (e) {
+        if (alive) setError((e as Error).message)
       }
-      if (alive) setNh3Bal(next)
+      if (alive) { setNh3Bal(next); setNh3Pools(pools); setNh3ReadyKey(readyKey) }
     })()
     return () => { alive = false }
-  }, [nh3XeList])
+  }, [nh3XeList, tank?.id])
 
   // Kết thúc rót tự tính = bắt đầu + số mương × 5 phút (khi chưa sửa tay)
   useEffect(() => {
@@ -502,6 +524,11 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   // Bể NH3 (quy 10%) của xe trong ngày: Σ (cấp − đã dùng ở hồ khác) các chuyến Mủ nước của xe trong ngày + dư mang sang
   const nh3PoolByXeDay = useMemo(() => {
     const m = new Map<string, number>()
+    // Có RPC 20261274: đúng công thức máy chủ (cấp trong ngày + dư − đã dùng ở hồ khác, theo xe/ngày, không cắt âm từng chuyến)
+    if (nh3Pools) {
+      for (const [k, v] of nh3Pools) m.set(k, Math.max(0, round3(v.cap10 + v.du_quy10 - v.used_other)))
+      return m
+    }
     for (const a of trips) {
       const k = xeDayKey(a.trip._date || ngay, a.trip.so_xe)
       m.set(k, round3((m.get(k) || 0) + Math.max(0, a.nh3Cap10Kg - a.nh3UsedOtherKg)))
@@ -509,7 +536,13 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     for (const [k, b] of nh3Bal) m.set(k, round3((m.get(k) || 0) + b.du_quy10))
     return m
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trips, nh3Bal, ngay])
+  }, [trips, nh3Bal, nh3Pools, ngay])
+  /** Diễn giải bể NH3 của xe/ngày (tooltip). */
+  const nh3PoolText = (k: string) => {
+    const v = nh3Pools?.get(k)
+    if (!v) return undefined
+    return `Cấp trong ngày ${fmtKg(v.cap10)} + dư mang sang ${fmtKg(v.du_quy10)} − đã dùng ở hồ khác ${fmtKg(v.used_other)} (kg quy 10%)`
+  }
   const truckNums = trucks.map((t) => {
     const kl = parseDecimal(t.klText) ?? 0
     const tsc = parseDecimal(t.tscText)
@@ -519,6 +552,10 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     const nh3 = parseDecimal(t.nh3Text) ?? 0
     return { kl, tsc, nm, nmLegacy, qc, nh3, lech: nm != null && qc != null ? round2(nm - qc) : null, qkNm: nm != null ? (kl * nm) / 100 : 0, qkQc: qc != null ? (kl * qc) / 100 : 0 }
   })
+  // Chỉ đánh giá giới hạn KL / NH3 khi chuyến + bể NH3 đã tải xong đúng khoá hiện tại (tránh chớp "≤ 0" lúc mở form)
+  const tripsReady = tripsReadyKey === `${ngay}|${tank?.id ?? ""}`
+  const nh3Ready = tripsReady && nh3ReadyKey === `${nh3XeList}|${tank?.id ?? ""}`
+  const limitsReady = trucks.length === 0 || (tripsReady && nh3Ready)
   /** NH3 tối đa cho dòng i = bể của xe/ngày − NH3 các dòng khác cùng xe/ngày trong form. */
   const nh3MaxAt = (i: number) => {
     const t = trucks[i]
@@ -526,6 +563,17 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     const pool = nh3PoolByXeDay.get(k) || 0
     const others = trucks.reduce((s, x, j) => (j !== i && xeDayKey(x.ngay, x.so_xe) === k ? s + Math.max(0, truckNums[j].nh3) : s), 0)
     return Math.max(0, round3(pool - others))
+  }
+  // Sản lượng là gốc: chuyến có Sản lượng gốc ⇒ KL ≤ Sản lượng − đã đổ hồ khác, DRC QLCL theo Sản lượng (server ghi đè)
+  const availByRef = new Map(trips.map((a) => [a.trip.ref, a]))
+  const lockAt = (i: number): AvailableTrip | null => {
+    if (!tripsReady) return null
+    const a = availByRef.get(trucks[i]?.trip_ref)
+    return a && a.prodLocked ? a : null
+  }
+  const klLimitAt = (i: number): number | null => {
+    const a = lockAt(i)
+    return a ? Math.max(0, round2(a.freshKg - a.usedKg)) : null
   }
   const tongTuoi = truckNums.reduce((s, t) => s + t.kl, 0)
   const quyKho = truckNums.reduce((s, t) => s + t.qkNm, 0)
@@ -540,7 +588,9 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   // ─── Hồ: QK hồ, DRC mục tiêu, pH đầu / pH sau HAS (1–14 & pH sau ≤ pH đầu), C% formic, LP152 ───
   const tscHoVal = parseDecimal(tscHo)
   const drcHoVal = tscHoVal != null ? tscToDrc(tscHoVal, heSoHo) : drcHoLegacy
-  const qkHo = theTichVal != null && drcHoVal != null ? (theTichVal * drcHoVal / 100) * settings.he_so_lit_kg : null
+  // QK hồ: có TSC ⇒ lít × DRC (DRC đã nhân hệ số hồ); hồ cũ nhập DRC thẳng ⇒ × hệ số lít → kg
+  const qkHo = tankQkHoKg({ theTichLit: theTichVal, tscHoG: tscHoVal, drcHoPct: drcHoVal, heSoLitKg: settings.he_so_lit_kg })
+  const tscHoBad = tscHo.trim() !== "" && (tscHoVal == null || drcHoVal == null)
   const qkLechPct = qkHo && qkHo > 0 && quyKho > 0 ? ((quyKho - qkHo) / qkHo) * 100 : null
   const qkWarn = qkLechPct != null && Math.abs(qkLechPct) > settings.qk_lech_pct
   const drcTarget = paremDrcTarget(parem, group)
@@ -568,6 +618,9 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   // Định mức HAS cho CV50/CV60 (mặc định 1,5 kg/tấn, đổi được theo mùa ở Ngưỡng kiểm hồ)
   const hasBaseQkKg = quyKho > 0 ? quyKho : (qkHo ?? 0)
   const autoHasKg = isCv ? calcHasKgFromRate(settings.has_kg_per_tan, hasBaseQkKg) : 0
+  // Định mức Meta 10% (mọi chủng loại, mặc định 0,1 kg/tấn QK hồ; thiếu QK hồ ⇒ Σ QK NM xe)
+  const metaBaseQkKg = qkHo != null && qkHo > 0 ? qkHo : quyKho
+  const autoMetaKg = calcMetaKg(settings.meta_kg_per_tan, metaBaseQkKg)
 
   const schedule = useMemo(() => troughSchedule({
     batDauRot: localInputToIso(batDau),
@@ -583,7 +636,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     const ex = troughExtras[soMuong]
     if (ex?.phManual) return ex.ph
     if (ex?.ph?.trim()) return ex.ph
-    return expected != null ? toInputText(expected, 2) : ""
+    return expected != null ? toFixedInputText(expected, 2) : ""
   }
   const phExpectedOf = (r: (typeof schedule)[number]) => (r.la_bot ? null : paremPh(parem, r.tg_thanh_thuc_gio, group))
 
@@ -610,7 +663,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
       nh3CapRaw: a.nh3CapRaw, nh3CPct: a.nh3CPct, nh3Cap10Kg: a.nh3Cap10Kg, nh3UsedOtherKg: a.nh3UsedOtherKg,
       klText: remain > 0 ? toInputText(remain, 2) : "", tscText: "", nmText: "",
       // Mất mạng: kể cả chuyến đã chia hồ khác vẫn kéo DRC QLCL từ Sản lượng
-      qcText: a.drcQlcl != null ? toInputText(a.drcQlcl) : "",
+      qcText: a.drcQlcl != null ? toFixedInputText(a.drcQlcl, 2) : "",
       // Tự gợi ý lượng NH3 quy 10% còn lại từ Điều xe
       nh3Text: nh3Remain > 0 ? toInputText(nh3Remain, 2) : "",
     }])
@@ -622,7 +675,9 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     setTrucks((prev) => prev.map((t) => {
       if (t.trip_ref !== ref) return t
       const n = parseDecimal(t[key])
-      return n == null ? t : { ...t, [key]: toInputText(n, key === "tscText" ? 3 : 2) }
+      if (n == null) return t
+      const fixedKeys = key === "tscText" || key === "nmText" || key === "qcText"
+      return { ...t, [key]: fixedKeys ? toFixedInputText(n, 2) : toInputText(n, 2) }
     }))
 
   /** Mất mạng: lấy lại KL tươi + DRC QLCL từ Sản lượng cho 1 xe của hồ. */
@@ -649,7 +704,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
         nextPatch.klText = remain > 0 ? toInputText(remain, 2) : toInputText(freshKg, 2)
       }
       if (drcQlcl != null) {
-        nextPatch.qcText = toInputText(drcQlcl, 2)
+        nextPatch.qcText = toFixedInputText(drcQlcl, 2)
         nextPatch.drc_qlcl_pct = drcQlcl
       }
       patchTruck(t.trip_ref, nextPatch)
@@ -668,8 +723,31 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     if (!t.tscText.trim() && t.nmText.trim() && (n.nm == null || n.nm <= 0 || n.nm > 100)) return "DRC NM không hợp lệ"
     if (t.qcText.trim() && (n.qc == null || n.qc <= 0 || n.qc > 100)) return "DRC QLCL không hợp lệ"
     if (n.lech != null && Math.abs(n.lech) > settings.drc_lech_max + 1e-9) return `Lệch DRC ${fmt2(Math.abs(n.lech))} > ${fmt2(settings.drc_lech_max)}`
+    const lim = klLimitAt(i)
+    if (lim != null && n.kl > lim + 0.5) return `KL vượt Sản lượng còn lại (≤ ${fmtKg(lim)} kg)`
     return null
   })
+  // DRC QLCL của xe có Sản lượng gốc luôn theo Sản lượng (chỉ đọc)
+  useEffect(() => {
+    if (trips.length === 0) return
+    setTrucks((prev) => {
+      let changed = false
+      const next = prev.map((t) => {
+        const a = trips.find((x) => x.trip.ref === t.trip_ref)
+        if (!a || !a.prodLocked || a.drcQlcl == null) return t
+        const txt = toFixedInputText(a.drcQlcl, 2)
+        if (t.qcText === txt) return t
+        changed = true
+        return { ...t, qcText: txt, drc_qlcl_pct: a.drcQlcl }
+      })
+      return changed ? next : prev
+    })
+  }, [trips])
+  // Lỗi chặn lưu (hiện ở chân form)
+  const blockers: string[] = []
+  if (tscHoBad) blockers.push("TSC hồ ≤ 10 g")
+  truckProblems.forEach((p, i) => { if (p) blockers.push(`${trucks[i].so_xe} c${trucks[i].chuyen}: ${p}`) })
+  truckNums.forEach((t, i) => { if (nh3Ready && t.nh3 > 0 && t.nh3 > nh3MaxAt(i) + 0.001) blockers.push(`${trucks[i].so_xe} c${trucks[i].chuyen}: NH3 vượt`) })
 
   // ─── Hóa chất tổ đánh đông: tính tồn khả dụng (KDD + hoàn lại phiếu X-HO cũ của chính hồ) ───
   const availableKdd = useMemo(() => {
@@ -737,9 +815,9 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
           lo_hc: resolvedLot,
         }
       }
-      if (slot.slot_code === "has") {
+      if (slot.slot_code === "has" || slot.slot_code === "meta_10") {
         const manualVal = d.manualKg ? parseDecimal(d.qtyText) : null
-        const suDung = round3(Math.max(0, manualVal ?? autoHasKg))
+        const suDung = round3(Math.max(0, manualVal ?? (slot.slot_code === "has" ? autoHasKg : autoMetaKg)))
         return {
           slot_code: slot.slot_code,
           item_id: itemId,
@@ -774,7 +852,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
         lo_hc: resolvedLot,
       }
     })
-  }, [visibleSlots, chemDrafts, availableLotsByItem, cFormicVal, totalNh3CapXe, autoLp152Kg, autoHasKg])
+  }, [visibleSlots, chemDrafts, availableLotsByItem, cFormicVal, totalNh3CapXe, autoLp152Kg, autoHasKg, autoMetaKg])
 
   const positiveChemLines = useMemo(() => computedChemLines.filter((l) => l.su_dung_kg > 0), [computedChemLines])
   const chemShortages = useMemo(() => findChemicalShortages(positiveChemLines, availableKdd), [positiveChemLines, availableKdd])
@@ -861,6 +939,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
         seen.add(k)
       }
     }
+    if (!limitsReady) return setError("Đang tải giới hạn Sản lượng / NH3 — chờ vài giây rồi lưu lại.")
     const bad = truckProblems.findIndex(Boolean)
     if (bad >= 0) return setError(`Xe ${trucks[bad].so_xe} c${trucks[bad].chuyen}: ${truckProblems[bad]} — sửa trước khi lưu.`)
     const badNh3Idx = truckNums.findIndex((t, i) => t.nh3 < 0 || (t.nh3 > 0 && t.nh3 > nh3MaxAt(i) + 0.001))
@@ -972,7 +1051,9 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   }
 
   const maHo = viTri.trim().toUpperCase() || "Hồ mới"
-  const freeTrips = trips.filter((a) => !pickedRefs.has(a.trip.ref) && !pickedKeys.has(tripKeyOf(a)))
+  // Chuyến có Sản lượng gốc đã đổ hết vào hồ khác ⇒ ẩn
+  const freeTrips = trips.filter((a) => !pickedRefs.has(a.trip.ref) && !pickedKeys.has(tripKeyOf(a))
+    && !(a.prodLocked && a.freshKg > 0 && a.usedKg >= a.freshKg - 0.5))
   const sayText = process
     ? [process.nhiet_do_dau_1 != null ? `${process.nhiet_do_dau_1}°` : null, process.nhiet_do_dau_2 != null ? `${process.nhiet_do_dau_2}°` : null, process.thoi_gian_say != null ? `${process.thoi_gian_say} ph` : null].filter(Boolean).join(" – ")
     : null
@@ -987,20 +1068,24 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
       footer={
         <div className="flex w-full flex-wrap items-center justify-end gap-2">
           <div className="mr-auto min-w-0 flex-1 basis-full text-xs font-semibold sm:basis-auto">
-            {isComplete ? (
+            {!limitsReady ? (
+              <span className="inline-flex items-center gap-1.5 text-slate-500"><RefreshCw size={12} className="animate-spin" /> Đang tải giới hạn Sản lượng / NH3…</span>
+            ) : blockers.length > 0 ? (
+              <span className="text-red-600" title={blockers.join("\n")}>Còn lỗi: {blockers.slice(0, 2).join(" · ")}{blockers.length > 2 ? ` (+${blockers.length - 2})` : ""}</span>
+            ) : isComplete ? (
               <span className="text-emerald-700">✓ Đã điền đủ thông tin hồ</span>
             ) : (
               <span className="text-amber-700" title={missingFields.join(", ")}>Còn thiếu: {summarizeMissing(missingFields)}</span>
             )}
           </div>
           <button onClick={onClose} disabled={saving} className="rounded-xl px-5 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-60">Huỷ</button>
-          <button onClick={() => void handleSave()} disabled={saving} className={canCloseHere && isComplete
+          <button onClick={() => void handleSave()} disabled={saving || !limitsReady || blockers.length > 0} className={canCloseHere && isComplete
             ? "rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
             : "rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white shadow-md hover:bg-brand-700 disabled:opacity-60"}>
             {saving ? "Đang lưu..." : "Lưu hồ"}
           </button>
           {canCloseHere && (
-            <button onClick={() => void handleSave(true)} disabled={saving || !isComplete}
+            <button onClick={() => void handleSave(true)} disabled={saving || !limitsReady || !isComplete || blockers.length > 0}
               title={isComplete ? "Lưu rồi đóng hồ (không thêm xe được nữa)" : `Chưa đủ thông tin: ${summarizeMissing(missingFields)}`}
               className="rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-bold text-white shadow-md hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50">
               Lưu & đóng hồ
@@ -1054,14 +1139,14 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
             </button>
           </div>
           {pullNote && <p className="rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800">{pullNote}</p>}
-          {notInTank.length > 0 && !pickerOpen && (
+          {tripsReady && notInTank.length > 0 && !pickerOpen && (
             <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-700">
               <AlertTriangle size={13} className="shrink-0" /> Còn {notInTank.length} chuyến Mủ nước ngày này chưa vào hồ nào: {notInTank.slice(0, 6).map((a) => `${a.trip.so_xe} c${a.trip.chuyen}`).join(", ")}{notInTank.length > 6 ? "…" : ""}
             </p>
           )}
           {pickerOpen && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-2">
-              {tripsLoading ? <p className="px-2 py-3 text-sm text-slate-500">Đang tải chuyến...</p>
+              {tripsLoading || !tripsReady ? <p className="px-2 py-3 text-sm text-slate-500">Đang tải chuyến...</p>
                 : freeTrips.length === 0 ? (
                   <p className="px-2 py-3 text-sm text-slate-500">
                     Không còn chuyến Mủ nước trong ngày.{" "}
@@ -1072,8 +1157,10 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
                     {freeTrips.map((a) => {
                       const mismatch = trucks.length > 0 && nguonGroup(a.trip.ghi_chu) !== nguonGroup(nguon)
                       const parts: string[] = []
-                      if (a.usedKg > 0) parts.push(`đã đổ ${fmtKg(a.usedKg)} kg vào hồ khác`)
-                      else if (a.freshKg > 0) parts.push(`Sản lượng ${fmtKg(a.freshKg)} kg`)
+                      if (a.usedKg > 0) {
+                        if (a.freshKg > 0) parts.push(`còn ${fmtKg(Math.max(0, a.freshKg - a.usedKg))} kg`)
+                        parts.push(`đã đổ ${fmtKg(a.usedKg)} kg vào ${a.usedTanks.length ? a.usedTanks.join(", ") : "hồ khác"}`)
+                      } else if (a.freshKg > 0) parts.push(`Sản lượng ${fmtKg(a.freshKg)} kg`)
                       else parts.push("chưa có KL")
                       if (a.drcQlcl != null) parts.push(`DRC ${fmt2(a.drcQlcl)}%`)
                       if (a.nh3Cap10Kg > 0) parts.push(`NH3 ${fmtKg(a.nh3Cap10Kg)} (10%)`)
@@ -1093,46 +1180,73 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
             </div>
           )}
           {trucks.length > 0 && (
-            <div className="overflow-x-auto">
-              <table className="enterprise-table dense min-w-[980px]">
-                <thead><tr><th>Xe</th><th>Mã nguồn gốc</th><th className="text-right">KL tươi (kg)</th><th className="text-right" title={`Gam còn lại sau khi đốt 10 g mủ · hệ số ${String(heSoXe).replace(".", ",")}`}>TSC (g)</th><th className="text-right">DRC NM</th><th className="text-right">DRC QLCL</th><th className="text-right">Lệch</th><th className="text-right">QK NM</th><th className="text-right">QK QLCL</th><th className="text-right">NH3 dùng (10%)</th><th className="text-right" /></tr></thead>
+            <div className="overflow-x-auto md:overflow-visible">
+              <table className="enterprise-table dense min-w-[720px] md:min-w-0">
+                <thead><tr><th>Xe</th><th className="text-right">KL tươi (kg)</th><th className="text-right" title={`Gam còn lại sau khi đốt 10 g mủ · hệ số ${String(heSoXe).replace(".", ",")}`}>TSC (g)</th><th className="text-right">DRC NM</th><th className="text-right">DRC QLCL</th><th className="text-right">Lệch</th><th className="text-right">QK NM · QLCL</th><th className="text-right">NH3 (10%)</th><th className="text-right" /></tr></thead>
                 <tbody>
                   {trucks.map((t, i) => {
                     const n = truckNums[i]
                     const over = n.lech != null && Math.abs(n.lech) > settings.drc_lech_max + 1e-9
                     const nh3Max = nh3MaxAt(i)
-                    const nh3Over = n.nh3 > 0 && n.nh3 > nh3Max + 0.001
+                    const nh3Over = nh3Ready && n.nh3 > 0 && n.nh3 > nh3Max + 0.001
+                    const rowLoading = !tripsReady && !!t.trip_ref
+                    const tscBad = t.tscText.trim() !== "" && n.nm == null
+                    const lim = klLimitAt(i)
+                    const klOver = lim != null && n.kl > lim + 0.5
                     return (
                       <tr key={t.trip_ref} className={truckProblems[i] ? "bg-red-50" : undefined}>
-                        <td className="whitespace-nowrap font-semibold">{t.so_xe} · c{t.chuyen}{truckProblems[i] && <span className="block text-xs font-bold text-red-600">{truckProblems[i]}</span>}</td>
-                        <td>{nguonGocLabel(t.nguon_goc)}</td>
-                        <td className="text-right"><input data-nav-grid="trucks" data-nav-row={i} data-nav-col="kl" inputMode="decimal" value={t.klText} onChange={(e) => patchTruck(t.trip_ref, { klText: e.target.value })} onBlur={() => blurTruck(t.trip_ref, "klText")} className={`${cellInput} w-28`} /></td>
-                        <td className="text-right"><input data-nav-grid="trucks" data-nav-row={i} data-nav-col="tsc" inputMode="decimal" value={t.tscText} placeholder={n.nmLegacy != null ? "nhập" : ""} onChange={(e) => patchTruck(t.trip_ref, { tscText: e.target.value })} onBlur={() => blurTruck(t.trip_ref, "tscText")} className={`${cellInput} w-20 ${over ? badInput : ""}`} /></td>
+                        <td className="whitespace-nowrap">
+                          <span className="font-semibold">{t.so_xe} · c{t.chuyen}</span>
+                          <span className="block text-[11px] text-slate-500">{nguonGocLabel(t.nguon_goc)}</span>
+                          {truckProblems[i] && <span className="block whitespace-normal text-[11px] font-bold text-red-600">{truckProblems[i]}</span>}
+                        </td>
+                        <td className="text-right">
+                          <input data-nav-grid="trucks" data-nav-row={i} data-nav-col="kl" inputMode="decimal" value={t.klText} onChange={(e) => patchTruck(t.trip_ref, { klText: e.target.value })} onBlur={() => blurTruck(t.trip_ref, "klText")} className={`${cellInput} w-20 ${klOver ? badInput : ""}`} />
+                          {rowLoading ? <span className="block text-[10px] text-slate-400">đang tải…</span>
+                            : lim != null && <span className={`block text-[10px] ${klOver ? "font-bold text-red-600" : "text-slate-500"}`}>≤ {fmtKg(lim)}</span>}
+                        </td>
+                        <td className="text-right">
+                          <input data-nav-grid="trucks" data-nav-row={i} data-nav-col="tsc" inputMode="decimal" value={t.tscText} placeholder={n.nmLegacy != null ? "nhập" : ""} onChange={(e) => patchTruck(t.trip_ref, { tscText: e.target.value })} onBlur={() => blurTruck(t.trip_ref, "tscText")} className={`${cellInput} w-16 ${over || tscBad ? badInput : ""}`} />
+                          {tscBad && <span className="block text-[10px] font-bold text-red-600">≤ 10 g</span>}
+                        </td>
                         <td className={`text-right font-code ${over ? "font-bold text-red-600" : "font-semibold text-slate-800"}`}
                           title={n.tsc == null && n.nmLegacy != null ? "DRC nhập thẳng (dữ liệu cũ) — nhập TSC để tính lại" : undefined}>
                           {n.tsc != null ? (n.nm != null ? fmt2(n.nm) : "—") : n.nmLegacy != null ? <span className="text-slate-400">{fmt2(n.nmLegacy)}</span> : ""}
                         </td>
-                        <td className="text-right"><input data-nav-grid="trucks" data-nav-row={i} data-nav-col="qc" inputMode="decimal" value={t.qcText} onChange={(e) => patchTruck(t.trip_ref, { qcText: e.target.value })} onBlur={() => blurTruck(t.trip_ref, "qcText")} className={`${cellInput} w-20 ${over ? badInput : ""}`} /></td>
+                        <td className="text-right">
+                          {rowLoading ? (
+                            <span className="inline-block h-7 w-16 animate-pulse rounded-lg bg-slate-100 px-2 text-right font-code text-sm leading-7 text-slate-400">{t.qcText}</span>
+                          ) : lockAt(i) ? (
+                            <span className="inline-block text-right" title="DRC QLCL lấy từ Sản lượng (Sản lượng là gốc) — sửa ở module Sản lượng">
+                              <span className={`font-code font-semibold ${over ? "text-red-600" : "text-slate-800"}`}>{n.qc != null ? fmt2(n.qc) : "—"}</span>
+                              <span className="block text-[10px] text-teal-700">Sản lượng</span>
+                            </span>
+                          ) : (
+                            <input data-nav-grid="trucks" data-nav-row={i} data-nav-col="qc" inputMode="decimal" value={t.qcText} onChange={(e) => patchTruck(t.trip_ref, { qcText: e.target.value })} onBlur={() => blurTruck(t.trip_ref, "qcText")} className={`${cellInput} w-16 ${over ? badInput : ""}`} />
+                          )}
+                        </td>
                         <td className={`text-right font-code ${over ? "font-bold text-red-600" : "text-slate-500"}`}>{n.lech != null ? fmt2(n.lech) : "—"}</td>
-                        <td className="text-right font-code">{n.nm != null ? fmtKg(n.qkNm) : "—"}</td>
-                        <td className="text-right font-code">{n.qc != null ? fmtKg(n.qkQc) : "—"}</td>
+                        <td className="whitespace-nowrap text-right font-code">
+                          <span className="block">{n.nm != null ? fmtKg(n.qkNm) : "—"}</span>
+                          <span className="block text-[11px] text-slate-500">{n.qc != null ? fmtKg(n.qkQc) : "—"}</span>
+                        </td>
                         <td className="text-right">
                           <input data-nav-grid="trucks" data-nav-row={i} data-nav-col="nh3" inputMode="decimal" value={t.nh3Text}
                             onChange={(e) => patchTruck(t.trip_ref, { nh3Text: e.target.value })}
                             onBlur={() => blurTruck(t.trip_ref, "nh3Text")}
                             placeholder="0"
-                            className={`${cellInput} w-20 ${nh3Over ? badInput : ""}`} />
-                          {nh3Over && (
-                            <span className="block text-[10px] font-bold text-red-600">≤ {fmtKg(nh3Max)}</span>
-                          )}
+                            title={nh3PoolText(xeDayKey(t.ngay, t.so_xe))}
+                            className={`${cellInput} w-16 ${nh3Over ? badInput : ""}`} />
+                          {!nh3Ready && t.so_xe ? <span className="block text-[10px] text-slate-400">đang tải…</span>
+                            : nh3Over && <span className="block text-[10px] font-bold text-red-600">≤ {fmtKg(nh3Max)}</span>}
                         </td>
                         <td className="whitespace-nowrap text-right">
                           <button type="button" onClick={() => void pullTruckFromProduction(t)} disabled={pullingRef === t.trip_ref}
-                            className="rounded-lg p-1.5 text-teal-700 hover:bg-teal-50 disabled:opacity-50" title="Lấy lại KL tươi & DRC QLCL từ Sản lượng">
+                            className="rounded-lg p-1 text-teal-700 hover:bg-teal-50 disabled:opacity-50" title="Lấy lại KL tươi & DRC QLCL từ Sản lượng">
                             <RefreshCw size={14} className={pullingRef === t.trip_ref ? "animate-spin" : ""} />
                           </button>
                           <button type="button" onClick={() => setTrucks((prev) => prev.filter((x) => x.trip_ref !== t.trip_ref))}
-                            className="rounded-lg p-1.5 text-red-600 hover:bg-red-50" title="Bỏ xe">
+                            className="rounded-lg p-1 text-red-600 hover:bg-red-50" title="Bỏ xe">
                             <Trash2 size={14} />
                           </button>
                         </td>
@@ -1148,34 +1262,35 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
         {/* 3. Thông số hồ */}
         <section className="space-y-3">
           <h3 className="text-sm font-black text-slate-800">Thông số hồ</h3>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <NumField label="Thể tích hồ (lít)" value={theTich} onChange={setTheTich} digits={0} />
-            <NumField label="TSC hồ (g)" value={tscHo} onChange={setTscHo} digits={3}
-              hint={tscHoVal == null && drcHoLegacy != null ? `Dữ liệu cũ: DRC ${fmt2(drcHoLegacy)}% — nhập TSC để tính lại` : `Gam còn lại sau đốt 10 g · hệ số ${String(heSoHo).replace(".", ",")}`} />
+          <div className={`grid grid-cols-2 gap-3 sm:grid-cols-4 ${!isCv ? "lg:grid-cols-[1.3fr_repeat(3,1fr)]" : canLp152 ? "lg:grid-cols-[1.3fr_repeat(6,1fr)]" : "lg:grid-cols-[1.3fr_repeat(5,1fr)]"}`}>
+            <NumField compact label="Thể tích hồ (lít)" value={theTich} onChange={setTheTich} digits={0} />
+            <NumField compact label="TSC hồ (g)" value={tscHo} onChange={setTscHo} digits={2} fixed
+              warn={tscHoBad ? "≤ 10 g" : null} tone={tscHoBad ? "bad" : undefined}
+              hint={tscHoVal == null && drcHoLegacy != null ? `Dữ liệu cũ: DRC ${fmt2(drcHoLegacy)}% — nhập TSC để tính lại` : `Sau đốt 10 g · hệ số ${String(heSoHo).replace(".", ",")}`} />
             <div>
               <span className={labelCls}>DRC hồ (%)</span>
               <div className={`flex h-10 items-center rounded-xl border px-3 text-sm font-bold ${drcHoWarn ? "border-amber-400 bg-amber-50 text-amber-800" : "border-slate-200 bg-slate-50 text-slate-800"}`}>
                 {drcHoVal != null ? fmt2(drcHoVal) : "—"}
               </div>
               {drcTarget && (
-                <span className={`mt-0.5 block text-[11px] ${drcHoWarn ? "font-semibold text-amber-700" : "text-slate-500"}`}>
+                <span className={`mt-0.5 block line-clamp-2 text-[10px] leading-tight ${drcHoWarn ? "font-semibold text-amber-700" : "text-slate-500"}`}>
                   {drcHoWarn ? "Ngoài mục tiêu" : "Mục tiêu"} {fmt2(drcTarget.target)} ± {fmt2(drcTarget.tol)}
                 </span>
               )}
             </div>
-            <NumField label="pH đầu" value={phDau} onChange={setPhDau}
+            <NumField compact label="pH đầu" value={phDau} onChange={setPhDau} digits={2} fixed
               hint={phDauCheck.hint}
               warn={phDauBad ? "pH phải trong khoảng 1 – 14" : phDauCheck.message}
               tone={phDauBad ? "bad" : phDauCheck.warn ? "warn" : undefined} />
             {isCv && (
-              <NumField label="pH có HAS" value={phHas} onChange={setPhHas}
+              <NumField compact label="pH có HAS" value={phHas} onChange={setPhHas} digits={2} fixed
                 hint={phHasCheck.hint}
                 warn={phHasRangeBad ? "pH phải trong khoảng 1 – 14" : phHasHigherBad ? "pH có HAS không được cao hơn pH đầu" : phHasCheck.message}
                 tone={phHasRangeBad || phHasHigherBad ? "bad" : phHasCheck.warn ? "warn" : undefined} />
             )}
-            {isCv && <NumField label="Mooney test nhanh" value={mooney} onChange={setMooney} digits={1} />}
+            {isCv && <NumField compact label="Mooney test nhanh" value={mooney} onChange={setMooney} digits={1} />}
             {isCv && canLp152 && (
-              <NumField label={visDoseLabel} value={lp152}
+              <NumField compact label={visDoseLabel} value={lp152}
                 onChange={(v) => { setLp152(v); setLp152Edited(v.trim() !== "") }}
                 hint={lpSuggest ? formatLpSuggestHint(lpSuggest) : null}
                 warn={lpWarn && lpSuggest ? `Lệch gợi ý ${fmt2(lpSuggest.lp152)} quá ± ${fmt2(settings.lp152_dung_sai)}` : null}
@@ -1263,7 +1378,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
                           <td>{!r.la_bot && (
                             <input data-nav-grid="troughs" data-nav-row={rowIdx} data-nav-col="ph" inputMode="decimal" value={phText}
                               onChange={(e) => setEx({ ph: e.target.value, phManual: true })}
-                              onBlur={() => { if (!ex.phManual) return; const n = parseDecimal(phText); if (n != null) setEx({ ph: toInputText(n, 2) }) }}
+                              onBlur={() => { if (!ex.phManual) return; const n = parseDecimal(phText); if (n != null) setEx({ ph: toFixedInputText(n, 2) }) }}
                               title={phBad ? "pH phải trong khoảng 1 – 14" : phWarn && phExpected != null ? `Lệch Parem ${fmt2(phExpected)} quá ± ${fmt2(parem?.ph_dung_sai ?? 0)}` : phMissing ? "Chưa nhập pH đđ" : phExpected != null && !ex.phManual ? `Tự điền theo Parem ${fmt2(phExpected)}` : undefined}
                               className={`h-8 w-20 rounded-lg border px-2 text-sm outline-none focus:border-mod-600 ${phBad || phMissing ? badInput : phWarn ? warnInput : "border-slate-300"}`} />
                           )}
@@ -1345,7 +1460,10 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
                       const isShort = !!line.item_id && shortageItemSet.has(line.item_id)
                       const bq = chemAvgKgPerTon(line.su_dung_kg, quyKho)
                       const isNh3 = slot.slot_code === "nh3_10"
-                      const isHas = slot.slot_code === "has"
+                      const isHas = slot.slot_code === "has" || slot.slot_code === "meta_10"
+                      const autoRuleKg = slot.slot_code === "has" ? autoHasKg : autoMetaKg
+                      const ruleRate = slot.slot_code === "has" ? settings.has_kg_per_tan : settings.meta_kg_per_tan
+                      const ruleBaseKg = slot.slot_code === "has" ? hasBaseQkKg : metaBaseQkKg
                       const isLp = slot.slot_code === "lp152"
                       const isFormic = slot.slot_code === "acid_formic"
                       const currentLotVal = d.loHc || (lotChoices[0]?.lot_no ?? "")
@@ -1381,7 +1499,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
                                   placeholder={formicExpected != null ? fmt2(formicExpected) : "—"}
                                   title={formicExpected != null ? `Parem: ${fmt2(formicExpected)}% ± ${fmt2(parem?.formic_dung_sai ?? 0)}%` : "Nồng độ acid formic (%)"}
                                   onChange={(e) => setCFormic(e.target.value)}
-                                  onBlur={() => { const n = parseDecimal(cFormic); if (n != null) setCFormic(toInputText(n, 3)) }}
+                                  onBlur={() => { const n = parseDecimal(cFormic); if (n != null) setCFormic(toFixedInputText(n, 2)) }}
                                   className={`${cellInput} w-16 ${formicWarn ? warnInput : ""}`}
                                 />
                                 {formicExpected != null && (
@@ -1425,16 +1543,16 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
                                 <input
                                   data-nav-grid="chems" data-nav-row={rowIdx} data-nav-col="qty"
                                   inputMode="decimal"
-                                  value={d.manualKg ? d.qtyText : (autoHasKg > 0 ? toInputText(autoHasKg, 3) : "")}
+                                  value={d.manualKg ? d.qtyText : (autoRuleKg > 0 ? toInputText(autoRuleKg, 3) : "")}
                                   placeholder="Nhập kg"
-                                  onChange={(e) => patchChem("has", { qtyText: e.target.value, manualKg: e.target.value.trim() !== "" })}
+                                  onChange={(e) => patchChem(slot.slot_code, { qtyText: e.target.value, manualKg: e.target.value.trim() !== "" })}
                                   className={`${cellInput} w-28`}
                                 />
-                                {autoHasKg > 0 && (
+                                {autoRuleKg > 0 && (
                                   <span className="block text-[10px] text-slate-500">
-                                    {fmt2(settings.has_kg_per_tan)} kg/t × {fmtKg3(hasBaseQkKg / 1000)} t
+                                    {fmt2(ruleRate)} kg/t × {fmtKg3(ruleBaseKg / 1000)} t
                                     {d.manualKg && (
-                                      <button type="button" onClick={() => patchChem("has", { manualKg: false, qtyText: "" })} className="ml-1 text-brand-700 underline">tự tính</button>
+                                      <button type="button" onClick={() => patchChem(slot.slot_code, { manualKg: false, qtyText: "" })} className="ml-1 text-brand-700 underline">tự tính</button>
                                     )}
                                   </span>
                                 )}

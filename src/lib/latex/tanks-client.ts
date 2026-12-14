@@ -218,6 +218,10 @@ export type AvailableTrip = {
   nh3Cap10Kg: number
   /** Lượng NH3 (quy 10%) của chuyến này đã dùng ở các hồ khác */
   nh3UsedOtherKg: number
+  /** Chuyến có Sản lượng GỐC (file / nhập tay, mn_tu_ho = false) ⇒ KL tối đa = Sản lượng, DRC QLCL khoá theo Sản lượng. */
+  prodLocked: boolean
+  /** Mã các hồ khác đã nhận chuyến này (vd H11). */
+  usedTanks: string[]
 }
 
 /**
@@ -241,7 +245,19 @@ export function latexTripBusinessKey(ngay: string | null | undefined, soXe: stri
   return `${String(ngay || "").slice(0, 10)}|${parseVehicleCode(String(soXe || "")).base_xe.toUpperCase()}|${Number(chuyen) || 1}`
 }
 
-export type ProductionMnValue = { mnTuoi: number; mnDrc: number | null; mnKho: number }
+export type ProductionMnValue = {
+  mnTuoi: number
+  mnDrc: number | null
+  mnKho: number
+  /** Có số Mủ nước GỐC (file / nhập tay): dòng mn_tuoi > 0 và mn_tu_ho = false. Số do hồ ghi (mn_tu_ho) ⇒ false. */
+  goc: boolean
+}
+
+/** Dòng Sản lượng do hồ ghi (chưa có file / nhập tay). Chưa chạy migration 20261273 ⇒ suy theo nguoi_upload. */
+export function isMnFromTank(r: { mn_tu_ho?: boolean | null; nguoi_upload?: string | null }): boolean {
+  if (typeof r.mn_tu_ho === "boolean") return r.mn_tu_ho
+  return (r.nguoi_upload || "") === "Hồ hỗn hợp"
+}
 
 /** Tải tổng KL tươi + DRC QLCL Mủ nước từ bảng Sản lượng (production_records) theo ngày, nhóm theo (xe, chuyến). */
 export async function loadProductionMnForDate(factoryId: string, ngay: string): Promise<Map<string, ProductionMnValue>> {
@@ -249,16 +265,18 @@ export async function loadProductionMnForDate(factoryId: string, ngay: string): 
   if (!ngay) return out
   const { data, error } = await supabase
     .from("production_records")
-    .select("so_xe,chuyen,mn_tuoi,mn_drc,mn_kho")
+    // select("*") để chạy được cả khi chưa có cột mn_tu_ho (migration 20261273)
+    .select("*")
     .eq("factory_id", factoryId)
     .eq("ngay", ngay)
   if (error || !data) return out
-  const agg = new Map<string, { tuoi: number; kho: number; weightedDrc: number; tuoiWithDrc: number }>()
-  for (const r of data as { so_xe: string | null; chuyen: number | null; mn_tuoi: number | null; mn_drc: number | null; mn_kho: number | null }[]) {
+  const agg = new Map<string, { tuoi: number; kho: number; weightedDrc: number; tuoiWithDrc: number; goc: boolean }>()
+  for (const r of data as { so_xe: string | null; chuyen: number | null; mn_tuoi: number | null; mn_drc: number | null; mn_kho: number | null; mn_tu_ho?: boolean | null; nguoi_upload?: string | null }[]) {
     if (!r.so_xe) continue
     const k = `${parseVehicleCode(r.so_xe).base_xe.toUpperCase()}|${Number(r.chuyen) || 1}`
-    const g = agg.get(k) || { tuoi: 0, kho: 0, weightedDrc: 0, tuoiWithDrc: 0 }
+    const g = agg.get(k) || { tuoi: 0, kho: 0, weightedDrc: 0, tuoiWithDrc: 0, goc: false }
     const tuoi = Number(r.mn_tuoi || 0)
+    if (tuoi > 0 && !isMnFromTank(r)) g.goc = true
     const drc = Number(r.mn_drc || 0)
     const kho = Number(r.mn_kho || 0)
     g.tuoi += tuoi
@@ -275,7 +293,7 @@ export async function loadProductionMnForDate(factoryId: string, ngay: string): 
       : g.tuoi > 0 && g.kho > 0
         ? Math.round((g.kho / g.tuoi) * 10000) / 100
         : null
-    out.set(k, { mnTuoi: Math.round(g.tuoi * 100) / 100, mnDrc: drc, mnKho: Math.round(g.kho * 100) / 100 })
+    out.set(k, { mnTuoi: Math.round(g.tuoi * 100) / 100, mnDrc: drc, mnKho: Math.round(g.kho * 100) / 100, goc: g.goc })
   }
   return out
 }
@@ -291,6 +309,13 @@ export async function loadAvailableLatexTrips(factoryId: string, ngay: string, e
   const refs = trips.map((t) => t.ref)
   const used = new Map<string, number>()
   const nh3UsedOther = new Map<string, number>()
+  const tankIdsByRef = new Map<string, Set<string>>()
+  const noteTank = (ref: string, tankId: string | null | undefined) => {
+    if (!tankId) return
+    const set = tankIdsByRef.get(ref) || new Set<string>()
+    set.add(tankId)
+    tankIdsByRef.set(ref, set)
+  }
   for (let i = 0; i < refs.length; i += 200) {
     let q = supabase.from("latex_tank_trucks").select("trip_ref,khoi_luong_kg,nh3_cap_xe_kg,tank_id").eq("factory_id", factoryId).in("trip_ref", refs.slice(i, i + 200))
     if (excludeTankId) q = q.neq("tank_id", excludeTankId)
@@ -301,15 +326,24 @@ export async function loadAvailableLatexTrips(factoryId: string, ngay: string, e
       if (excludeTankId) q2 = q2.neq("tank_id", excludeTankId)
       const fb = await q2
       if (fb.error) throw fb.error
-      for (const r of (fb.data || []) as { trip_ref: string; khoi_luong_kg: number }[]) {
+      for (const r of (fb.data || []) as { trip_ref: string; khoi_luong_kg: number; tank_id?: string }[]) {
         used.set(r.trip_ref, (used.get(r.trip_ref) || 0) + Number(r.khoi_luong_kg || 0))
+        noteTank(r.trip_ref, r.tank_id)
       }
       continue
     }
-    for (const r of (data || []) as { trip_ref: string; khoi_luong_kg: number; nh3_cap_xe_kg?: number | null }[]) {
+    for (const r of (data || []) as { trip_ref: string; khoi_luong_kg: number; nh3_cap_xe_kg?: number | null; tank_id?: string }[]) {
       used.set(r.trip_ref, (used.get(r.trip_ref) || 0) + Number(r.khoi_luong_kg || 0))
+      noteTank(r.trip_ref, r.tank_id)
       nh3UsedOther.set(r.trip_ref, round3((nh3UsedOther.get(r.trip_ref) || 0) + Number(r.nh3_cap_xe_kg || 0)))
     }
+  }
+  // Mã hồ đã nhận chuyến (để ghi "đã đổ Y kg vào H11")
+  const tankName = new Map<string, string>()
+  const allTankIds = [...new Set([...tankIdsByRef.values()].flatMap((s) => [...s]))]
+  for (let i = 0; i < allTankIds.length; i += 200) {
+    const { data } = await supabase.from("latex_tanks").select("id,ma_ho").eq("factory_id", factoryId).in("id", allTankIds.slice(i, i + 200))
+    for (const r of (data || []) as { id: string; ma_ho: string }[]) tankName.set(r.id, r.ma_ho)
   }
   return trips
     .map((trip) => {
@@ -333,6 +367,8 @@ export async function loadAvailableLatexTrips(factoryId: string, ngay: string, e
         nh3CPct,
         nh3Cap10Kg,
         nh3UsedOtherKg: nh3UsedOther.get(trip.ref) || 0,
+        prodLocked: !!prod?.goc,
+        usedTanks: [...(tankIdsByRef.get(trip.ref) || [])].map((id) => tankName.get(id) || "").filter(Boolean).sort(),
       }
     })
     .sort((a, b) => a.trip.so_xe.localeCompare(b.trip.so_xe, "vi", { numeric: true }) || a.trip.chuyen - b.trip.chuyen)
@@ -413,11 +449,11 @@ export type LatexLineSettings = {
 export const DEFAULT_LATEX_SETTINGS: LatexLineSettings = { drc_lech_max: 0.5, he_so_lit_kg: 0.882, qk_lech_pct: 5, lp152_dung_sai: 2 }
 
 /** Cột thêm sau (has_kg_per_tan 20261261, hệ số TSC + NH3 mặc định 20261272) — chưa chạy migration ⇒ ghi bỏ các cột này. */
-const NEW_THRESHOLD_COLS_RE = /has_kg_per_tan|tsc_he_so|nh3_cap_mac_dinh/i
+const NEW_THRESHOLD_COLS_RE = /has_kg_per_tan|tsc_he_so|nh3_cap_mac_dinh|meta_kg_per_tan/i
 function stripNewThresholdCols<T extends Record<string, unknown>>(head: T): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(head)) {
-    if (k === "has_kg_per_tan" || k.startsWith("tsc_he_so") || k === "nh3_cap_mac_dinh_lit") continue
+    if (k === "has_kg_per_tan" || k.startsWith("tsc_he_so") || k === "nh3_cap_mac_dinh_lit" || k === "meta_kg_per_tan") continue
     out[k] = v
   }
   return out
@@ -442,6 +478,7 @@ export async function loadThresholdVersions(factoryId: string): Promise<Threshol
     qk_lech_pct: Number(r.qk_lech_pct),
     lp152_dung_sai: Number(r.lp152_dung_sai),
     has_kg_per_tan: r.has_kg_per_tan == null ? 1.5 : Number(r.has_kg_per_tan),
+    meta_kg_per_tan: r.meta_kg_per_tan == null ? 0.1 : Number(r.meta_kg_per_tan),
     tsc_he_so: readTscFactors(r),
     nh3_cap_mac_dinh_lit: r.nh3_cap_mac_dinh_lit == null ? DEFAULT_NH3_CAP_LIT : Number(r.nh3_cap_mac_dinh_lit),
     ph_dau_rows: phList
@@ -467,6 +504,7 @@ export async function saveThresholdVersion(factoryId: string, v: ThresholdVersio
     qk_lech_pct: v.qk_lech_pct,
     lp152_dung_sai: v.lp152_dung_sai,
     has_kg_per_tan: v.has_kg_per_tan,
+    meta_kg_per_tan: v.meta_kg_per_tan,
     ...tscFactorColumns(v.tsc_he_so),
     nh3_cap_mac_dinh_lit: v.nh3_cap_mac_dinh_lit,
   }
@@ -1543,6 +1581,25 @@ export async function loadNh3XeBalances(ngay: string, soXes: string[]): Promise<
       du_quy10: Number(r.du_quy10) || 0,
       da_tra_quy10: Number(r.da_tra_quy10) || 0,
     })
+  }
+  return out
+}
+
+export type Nh3XePool = { so_xe: string; cap10: number; du_quy10: number; used_other: number }
+
+/**
+ * Bể NH3 (quy 10%) của xe trong ngày đúng công thức máy chủ (latex_tank_save): cấp trong ngày + dư mang sang − đã dùng ở hồ
+ * khác (trừ hồ đang sửa). Chưa chạy migration 20261274 / lỗi ⇒ null (form dùng cách tính cũ).
+ */
+export async function loadNh3XePools(ngay: string, soXes: string[], excludeTankId?: string | null): Promise<Map<string, Nh3XePool> | null> {
+  const out = new Map<string, Nh3XePool>()
+  const xes = [...new Set(soXes.map((x) => String(x || "").trim().toUpperCase()).filter(Boolean))]
+  if (!ngay || xes.length === 0) return out
+  const { data, error } = await supabase.rpc("latex_nh3_xe_pools", { p_ngay: ngay, p_so_xes: xes, p_exclude_tank: excludeTankId || null })
+  if (error) return null
+  for (const r of (data || []) as Array<{ so_xe: string; cap10: number | string; du_quy10: number | string; used_other: number | string }>) {
+    const xe = String(r.so_xe).trim().toUpperCase()
+    out.set(xe, { so_xe: xe, cap10: Number(r.cap10) || 0, du_quy10: Number(r.du_quy10) || 0, used_other: Number(r.used_other) || 0 })
   }
   return out
 }

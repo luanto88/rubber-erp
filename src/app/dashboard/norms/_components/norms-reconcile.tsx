@@ -5,7 +5,7 @@
 // Không ghi gì vào DB. Rule 30.
 
 import { Fragment, useEffect, useMemo, useState } from "react"
-import { AlertTriangle, Calculator, Factory, Fuel, Gauge, Truck } from "lucide-react"
+import { AlertTriangle, Calculator, Factory, Fuel, Gauge, Pencil, Truck } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { hasPermission, type SessionUser } from "@/lib/auth"
 import { getFactoryTodayISO, getFirstDayOfMonthISO } from "@/lib/date-utils"
@@ -18,10 +18,22 @@ import {
   NO_NOTE_KEY,
   loadReconcile,
   recomputeWithExclusion,
+  recomputeWithTag,
+  saveExportTag,
   type MovementDisplay,
   type ReconcileBundle,
 } from "@/lib/norms/reconcile-loader"
-import { NORM_BASIS_LABEL, NORM_UNIT_LABEL, fmtQty, type NormBasis } from "@/lib/norms/types"
+import {
+  EXPORT_LINE_DAY_CHUYEN,
+  NORM_BASIS_LABEL,
+  NORM_SCOPE_LABEL,
+  NORM_UNIT_LABEL,
+  fmtQty,
+  normDbErrorText,
+  type NormBasis,
+  type NormScope,
+} from "@/lib/norms/types"
+import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 import { StatCard, StatGrid } from "@/app/dashboard/_components/doc-ui/stat-card"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
@@ -56,6 +68,39 @@ export function NormsReconcile({ factoryId, user }: { factoryId: string; user: S
   const [exclTarget, setExclTarget] = useState<ExportMovement | null>(null)
   const [exclReason, setExclReason] = useState("")
   const [exclBusy, setExclBusy] = useState(false)
+  // Đợt 5A: phạm vi xem (Toàn nhà máy / NT / TM / GC / Chung) + sửa Mã nguồn gốc / Dây chuyền 1 dòng xuất.
+  const [scope, setScope] = useState<"all" | NormScope>("all")
+  const [tagTarget, setTagTarget] = useState<ExportMovement | null>(null)
+  const [tagKyHieu, setTagKyHieu] = useState("")
+  const [tagDc, setTagDc] = useState("")
+  const [tagReason, setTagReason] = useState("")
+  const [tagBusy, setTagBusy] = useState(false)
+  const [tagError, setTagError] = useState<string | null>(null)
+
+  const openTag = (mv: ExportMovement) => {
+    if (!canExclude) return
+    setTagKyHieu(mv.kyHieu || "")
+    setTagDc(mv.dayChuyen || "")
+    setTagReason("")
+    setTagError(null)
+    setTagTarget(mv)
+  }
+
+  const confirmTag = async () => {
+    if (!bundle || !tagTarget || !tagReason.trim()) return
+    setTagBusy(true)
+    setTagError(null)
+    try {
+      const tag = { kyHieu: tagKyHieu.trim(), dayChuyen: tagDc || null }
+      await saveExportTag(factoryId, tagTarget.id, { ...tag, lyDo: tagReason })
+      setBundle(recomputeWithTag(bundle, tagTarget.id, tag))
+      setTagTarget(null)
+    } catch (e) {
+      setTagError(normDbErrorText(errText(e, "Không lưu được. Kiểm tra đã chạy migration 20261271 chưa.")))
+    } finally {
+      setTagBusy(false)
+    }
+  }
 
   /** Tick lại "Tính định mức" (xoá loại trừ) hoặc mở hộp nhập lý do để bỏ tick. */
   const toggleExport = async (mv: ExportMovement, include: boolean) => {
@@ -145,13 +190,14 @@ export function NormsReconcile({ factoryId, user }: { factoryId: string; user: S
     }
   }
 
-  const lines = useMemo(() => bundle?.result.lines || [], [bundle])
+  const view = bundle ? (scope === "all" ? bundle.result : bundle.scopes[scope]) : null
+  const lines = useMemo(() => view?.lines || [], [view])
   const groups = useMemo(
     () => BASIS_ORDER.map((b) => ({ basis: b, lines: lines.filter((l) => l.basis === b) })).filter((g) => g.lines.length),
     [lines],
   )
   const overCount = lines.filter(isOverNorm).length
-  const t = bundle?.result.totals
+  const t = view?.totals
   const kmTotal = (t?.kmByType || []).reduce((s, x) => s + x.km, 0)
   const COLS = 10
 
@@ -266,6 +312,31 @@ export function NormsReconcile({ factoryId, user }: { factoryId: string; user: S
               Đang xem thử bằng khung NHÁP — số liệu chưa chính thức. Áp dụng khung ở tab Cấu hình định mức trước khi lập báo cáo.
             </div>
           )}
+          <SegmentedTabs<"all" | NormScope>
+            ariaLabel="Phạm vi đối soát"
+            value={scope}
+            onChange={(k) => {
+              setScope(k)
+              setExpanded(new Set())
+            }}
+            items={(["all", "nt", "tm", "gc", "chung"] as const).map((k) => ({
+              key: k,
+              label: k === "all" ? "Toàn nhà máy" : NORM_SCOPE_LABEL[k],
+            }))}
+          />
+          {scope !== "all" && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              {scope === "chung"
+                ? "Chỉ tiêu chung toàn nhà máy (Điện, Nước, XLNT, Xe nâng…): định mức tính trên toàn bộ thành phẩm / nguyên liệu, thực tế không tách nguồn."
+                : `Cơ sở tính + xuất kho thuộc ${NORM_SCOPE_LABEL[scope]} — theo nguồn lô / Mã nguồn gốc. Dầu CS, Sút phân bổ thực tế theo tỷ lệ định mức cho phép.${scope === "nt" ? " Kiểm kê tồn xưởng tính ở NT." : ""}`}
+            </div>
+          )}
+          {bundle.scopes.checks.length > 0 && (
+            <div className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+              Tổng các phạm vi lệch toàn nhà máy ở: {bundle.scopes.checks.map((c) => `${c.itemName} (${c.field === "allowed" ? "định mức" : "thực tế"})`).join(", ")} — báo bộ phận IT.
+            </div>
+          )}
           <StatGrid cols={4}>
             <StatCard icon={Factory} label="Thành phẩm nhập (tấn)" value={fmt(t.tpTons, 3)} sub={t.tpTonsNoNorm > 0 ? `${fmt(t.tpTonsNoNorm, 3)} tấn không có định mức` : undefined} />
             <StatCard icon={Fuel} label="NL quy khô / tươi (tấn)" value={fmt(t.nlKhoTons, 3)} sub={`Tươi ${fmt(t.nlTuoiTons, 3)}`} />
@@ -328,6 +399,7 @@ export function NormsReconcile({ factoryId, user }: { factoryId: string; user: S
                           movementInfo={bundle.movementInfo}
                           canExclude={canExclude && !exclBusy}
                           onToggleExport={(mv, inc) => void toggleExport(mv, inc)}
+                          onEditTag={canExclude ? openTag : undefined}
                         />
                       ))}
                     </Fragment>
@@ -339,7 +411,8 @@ export function NormsReconcile({ factoryId, user }: { factoryId: string; user: S
           </div>
 
           <OutsideSection
-            rows={bundle.result.outside}
+            rows={view?.outside || []}
+            onEditTag={canExclude ? openTag : undefined}
             movementInfo={bundle.movementInfo}
             canExclude={canExclude && !exclBusy}
             onToggleExport={(mv, inc) => void toggleExport(mv, inc)}
@@ -380,6 +453,64 @@ export function NormsReconcile({ factoryId, user }: { factoryId: string; user: S
           </label>
         </ModalShell>
       )}
+
+      {tagTarget && (
+        <ModalShell
+          title="Sửa Mã nguồn gốc / Dây chuyền dòng xuất"
+          onClose={() => setTagTarget(null)}
+          maxWidth="md"
+          footer={
+            <div className="flex justify-end gap-2">
+              <button type="button" className={btnCls} onClick={() => setTagTarget(null)}>
+                Huỷ
+              </button>
+              <button type="button" className={btnPrimaryCls} disabled={tagBusy || !tagReason.trim()} onClick={() => void confirmTag()}>
+                {tagBusy ? "Đang lưu…" : "Lưu"}
+              </button>
+            </div>
+          }
+        >
+          <p className="text-sm text-slate-700">
+            Dòng xuất {bundle?.movementInfo[tagTarget.id]?.documentCode || ""} ngày {fmtDate(tagTarget.ngay)} — {fmt(tagTarget.qty, 3)}. Chỉ đổi cách tính
+            định mức (phạm vi NT / TM / GC), không đổi phiếu kho. Áp dụng cho mọi báo cáo có ngày này.
+          </p>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-slate-600">Mã nguồn gốc</span>
+              <select className={inputCls} value={tagKyHieu} onChange={(e) => setTagKyHieu(e.target.value)}>
+                <option value="">(Trống = Nông trường)</option>
+                {[...new Set([...noteOptions, ...(tagKyHieu ? [tagKyHieu] : [])])].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-slate-600">Dây chuyền</span>
+              <select className={inputCls} value={tagDc} onChange={(e) => setTagDc(e.target.value)}>
+                <option value="">(Trống = Mủ tạp)</option>
+                {EXPORT_LINE_DAY_CHUYEN.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label className="mt-3 block space-y-1">
+            <span className="text-xs font-semibold text-slate-600">Lý do *</span>
+            <textarea
+              className={`${inputCls} h-20 py-2`}
+              value={tagReason}
+              onChange={(e) => setTagReason(e.target.value)}
+              placeholder="vd Xuất bọc cho lô thu mua TM, phiếu ghi thiếu Mã nguồn gốc"
+              autoFocus
+            />
+          </label>
+          {tagError && <p className="mt-2 text-sm font-semibold text-red-700">{tagError}</p>}
+        </ModalShell>
+      )}
     </div>
   )
 }
@@ -389,11 +520,13 @@ function ExportLinesTable({
   movementInfo,
   canExclude,
   onToggle,
+  onEditTag,
 }: {
   lines: ExportMovement[]
   movementInfo: Record<string, MovementDisplay>
   canExclude: boolean
   onToggle: (mv: ExportMovement, include: boolean) => void
+  onEditTag?: (mv: ExportMovement) => void
 }) {
   if (!lines.length) return null
   const sorted = [...lines].sort((a, b) => a.ngay.localeCompare(b.ngay))
@@ -405,6 +538,7 @@ function ExportLinesTable({
           <th>Ngày</th>
           <th>Phiếu xuất</th>
           <th>Ghi chú</th>
+          <th>Mã nguồn gốc · Dây chuyền</th>
           <th className="text-right">Số lượng</th>
         </tr>
       </thead>
@@ -448,6 +582,21 @@ function ExportLinesTable({
                 {info?.note || ""}
                 {mv.excludedReason && <div className="font-semibold text-amber-800">Bỏ tick: {mv.excludedReason}</div>}
               </td>
+              <td className="whitespace-nowrap text-xs" onClick={(e) => e.stopPropagation()}>
+                <span className="font-code font-semibold">{mv.kyHieu || "NT"}</span>
+                <span className="text-slate-500"> · {mv.dayChuyen || "Mủ tạp"}</span>
+                {mv.tagged && <span className="ml-1 text-[10px] font-semibold text-violet-700">(đã sửa)</span>}
+                {onEditTag && (
+                  <button
+                    type="button"
+                    className="ml-1.5 inline-flex rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-brand-700"
+                    title="Sửa Mã nguồn gốc / Dây chuyền (tách định mức NT / TM / GC)"
+                    onClick={() => onEditTag(mv)}
+                  >
+                    <Pencil size={12} />
+                  </button>
+                )}
+              </td>
               <td className="text-right tabular-nums">{fmt(mv.qty, 3)}</td>
             </tr>
           )
@@ -463,12 +612,14 @@ function OutsideSection({
   canExclude,
   onToggleExport,
   categoriesConfigured,
+  onEditTag,
 }: {
   rows: OutsideRow[]
   movementInfo: Record<string, MovementDisplay>
   canExclude: boolean
   onToggleExport: (mv: ExportMovement, include: boolean) => void
   categoriesConfigured: boolean
+  onEditTag?: (mv: ExportMovement) => void
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set())
   const COLS = 6
@@ -523,7 +674,7 @@ function OutsideSection({
                         canExpand={r.exportLines.length > 0}
                         colSpan={COLS}
                         detail={
-                          <ExportLinesTable lines={r.exportLines} movementInfo={movementInfo} canExclude={canExclude} onToggle={onToggleExport} />
+                          <ExportLinesTable lines={r.exportLines} movementInfo={movementInfo} canExclude={canExclude} onToggle={onToggleExport} onEditTag={onEditTag} />
                         }
                       >
                         <td className="text-xs text-slate-600">{r.group}</td>
@@ -553,6 +704,7 @@ function LineRow({
   movementInfo,
   canExclude,
   onToggleExport,
+  onEditTag,
 }: {
   line: ReconcileLine
   expanded: boolean
@@ -561,6 +713,7 @@ function LineRow({
   movementInfo: Record<string, MovementDisplay>
   canExclude: boolean
   onToggleExport: (mv: ExportMovement, include: boolean) => void
+  onEditTag?: (mv: ExportMovement) => void
 }) {
   const over = isOverNorm(l)
   const unitText = `${NORM_UNIT_LABEL[l.unit]}`
@@ -609,7 +762,7 @@ function LineRow({
           {l.exportLines.length > 0 && (
             <div>
               <div className="mb-1 text-xs font-bold text-slate-600">Dòng xuất kho trong kỳ — bỏ tick dòng không dùng cho sản xuất</div>
-              <ExportLinesTable lines={l.exportLines} movementInfo={movementInfo} canExclude={canExclude} onToggle={onToggleExport} />
+              <ExportLinesTable lines={l.exportLines} movementInfo={movementInfo} canExclude={canExclude} onToggle={onToggleExport} onEditTag={onEditTag} />
             </div>
           )}
         </div>

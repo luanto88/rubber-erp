@@ -42,6 +42,9 @@ export type InventoryDocumentPdfInput = {
     lot_no: string | null
     expiry_date: string | null
     line_notes: string | null
+    /** Đợt 5A (migration 20261271): Mã nguồn gốc / Dây chuyền dòng xuất — có ở ít nhất 1 dòng ⇒ in thêm cột. */
+    ky_hieu_kt?: string | null
+    day_chuyen?: string | null
   }>
   /** URL QR in góc phải trên (trang chi tiết phiếu). */
   qrUrl?: string | null
@@ -183,12 +186,14 @@ async function buildInventoryDocumentDoc(input: InventoryDocumentPdfInput) {
   })
   y += cardH + 3
 
-  // Bảng vật tư
+  // Bảng vật tư (+ cột "Nguồn gốc · DC" khi có dòng ghi Mã nguồn gốc / Dây chuyền — Đợt 5A)
+  const hasTag = input.lines.some((l) => (l.ky_hieu_kt || "").trim() || (l.day_chuyen || "").trim())
+  const tagText = (l: InventoryDocumentPdfInput["lines"][number]) => [(l.ky_hieu_kt || "").trim() || "NT", (l.day_chuyen || "").trim() || "Mủ tạp"].join(" · ")
   autoTable(doc, {
     startY: y,
     margin: { left: MARGIN, right: MARGIN },
     theme: "grid",
-    head: [["STT", "Mã vật tư", "Tên vật tư", "Đơn vị", "Số lượng", "Số lô", "Hạn sử dụng", "Ghi chú"]],
+    head: [["STT", "Mã vật tư", "Tên vật tư", "Đơn vị", "Số lượng", "Số lô", "Hạn sử dụng", ...(hasTag ? ["Nguồn gốc · DC"] : []), "Ghi chú"]],
     body: input.lines.length
       ? input.lines.map((line, idx) => [
           String(idx + 1),
@@ -198,21 +203,34 @@ async function buildInventoryDocumentDoc(input: InventoryDocumentPdfInput) {
           Number(line.quantity || 0).toLocaleString("vi-VN"),
           line.lot_no || "",
           fmtDate(line.expiry_date),
+          ...(hasTag ? [tagText(line)] : []),
           line.line_notes || "",
         ])
-      : [[{ content: "Phiếu chưa có dòng vật tư", colSpan: 8, styles: { halign: "center", textColor: GRAY } }]],
+      : [[{ content: "Phiếu chưa có dòng vật tư", colSpan: hasTag ? 9 : 8, styles: { halign: "center", textColor: GRAY } }]],
     styles: { font: PDF_FONT_NAME, fontSize: 7.5, cellPadding: 1.2, textColor: INK, lineColor: BORDER, lineWidth: 0.2 },
     headStyles: { fillColor: [241, 245, 249], textColor: INK, fontStyle: "normal" },
-    columnStyles: {
-      0: { cellWidth: 9, halign: "center" },
-      1: { cellWidth: 24 },
-      2: { cellWidth: 52 },
-      3: { cellWidth: 14 },
-      4: { cellWidth: 18, halign: "right" },
-      5: { cellWidth: 20 },
-      6: { cellWidth: 20 },
-      7: { cellWidth: "auto" },
-    },
+    columnStyles: hasTag
+      ? {
+          0: { cellWidth: 9, halign: "center" },
+          1: { cellWidth: 22 },
+          2: { cellWidth: 40 },
+          3: { cellWidth: 12 },
+          4: { cellWidth: 16, halign: "right" },
+          5: { cellWidth: 17 },
+          6: { cellWidth: 18 },
+          7: { cellWidth: 24 },
+          8: { cellWidth: "auto" },
+        }
+      : {
+          0: { cellWidth: 9, halign: "center" },
+          1: { cellWidth: 24 },
+          2: { cellWidth: 52 },
+          3: { cellWidth: 14 },
+          4: { cellWidth: 18, halign: "right" },
+          5: { cellWidth: 20 },
+          6: { cellWidth: 20 },
+          7: { cellWidth: "auto" },
+        },
     rowPageBreak: "avoid",
   })
   y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 3

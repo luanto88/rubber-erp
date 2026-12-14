@@ -13,7 +13,7 @@ import { loadGradeConfig } from "@/lib/product-grade-client"
 import { resolveFactoryPrefix } from "@/lib/product-grade"
 import { getLoaiCSRByDayChuyen } from "@/lib/product-lot-config"
 import { LINE_MU_NUOC } from "@/lib/storage-status"
-import { fmt2, parseDecimal, toInputText } from "@/lib/latex/num"
+import { fmt2, parseDecimal, toInputText, toFixedInputText } from "@/lib/latex/num"
 import type { ParemGroup, ParemVersion } from "@/lib/latex/parem"
 import {
   DEFAULT_NH3_CAP_LIT,
@@ -62,6 +62,7 @@ type ThresholdDraft = {
   qkLech: string
   lpTol: string
   hasRate: string
+  metaRate: string
   nh3Cap: string
   /** Hệ số TSC → DRC dạng chuỗi nhập: tsc[kind][group] */
   tsc: Record<TscKind, Record<TscGroup, string>>
@@ -78,6 +79,7 @@ const toThresholdDraft = (v: ThresholdVersion, isNew = false): ThresholdDraft =>
   qkLech: toInputText(v.qk_lech_pct),
   lpTol: toInputText(v.lp152_dung_sai),
   hasRate: toInputText(v.has_kg_per_tan ?? 1.5, 2),
+  metaRate: toInputText(v.meta_kg_per_tan ?? 0.1, 2),
   nh3Cap: toInputText(v.nh3_cap_mac_dinh_lit ?? DEFAULT_NH3_CAP_LIT, 2),
   tsc: {
     xe: { nt: toInputText(pickTscFactor(v, "nt", "xe"), 4), tm: toInputText(pickTscFactor(v, "tm", "xe"), 4), gc: toInputText(pickTscFactor(v, "gc", "xe"), 4) },
@@ -85,8 +87,8 @@ const toThresholdDraft = (v: ThresholdVersion, isNew = false): ThresholdDraft =>
   },
   phRows: (v.ph_dau_rows || []).map((r) => ({
     csr_codes: r.csr_codes.map(normalizeCsrCode).filter(Boolean),
-    phMin: toInputText(r.ph_min),
-    phSauHasMin: r.ph_sau_has_min == null ? "" : toInputText(r.ph_sau_has_min),
+    phMin: toFixedInputText(r.ph_min, 2),
+    phSauHasMin: r.ph_sau_has_min == null ? "" : toFixedInputText(r.ph_sau_has_min, 2),
     allowNh3: r.cho_bo_sung_nh3,
   })),
 })
@@ -119,7 +121,7 @@ const toParemDraft = (v: ParemVersion, isNew = false): ParemDraft => ({
   phTol: toInputText(v.ph_dung_sai),
   tgttTol: toInputText(v.tgtt_dung_sai_gio),
   foTol: toInputText(v.formic_dung_sai, 3),
-  ph: v.ph_rows.map((r) => ({ nhom: r.nhom, tu: toInputText(r.tgtt_tu), den: toInputText(r.tgtt_den), v: toInputText(r.ph_dd) })),
+  ph: v.ph_rows.map((r) => ({ nhom: r.nhom, tu: toInputText(r.tgtt_tu), den: toInputText(r.tgtt_den), v: toFixedInputText(r.ph_dd, 2) })),
   fo: v.formic_rows.map((r) => ({ nhom: r.nhom, tu: toInputText(r.ph_tu), den: toInputText(r.ph_den), v: toInputText(r.c_pct, 3) })),
 })
 
@@ -221,6 +223,7 @@ export function LatexLineSettingsTab({ factoryId, canManage, userId }: { factory
     const qk = parseDecimal(thDraft.qkLech)
     const lp = parseDecimal(thDraft.lpTol)
     const hasRate = parseDecimal(thDraft.hasRate)
+    const metaRate = parseDecimal(thDraft.metaRate)
     const nh3Cap = parseDecimal(thDraft.nh3Cap)
     const tscF: TscFactors = { xe: { nt: 0, tm: 0, gc: 0 }, ho: { nt: 0, tm: 0, gc: 0 } }
     for (const kind of ["xe", "ho"] as TscKind[]) {
@@ -237,8 +240,8 @@ export function LatexLineSettingsTab({ factoryId, canManage, userId }: { factory
       setMsg({ ok: false, text: "NH3 cấp mặc định / xe không hợp lệ." })
       return
     }
-    if (!thDraft.ap_dung_tu || drc == null || drc < 0 || heSo == null || heSo <= 0 || qk == null || qk < 0 || lp == null || lp < 0 || hasRate == null || hasRate < 0) {
-      setMsg({ ok: false, text: "Kiểm tra lại ngày áp dụng và các ngưỡng kiểm hồ (số hợp lệ, hệ số > 0, HAS ≥ 0)." })
+    if (!thDraft.ap_dung_tu || drc == null || drc < 0 || heSo == null || heSo <= 0 || qk == null || qk < 0 || lp == null || lp < 0 || hasRate == null || hasRate < 0 || metaRate == null || metaRate < 0) {
+      setMsg({ ok: false, text: "Kiểm tra lại ngày áp dụng và các ngưỡng kiểm hồ (số hợp lệ, hệ số > 0, HAS / Meta ≥ 0)." })
       return
     }
     const phRows: PhDauRuleRow[] = []
@@ -279,6 +282,7 @@ export function LatexLineSettingsTab({ factoryId, canManage, userId }: { factory
           qk_lech_pct: qk,
           lp152_dung_sai: lp,
           has_kg_per_tan: hasRate,
+          meta_kg_per_tan: metaRate,
           tsc_he_so: tscF,
           nh3_cap_mac_dinh_lit: nh3Cap,
           ph_dau_rows: phRows,
@@ -464,7 +468,7 @@ export function LatexLineSettingsTab({ factoryId, canManage, userId }: { factory
             <input inputMode="decimal" disabled={!editable} value={d.drcLech} onChange={(e) => patchTh({ drcLech: e.target.value })} className={inputCls} />
           </label>
           <label className="block">
-            <span className="mb-1 block text-xs font-bold text-slate-600">Hệ số lít → kg (QK hồ)</span>
+            <span className="mb-1 block text-xs font-bold text-slate-600">Hệ số lít → kg (chỉ hồ cũ nhập DRC thẳng)</span>
             <input inputMode="decimal" disabled={!editable} value={d.heSo} onChange={(e) => patchTh({ heSo: e.target.value })} className={inputCls} />
           </label>
           <label className="block">
@@ -478,6 +482,10 @@ export function LatexLineSettingsTab({ factoryId, canManage, userId }: { factory
           <label className="block">
             <span className="mb-1 block text-xs font-bold text-slate-600">Định mức HAS CV50/60 (kg/tấn)</span>
             <input inputMode="decimal" disabled={!editable} value={d.hasRate} onChange={(e) => patchTh({ hasRate: e.target.value })} className={inputCls} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold text-slate-600">Meta 10% (kg / tấn QK hồ)</span>
+            <input inputMode="decimal" disabled={!editable} value={d.metaRate} onChange={(e) => patchTh({ metaRate: e.target.value })} className={inputCls} />
           </label>
           <label className="block">
             <span className="mb-1 block text-xs font-bold text-slate-600">NH3 cấp mặc định / xe / ngày (lít)</span>
@@ -764,7 +772,7 @@ export function LatexLineSettingsTab({ factoryId, canManage, userId }: { factory
               {thVersions.map((v) => {
                 const isLatest = v.id === latestThId
                 const isOpen = thExpanded === v.id && !thDraft?.isNew
-                const phSummary = v.ph_dau_rows.map((r) => `${r.csr_codes.join("/")}: ≥${r.ph_min}${r.ph_sau_has_min != null ? ` (HAS ≥${r.ph_sau_has_min})` : ""}`).join(" · ")
+                const phSummary = v.ph_dau_rows.map((r) => `${r.csr_codes.join("/")}: ≥${fmt2(r.ph_min)}${r.ph_sau_has_min != null ? ` (HAS ≥${fmt2(r.ph_sau_has_min)})` : ""}`).join(" · ")
                 return (
                   <Fragment key={v.id}>
                     <ExpandableRow colSpan={5} canExpand expanded={isOpen} onToggle={() => toggleThRow(v.id)}

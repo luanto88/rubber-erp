@@ -19,16 +19,24 @@ const ITEM_COLS =
 const VERSION_COLS =
   "id,factory_id,nam,code,name,decision_no,decision_date,effective_from,effective_to,status,ghi_chu,applied_at,created_at"
 
+// Đợt 5A (migration 20261271): chế độ tách nguồn — chưa chạy migration ⇒ đọc bộ cột cũ.
+const ITEM_COLS_5A = `${ITEM_COLS},allocation_mode,split_by_csr`
+
 export async function loadNormItems(factoryId: string): Promise<NormItem[]> {
-  return fetchAllPaginated<NormItem>((from, to) =>
-    supabase
-      .from("tech_norm_items")
-      .select(ITEM_COLS)
-      .eq("factory_id", factoryId)
-      .order("sort_order")
-      .order("id")
-      .range(from, to),
-  )
+  const load = (cols: string) =>
+    fetchAllPaginated<NormItem>((from, to) =>
+      supabase.from("tech_norm_items").select(cols).eq("factory_id", factoryId).order("sort_order").order("id").range(from, to) as unknown as PromiseLike<{
+        data: NormItem[] | null
+        error: unknown
+      }>,
+    )
+  try {
+    return await load(ITEM_COLS_5A)
+  } catch (e) {
+    const msg = e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e)
+    if (/allocation_mode|split_by_csr|schema cache|does not exist/i.test(msg)) return load(ITEM_COLS)
+    throw e
+  }
 }
 
 export async function loadNormVersions(factoryId: string): Promise<NormVersion[]> {

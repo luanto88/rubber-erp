@@ -321,10 +321,22 @@ function body8a(ctx: Ctx, input: NormReportPdfInput) {
     text(ctx, `Đã gồm xuất kho bù ngày ${fmtDateVN(e.ngay)}: ${nf(tons(e.kg), 3)} tấn ${e.csr} (${TP_NGUON_LABEL[e.nguon as keyof typeof TP_NGUON_LABEL] || e.nguon})${e.ghiChu ? ` — ${e.ghiChu}` : ""}.`, { size: 7.5, color: GRAY })
 
   text(ctx, "4. SỬ DỤNG VẬT TƯ HÓA CHẤT CHẾ BIẾN", { bold: true, size: 9.5, keepWithNext: KEEP_SECTION + 8 })
-  const ng = (k: string) => nf(tons(d.tpByNguon[k]), 3)
-  text(ctx, `4.1 Thành phẩm Công ty: ${ng("cong_ty")} tấn   ·   4.2 Gia công: ${ng("gia_cong")} tấn   ·   4.3 Thu mua: ${ng("thu_mua")} tấn`, { size: 8 })
-  text(ctx, "Định mức cho phép đã cộng theo từng nguồn; thực tế xuất kho không tách được theo nguồn nên ghi ở tổng.", { size: 7.5, color: GRAY })
-  compareTable(ctx, d.sec4)
+  // Đợt 5A: snapshot có phạm vi ⇒ 4.1 NT · 4.2 TM · 4.3 GC · 4.x Chung (phạm vi rỗng không in); cũ ⇒ 1 bảng gộp.
+  const scoped4 = (d.scoped || []).filter((x) => x.sec4.length)
+  if (d.scoped) {
+    if (!scoped4.length) text(ctx, "Không có chỉ tiêu có định mức trong kỳ.", { size: 8, color: GRAY })
+    scoped4.forEach((x, i) => {
+      const tp = x.scope === "chung" ? "định mức tính trên toàn bộ thành phẩm" : `thành phẩm ${nf(x.tpTons, 3)} tấn`
+      text(ctx, `4.${i + 1} ${x.label} — ${tp}`, { bold: true, size: 8.5, keepWithNext: KEEP_SECTION })
+      compareTable(ctx, x.sec4)
+    })
+    text(ctx, "Thực tế theo Mã nguồn gốc dòng phiếu xuất (trống = Nông trường); Dầu cao su, Sút phân bổ theo tỷ lệ định mức cho phép.", { size: 7.5, color: GRAY })
+  } else {
+    const ng = (k: string) => nf(tons(d.tpByNguon[k]), 3)
+    text(ctx, `4.1 Thành phẩm Công ty: ${ng("cong_ty")} tấn   ·   4.2 Gia công: ${ng("gia_cong")} tấn   ·   4.3 Thu mua: ${ng("thu_mua")} tấn`, { size: 8 })
+    text(ctx, "Định mức cho phép đã cộng theo từng nguồn; thực tế xuất kho không tách được theo nguồn nên ghi ở tổng.", { size: 7.5, color: GRAY })
+    compareTable(ctx, d.sec4)
+  }
 
   text(ctx, "5. TIÊU THỤ ĐIỆN NƯỚC", { bold: true, size: 9.5, keepWithNext: KEEP_SECTION })
   compareTable(ctx, d.sec5)
@@ -333,7 +345,17 @@ function body8a(ctx: Ctx, input: NormReportPdfInput) {
   const km = d.kmByType.filter((k) => k.km > 0).map((k) => `${k.vehicleType} ${nf(k.km, 0)} km`).join(" · ")
   text(ctx, `- Số km vận chuyển: ${km || "không có"}`, { size: 8 })
   text(ctx, `- Quy khô nguyên liệu nông trường (theo bộ lọc mã nguồn gốc của kỳ): ${nf(d.nlKhoTons, 4)} tấn`, { size: 8 })
-  compareTable(ctx, d.sec6)
+  const scoped6 = (d.scoped || []).filter((x) => x.sec6.length)
+  if (d.scoped) {
+    if (!scoped6.length) text(ctx, "Không có chỉ tiêu có định mức trong kỳ.", { size: 8, color: GRAY })
+    scoped6.forEach((x, i) => {
+      const base = x.scope === "chung" ? "toàn nhà máy" : `NL khô ${nf(x.nlKhoTons, 3)} tấn · TP ${nf(x.tpTons, 3)} tấn`
+      text(ctx, `6.${i + 1} ${x.label} — ${base}`, { bold: true, size: 8.5, keepWithNext: KEEP_SECTION })
+      compareTable(ctx, x.sec6)
+    })
+  } else {
+    compareTable(ctx, d.sec6)
+  }
 
   text(ctx, "7. HỆ THỐNG XỬ LÝ NƯỚC THẢI VÀ CHỈ TIÊU KHÁC", { bold: true, size: 9.5, keepWithNext: KEEP_SECTION })
   compareTable(ctx, d.sec7)

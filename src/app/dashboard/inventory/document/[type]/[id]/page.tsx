@@ -186,6 +186,8 @@ export default function InventoryDocumentDetailPage() {
         lot_no: l.lot_no,
         expiry_date: l.expiry_date,
         line_notes: l.line_notes,
+        ky_hieu_kt: l.ky_hieu_kt ?? null,
+        day_chuyen: l.day_chuyen ?? null,
       })),
       qrUrl: detailUrl || null,
     }

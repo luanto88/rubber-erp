@@ -45,6 +45,8 @@ export type F04TruckItem = {
   nguon_goc: string
   doi: number[]
   khoi_luong_kg: number
+  /** Gam còn lại sau đốt 10 g (NULL = dữ liệu cũ nhập thẳng DRC). */
+  tsc_nm_g: number | null
   drc_nha_may_pct: number | null
   drc_qlcl_pct: number | null
   quy_kho_nm_kg: number
@@ -88,6 +90,8 @@ export type F04TankData = {
   nguon_goc: string
   chung_nhan: string | null
   the_tich_lit: number | null
+  /** Gam còn lại sau đốt 10 g mủ hồ (NULL = dữ liệu cũ). */
+  tsc_ho_g: number | null
   drc_ho_pct: number | null
   c_formic_pct: number | null
   ph_dau: number | null
@@ -206,7 +210,36 @@ export function tankStirRestMinutes(csr: string | null | undefined, theTichLit: 
 }
 
 /**
- * Tính Quy khô hồ (kg) = Thể tích (lít) × DRC hồ (%) / 100 × hệ số lít/kg;
+ * Quy khô hồ (kg) — nguồn DUY NHẤT (form, F04, F14, PDF):
+ * - Hồ có TSC: DRC hồ đã nhân hệ số hồ (0,882) ⇒ QK = lít × DRC / 100 (không nhân hệ số lít → kg lần 2).
+ * - Hồ cũ nhập thẳng DRC (không TSC): QK = lít × DRC / 100 × hệ số lít → kg.
+ * Thiếu thể tích / DRC ⇒ null.
+ */
+export function tankQkHoKg(input: {
+  theTichLit: number | null | undefined
+  tscHoG: number | null | undefined
+  drcHoPct: number | null | undefined
+  heSoLitKg: number | null | undefined
+}): number | null {
+  const v = Number(input.theTichLit)
+  const drc = Number(input.drcHoPct)
+  if (input.theTichLit == null || input.drcHoPct == null || !(v > 0) || !(drc > 0) || !Number.isFinite(v) || !Number.isFinite(drc)) return null
+  const hasTsc = input.tscHoG != null && Number(input.tscHoG) > 0
+  if (hasTsc) return r2((v * drc) / 100)
+  const k = Number(input.heSoLitKg)
+  return r2(((v * drc) / 100) * (Number.isFinite(k) && k > 0 ? k : 1))
+}
+
+/** Lượng Meta 10% tự tính (kg) = định mức kg/tấn × QK (kg) / 1000. */
+export function calcMetaKg(rateKgPerTan: number | null | undefined, qkKg: number | null | undefined): number {
+  const rate = Number(rateKgPerTan ?? 0)
+  const qk = Number(qkKg ?? 0)
+  if (!(rate > 0) || !(qk > 0) || !Number.isFinite(rate) || !Number.isFinite(qk)) return 0
+  return Math.round(rate * (qk / 1000) * 1000) / 1000
+}
+
+/**
+ * @deprecated Dùng tankQkHoKg. Tính Quy khô hồ (kg) = Thể tích (lít) × DRC hồ (%) / 100 × hệ số lít/kg;
  * nếu chưa nhập thể tích hoặc DRC hồ thì fallback về QK NM (tổng các xe).
  */
 export function calcTankQkHoKg(

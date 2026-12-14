@@ -21,6 +21,8 @@ export type ThresholdVersion = {
   lp152_dung_sai: number
   /** Định mức HAS cho CV50/CV60 (kg / tấn quy khô), đổi được theo mùa qua phiên bản ngày áp dụng. */
   has_kg_per_tan: number
+  /** Định mức Meta 10% (kg / tấn quy khô hồ), mọi chủng loại (20261273). */
+  meta_kg_per_tan: number
   /** Hệ số TSC → DRC theo nhóm nguồn, riêng xe và hồ (20261272). DRC = g / 10 × 100 × hệ số. */
   tsc_he_so: TscFactors
   /** NH3 (lít thực pha) cấp mặc định / xe / ngày trước khi trừ phần dư chưa trả (20261272). */
@@ -57,6 +59,7 @@ export const DEFAULT_THRESHOLD_VERSION: ThresholdVersion = {
   qk_lech_pct: 5,
   lp152_dung_sai: 2,
   has_kg_per_tan: 1.5,
+  meta_kg_per_tan: 0.1,
   tsc_he_so: DEFAULT_TSC_FACTORS,
   nh3_cap_mac_dinh_lit: DEFAULT_NH3_CAP_LIT,
   ph_dau_rows: DEFAULT_PH_DAU_ROWS,

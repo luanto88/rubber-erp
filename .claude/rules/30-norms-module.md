@@ -190,4 +190,20 @@ Còn: GĐ2b ghi đồng hồ offline. Báo cáo ngày 55/46 đã làm ở Kho v�
 - `src/lib/norms/types.ts`: `NormSourceGroup`, `NormScope`, `normGroupFromKyHieu`, `normGroupOf`, `EXPORT_LINE_DAY_CHUYEN`, nhãn.
 - Form Xuất kho: mỗi dòng có "Mã nguồn gốc" (`RequiredNoteSelect`, trống = NT) + "Dây chuyền" + "Áp cho cả phiếu"; chỉ gửi 2 cột khi có
   giá trị (chưa chạy migration vẫn lưu được phiếu thường). Chi tiết phiếu xuất hiện 2 cột khi có dòng đã ghi. PDF A5 CHƯA in.
-- Còn lại (bước 4–8): `.claude/plans/ban-giao-dot5a-buoc4-8-2026-12-13.md`.
+- Bước 4–8 (2026-12-14, test PASS bước 3, 4, 5, 7, 8 — bước 6 N/A, không migration mới):
+  - Phân phạm vi (`computeReconciliationScopes`, compute.ts; Σ 4 phạm vi = toàn nhà máy, `checks` liệt kê lệch): TP / Thay bọc theo
+    `normGroupOf({ kyHieu: lots.ghi_chu, nguon })`; NL theo `ghi_chu` + `ma_nguon`; Km theo `ghi_chu` chuyến Điều xe; dòng xuất kho theo
+    tag `tech_norm_export_tags` > `inventory_document_lines.ky_hieu_kt` > nguồn gốc hồ (phiếu X-HO, `latex_tanks.chem_issue_doc_id`) > NT.
+    Chỉ tiêu `allocation_mode = chung` + mọi chỉ tiêu đồng hồ ⇒ chỉ phạm vi Chung (toàn bộ cơ sở + đồng hồ + kiểm kê của chính nó);
+    kiểm kê tồn xưởng chỉ tiêu khác ⇒ NT (`skipFloor` ở TM/GC); `phan_bo_dinh_muc` (Dầu CS, Sút) ⇒ thực tế chia theo tỷ lệ cho phép
+    (Σ cho phép = 0 / dòng bỏ tick ⇒ NT). `theo_ho_mu_nuoc` hiện xử lý như `theo_phieu_xuat` (sổ hồ = Pha 2B).
+  - `loadNormItems` đọc thêm `allocation_mode`, `split_by_csr` (chưa có cột ⇒ bộ cột cũ). `ReconcileBundle.scopes`; `recomputeWithTag`,
+    `saveExportTag` (reconcile-loader.ts).
+  - Tab Đối soát: SegmentedTabs Toàn nhà máy · NT · TM · GC · Chung; dòng xổ phiếu xuất có cột "Mã nguồn gốc · Dây chuyền" + bút sửa
+    (`norms.report`, lý do bắt buộc, ngày khoá ⇒ lỗi NORM_DAY_LOCKED) ⇒ tính lại tại chỗ.
+  - Snapshot `scopes?` (report-types / report-loader `buildReportSnapshot(..., { withScopes })`): bộ mới có; trang chi tiết kiểm "dữ liệu
+    đã đổi" dựng lại với `withScopes: !!batch.snapshot.scopes` ⇒ hash báo cáo cũ không đổi. Mẫu 8A (có scopes): mục 4 = 4.1 NT · 4.2 TM ·
+    4.3 GC · 4.x Chung, mục 6 = 6.1…; phạm vi rỗng không in; mục 5, 7, 9, 10 như cũ.
+  - Phiếu xuất A5 in cột "Nguồn gốc · DC" khi có dòng ghi (inventory-document-pdf.ts).
+  - Kiểm: `node --env-file=.env.local scripts/check-norms-group-split.mjs --month=2026-11 [--draft]` (hook `_norms-service-hook.mjs` thay
+    `@/lib/supabase` bằng service role, đăng ký SAU alias hook). Chạy 2026-12-14: T10 / T11 / T12 Σ = toàn NM; T10 toàn NM khớp số GĐ3.

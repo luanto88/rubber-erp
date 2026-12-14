@@ -12,8 +12,9 @@ import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { makeNguonResolver, type LotSuffixRow } from "@/lib/lot-source"
 import { consumptionBetween, sortReadings } from "./meters"
 import type { ReconcileBundle, ReconcileFilters } from "./reconcile-loader"
-import { NL_MATERIALS, nguonCodeFromLabel } from "./types"
-import type { NormReportSnapshot, SnapExportExtra, SnapMeter, SnapNlUnit, SnapTpRow } from "./report-types"
+import { NL_MATERIALS, nguonCodeFromLabel, type NormScope } from "./types"
+import type { NormReportSnapshot, SnapExportExtra, SnapLine, SnapMeter, SnapNlUnit, SnapOutside, SnapScope, SnapTpRow } from "./report-types"
+import type { ReconcileLine, OutsideRow } from "./compute"
 
 type Page<T> = PromiseLike<{ data: T[] | null; error: unknown }>
 
@@ -37,7 +38,37 @@ function addTp(map: Map<string, Record<string, number>>, csr: string, key: strin
 const sortTp = (map: Map<string, Record<string, number>>): SnapTpRow[] =>
   [...map.entries()].map(([csr, kg]) => ({ csr, kg })).sort((a, b) => a.csr.localeCompare(b.csr, "vi", { numeric: true }))
 
-export async function buildReportSnapshot(factoryId: string, f: ReconcileFilters, bundle: ReconcileBundle): Promise<NormReportSnapshot> {
+const toSnapLine = (l: ReconcileLine): SnapLine => ({
+  key: l.key,
+  itemCode: l.itemCode,
+  itemName: l.itemName,
+  group: l.group,
+  basis: l.basis,
+  unit: l.unit,
+  dayChuyen: l.dayChuyen,
+  driver: l.driver,
+  allowed: l.allowed,
+  actual: l.actual,
+  avgNorm: l.avgNorm,
+  avgActual: l.avgActual,
+  diff: l.diff,
+  diffPct: l.diffPct,
+  breakdown: l.breakdown,
+  notes: l.notes,
+  warnings: l.warnings,
+})
+const toSnapOutside = (o: OutsideRow): SnapOutside => ({ key: o.key, kind: o.kind, group: o.group, code: o.code, name: o.name, unit: o.unit, qty: o.qty, note: o.note })
+
+/**
+ * `withScopes` (mặc định true): thêm đối soát tách NT / TM / GC / Chung vào snapshot. Kiểm "đã ký — dữ liệu đã đổi" của báo
+ * cáo cũ PHẢI truyền `withScopes: !!snapshotĐãLưu.scopes` để hash so sánh cùng cấu trúc.
+ */
+export async function buildReportSnapshot(
+  factoryId: string,
+  f: ReconcileFilters,
+  bundle: ReconcileBundle,
+  opts: { withScopes?: boolean } = {},
+): Promise<NormReportSnapshot> {
   const { input, result } = bundle
   const { data: sufRows, error: sufErr } = await supabase.from("suffixes").select("code,nguon,name").eq("factory_id", factoryId)
   if (sufErr) throw sufErr
@@ -191,26 +222,8 @@ export async function buildReportSnapshot(factoryId: string, f: ReconcileFilters
     draftUsed: bundle.draftUsed,
     versions: input.data.versions.map((v) => ({ id: v.id, name: v.name, effective_from: v.effective_from, effective_to: v.effective_to, status: bundle.draftUsed ? "draft" : v.status })),
     totals: result.totals,
-    lines: result.lines.map((l) => ({
-      key: l.key,
-      itemCode: l.itemCode,
-      itemName: l.itemName,
-      group: l.group,
-      basis: l.basis,
-      unit: l.unit,
-      dayChuyen: l.dayChuyen,
-      driver: l.driver,
-      allowed: l.allowed,
-      actual: l.actual,
-      avgNorm: l.avgNorm,
-      avgActual: l.avgActual,
-      diff: l.diff,
-      diffPct: l.diffPct,
-      breakdown: l.breakdown,
-      notes: l.notes,
-      warnings: l.warnings,
-    })),
-    outside: result.outside.map((o) => ({ key: o.key, kind: o.kind, group: o.group, code: o.code, name: o.name, unit: o.unit, qty: o.qty, note: o.note })),
+    lines: result.lines.map(toSnapLine),
+    outside: result.outside.map(toSnapOutside),
     warnings: result.warnings,
     nlUnits,
     tpByCsr: sortTp(tpMap),
@@ -218,5 +231,15 @@ export async function buildReportSnapshot(factoryId: string, f: ReconcileFilters
     tpExportWarnings,
     ...(tpExportExtra.length ? { tpExportExtra } : {}),
     meters,
+    ...(opts.withScopes === false
+      ? {}
+      : {
+          scopes: Object.fromEntries(
+            (["nt", "tm", "gc", "chung"] as NormScope[]).map((k): [NormScope, SnapScope] => [
+              k,
+              { totals: bundle.scopes[k].totals, lines: bundle.scopes[k].lines.map(toSnapLine), outside: bundle.scopes[k].outside.map(toSnapOutside) },
+            ]),
+          ) as Record<NormScope, SnapScope>,
+        }),
   }
 }

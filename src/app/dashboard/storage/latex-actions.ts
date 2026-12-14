@@ -16,7 +16,7 @@ import {
   type ThresholdVersion,
 } from "@/lib/latex/settings-version"
 import {
-  calcTankQkHoKg,
+  tankQkHoKg,
   classifyTankLotGrade,
   isCvCsr,
   summarizeF04Balances,
@@ -41,10 +41,33 @@ import {
 const SYNC_PERMISSIONS = ["storage.create", "storage.edit", "output.create", "output.edit"]
 const r2 = (n: number) => Math.round(n * 100) / 100
 
-type ProdRow = { id: string; doi: number | null; mn_tuoi: number | null; mn_drc: number | null; mn_kho: number | null }
+type ProdRow = {
+  id: string
+  doi: number | null
+  mn_tuoi: number | null
+  mn_drc: number | null
+  mn_kho: number | null
+  mn_tu_ho?: boolean | null
+  nguoi_upload?: string | null
+}
 
-export type LatexSyncResult = { trips: number; days: string[]; errors: string[] }
+/** Dòng Sản lượng do hồ ghi (mn_tu_ho). Chưa chạy migration 20261273 ⇒ suy theo nguoi_upload. */
+const isFromTank = (r: ProdRow) => (typeof r.mn_tu_ho === "boolean" ? r.mn_tu_ho : (r.nguoi_upload || "") === "Hồ hỗn hợp")
+/** Có số Mủ nước GỐC (file / nhập tay). */
+const isGocRow = (r: ProdRow) => Number(r.mn_tuoi || 0) > 0 && !isFromTank(r)
 
+async function hasMnTuHoColumn(admin: ReturnType<typeof getSupabaseAdmin>): Promise<boolean> {
+  const { error } = await admin.from("production_records").select("mn_tu_ho").limit(1)
+  return !error
+}
+
+export type LatexSyncResult = { trips: number; days: string[]; errors: string[]; skippedGoc: number }
+
+/**
+ * Hồ → Sản lượng (Sản lượng là GỐC): chuyến đã có Sản lượng gốc (file / nhập tay) ⇒ KHÔNG ghi gì. Chỉ chuyến chưa có số / số do hồ
+ * ghi (mn_tu_ho) mới nhận KL + DRC QLCL theo hồ (mn_tu_ho = true); chuyến không còn ở hồ nào ⇒ về 0 (mn_tu_ho = false).
+ * Ghi ngược Điều xe chỉ ngày có thay đổi.
+ */
 export async function syncLatexToProduction(
   accessToken: string | null,
   factoryId: string,
@@ -53,7 +76,8 @@ export async function syncLatexToProduction(
   const userId = await assertProductAccess(accessToken, factoryId, SYNC_PERMISSIONS, "đồng bộ Sản lượng từ hồ")
   const admin = getSupabaseAdmin()
   const refs = [...new Set(tripRefs.map((r) => String(r || "").trim()).filter(Boolean))]
-  if (refs.length === 0) return { trips: 0, days: [], errors: [] }
+  if (refs.length === 0) return { trips: 0, days: [], errors: [], skippedGoc: 0 }
+  const withFlag = await hasMnTuHoColumn(admin)
 
   // KL + DRC QLCL theo chuyến, gộp mọi hồ
   const agg = new Map<string, { kg: number; dry: number; allDrc: boolean }>()
@@ -75,6 +99,7 @@ export async function syncLatexToProduction(
   const days = new Set<string>()
   const errors: string[] = []
   const now = new Date().toISOString()
+  let skippedGoc = 0
 
   for (const trip of trips) {
     const ngay = trip._date
@@ -86,17 +111,31 @@ export async function syncLatexToProduction(
     const drc = g && g.allDrc && g.kg > 0 ? r2((g.dry / g.kg) * 100) : null
 
     const { data: recs, error } = await admin.from("production_records")
-      .select("id,doi,mn_tuoi,mn_drc,mn_kho").eq("factory_id", factoryId).eq("ngay", ngay).eq("so_xe", soXe).eq("chuyen", trip.chuyen)
+      .select("*").eq("factory_id", factoryId).eq("ngay", ngay).eq("so_xe", soXe).eq("chuyen", trip.chuyen)
     if (error) { errors.push(`${label}: ${error.message}`); continue }
     const rows = ((recs || []) as ProdRow[]).sort((a, b) => (a.doi ?? 99) - (b.doi ?? 99))
-
-    const mnOf = (existing: ProdRow | null) => {
-      if (tuoi <= 0) return { mn_tuoi: 0, mn_drc: 0, mn_kho: 0 }
-      if (drc != null) return { mn_tuoi: tuoi, mn_drc: drc, mn_kho: r2((tuoi * drc) / 100) }
-      const oldDrc = Number(existing?.mn_drc || 0)
-      return { mn_tuoi: tuoi, mn_drc: oldDrc, mn_kho: oldDrc > 0 && oldDrc <= 100 ? r2((tuoi * oldDrc) / 100) : Number(existing?.mn_kho || 0) }
+    // Sản lượng gốc ⇒ hồ không được ghi đè; dòng cũ do hồ ghi của cùng chuyến (khác đội) ⇒ về 0 để không cộng trùng
+    if (rows.some(isGocRow)) {
+      skippedGoc++
+      const stale = rows.filter((r) => isFromTank(r) && Number(r.mn_tuoi || 0) > 0)
+      for (const r of stale) {
+        const { error: zErr } = await admin.from("production_records")
+          .update({ mn_tuoi: 0, mn_drc: 0, mn_kho: 0, ...(withFlag ? { mn_tu_ho: false } : {}), updated_at: now }).eq("id", r.id)
+        if (zErr) { errors.push(`${label}: ${zErr.message}`); break }
+        days.add(ngay)
+      }
+      continue
     }
 
+    const flag = (v: boolean) => (withFlag ? { mn_tu_ho: v } : {})
+    const mnOf = (existing: ProdRow | null) => {
+      if (tuoi <= 0) return { mn_tuoi: 0, mn_drc: 0, mn_kho: 0, ...flag(false) }
+      if (drc != null) return { mn_tuoi: tuoi, mn_drc: drc, mn_kho: r2((tuoi * drc) / 100), ...flag(true) }
+      const oldDrc = Number(existing?.mn_drc || 0)
+      return { mn_tuoi: tuoi, mn_drc: oldDrc, mn_kho: oldDrc > 0 && oldDrc <= 100 ? r2((tuoi * oldDrc) / 100) : Number(existing?.mn_kho || 0), ...flag(true) }
+    }
+
+    let changed = false
     if (rows.length === 0) {
       if (tuoi <= 0) continue
       const doi = Array.isArray(trip.doi) && trip.doi.length > 0 ? trip.doi[0] : null
@@ -109,16 +148,19 @@ export async function syncLatexToProduction(
         warn_codes: [], created_by: userId, nguoi_upload: "Hồ hỗn hợp", updated_at: now,
       })
       if (insErr) { errors.push(`${label}: ${insErr.message}`); continue }
+      changed = true
     } else {
       for (let i = 0; i < rows.length; i++) {
-        const patch = i === 0 ? mnOf(rows[0]) : { mn_tuoi: 0, mn_drc: 0, mn_kho: 0 }
+        const patch = i === 0 ? mnOf(rows[0]) : { mn_tuoi: 0, mn_drc: 0, mn_kho: 0, ...flag(false) }
         const r = rows[i]
-        if (Number(r.mn_tuoi || 0) === patch.mn_tuoi && Number(r.mn_drc || 0) === patch.mn_drc && Number(r.mn_kho || 0) === patch.mn_kho) continue
+        const sameFlag = !withFlag || Boolean(r.mn_tu_ho) === Boolean((patch as { mn_tu_ho?: boolean }).mn_tu_ho)
+        if (sameFlag && Number(r.mn_tuoi || 0) === patch.mn_tuoi && Number(r.mn_drc || 0) === patch.mn_drc && Number(r.mn_kho || 0) === patch.mn_kho) continue
         const { error: upErr } = await admin.from("production_records").update({ ...patch, updated_at: now }).eq("id", r.id)
         if (upErr) { errors.push(`${label}: ${upErr.message}`); break }
+        changed = true
       }
     }
-    days.add(ngay)
+    if (changed) days.add(ngay)
   }
 
   for (const d of [...days].sort()) {
@@ -128,7 +170,151 @@ export async function syncLatexToProduction(
       errors.push(`Ghi ngược Điều xe ngày ${d}: ${(e as Error).message}`)
     }
   }
-  return { trips: trips.length, days: [...days].sort(), errors: errors.map((m) => m.replace(/^OUTPUT_DAY_LOCKED:\s*/, "")) }
+  return { trips: trips.length, days: [...days].sort(), errors: errors.map((m) => m.replace(/^OUTPUT_DAY_LOCKED:\s*/, "")), skippedGoc }
+}
+
+export type ProductionToLatexResult = { updatedTrucks: number; warnings: string[] }
+
+/**
+ * Sản lượng → Hồ (sau nhập file / lưu tay Sản lượng): xe trong hồ của chuyến có Sản lượng gốc nhận DRC QLCL = DRC Sản lượng;
+ * KL = Sản lượng khi chuyến chỉ ở 1 hồ (chia nhiều hồ ⇒ giữ + cảnh báo lệch). Bỏ qua hồ thuộc ngày F04 đã chốt cân đối.
+ */
+export async function syncProductionToLatex(
+  accessToken: string | null,
+  factoryId: string,
+  ngays: string[],
+): Promise<ProductionToLatexResult> {
+  await assertProductAccess(accessToken, factoryId, SYNC_PERMISSIONS, "đồng bộ hồ từ Sản lượng")
+  const admin = getSupabaseAdmin()
+  const dates = [...new Set(ngays.map((d) => String(d || "").slice(0, 10)).filter(Boolean))].sort()
+  const warnings: string[] = []
+  if (dates.length === 0) return { updatedTrucks: 0, warnings }
+
+  type TruckRow = { id: string; tank_id: string; trip_ref: string; ngay: string | null; so_xe: string | null; chuyen: number | null; khoi_luong_kg: number; drc_qlcl_pct: number | null }
+  const trucks: TruckRow[] = []
+  for (let i = 0; i < dates.length; i += 100) {
+    const { data, error } = await admin.from("latex_tank_trucks")
+      .select("id,tank_id,trip_ref,ngay,so_xe,chuyen,khoi_luong_kg,drc_qlcl_pct")
+      .eq("factory_id", factoryId).in("ngay", dates.slice(i, i + 100))
+    if (error) throw new Error(error.message)
+    trucks.push(...((data || []) as TruckRow[]))
+  }
+  if (trucks.length === 0) return { updatedTrucks: 0, warnings }
+
+  // Sản lượng gốc theo (ngày, xe, chuyến)
+  const goc = new Map<string, { tuoi: number; kho: number; wDrc: number; tDrc: number }>()
+  const staleTank: Array<{ id: string; key: string; ngay: string }> = []
+  const keyOf = (ngay: string, xe: string, chuyen: number) => `${ngay}|${parseVehicleCode(xe).base_xe.toUpperCase()}|${Number(chuyen) || 1}`
+  for (let i = 0; i < dates.length; i += 100) {
+    const { data, error } = await admin.from("production_records").select("*").eq("factory_id", factoryId).in("ngay", dates.slice(i, i + 100))
+    if (error) throw new Error(error.message)
+    for (const r of (data || []) as (ProdRow & { ngay: string; so_xe: string | null; chuyen: number | null })[]) {
+      if (!r.so_xe) continue
+      if (isFromTank(r) && Number(r.mn_tuoi || 0) > 0) {
+        staleTank.push({ id: r.id, key: keyOf(String(r.ngay).slice(0, 10), r.so_xe, Number(r.chuyen) || 1), ngay: String(r.ngay).slice(0, 10) })
+        continue
+      }
+      if (!isGocRow(r)) continue
+      const k = keyOf(String(r.ngay).slice(0, 10), r.so_xe, Number(r.chuyen) || 1)
+      const g = goc.get(k) || { tuoi: 0, kho: 0, wDrc: 0, tDrc: 0 }
+      const t = Number(r.mn_tuoi || 0)
+      const d = Number(r.mn_drc || 0)
+      g.tuoi += t
+      g.kho += Number(r.mn_kho || 0)
+      if (t > 0 && d > 0 && d <= 100) { g.wDrc += t * d; g.tDrc += t }
+      goc.set(k, g)
+    }
+  }
+
+  // Dòng cũ do hồ ghi của chuyến nay đã có Sản lượng gốc (vd file ghi đội khác) ⇒ về 0, tránh cộng trùng
+  {
+    const withFlag = await hasMnTuHoColumn(admin)
+    const staleDays = new Set<string>()
+    for (const st of staleTank) {
+      if (!goc.has(st.key)) continue
+      const { error } = await admin.from("production_records")
+        .update({ mn_tuoi: 0, mn_drc: 0, mn_kho: 0, ...(withFlag ? { mn_tu_ho: false } : {}), updated_at: new Date().toISOString() })
+        .eq("id", st.id)
+      if (error) { warnings.push(`Sản lượng ${st.ngay}: ${error.message}`); continue }
+      staleDays.add(st.ngay)
+    }
+    for (const d of [...staleDays].sort()) {
+      try {
+        await writeBackToDispatch(factoryId, d, admin)
+      } catch (e) {
+        warnings.push(`Ghi ngược Điều xe ngày ${d}: ${(e as Error).message}`)
+      }
+    }
+  }
+
+  // Hồ + ngày F04 đã chốt cân đối
+  const tankIds = [...new Set(trucks.map((t) => t.tank_id))]
+  const tankInfo = new Map<string, { ma_ho: string; ngay: string; ngan_id: string }>()
+  for (let i = 0; i < tankIds.length; i += 200) {
+    const { data, error } = await admin.from("latex_tanks").select("id,ma_ho,ngay_danh_dong,ngan_id").eq("factory_id", factoryId).in("id", tankIds.slice(i, i + 200))
+    if (error) throw new Error(error.message)
+    for (const t of (data || []) as { id: string; ma_ho: string; ngay_danh_dong: string; ngan_id: string }[]) {
+      tankInfo.set(t.id, { ma_ho: t.ma_ho, ngay: String(t.ngay_danh_dong).slice(0, 10), ngan_id: t.ngan_id })
+    }
+  }
+  const lockedDays = new Set<string>()
+  {
+    const tankDays = [...new Set([...tankInfo.values()].map((t) => t.ngay))]
+    if (tankDays.length) {
+      const { data } = await admin.from("latex_day_approvals").select("ngay,trang_thai").eq("factory_id", factoryId).in("ngay", tankDays)
+      for (const a of (data || []) as { ngay: string; trang_thai: string }[]) if (a.trang_thai === "da_chot_can_doi") lockedDays.add(String(a.ngay).slice(0, 10))
+    }
+  }
+
+  const byTrip = new Map<string, TruckRow[]>()
+  for (const t of trucks) byTrip.set(t.trip_ref, [...(byTrip.get(t.trip_ref) || []), t])
+  const touchedTanks = new Set<string>()
+  const lockedTankNames = new Set<string>()
+  let updatedTrucks = 0
+  for (const group of byTrip.values()) {
+    const f = group[0]
+    if (!f.ngay || !f.so_xe) continue
+    const g = goc.get(keyOf(String(f.ngay).slice(0, 10), f.so_xe, Number(f.chuyen) || 1))
+    if (!g || g.tuoi <= 0) continue
+    const drc = g.tDrc > 0 ? r2(g.wDrc / g.tDrc) : g.kho > 0 ? r2((g.kho / g.tuoi) * 100) : null
+    const label = `${f.so_xe} c${f.chuyen} (${String(f.ngay).slice(0, 10)})`
+    const sum = r2(group.reduce((s, t) => s + Number(t.khoi_luong_kg || 0), 0))
+    for (const t of group) {
+      const info = tankInfo.get(t.tank_id)
+      if (info && lockedDays.has(info.ngay)) { lockedTankNames.add(info.ma_ho); continue }
+      const patch: Record<string, number> = {}
+      if (drc != null && (t.drc_qlcl_pct == null || Math.abs(Number(t.drc_qlcl_pct) - drc) > 0.001)) patch.drc_qlcl_pct = drc
+      if (group.length === 1 && Math.abs(Number(t.khoi_luong_kg || 0) - r2(g.tuoi)) > 0.5) patch.khoi_luong_kg = r2(g.tuoi)
+      if (Object.keys(patch).length === 0) continue
+      const { error } = await admin.from("latex_tank_trucks").update(patch).eq("id", t.id)
+      if (error) { warnings.push(`${label}: ${error.message}`); continue }
+      updatedTrucks++
+      touchedTanks.add(t.tank_id)
+    }
+    if (group.length > 1 && Math.abs(sum - g.tuoi) > 0.5) {
+      const names = group.map((t) => tankInfo.get(t.tank_id)?.ma_ho || "?").join(" + ")
+      warnings.push(`${label}: Σ hồ ${names} ${sum.toLocaleString("vi-VN")} kg ≠ Sản lượng ${r2(g.tuoi).toLocaleString("vi-VN")} kg — sửa KL ở hồ.`)
+    }
+  }
+  if (lockedTankNames.size) warnings.push(`Không cập nhật hồ ${[...lockedTankNames].sort().join(", ")} (ngày F04 đã chốt cân đối).`)
+
+  // Tính lại tổng KL tươi / quy khô NM của ngăn hồ
+  for (const tankId of touchedTanks) {
+    const info = tankInfo.get(tankId)
+    if (!info) continue
+    const { data, error } = await admin.from("latex_tank_trucks").select("khoi_luong_kg,drc_nha_may_pct").eq("tank_id", tankId)
+    if (error) { warnings.push(`${info.ma_ho}: ${error.message}`); continue }
+    let tuoi = 0
+    let kho = 0
+    for (const x of (data || []) as { khoi_luong_kg: number; drc_nha_may_pct: number | null }[]) {
+      const kl = Number(x.khoi_luong_kg || 0)
+      tuoi += kl
+      kho += r2((kl * Number(x.drc_nha_may_pct || 0)) / 100)
+    }
+    const { error: upErr } = await admin.from("ngans").update({ tong_tuoi: r2(tuoi), tong_kho: r2(kho), updated_at: new Date().toISOString() }).eq("id", info.ngan_id)
+    if (upErr) warnings.push(`${info.ma_ho}: ${upErr.message}`)
+  }
+  return { updatedTrucks, warnings }
 }
 
 /** Chuyến Mủ nước của ngày chưa vào hồ nào (để cảnh báo ở màn Hồ và trang ngày Sản lượng). */
@@ -294,6 +480,7 @@ export async function loadLatexF04DayData(
     qk_lech_pct: Number(v.qk_lech_pct ?? DEFAULT_THRESHOLD_VERSION.qk_lech_pct),
     lp152_dung_sai: Number(v.lp152_dung_sai ?? DEFAULT_THRESHOLD_VERSION.lp152_dung_sai),
     has_kg_per_tan: Number(v.has_kg_per_tan ?? DEFAULT_THRESHOLD_VERSION.has_kg_per_tan),
+    meta_kg_per_tan: Number(v.meta_kg_per_tan ?? DEFAULT_THRESHOLD_VERSION.meta_kg_per_tan),
     tsc_he_so: readTscFactors(v as Record<string, unknown>),
     nh3_cap_mac_dinh_lit: Number(v.nh3_cap_mac_dinh_lit ?? DEFAULT_THRESHOLD_VERSION.nh3_cap_mac_dinh_lit),
     ph_dau_rows: [],
@@ -394,6 +581,7 @@ export async function loadLatexF04DayData(
           nguon_goc: truckNguon,
           doi: ref ? tripDoiByRef.get(ref) || [] : [],
           khoi_luong_kg: r2(kl),
+          tsc_nm_g: x.tsc_nm_g == null ? null : Number(x.tsc_nm_g),
           drc_nha_may_pct: drcNm,
           drc_qlcl_pct: drcQc,
           quy_kho_nm_kg: drcNm != null ? r2((kl * drcNm) / 100) : 0,
@@ -455,7 +643,7 @@ export async function loadLatexF04DayData(
     const lpChemLine = chemicals.find((c) => c.slot_code === "lp152")
     const catMachCode = lp?.chem_code || visChemCode(lpChemLine?.item_code)
     const drcHoPct = t.drc_ho_pct == null ? null : Number(t.drc_ho_pct)
-    const qkHoKg = calcTankQkHoKg(theTich, drcHoPct, heSoLitKg, qkNm)
+    const qkHoKg = tankQkHoKg({ theTichLit: theTich, tscHoG: t.tsc_ho_g == null ? null : Number(t.tsc_ho_g), drcHoPct, heSoLitKg }) ?? r2(qkNm)
 
     tanks.push({
       tank_id: tankId,
@@ -468,6 +656,7 @@ export async function loadLatexF04DayData(
       nguon_goc: nguonGoc,
       chung_nhan: ngan?.chung_nhan || null,
       the_tich_lit: theTich,
+      tsc_ho_g: t.tsc_ho_g == null ? null : Number(t.tsc_ho_g),
       drc_ho_pct: drcHoPct,
       c_formic_pct: t.c_formic_pct == null ? null : Number(t.c_formic_pct),
       ph_dau: t.ph_dau == null ? null : Number(t.ph_dau),

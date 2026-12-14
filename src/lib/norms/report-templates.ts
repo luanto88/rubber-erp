@@ -4,7 +4,7 @@
 // Quy tắc chung: chỉ hiện dòng > 0; mục so sánh = dòng có định mức; "Phát sinh ngoài định mức" in đủ.
 
 import type { NormReportSnapshot, SnapLine, SnapMeter, SnapOutside, Thang8aConfig } from "./report-types"
-import { NL_MATERIALS, NORM_UNIT_LABEL } from "./types"
+import { NL_MATERIALS, NORM_SCOPE_LABEL, NORM_UNIT_LABEL, type NormScope } from "./types"
 
 export const isOverSnapLine = (l: SnapLine): boolean => l.diff !== null && l.diff > 1e-9 && l.allowed > 0
 
@@ -19,6 +19,9 @@ export const lineUnit = (l: SnapLine): string => NORM_UNIT_LABEL[l.unit] || l.un
 // ─── Mẫu 8A ──────────────────────────────────────────────────────────────────
 
 export type Section8a = { title: string; lines: SnapLine[] }
+
+/** Đợt 5A: mục 4 / 6 tách theo phạm vi (chỉ khi snapshot có `scopes`). Phạm vi không có dòng ⇒ không in. */
+export type Scoped8a = { scope: NormScope; label: string; tpTons: number; nlKhoTons: number; sec4: SnapLine[]; sec6: SnapLine[] }
 
 export type Data8a = {
   nlCols: Array<{ key: string; label: string }>
@@ -38,6 +41,7 @@ export type Data8a = {
   over: SnapLine[]
   kmByType: NormReportSnapshot["totals"]["kmByType"]
   nlKhoTons: number
+  scoped: Scoped8a[] | null
 }
 
 export function build8a(snap: NormReportSnapshot, config: Thang8aConfig): Data8a {
@@ -48,6 +52,16 @@ export function build8a(snap: NormReportSnapshot, config: Thang8aConfig): Data8a
   const sec5 = snap.lines.filter((l) => !isXlnt(l) && l.group === "dien_nuoc")
   const sec6 = snap.lines.filter((l) => !isXlnt(l) && (l.group === "dau_nhot_mo" || l.group === "van_chuyen"))
   const sec7 = snap.lines.filter(isXlnt)
+  const pick4 = (ls: SnapLine[]) => ls.filter((l) => !isXlnt(l) && (l.group === "hoa_chat" || l.group === "vat_tu"))
+  const pick6 = (ls: SnapLine[]) => ls.filter((l) => !isXlnt(l) && (l.group === "dau_nhot_mo" || l.group === "van_chuyen"))
+  const scoped: Scoped8a[] | null = snap.scopes
+    ? (["nt", "tm", "gc", "chung"] as NormScope[])
+        .map((k) => {
+          const sc = snap.scopes![k]
+          return { scope: k, label: NORM_SCOPE_LABEL[k], tpTons: sc.totals.tpTons, nlKhoTons: sc.totals.nlKhoTons, sec4: pick4(sc.lines), sec6: pick6(sc.lines) }
+        })
+        .filter((x) => x.sec4.length || x.sec6.length)
+    : null
 
   const usedCols = NL_MATERIALS.filter((m) => snap.nlUnits.some((u) => (u.tuoi[m.key] || 0) > 0 || (u.kho[m.key] || 0) > 0))
   const nlTotalTuoi: Record<string, number> = {}
@@ -88,6 +102,7 @@ export function build8a(snap: NormReportSnapshot, config: Thang8aConfig): Data8a
     over: overLines(snap),
     kmByType: snap.totals.kmByType,
     nlKhoTons: snap.totals.nlKhoTons,
+    scoped,
   }
 }
 

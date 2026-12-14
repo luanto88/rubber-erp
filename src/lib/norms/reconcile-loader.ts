@@ -13,8 +13,9 @@ import { loadGradeConfig } from "@/lib/product-grade-client"
 import { loadNormItems, loadNormMeterReadings, loadNormMeters, loadNormVersionDetail, loadNormVersions } from "./client"
 import { loadMovementDocumentInfo, movementNoteText } from "@/app/dashboard/inventory/_components/inventory-data"
 import {
-  computeReconciliation,
+  computeReconciliationScopes,
   type ExportMovement,
+  type ReconcileScopes,
   type KmDriver,
   type NlDriver,
   type OtherExport,
@@ -24,7 +25,15 @@ import {
   type TpDriver,
 } from "./compute"
 import type { NormDataset } from "./resolve"
-import { nguonCodeFromLabel, type NormItem, type NormMeter, type NormMeterReading } from "./types"
+import {
+  nguonCodeFromLabel,
+  normGroupFromKyHieu,
+  normGroupOf,
+  type NormItem,
+  type NormMeter,
+  type NormMeterReading,
+  type NormSourceGroup,
+} from "./types"
 
 /** 5 loại mủ của Sản lượng — định nghĩa ở types.ts (thuần), re-export giữ import cũ. */
 export { NL_MATERIALS } from "./types"
@@ -51,6 +60,8 @@ export type MovementDisplay = { documentId: string; documentCode: string; note: 
 export type ReconcileBundle = {
   input: ReconcileInput
   result: ReconcileResult
+  /** Đợt 5A: tách phạm vi NT / TM / GC / Chung (Σ = result). */
+  scopes: ReconcileScopes
   /** Số phiếu + ghi chú của từng dòng xuất (theo movement id). */
   movementInfo: Record<string, MovementDisplay>
   draftUsed: boolean
@@ -60,7 +71,7 @@ export type ReconcileBundle = {
 
 function isMissingTable(e: unknown): boolean {
   const msg = e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e)
-  return /does not exist|schema cache|tech_norm_(export_exclusions|report_categories)/i.test(msg) && !/permission/i.test(msg)
+  return /does not exist|schema cache|tech_norm_(export_exclusions|export_tags|report_categories)|ky_hieu_kt|chem_issue_doc_id/i.test(msg) && !/permission/i.test(msg)
 }
 
 async function chunked<T>(ids: string[], fn: (chunk: string[]) => Promise<T[]>): Promise<T[]> {
@@ -91,7 +102,7 @@ async function loadDataset(factoryId: string, from: string, to: string, useDraft
   }
 }
 
-type LotLite = { id: string; ma_lo: string | null; loai_csr: string | null; suffix: string | null; loai_banh: number | null; tong_kg: number | null; ngay_ht: string | null; ngay_sx: string | null }
+type LotLite = { id: string; ma_lo: string | null; loai_csr: string | null; suffix: string | null; loai_banh: number | null; tong_kg: number | null; ngay_ht: string | null; ngay_sx: string | null; ghi_chu: string | null }
 
 export async function loadReconcile(factoryId: string, f: ReconcileFilters): Promise<ReconcileBundle> {
   const [{ data, draftUsed }, items, grade, suffixRes, meters, readings] = await Promise.all([
@@ -107,13 +118,13 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
   const nguonOf = (suffix: string | null | undefined) => nguonCodeFromLabel(resolveNguon(suffix))
 
   // ── Thành phẩm nhập trong kỳ (giao dịch) ──
-  type TxLot = { loai_csr: string | null; suffix: string | null }
+  type TxLot = { loai_csr: string | null; suffix: string | null; ghi_chu: string | null }
   type TxRow = { id: string; lot_id: string; ngay_nhap: string; so_kg: number | null; lots: TxLot | TxLot[] | null }
   type Page<T> = PromiseLike<{ data: T[] | null; error: unknown }>
   const txRows = await fetchAllPaginated<TxRow>((a, b) =>
     supabase
       .from("lot_transactions")
-      .select("id,lot_id,ngay_nhap,so_kg,lots!inner(loai_csr,suffix,factory_id)")
+      .select("id,lot_id,ngay_nhap,so_kg,lots!inner(loai_csr,suffix,ghi_chu,factory_id)")
       .eq("lots.factory_id", factoryId)
       .gte("ngay_nhap", f.from)
       .lte("ngay_nhap", f.to)
@@ -127,13 +138,14 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
     const csr = (lot?.loai_csr || "").trim()
     const kg = Number(r.so_kg) || 0
     if (!csr || kg <= 0) continue
-    tp.push({ ngay: r.ngay_nhap.slice(0, 10), dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon: nguonOf(lot?.suffix), kg })
+    const nguon = nguonOf(lot?.suffix)
+    tp.push({ ngay: r.ngay_nhap.slice(0, 10), dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon, kg, group: normGroupOf({ kyHieu: lot?.ghi_chu, nguon }) })
   }
   // Lô mồ côi (không giao dịch): lots.tong_kg tại ngày hoàn thành / ngày SX (mirror F12 + loadStorageLots).
   const candLots = await fetchAllPaginated<LotLite>((a, b) =>
     supabase
       .from("lots")
-      .select("id,ma_lo,loai_csr,suffix,loai_banh,tong_kg,ngay_ht,ngay_sx")
+      .select("id,ma_lo,loai_csr,suffix,loai_banh,tong_kg,ngay_ht,ngay_sx,ghi_chu")
       .eq("factory_id", factoryId)
       .or(`and(ngay_ht.gte.${f.from},ngay_ht.lte.${f.to}),and(ngay_ht.is.null,ngay_sx.gte.${f.from},ngay_sx.lte.${f.to})`)
       .gt("tong_kg", 0)
@@ -155,7 +167,8 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
       const csr = (l.loai_csr || "").trim()
       const d = (l.ngay_ht || l.ngay_sx || "").slice(0, 10)
       if (!csr || !d) continue
-      tp.push({ ngay: d, dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon: nguonOf(l.suffix), kg: Number(l.tong_kg) || 0 })
+      const nguon = nguonOf(l.suffix)
+      tp.push({ ngay: d, dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon, kg: Number(l.tong_kg) || 0, group: normGroupOf({ kyHieu: l.ghi_chu, nguon }) })
     }
   }
 
@@ -195,16 +208,17 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
   const skLotIds = [...new Set([...balesByLotDay.values()].map((x) => x.lotId))]
   if (skLotIds.length) {
     const lots = await chunked(skLotIds, async (ids) => {
-      const { data: rows, error } = await supabase.from("lots").select("id,loai_csr,suffix,loai_banh").eq("factory_id", factoryId).in("id", ids)
+      const { data: rows, error } = await supabase.from("lots").select("id,loai_csr,suffix,loai_banh,ghi_chu").eq("factory_id", factoryId).in("id", ids)
       if (error) throw error
-      return (rows || []) as Pick<LotLite, "id" | "loai_csr" | "suffix" | "loai_banh">[]
+      return (rows || []) as Pick<LotLite, "id" | "loai_csr" | "suffix" | "loai_banh" | "ghi_chu">[]
     })
     const lotById = new Map(lots.map((l) => [l.id, l]))
     for (const x of balesByLotDay.values()) {
       const l = lotById.get(x.lotId)
       const csr = (l?.loai_csr || "").trim()
       if (!l || !csr) continue
-      thayBoc.push({ ngay: x.ngay, dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon: nguonOf(l.suffix), kg: x.bales * (Number(l.loai_banh) || 0) })
+      const nguon = nguonOf(l.suffix)
+      thayBoc.push({ ngay: x.ngay, dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon, kg: x.bales * (Number(l.loai_banh) || 0), group: normGroupOf({ kyHieu: l.ghi_chu, nguon }) })
     }
   }
 
@@ -228,7 +242,7 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
       const kgTuoi = Number(r[m.tuoi]) || 0
       const kgKho = Number(r[m.kho]) || 0
       if (!kgTuoi && !kgKho) continue
-      nl.push({ ngay: String(r.ngay).slice(0, 10), dayChuyen: m.dayChuyen, nguon, kgKho, kgTuoi })
+      nl.push({ ngay: String(r.ngay).slice(0, 10), dayChuyen: m.dayChuyen, nguon, kgKho, kgTuoi, group: normGroupOf({ kyHieu: note, nguon }) })
     }
   }
 
@@ -246,7 +260,7 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
       const k = Number((row as { so_km?: unknown }).so_km) || 0
       const soXe = String((row as { so_xe?: unknown }).so_xe || "").trim().toUpperCase()
       if (k <= 0 || !soXe) continue
-      km.push({ ngay, vehicleType: typeOf.get(soXe) || "(chưa phân loại)", km: k })
+      km.push({ ngay, vehicleType: typeOf.get(soXe) || "(chưa phân loại)", km: k, group: normGroupOf({ kyHieu: String((row as { ghi_chu?: unknown }).ghi_chu || "") }) })
     }
   }
 
@@ -284,13 +298,30 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
   // Phiếu điều chỉnh tồn (vd lô chốt tồn 24/07/2026) không phải tiêu hao ⇒ bỏ hẳn, không hiện thành "loại trừ".
   const adjustmentDocs = await loadAdjustmentDocumentIds(supabase, factoryId)
   const usageRows = mvRows.filter((m) => !(m.document_id && adjustmentDocs.has(m.document_id)))
-  const exports: ExportMovement[] = usageRows.map((m) => ({
-    id: m.id,
-    ngay: m.movement_date,
-    inventoryItemId: m.item_id,
-    qty: Number(m.quantity_out) || 0,
-    excludedReason: exclByMv.get(m.id) ?? null,
-  }))
+  // Đợt 5A: Mã nguồn gốc / Dây chuyền theo dòng — tag đối soát > dòng phiếu > nguồn gốc hồ (phiếu X-HO) > NT.
+  const [lineTags, tagRows, tankDocNguon] = await Promise.all([
+    loadExportLineTags(usageRows.map((m) => m.document_line_id).filter(Boolean)),
+    loadExportTags(factoryId, f.from, f.to),
+    loadTankIssueNguon(factoryId),
+  ])
+  const tagByKey = new Map(tagRows.map((t) => [t.movement_id ? t.movement_id : `legacy:${t.legacy_id}`, t]))
+  const exports: ExportMovement[] = usageRows.map((m) => {
+    const tag = tagByKey.get(m.id)
+    const line = lineTags.get(m.document_line_id)
+    const kyHieu = tag ? tag.ky_hieu_kt : (line?.ky_hieu_kt || "").trim() || tankDocNguon.get(m.document_id) || ""
+    const dayChuyen = tag ? tag.day_chuyen : line?.day_chuyen ?? null
+    return {
+      id: m.id,
+      ngay: m.movement_date,
+      inventoryItemId: m.item_id,
+      qty: Number(m.quantity_out) || 0,
+      excludedReason: exclByMv.get(m.id) ?? null,
+      kyHieu: kyHieu || null,
+      dayChuyen,
+      group: exportGroup(kyHieu),
+      tagged: !!tag,
+    }
+  })
   // Xuất kho CŨ (AppSheet, tháng 1–7/2026): cùng quy tắc báo cáo sử dụng theo ngày — ô (ngày, vật tư) đã có xuất thật
   // (không tính phiếu điều chỉnh) ⇒ dùng thật, bỏ dòng cũ. Người dùng chốt 2026-11-15.
   const realKeys = new Set(usageRows.map((m) => `${String(m.movement_date).slice(0, 10)}|${m.item_id}`))
@@ -300,7 +331,19 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
     realKeys,
   ).filter((r) => Number(r.quantity) !== 0)
   for (const r of legacyRows) {
-    exports.push({ id: `legacy:${r.id}`, ngay: r.ngay, inventoryItemId: r.item_id, qty: Number(r.quantity) || 0, excludedReason: null, legacy: true })
+    const tag = tagByKey.get(`legacy:${r.id}`)
+    exports.push({
+      id: `legacy:${r.id}`,
+      ngay: r.ngay,
+      inventoryItemId: r.item_id,
+      qty: Number(r.quantity) || 0,
+      excludedReason: null,
+      legacy: true,
+      kyHieu: tag?.ky_hieu_kt || null,
+      dayChuyen: tag?.day_chuyen ?? null,
+      group: exportGroup(tag?.ky_hieu_kt),
+      tagged: !!tag,
+    })
   }
 
   // Số phiếu + ghi chú cho các dòng xuất của mã đã gắn chỉ tiêu (để người lập tick / bỏ tick).
@@ -359,12 +402,20 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
   const categoriesConfigured = cats.size > 0
   if (!categoriesConfigured && mapped.size) cats = new Set((await fetchInv([...mapped])).map((i) => i.category_id).filter((c): c is string => !!c))
   const qtyByInv = new Map<string, number>()
-  for (const e of exports) if (!mapped.has(e.inventoryItemId)) qtyByInv.set(e.inventoryItemId, (qtyByInv.get(e.inventoryItemId) || 0) + e.qty)
+  const qtyByInvGroup = new Map<string, Partial<Record<NormSourceGroup, number>>>()
+  for (const e of exports) {
+    if (mapped.has(e.inventoryItemId)) continue
+    qtyByInv.set(e.inventoryItemId, (qtyByInv.get(e.inventoryItemId) || 0) + e.qty)
+    const g = e.group ?? "nt"
+    const cur = qtyByInvGroup.get(e.inventoryItemId) || {}
+    cur[g] = (cur[g] || 0) + e.qty
+    qtyByInvGroup.set(e.inventoryItemId, cur)
+  }
   let otherExports: OtherExport[] = []
   if (qtyByInv.size && cats.size) {
     otherExports = (await fetchInv([...qtyByInv.keys()]))
       .filter((i) => i.category_id && cats.has(i.category_id))
-      .map((i) => ({ inventoryItemId: i.id, code: i.code, name: i.name, unit: i.unit, qty: qtyByInv.get(i.id) || 0 }))
+      .map((i) => ({ inventoryItemId: i.id, code: i.code, name: i.name, unit: i.unit, qty: qtyByInv.get(i.id) || 0, byGroup: qtyByInvGroup.get(i.id) }))
       .filter((u) => u.qty > 0)
   }
 
@@ -384,12 +435,97 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
     meterPeriod: { fromDate: f.meterFrom, toDate: f.meterTo },
     otherExports,
   }
-  return { input, result: computeReconciliation(input), movementInfo, draftUsed, categoriesConfigured }
+  const scopes = computeReconciliationScopes(input)
+  return { input, result: scopes.all, scopes, movementInfo, draftUsed, categoriesConfigured }
+}
+
+function withInput(bundle: ReconcileBundle, input: ReconcileInput): ReconcileBundle {
+  const scopes = computeReconciliationScopes(input)
+  return { ...bundle, input, result: scopes.all, scopes }
 }
 
 /** Tính lại sau khi tick / bỏ tick 1 dòng xuất (không tải lại số liệu). */
 export function recomputeWithExclusion(bundle: ReconcileBundle, movementId: string, reason: string | null): ReconcileBundle {
   const exports = bundle.input.exports.map((e) => (e.id === movementId ? { ...e, excludedReason: reason } : e))
-  const input = { ...bundle.input, exports }
-  return { ...bundle, input, result: computeReconciliation(input) }
+  return withInput(bundle, { ...bundle.input, exports })
+}
+
+/** Tính lại sau khi sửa Mã nguồn gốc / Dây chuyền 1 dòng xuất ở đối soát (tech_norm_export_tags). */
+export function recomputeWithTag(bundle: ReconcileBundle, movementId: string, tag: { kyHieu: string; dayChuyen: string | null }): ReconcileBundle {
+  const exports = bundle.input.exports.map((e) =>
+    e.id === movementId ? { ...e, kyHieu: tag.kyHieu || null, dayChuyen: tag.dayChuyen, group: exportGroup(tag.kyHieu), tagged: true } : e,
+  )
+  return withInput(bundle, { ...bundle.input, exports })
+}
+
+/** Ghi tag Mã nguồn gốc / Dây chuyền cho 1 dòng xuất (id movement hoặc "legacy:<uuid>"). Ngày đã khoá ⇒ lỗi NORM_DAY_LOCKED. */
+export async function saveExportTag(
+  factoryId: string,
+  movementId: string,
+  tag: { kyHieu: string; dayChuyen: string | null; lyDo: string },
+): Promise<void> {
+  const legacy = movementId.startsWith("legacy:")
+  const payload = {
+    factory_id: factoryId,
+    movement_id: legacy ? null : movementId,
+    legacy_id: legacy ? movementId.slice("legacy:".length) : null,
+    ky_hieu_kt: tag.kyHieu.trim(),
+    day_chuyen: tag.dayChuyen,
+    ly_do: tag.lyDo.trim(),
+  }
+  const { error } = await supabase.from("tech_norm_export_tags").upsert(payload, { onConflict: legacy ? "legacy_id" : "movement_id" })
+  if (error) throw error
+}
+
+/** Nhóm nguồn của dòng xuất theo Mã nguồn gốc (trống / khác TM, GC ⇒ NT). */
+function exportGroup(kyHieu: string | null | undefined): NormSourceGroup {
+  return normGroupFromKyHieu(kyHieu) ?? "nt"
+}
+
+type ExportTagRow = { movement_id: string | null; legacy_id: string | null; ky_hieu_kt: string; day_chuyen: string | null }
+
+async function loadExportTags(factoryId: string, from: string, to: string): Promise<ExportTagRow[]> {
+  return fetchAllPaginated<ExportTagRow & { id: string }>((a, b) =>
+    supabase
+      .from("tech_norm_export_tags")
+      .select("id,movement_id,legacy_id,ky_hieu_kt,day_chuyen")
+      .eq("factory_id", factoryId)
+      .gte("ngay", from)
+      .lte("ngay", to)
+      .order("id")
+      .range(a, b),
+  ).catch((e: unknown) => {
+    // Migration 20261271 chưa chạy ⇒ chưa có tag nào.
+    if (isMissingTable(e)) return []
+    throw e
+  })
+}
+
+async function loadExportLineTags(lineIds: string[]): Promise<Map<string, { ky_hieu_kt: string | null; day_chuyen: string | null }>> {
+  const out = new Map<string, { ky_hieu_kt: string | null; day_chuyen: string | null }>()
+  try {
+    const rows = await chunked([...new Set(lineIds)], async (ids) => {
+      const { data: r, error } = await supabase.from("inventory_document_lines").select("id,ky_hieu_kt,day_chuyen").in("id", ids)
+      if (error) throw error
+      return (r || []) as { id: string; ky_hieu_kt: string | null; day_chuyen: string | null }[]
+    })
+    for (const r of rows) out.set(r.id, { ky_hieu_kt: r.ky_hieu_kt, day_chuyen: r.day_chuyen })
+  } catch (e) {
+    if (!isMissingTable(e)) throw e
+  }
+  return out
+}
+
+/** Phiếu xuất hóa chất hồ (X-HO) ⇒ nguồn gốc của hồ (latex_tanks.chem_issue_doc_id). */
+async function loadTankIssueNguon(factoryId: string): Promise<Map<string, string>> {
+  const { data, error } = await supabase
+    .from("latex_tanks")
+    .select("chem_issue_doc_id,nguon_goc")
+    .eq("factory_id", factoryId)
+    .not("chem_issue_doc_id", "is", null)
+  if (error) {
+    if (isMissingTable(error)) return new Map()
+    throw error
+  }
+  return new Map(((data || []) as { chem_issue_doc_id: string; nguon_goc: string | null }[]).map((r) => [r.chem_issue_doc_id, (r.nguon_goc || "").trim()]))
 }

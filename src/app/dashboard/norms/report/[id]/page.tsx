@@ -101,7 +101,8 @@ export default function NormReportDetailPage({ params }: { params: Promise<{ id:
     setChecking(true)
     try {
       const f = { from: batch.tu_ngay, to: batch.den_ngay, materials: batch.materials, notes: batch.notes, meterFrom: batch.meter_from, meterTo: batch.meter_to, useDraft: false }
-      const snap = await buildReportSnapshot(factoryId, f, await loadReconcile(factoryId, f))
+      // Snapshot cũ (trước Đợt 5A) không có `scopes` ⇒ dựng lại cùng cấu trúc để hash so sánh đúng.
+      const snap = await buildReportSnapshot(factoryId, f, await loadReconcile(factoryId, f), { withScopes: !!batch.snapshot?.scopes })
       const h = await hashNormSnapshot(snap)
       setDataChanged(h !== (report.du_lieu_hash || batch.du_lieu_hash))
     } catch {

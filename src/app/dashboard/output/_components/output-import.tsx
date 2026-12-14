@@ -22,7 +22,7 @@ import { loadOutputDayApprovals } from "@/lib/output-approval"
 import { OutputWarnBadge } from "./output-badges"
 import { getFreshAuthSession, type SessionUser } from "@/lib/auth"
 import { latexTripKey, loadLatexTripLinks } from "@/lib/latex/tanks-client"
-import { syncLatexToProduction } from "@/app/dashboard/storage/latex-actions"
+import { syncProductionToLatex } from "@/app/dashboard/storage/latex-actions"
 
 // Danh sách loại mủ cho bảng xem trước (Step 2) — chỉ cột của loại có dữ liệu trong file mới hiện.
 const PREVIEW_MATERIALS = OUTPUT_MATERIALS
@@ -453,7 +453,7 @@ export function OutputImport({
       const noteCatalog = noteRows.map((row) => row.content)
       setRequiredNotes(noteCatalog)
       const matchedRows = matchRows(parsed, dispatches, deliveryPoints, existingKeyCounts)
-      // Chuyến đã vào hồ Mủ nước ⇒ số Mủ nước của file bị thay bằng số QLCL nhập tại hồ sau khi nhập
+      // Chuyến đã vào hồ Mủ nước ⇒ Sản lượng là gốc: số Mủ nước của file sẽ cập nhật sang hồ (DRC QLCL, KL khi chỉ 1 hồ)
       const dates = [...new Set(matchedRows.map((r) => r.ngay))].sort()
       const links = dates.length ? await loadLatexTripLinks(factoryId, dates[0], dates[dates.length - 1]) : new Map()
       const withHo = matchedRows.map((r) => (links.has(latexTripKey(r.ngay, r.base_xe, r.chuyen))
@@ -677,17 +677,12 @@ export function OutputImport({
       for (const ngay of uniqueNgays) {
         await writeBackToDispatch(factoryId, ngay, supabase)
       }
-      // Chuyến đã vào hồ: ghi lại Mủ nước theo số QLCL nhập tại hồ (đè số của file)
+      // Sản lượng là gốc: chuyến đang ở hồ nhận DRC QLCL (và KL khi chỉ ở 1 hồ) theo số vừa nhập
       const hoRows = rowsToImport.filter((r) => r.warn_codes.includes("MN_FROM_HO"))
       if (hoRows.length > 0) {
-        const dates = [...new Set(hoRows.map((r) => r.ngay))].sort()
-        const links = await loadLatexTripLinks(factoryId, dates[0], dates[dates.length - 1])
-        const refs = [...new Set(hoRows.flatMap((r) => links.get(latexTripKey(r.ngay, r.base_xe, r.chuyen))?.refs || []))]
-        if (refs.length > 0) {
-          const session = await getFreshAuthSession()
-          const res = await syncLatexToProduction(session?.access_token ?? null, factoryId, refs)
-          if (res.errors.length) throw new Error(`Đã nhập file nhưng chưa ghi lại Mủ nước từ hồ: ${res.errors.slice(0, 2).join("; ")}`)
-        }
+        const session = await getFreshAuthSession()
+        const res = await syncProductionToLatex(session?.access_token ?? null, factoryId, [...new Set(hoRows.map((r) => r.ngay))])
+        if (res.warnings.length) throw new Error(`Đã nhập file. Hồ Mủ nước cần kiểm tra: ${res.warnings.slice(0, 3).join("; ")}`)
       }
       setImportResult({
         ok: rows.length,

@@ -22,16 +22,19 @@ import {
   type NormGroup,
   type NormItem,
   type NormMeter,
+  type NormScope,
+  type NormSourceGroup,
   type NormUnit,
 } from "./types"
 
 /** Chỉ tiêu được cộng thêm định mức khi Thay bọc (bọc 0,04 bọc từng bành). */
 export const THAY_BOC_ITEM_CODES = ["BOC_004"]
 
-export type TpDriver = { ngay: string; dayChuyen: string; csr: string; nguon: NguonCode | null; kg: number }
-export type NlDriver = { ngay: string; dayChuyen: string; nguon: NguonCode | null; kgKho: number; kgTuoi: number }
-export type KmDriver = { ngay: string; vehicleType: string; km: number }
-export type ThayBocDriver = { ngay: string; dayChuyen: string; csr: string; nguon: NguonCode | null; kg: number }
+// `group` (Đợt 5A): nhóm nguồn NT / TM / GC của dòng — vắng = NT. Chỉ `computeReconciliationScopes` dùng.
+export type TpDriver = { ngay: string; dayChuyen: string; csr: string; nguon: NguonCode | null; kg: number; group?: NormSourceGroup }
+export type NlDriver = { ngay: string; dayChuyen: string; nguon: NguonCode | null; kgKho: number; kgTuoi: number; group?: NormSourceGroup }
+export type KmDriver = { ngay: string; vehicleType: string; km: number; group?: NormSourceGroup }
+export type ThayBocDriver = { ngay: string; dayChuyen: string; csr: string; nguon: NguonCode | null; kg: number; group?: NormSourceGroup }
 export type ExportMovement = {
   id: string
   ngay: string
@@ -41,9 +44,22 @@ export type ExportMovement = {
   excludedReason?: string | null
   /** Xuất kho CŨ (inventory_legacy_movements, trước 31/07/2026) — id "legacy:<uuid>", không bỏ tick được. */
   legacy?: boolean
+  /** Đợt 5A: Mã nguồn gốc / Dây chuyền hiệu lực (tag đối soát > dòng phiếu) + nhóm nguồn suy ra; `tagged` = đã sửa ở đối soát. */
+  kyHieu?: string | null
+  dayChuyen?: string | null
+  group?: NormSourceGroup
+  tagged?: boolean
 }
 /** Mã kho có xuất trong kỳ, thuộc nhóm vật tư báo cáo, nhưng chưa gắn chỉ tiêu định mức nào. */
-export type OtherExport = { inventoryItemId: string; code: string; name: string; unit: string | null; qty: number }
+export type OtherExport = {
+  inventoryItemId: string
+  code: string
+  name: string
+  unit: string | null
+  qty: number
+  /** Đợt 5A: SL theo nhóm nguồn (vắng ⇒ tính cả vào NT). */
+  byGroup?: Partial<Record<NormSourceGroup, number>>
+}
 
 export type ReconcileInput = {
   from: string
@@ -62,6 +78,8 @@ export type ReconcileInput = {
   meters: Array<{ meter: NormMeter; readings: MeterReadingLike[] }>
   meterPeriod: { fromDate: string | null; toDate: string | null }
   otherExports?: OtherExport[]
+  /** Bỏ cộng tồn xưởng (kiểm kê) — phạm vi TM / GC của báo cáo tách nguồn. */
+  skipFloor?: boolean
 }
 
 export type ReconcileBreakdown = { label: string; driver: number; norm: number | null; allowed: number }
@@ -393,7 +411,7 @@ export function computeReconciliation(input: ReconcileInput): ReconcileResult {
       if (!it.inventory_item_ids.length) warnings.push("Chưa gắn mã vật tư kho — không có số thực tế.")
       else {
         actual = it.inventory_item_ids.reduce((s, id) => s + (exportByInv.get(id) || 0), 0)
-        if (it.kiem_ke_ton_xuong) {
+        if (it.kiem_ke_ton_xuong && !input.skipFloor) {
           const s = input.floorStart.get(itemId)
           const e = input.floorEnd.get(itemId)
           if (s === undefined) warnings.push(`Chưa kiểm kê tồn xưởng ngày ${floorStartDate} (đầu kỳ) — tính 0.`)
@@ -525,4 +543,120 @@ export function computeReconciliation(input: ReconcileInput): ReconcileResult {
 /** Dòng vượt định mức (thực tế > cho phép). */
 export function isOverNorm(line: ReconcileLine): boolean {
   return line.diff !== null && line.diff > 1e-9 && line.allowed > 0
+}
+
+// ─── Đợt 5A — tách phạm vi NT / TM / GC / Chung ──────────────────────────────
+//   chỉ tiêu allocation_mode = chung + mọi chỉ tiêu đồng hồ ⇒ chỉ phạm vi Chung, tính trên TOÀN bộ cơ sở + đồng hồ
+//     (kiểm kê tồn xưởng của chỉ tiêu chung cũng ở Chung).
+//   theo_phieu_xuat / theo_ho_mu_nuoc ⇒ cơ sở + xuất kho lọc theo nhóm; kiểm kê tồn xưởng ⇒ NT.
+//   phan_bo_dinh_muc (Dầu CS, Sút) ⇒ cho phép theo nhóm; thực tế = tổng thực tế × cho phép nhóm / Σ cho phép.
+//     Σ cho phép = 0 / dòng xuất bỏ tick ⇒ đặt ở NT.
+// Bất biến: Σ 4 phạm vi (cho phép, thực tế từng chỉ tiêu) = `computeReconciliation` toàn nhà máy — `checks` liệt kê chỗ lệch.
+
+export type ScopeCheck = { itemId: string; itemName: string; field: "allowed" | "actual"; all: number; scopes: number }
+export type ReconcileScopes = { all: ReconcileResult; checks: ScopeCheck[] } & Record<NormScope, ReconcileResult>
+
+const groupOf = (d: { group?: NormSourceGroup }): NormSourceGroup => d.group ?? "nt"
+
+/** Mọi chỉ tiêu chung: allocation_mode = chung hoặc thực tế từ đồng hồ. */
+export function isScopeChungItem(it: NormItem): boolean {
+  return it.allocation_mode === "chung" || it.actual_source === "dong_ho"
+}
+
+function recalcLine(line: ReconcileLine, actual: number | null): ReconcileLine {
+  const perUnit = line.basis === "km100" ? 100 : 1
+  const diff = actual !== null ? actual - line.allowed : null
+  return {
+    ...line,
+    actual,
+    avgActual: line.driver > 0 && actual !== null ? (actual / line.driver) * perUnit : null,
+    diff,
+    diffPct: diff !== null && line.allowed > 0 ? (diff / line.allowed) * 100 : null,
+  }
+}
+
+function itemSums(res: ReconcileResult): Map<string, { allowed: number; actual: number }> {
+  const m = new Map<string, { allowed: number; actual: number }>()
+  const add = (id: string, allowed: number, actual: number) => {
+    const cur = m.get(id) || { allowed: 0, actual: 0 }
+    cur.allowed += allowed
+    cur.actual += actual
+    m.set(id, cur)
+  }
+  for (const l of res.lines) add(l.itemId, l.allowed, l.actual ?? 0)
+  for (const o of res.outside) if (o.kind === "khong_dinh_muc") add(o.key.split("|")[1], 0, o.qty ?? 0)
+  return m
+}
+
+export function computeReconciliationScopes(input: ReconcileInput): ReconcileScopes {
+  const all = computeReconciliation(input)
+  const chungItems = input.items.filter(isScopeChungItem)
+  const groupItems = input.items.filter((i) => !isScopeChungItem(i))
+  const phanBo = groupItems.filter((i) => i.allocation_mode === "phan_bo_dinh_muc")
+  const phanBoInv = new Set(phanBo.flatMap((i) => i.inventory_item_ids))
+  const emptyFloor = new Map<string, number>()
+
+  const groups = {} as Record<NormSourceGroup, ReconcileResult>
+  for (const g of ["nt", "tm", "gc"] as NormSourceGroup[]) {
+    const res = computeReconciliation({
+      ...input,
+      items: groupItems,
+      tp: input.tp.filter((d) => groupOf(d) === g),
+      nl: input.nl.filter((d) => groupOf(d) === g),
+      km: input.km.filter((d) => groupOf(d) === g),
+      thayBoc: input.thayBoc.filter((d) => groupOf(d) === g),
+      // Xuất của chỉ tiêu phân bổ không lọc theo nhóm — thực tế được chia lại bên dưới.
+      exports: input.exports.filter((e) => groupOf(e) === g && !phanBoInv.has(e.inventoryItemId)),
+      floorStart: g === "nt" ? input.floorStart : emptyFloor,
+      floorEnd: g === "nt" ? input.floorEnd : emptyFloor,
+      skipFloor: g !== "nt",
+      meters: [],
+      otherExports: (input.otherExports || [])
+        .map((o) => ({ ...o, qty: o.byGroup ? o.byGroup[g] || 0 : g === "nt" ? o.qty : 0 }))
+        .filter((o) => o.qty > 0),
+    })
+    groups[g] = res
+  }
+
+  // Phân bổ thực tế chỉ tiêu phan_bo_dinh_muc theo tỷ lệ cho phép.
+  const allSums = itemSums(all)
+  for (const it of phanBo) {
+    const totalActual = allSums.get(it.id)?.actual ?? 0
+    const allLine = all.lines.find((l) => l.itemId === it.id)
+    const allowedBy = (g: NormSourceGroup) => groups[g].lines.filter((l) => l.itemId === it.id).reduce((s2, l) => s2 + l.allowed, 0)
+    const sumAllowed = allowedBy("nt") + allowedBy("tm") + allowedBy("gc")
+    for (const g of ["nt", "tm", "gc"] as NormSourceGroup[]) {
+      const res = groups[g]
+      res.lines = res.lines.map((l) => {
+        if (l.itemId !== it.id) return l
+        const share = sumAllowed > 0 ? totalActual * (l.allowed / sumAllowed) : 0
+        return {
+          ...recalcLine(l, share),
+          exportLines: allLine?.exportLines ?? l.exportLines,
+          notes: [...l.notes.filter((n) => !n.startsWith("Xuất kho ")), `Phân bổ theo định mức: ${r6(share)} / tổng thực tế ${r6(totalActual)}`],
+        }
+      })
+    }
+    // Không có cho phép ở nhóm nào ⇒ dòng "không có định mức" + dòng bỏ tick của toàn nhà máy về NT.
+    const leftovers = all.outside.filter((o) => (o.kind === "loai_tru" && o.key === `lt|${it.id}`) || (sumAllowed <= 0 && o.kind === "khong_dinh_muc" && o.key.startsWith(`kdm|${it.id}|`)))
+    groups.nt.outside = [...groups.nt.outside, ...leftovers]
+  }
+
+  const chung = computeReconciliation({ ...input, items: chungItems, otherExports: [] })
+  // Tổng cơ sở của phạm vi Chung = toàn nhà máy.
+  chung.totals = all.totals
+
+  const checks: ScopeCheck[] = []
+  const scopeSums = [groups.nt, groups.tm, groups.gc, chung].map(itemSums)
+  const itemName = new Map(input.items.map((i) => [i.id, i.name]))
+  const ids = new Set([...allSums.keys(), ...scopeSums.flatMap((m) => [...m.keys()])])
+  for (const id of ids) {
+    const a = allSums.get(id) || { allowed: 0, actual: 0 }
+    const sAllowed = scopeSums.reduce((s2, m) => s2 + (m.get(id)?.allowed ?? 0), 0)
+    const sActual = scopeSums.reduce((s2, m) => s2 + (m.get(id)?.actual ?? 0), 0)
+    const name = itemName.get(id) || id
+    if (Math.abs(a.allowed - sAllowed) > 1e-6) checks.push({ itemId: id, itemName: name, field: "allowed", all: a.allowed, scopes: sAllowed })
+    if (Math.abs(a.actual - sActual) > 1e-6) checks.push({ itemId: id, itemName: name, field: "actual", all: a.actual, scopes: sActual })
+  }
+  return { all, nt: groups.nt, tm: groups.tm, gc: groups.gc, chung, checks }
 }

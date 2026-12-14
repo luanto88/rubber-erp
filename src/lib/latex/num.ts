@@ -22,6 +22,12 @@ export function toInputText(n: number | null | undefined, digits = 2): string {
   return String(Math.round(n * f) / f).replace(".", ",")
 }
 
+/** Số → chuỗi hiển thị trong ô nhập cố định đúng `digits` số lẻ (không bỏ số 0 cuối): 28 → "28,00", 3.1 → "3,10". */
+export function toFixedInputText(n: number | null | undefined, digits = 2): string {
+  if (n == null || !Number.isFinite(n)) return ""
+  return n.toFixed(digits).replace(".", ",")
+}
+
 /** Hiển thị cố định 2 số lẻ kiểu VN: 34,50. */
 export function fmt2(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return "—"

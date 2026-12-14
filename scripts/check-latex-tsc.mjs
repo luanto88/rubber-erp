@@ -3,6 +3,8 @@
 import { DEFAULT_THRESHOLD_VERSION, pickTscFactor, readTscFactors, tscGroupOf, tscToDrc } from "../src/lib/latex/settings-version.ts"
 import { tankMissingFields } from "../src/lib/latex/tank-completeness.ts"
 import { resolveTankSuffix } from "../src/lib/lot-source.ts"
+import { toFixedInputText } from "../src/lib/latex/num.ts"
+import { calcMetaKg, tankQkHoKg } from "../src/lib/latex/f04-model.ts"
 
 let fail = 0
 const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"} ${msg}`); if (!cond) fail++ }
@@ -40,6 +42,14 @@ const r3 = resolveTankSuffix("TM", "PEFC CS", S); ok(r3.ok && r3.code === "m", "
 const r4 = resolveTankSuffix("GCTPK", "PEFC CS", S); ok(r4.ok && r4.code === "gctpk", "Hồ GCTPK ⇒ gctpk")
 ok(!resolveTankSuffix("GCCPK", "", S).ok, "Mã GC chưa có hậu tố ⇒ lỗi")
 ok(!resolveTankSuffix("", "PEFC CS", [...S, { code: "x", nguon: "NT", chung_nhan: "PEFC CS" }]).ok, "2 hậu tố cùng nguồn + chứng nhận ⇒ lỗi")
+
+// Định dạng xx,xx + QK hồ + Meta (2026-12-14)
+ok(toFixedInputText(8, 2) === "8,00" && toFixedInputText(29.5, 2) === "29,50" && toFixedInputText(5.3, 2) === "5,30", "Định dạng 8,00 · 29,50 · 5,30")
+ok(toFixedInputText(null, 2) === "", "Trống ⇒ chuỗi rỗng")
+ok(tankQkHoKg({ theTichLit: 50000, tscHoG: 2.54, drcHoPct: 22.4, heSoLitKg: 0.882 }) === 11200, "QK hồ có TSC = 50.000 × 22,40% = 11.200 (không nhân hệ số lần 2)")
+ok(tankQkHoKg({ theTichLit: 50000, tscHoG: null, drcHoPct: 22.4, heSoLitKg: 0.882 }) === 9878.4, "Hồ cũ DRC thẳng = × 0,882 = 9.878,40")
+ok(tankQkHoKg({ theTichLit: null, tscHoG: 2.5, drcHoPct: 22, heSoLitKg: 0.882 }) === null, "Thiếu thể tích ⇒ null")
+ok(calcMetaKg(0.1, 12000) === 1.2 && calcMetaKg(0, 12000) === 0 && calcMetaKg(0.1, 0) === 0, "Meta 0,1 kg/t × 12 t = 1,20 kg")
 
 console.log(fail === 0 ? "\nTẤT CẢ ĐẠT" : `\n${fail} LỖI`)
 process.exit(fail ? 1 : 0)

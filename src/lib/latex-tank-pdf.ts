@@ -20,6 +20,10 @@ const fmtTime = (iso: string | null | undefined, withDate = false) => {
 }
 const fmtNum = (v: number | null | undefined, digits = 1) =>
   v == null || !Number.isFinite(Number(v)) ? "" : Number(v).toLocaleString("vi-VN", { maximumFractionDigits: digits })
+const fmtFixed2 = (v: number | null | undefined) =>
+  v == null || !Number.isFinite(Number(v))
+    ? ""
+    : Number(v).toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 export type LatexTankPdfInput = {
   row: LatexTankRow
@@ -56,20 +60,20 @@ async function buildDoc({ row, factoryName, qrUrl, drcQlclByRef = {} }: LatexTan
   const stir = stirMinutes(t?.the_tich_lit)
   const info: [string, string][] = [
     ["Chủng loại dự kiến", t?.csr_du_kien || ""],
-    ["DRC hồ (%)", fmtNum(t?.drc_ho_pct, 2)],
+    ["DRC hồ (%)", t?.tsc_ho_g != null ? `${fmtFixed2(t?.drc_ho_pct)} (TSC ${fmtFixed2(t.tsc_ho_g)} g)` : fmtFixed2(t?.drc_ho_pct)],
     ["C% acid formic", fmtNum(t?.c_formic_pct, 3)],
     ["Nguồn gốc", nguonGocLabel(t?.nguon_goc)],
     ["Trạng thái", row.ngan.trang_thai],
     ["Thể tích hồ (lít)", fmtNum(t?.the_tich_lit, 0)],
     ["Tổng KL tươi (kg)", fmtNum(tongTuoi)],
-    ["DRC bình quân (%)", tongTuoi > 0 ? fmtNum((quyKho / tongTuoi) * 100, 2) : ""],
+    ["DRC bình quân (%)", tongTuoi > 0 ? fmtFixed2((quyKho / tongTuoi) * 100) : ""],
     ["Quy khô Nhà máy (kg)", fmtNum(quyKho)],
-    ["pH đầu", fmtNum(t?.ph_dau, 2)],
+    ["pH đầu", fmtFixed2(t?.ph_dau)],
     [cv ? "Thời gian khuấy (phút)" : "Thời gian lắng (phút)", fmtNum(stir)],
     ["Chế độ sấy", [t?.nhiet_do_dau_1 != null ? `${t.nhiet_do_dau_1}°` : "", t?.nhiet_do_dau_2 != null ? `${t.nhiet_do_dau_2}°` : "", t?.thoi_gian_say != null ? `${t.thoi_gian_say} ph` : ""].filter(Boolean).join(" – ")],
   ]
   if (cv) {
-    info.push(["pH có HAS", fmtNum(t?.ph_co_has, 2)], ["Mooney test nhanh", fmtNum(t?.mooney_test_nhanh, 1)])
+    info.push(["pH có HAS", fmtFixed2(t?.ph_co_has)], ["Mooney test nhanh", fmtNum(t?.mooney_test_nhanh, 1)])
   }
   const half = Math.ceil(info.length / 2)
   const infoRows = Array.from({ length: half }, (_, i) => [info[i][0], info[i][1], info[i + half]?.[0] || "", info[i + half]?.[1] || ""])
@@ -83,12 +87,12 @@ async function buildDoc({ row, factoryName, qrUrl, drcQlclByRef = {} }: LatexTan
   autoTable(doc, {
     ...common,
     startY: y + 2,
-    head: [["#", "Xe · chuyến", "Nguồn gốc", "KL tươi (kg)", "DRC NM (%)", "QK NM (kg)", "DRC QLCL (%)"]],
+    head: [["#", "Xe · chuyến", "Nguồn gốc", "KL tươi (kg)", "TSC (g)", "DRC NM (%)", "QK NM (kg)", "DRC QLCL (%)"]],
     body: row.trucks.map((x, i) => [
       String(i + 1), `${x.so_xe || ""} · c${x.chuyen ?? ""}`, nguonGocLabel(x.nguon_goc), fmtNum(x.khoi_luong_kg),
-      fmtNum(x.drc_nha_may_pct, 2), fmtNum((Number(x.khoi_luong_kg || 0) * Number(x.drc_nha_may_pct || 0)) / 100), fmtNum(drcQlclByRef[x.trip_ref], 2),
+      fmtFixed2(x.tsc_nm_g), fmtFixed2(x.drc_nha_may_pct), fmtNum((Number(x.khoi_luong_kg || 0) * Number(x.drc_nha_may_pct || 0)) / 100), fmtFixed2(drcQlclByRef[x.trip_ref]),
     ]),
-    columnStyles: { 3: { halign: "right" }, 4: { halign: "right" }, 5: { halign: "right" }, 6: { halign: "right" } },
+    columnStyles: { 3: { halign: "right" }, 4: { halign: "right" }, 5: { halign: "right" }, 6: { halign: "right" }, 7: { halign: "right" } },
   })
 
   y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 6
@@ -99,7 +103,7 @@ async function buildDoc({ row, factoryName, qrUrl, drcQlclByRef = {} }: LatexTan
     head: [["Mương", "Số mương", "Giờ đánh đông", "Rót (ph)", "KL ước tính (kg)", "Cán dự kiến", "Cán thực tế", "pH đđ", "Ghi chú"]],
     body: row.troughs.map((m) => [
       m.so_muong, m.ma_muong || "", m.la_bot ? "" : fmtTime(m.gio_danh_dong), fmtNum(m.thoi_luong_rot_phut), fmtNum(m.kl_uoc_tinh_kg),
-      m.la_bot ? "" : fmtTime(m.gio_can_du_kien, true), fmtTime(m.gio_can_thuc_te, true), fmtNum(m.ph_danh_dong, 2), m.ghi_chu || "",
+      m.la_bot ? "" : fmtTime(m.gio_can_du_kien, true), fmtTime(m.gio_can_thuc_te, true), fmtFixed2(m.ph_danh_dong), m.ghi_chu || "",
     ]),
     columnStyles: { 3: { halign: "right" }, 4: { halign: "right" } },
   })

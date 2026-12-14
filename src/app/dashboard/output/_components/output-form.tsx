@@ -6,7 +6,7 @@ import { loadDispatchEntriesWithResolvedRows } from "@/lib/dispatch-entry-rows"
 import { supabase } from "@/lib/supabase"
 import type { ProductionRecord, OutputFormState } from "./output-types"
 import { OUTPUT_MATERIALS, emptyOutputForm, parseVehicleCode } from "./output-types"
-import { latexTripKey, loadLatexTripLinks } from "@/lib/latex/tanks-client"
+import { isMnFromTank, latexTripKey, loadLatexTripLinks } from "@/lib/latex/tanks-client"
 import { formatDateDisplay, getFactoryTodayISO, normalizeDateInput } from "@/lib/date-utils"
 import { DateTextInput } from "@/app/dashboard/_components/date-text-input"
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
@@ -486,10 +486,12 @@ export function OutputForm({ record, factoryId, initialDate, defaultLine = "Mủ
                     const tuoiKey = `${key}_tuoi` as keyof OutputFormState
                     const drcKey  = `${key}_drc`  as keyof OutputFormState
                     const khoKey  = `${key}_kho`  as keyof OutputFormState
-                    const lockedHo = key === "mn" && fromHo.length > 0
+                    // Chỉ khoá khi số Mủ nước hiện tại do hồ ghi (mn_tu_ho); số gốc (file / nhập tay) sửa tự do
+                    const lockedHo = key === "mn" && fromHo.length > 0 && !!record && isMnFromTank(record as { mn_tu_ho?: boolean | null; nguoi_upload?: string | null })
                     return (
                       <tr key={key} className="border-t border-slate-100">
-                        <td className="px-3 py-2 font-bold text-slate-700">{label}{lockedHo && <span className="block text-[11px] font-semibold text-teal-700">Từ hồ {fromHo.join(", ")}</span>}</td>
+                        <td className="px-3 py-2 font-bold text-slate-700">{label}{lockedHo ? <span className="block text-[11px] font-semibold text-teal-700">Từ hồ {fromHo.join(", ")}</span>
+                          : key === "mn" && fromHo.length > 0 ? <span className="block text-[11px] font-semibold text-teal-700">Đang ở hồ {fromHo.join(", ")} — số lưu sẽ cập nhật sang hồ</span> : null}</td>
                         <td className="px-2 py-1.5">
                           <input
                             disabled={lockedHo}

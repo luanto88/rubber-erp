@@ -433,7 +433,7 @@ export default function LatexF04DetailPage() {
                           <td className="text-right font-code">{fmtNum(b.qk_nm_kg, 1)}</td>
                           <td className="text-right font-code">{fmtNum(b.qk_qlcl_kg, 1)}</td>
                           <td className="text-right font-code">
-                            {b.chenh_drc != null ? `${b.chenh_drc >= 0 ? "+" : ""}${fmtNum(b.chenh_drc, 2)}` : "—"}
+                            {b.chenh_drc != null ? `${b.chenh_drc >= 0 ? "+" : ""}${Number(b.chenh_drc).toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
                           </td>
                           <td className="text-right font-code font-semibold text-emerald-700">{fmtNum(b.tp_chinh_pham_kg, 1)}</td>
                           <td className="text-right font-code text-amber-700">{fmtNum(b.tp_ha_cap_kg, 1)}</td>

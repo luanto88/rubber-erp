@@ -598,6 +598,25 @@ Vi du:
   F09 theo tab — chạy `20261272_latex_tsc_nh3_carry.sql` (sau 20261271) TRƯỚC deploy, test tay (rule 32 mục cuối). Kế tiếp (sau khi test
   PASS): Đợt 5A bước 4–8 `.claude/plans/ban-giao-dot5a-buoc4-8-2026-12-13.md`.
 
+- 2026-12-14: đã push `b48616f` (sửa sau test F09 / Hành chính / T1–T10 + Đợt 5A bước 1–3, migration 20261268 → 20261272 đã chạy).
+  ĐÃ CODE, CHƯA commit (không migration): PDF phiếu hồ + F04 in TSC (g) (rule 32); Đợt 5A bước 4–8 — đối soát tách NT / TM / GC / Chung,
+  sửa Mã nguồn gốc dòng xuất ở Đối soát, 8A mục 4 / 6 tách phạm vi, phiếu xuất A5 in nguồn gốc, script kiểm Σ (rule 30 mục "Bước 4–8").
+  Test tay: `.claude/plans/ban-giao-dot5a-xong-2026-12-14.md`.
+- 2026-12-14 (sau test): PDF TSC PASS; Định mức KTKT người dùng test sau. CHƯA CODE: định dạng TSC / DRC / pH luôn xx,xx, Thông số hồ 1
+  hàng, bảng Xe không cuộn ngang, TSC > 10 chặn tại ô, Meta = 0,1 kg/tấn QK hồ, QK hồ = thể tích × DRC (bỏ nhân hệ số lần 2), BUG đồng bộ
+  Hồ ↔ Sản lượng (chốt: Sản lượng là gốc; migration 20261273) — `.claude/plans/ban-giao-latex-dong-bo-san-luong-2026-12-14.md`.
+
+- 2026-12-14 (sau test 4 bước): ĐÃ CODE, CHƯA commit — định dạng xx,xx hoàn tất, gọn form hồ (1 hàng thông số, bảng Xe không cuộn,
+  TSC > 10 chặn tại ô), QK hồ = lít × DRC, Meta tự điền, Sản lượng là gốc 2 chiều (rule 32 mục cuối) — chạy
+  `20261273_latex_production_source.sql` (sau 20261272) TRƯỚC deploy, rồi tải lại file Sản lượng ngày 16, test tay theo
+  `.claude/plans/ban-giao-latex-dong-bo-san-luong-2026-12-14.md` mục "Test tay đợt 2026-12-14".
+
+- 2026-12-14 (sau test 20261273): sửa NH3 hồ thứ 2 / sửa hồ đã lưu (RPC bể NH3 theo xe/ngày), DRC QLCL khoá sau khi nhập file trùng
+  số hồ, dòng hồ cũ về 0 khi có Sản lượng gốc — chạy `20261274_latex_fixes_after_test.sql` rồi test lại (rule 32 mục cuối). CHƯA commit.
+- 2026-12-14 (cuối ngày): 20261271 → 20261274 ĐÃ CHẠY, test PASS (Mủ nước đồng bộ Sản lượng, định dạng, Meta / QK hồ, PDF TSC, Định
+  mức 5A bước 3,4,5,7,8 — bước 6 N/A); sửa chớp form Sửa hồ lúc đang tải. ĐÃ commit chung (CHƯA push) — production chạy 20261268 →
+  20261274 TRƯỚC deploy.
+
 ## Nhật ký các phiên cũ
 
 Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguyên văn sang
@@ -605,7 +624,8 @@ Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguy�
 
 ## Prompt mở đầu phiên sau
 
-Định mức Đợt 5A bước 4–8 (sau test T1–T10): "Prompt mở đầu phiên sau" trong
-`.claude/plans/ban-giao-dot5a-buoc4-8-2026-12-13.md`.
+Mủ nước đồng bộ Sản lượng + Định mức 5A bước 4–8: ĐÃ test PASS + commit 2026-12-14 (chưa push).
+Định mức Đợt 5A tiếp theo (Pha 2B Mẫu 4b): "Prompt mở đầu phiên sau" trong
+`.claude/plans/ban-giao-dot5a-xong-2026-12-14.md`.
 Dùng "Prompt phiên sau" trong `.claude/plans/ban-giao-khac-phuc-2026-11-30.md` (kế hoạch khắc phục: test GĐ7 + GĐ10 → commit). Rà soát D:
 "Prompt phiên sau (D)" trong `.claude/plans/ban-giao-u11-kpi-2026-11-28.md` (chỉ khi đã có file quyết định rà soát).

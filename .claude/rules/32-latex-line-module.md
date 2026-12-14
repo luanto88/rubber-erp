@@ -209,4 +209,43 @@ về sau chép từ file này).
 - Thành phẩm: F09 ở dòng ngày lập theo tab đang xem (Mủ tạp | Mủ nước), không hỏi chọn.
 - Dự đoán: nhãn hồ "H11 · CV60 · 14/12/2026 — H11 (Đóng · còn … kg)". Mương: pH đđ lệch Parem ⇒ chữ "Lệch Parem 5,30 ± 0,2".
 - Kiểm: `node --experimental-strip-types scripts/check-latex-tsc.mjs` (15/15).
-- Chưa làm: F04 / PDF hồ chưa in cột TSC (g).
+- PDF phiếu hồ + F04 in TSC (g) (2026-12-14): cột "TSC (g)" ở bảng Xe mủ, "TSC hồ (g)" ở thông số hồ; xe/hồ cũ không TSC ⇒ ô trống.
+  F04 bản cứng đã lưu bất biến.
+
+## Việc treo sau test 2026-12-14
+Định dạng TSC / DRC / pH xx,xx, Thông số hồ 1 hàng, bảng Xe không cuộn ngang, TSC > 10 chặn tại ô, Meta = 0,1 kg/tấn QK hồ, QK hồ =
+thể tích × DRC (không nhân hệ số lít→kg khi có TSC), sửa đồng bộ Hồ ↔ Sản lượng (Sản lượng là gốc, migration 20261273):
+`.claude/plans/ban-giao-latex-dong-bo-san-luong-2026-12-14.md`.
+
+## Sản lượng là gốc + gọn form hồ + Meta / QK hồ (2026-12-14, chờ chạy migration 20261273 + test tay)
+Migration `20261273_latex_production_source.sql` (chạy SAU 20261272, TRƯỚC deploy; mọi `CREATE OR REPLACE latex_tank_save` về sau chép từ file này).
+- `production_records.mn_tu_ho` (true = số Mủ nước do hồ ghi; backfill theo `nguoi_upload = 'Hồ hỗn hợp'`). Trigger
+  `trg_production_records_mn_source`: ghi Mủ nước KHÔNG phải service_role (file / form tay) ⇒ `mn_tu_ho = false` (số gốc).
+- `latex_trip_production_goc(factory, trip_ref)`: Sản lượng gốc của chuyến (Σ mọi đội, `mn_tu_ho = false`, DRC BQ theo KL tươi).
+  `latex_tank_save`: chuyến có Sản lượng gốc ⇒ Σ KL chuyến qua MỌI hồ ≤ Sản lượng + 0,5 kg, DRC QLCL = DRC Sản lượng.
+- Hồ → Sản lượng (`syncLatexToProduction`): chuyến có Sản lượng gốc ⇒ KHÔNG ghi (bỏ xe khỏi hồ không đổi Sản lượng); chuyến chưa có
+  / mn_tu_ho ⇒ ghi như cũ + `mn_tu_ho = true`; không còn ở hồ nào ⇒ 0. Ghi ngược Điều xe chỉ ngày có đổi.
+- Sản lượng → Hồ (`syncProductionToLatex`, sau nhập file + lưu tay): DRC QLCL theo Sản lượng; KL = Sản lượng khi chuyến chỉ ở 1 hồ,
+  chia nhiều hồ ⇒ cảnh báo lệch; bỏ qua hồ ngày F04 đã chốt cân đối; tính lại `ngans.tong_tuoi / tong_kho`. Nhập file: `MN_FROM_HO`
+  chỉ là thông tin "số mới sẽ cập nhật sang hồ". Form tay chỉ khoá ô Mủ nước khi số hiện tại do hồ ghi.
+- Form hồ: `AvailableTrip.prodLocked` / `usedTanks`; ô chọn xe ẩn chuyến gốc đã đổ hết, còn phần ⇒ "còn X kg · đã đổ Y kg vào H11";
+  xe gốc: DRC QLCL chỉ đọc (nhãn "Sản lượng"), KL > còn lại ⇒ đỏ "≤ X" + chặn lưu.
+- Định dạng TSC / DRC / pH / C% formic 2 số lẻ cố định (`toFixedInputText`); Thông số hồ 1 hàng ở ≥ lg; bảng Xe không cuộn ngang ≥ md
+  (Mã nguồn gốc dưới ô Xe, QK NM · QLCL 1 cột); TSC ngoài (0; 10] ⇒ "≤ 10 g" tại ô + chân form "Còn lỗi: …", nút Lưu mờ.
+- QK hồ = `tankQkHoKg` (f04-model.ts): có TSC ⇒ lít × DRC / 100; hồ cũ DRC thẳng ⇒ × hệ số lít → kg. F04 bản cứng cũ bất biến,
+  ngày đã duyệt dựng lại có thể ra bản cứng mới.
+- Meta: `latex_threshold_versions.meta_kg_per_tan` (0,1), ô ở Cài đặt → Ngưỡng kiểm hồ; form tự điền khe `meta_10` = định mức × QK
+  hồ (thiếu ⇒ Σ QK NM), sửa tay + "tự tính".
+- Kiểm: `scripts/check-latex-tsc.mjs` (thêm ca định dạng, QK hồ, Meta); `scripts/check-latex-production-sync.mjs --from --to` (chỉ đọc).
+  Chạy 2026-12-14 (chưa migration): ngày 16 xe 18A, 22A Sản lượng Mủ nước = 0 ⇒ tải lại file Sản lượng ngày 16.
+
+## Sửa sau test 20261273 (2026-12-14, chờ chạy migration 20261274 + test lại)
+Migration `20261274_latex_fixes_after_test.sql` (chạy SAU 20261273; mọi `CREATE OR REPLACE latex_tank_save` về sau chép từ file này).
+- NH3: form hồ tính giới hạn bằng RPC `latex_nh3_xe_pools(ngày, xe[], hồ đang sửa)` = cấp trong ngày + dư mang sang − đã dùng ở hồ
+  khác (theo xe/ngày, đúng công thức `latex_tank_save`; trước đây form cộng từng chuyến và cắt âm về 0 ⇒ gợi ý 15 ở hồ thứ 2 dù hồ
+  đầu đã dùng hết). Tooltip ô NH3 hiện đủ 3 số. Câu lỗi máy chủ nêu "cấp trong ngày + dư − đã dùng ở hồ khác". Chưa có RPC ⇒ cách cũ.
+- Trigger `trg_production_records_mn_source`: nhập file (đổi `import_batch_id`) ⇒ số gốc kể cả khi số trùng số hồ đã ghi.
+- Chuyến có Sản lượng gốc mà còn dòng cũ do hồ ghi (đội khác) ⇒ dòng đó về 0 (cả 2 chiều đồng bộ), tránh cộng trùng.
+- (2026-12-14, sau test 20261274 PASS) Form hồ chờ chuyến (`loadAvailableLatexTrips`, khoá ngày + hồ) và bể NH3 (`latex_nh3_xe_pools`,
+  khoá danh sách xe) tải xong mới đánh giá giới hạn KL / NH3 và hiện nhãn "Sản lượng": trong lúc tải ô hiện "đang tải…", chân form
+  "Đang tải giới hạn Sản lượng / NH3…", nút Lưu khoá (`tripsReady` / `nh3Ready` / `limitsReady`).

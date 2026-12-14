@@ -486,7 +486,7 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal, chun
                                 <td className="text-right font-code">{t.kl_uoc_tinh_kg != null ? Number(t.kl_uoc_tinh_kg).toLocaleString("vi-VN") : ""}</td>
                                 <td className="font-code">{t.la_bot ? "" : fmtTime(t.gio_can_du_kien, true)}</td>
                                 <td className="font-code">{t.gio_can_thuc_te ? fmtTime(t.gio_can_thuc_te, true) : ""}</td>
-                                <td>{t.ph_danh_dong ?? ""}</td>
+                                <td>{t.ph_danh_dong != null ? Number(t.ph_danh_dong).toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ""}</td>
                               </tr>
                             ))}
                           </tbody>

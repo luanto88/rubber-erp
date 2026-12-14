@@ -209,7 +209,7 @@ WARN_SEVERITY.UNKNOWN_NOTE = "red"
 WARN_LABELS.DRC_INVALID = "DRC ngoài 0–100% — sửa file"
 WARN_SEVERITY.DRC_INVALID = "red"
 
-WARN_LABELS.MN_FROM_HO = "Mủ nước lấy từ hồ đánh đông — bỏ qua số Mủ nước của file"
+WARN_LABELS.MN_FROM_HO = "Chuyến đang ở hồ Mủ nước — số mới sẽ cập nhật sang hồ"
 WARN_SEVERITY.MN_FROM_HO = "slate"
 
 // 2 mã DUY NHẤT thực sự chặn import (throw Error trong handleConfirm), khác với phần còn

@@ -472,3 +472,7 @@ Ngày đã duyệt sản lượng: PDF ngày (trang ngày + nút ở danh sách)
 `writeBackToDispatch` đọc thêm `dispatch_entries.day_chuyen`. Cùng ngày có dòng Mủ tạp và dòng Mủ nước cùng (xe, chuyến) ⇒
 KL Mủ nước (`kl_mn/kl_mnk/drc_mn`) chỉ ghi vào dòng Mủ nước (dòng Mủ tạp bị xoá trắng 3 ô đó), KL Mủ tạp chỉ ghi vào dòng Mủ
 tạp. Xe/chuyến chỉ có ở 1 dây chuyền (dữ liệu cũ) ⇒ ghi đủ như trước. Lý do: rule 32 mục "Sửa sau test 2C".
+
+## Mủ nước — Sản lượng là gốc (2026-12-14, chờ chạy migration 20261273)
+`production_records.mn_tu_ho` = số Mủ nước do hồ ghi. Nhập file / lưu tay (trình duyệt) ⇒ trigger đặt false (gốc) và gọi
+`syncProductionToLatex` cập nhật hồ. Hồ không bao giờ ghi đè số gốc. Chi tiết: rule 32 mục cuối.

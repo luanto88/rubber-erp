@@ -7,7 +7,7 @@
 // giao dịch) để nhỏ gọn; hash snapshot (`du_lieu_hash`) dùng báo "Đã ký — dữ liệu đã đổi".
 
 import type { OutsideKind, ReconcileBreakdown } from "./compute"
-import type { NormBasis, NormGroup, NormMeterLoai, NormUnit } from "./types"
+import type { NormBasis, NormGroup, NormMeterLoai, NormScope, NormUnit } from "./types"
 
 export type NormReportKieu = "thang_8a" | "dong_ho"
 export type NormReportStatus = "nhap" | "cho_ky" | "da_ky" | "tra_ve" | "huy"
@@ -193,7 +193,12 @@ export type NormReportSnapshot = {
    *  (vắng ⇒ snapshot cũ / không có bù, giữ nguyên hash các báo cáo đã ký). */
   tpExportExtra?: SnapExportExtra[]
   meters: SnapMeter[]
+  /** Đợt 5A: đối soát tách phạm vi NT / TM / GC / Chung (Σ = lines). Chỉ có ở bộ báo cáo lập từ 2026-12-14
+   *  (vắng ⇒ snapshot cũ, giữ nguyên hash báo cáo đã ký; Mẫu 8A in kiểu cũ). */
+  scopes?: Record<NormScope, SnapScope>
 }
+
+export type SnapScope = { totals: NormReportSnapshot["totals"]; lines: SnapLine[]; outside: SnapOutside[] }
 
 export const TP_NGUON_KEYS = ["cong_ty", "gia_cong", "thu_mua", "khac"] as const
 export const TP_NGUON_LABEL: Record<(typeof TP_NGUON_KEYS)[number], string> = {

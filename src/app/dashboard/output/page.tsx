@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase"
-import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
+import { getActiveFactoryId, getFreshAuthSession, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
+import { syncProductionToLatex } from "@/app/dashboard/storage/latex-actions"
 import { loadDispatchEntriesWithResolvedRows, type LegacyDispatchRow } from "@/lib/dispatch-entry-rows"
 import {
   AlertTriangle,
@@ -750,6 +751,14 @@ export default function OutputPage() {
       if (oldNgay && oldNgay !== form.ngay) await writeBackToDispatch(factoryId, oldNgay, supabase)
     } catch (error) {
       setSaveError(`Đã lưu sản lượng nhưng chưa ghi ngược được sang Điều xe: ${error instanceof Error ? error.message : "lỗi không xác định"}`)
+    }
+    // Sản lượng là gốc: chuyến đang ở hồ Mủ nước nhận DRC QLCL (và KL khi chỉ 1 hồ) theo số vừa lưu
+    try {
+      const session = await getFreshAuthSession()
+      const res = await syncProductionToLatex(session?.access_token ?? null, factoryId, [form.ngay])
+      if (res.warnings.length) setSaveError(`Đã lưu. Hồ Mủ nước cần kiểm tra: ${res.warnings.slice(0, 3).join("; ")}`)
+    } catch (error) {
+      setSaveError(`Đã lưu sản lượng nhưng chưa cập nhật sang hồ Mủ nước: ${error instanceof Error ? error.message : "lỗi không xác định"}`)
     }
     await loadRecords(factoryId)
     if (savedId) {

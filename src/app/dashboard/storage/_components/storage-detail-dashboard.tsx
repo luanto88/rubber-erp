@@ -388,19 +388,21 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
   )
 
   const fmtNum = (v: number | null | undefined, d = 1) => (v == null ? "" : Number(v).toLocaleString("vi-VN", { maximumFractionDigits: d }))
+  const fmtFixed2 = (v: number | null | undefined) => (v == null || !Number.isFinite(Number(v)) ? "" : Number(v).toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
   const tankTrucksTable = tankRow && (
     <ResponsiveTableWrapper>
       <table className="enterprise-table dense min-w-[720px]">
-        <thead><tr><th>Xe · chuyến</th><th>Nguồn gốc</th><th className="text-right">KL tươi (kg)</th><th className="text-right">DRC NM (%)</th><th className="text-right">QK NM (kg)</th><th className="text-right">DRC QLCL (%)</th></tr></thead>
+        <thead><tr><th>Xe · chuyến</th><th>Nguồn gốc</th><th className="text-right">KL tươi (kg)</th><th className="text-right">TSC (g)</th><th className="text-right">DRC NM (%)</th><th className="text-right">QK NM (kg)</th><th className="text-right">DRC QLCL (%)</th></tr></thead>
         <tbody>
-          {tankRow.trucks.length === 0 ? <ListState kind="empty" message="Hồ chưa có xe mủ" asRow colSpan={6} /> : tankRow.trucks.map((x) => (
+          {tankRow.trucks.length === 0 ? <ListState kind="empty" message="Hồ chưa có xe mủ" asRow colSpan={7} /> : tankRow.trucks.map((x) => (
             <tr key={x.trip_ref}>
               <td className="whitespace-nowrap font-semibold text-slate-800">{x.so_xe || "—"} · C{x.chuyen ?? ""}</td>
               <td>{nguonGocLabel(x.nguon_goc)}</td>
               <td className="text-right tabular-nums">{fmtNum(x.khoi_luong_kg)}</td>
-              <td className="text-right tabular-nums">{fmtNum(x.drc_nha_may_pct, 2)}</td>
+              <td className="text-right tabular-nums">{fmtFixed2(x.tsc_nm_g) || "—"}</td>
+              <td className="text-right tabular-nums">{fmtFixed2(x.drc_nha_may_pct)}</td>
               <td className="text-right font-semibold tabular-nums text-mod-800">{fmtNum((Number(x.khoi_luong_kg || 0) * Number(x.drc_nha_may_pct || 0)) / 100)}</td>
-              <td className="text-right tabular-nums text-slate-500">{fmtNum(drcQlclByRef[x.trip_ref], 2) || "—"}</td>
+              <td className="text-right tabular-nums text-slate-500">{fmtFixed2(drcQlclByRef[x.trip_ref]) || "—"}</td>
             </tr>
           ))}
         </tbody>
@@ -420,7 +422,7 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
               <td className="text-right tabular-nums">{fmtNum(m.kl_uoc_tinh_kg)}</td>
               <td className="tabular-nums">{m.la_bot ? "" : fmtClock(m.gio_can_du_kien)}</td>
               <td className="tabular-nums">{fmtClock(m.gio_can_thuc_te)}</td>
-              <td>{m.ph_danh_dong ?? ""}</td>
+              <td>{fmtFixed2(m.ph_danh_dong)}</td>
             </tr>
           ))}
         </tbody>
@@ -529,11 +531,11 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
                     <MetaRow label="Kiện đã quét" value={`${tankProgress.daQuet} / ${tankProgress.duKien}`} />
                   )}
                   <MetaRow label="Thành phẩm / dự kiến" value={`${fmtKg(realKg)} / ${fmtKg(ngan.tong_kho)}`} />
-                  <MetaRow label="Thể tích · pH đầu" value={`${fmtNum(tank.the_tich_lit, 0) || "—"} lít · ${tank.ph_dau ?? "—"}`} />
+                  <MetaRow label="Thể tích · pH đầu" value={`${fmtNum(tank.the_tich_lit, 0) || "—"} lít · ${fmtFixed2(tank.ph_dau) || "—"}`} />
                   <MetaRow label={isCvGrade(tank.csr_du_kien) ? "Thời gian khuấy" : "Thời gian lắng"} value={stirMinutes(tank.the_tich_lit) != null ? `${stirMinutes(tank.the_tich_lit)} phút` : "—"} />
-                  {tank.drc_ho_pct != null && <MetaRow label="DRC hồ" value={`${fmtNum(tank.drc_ho_pct, 2)}%`} />}
+                  {tank.drc_ho_pct != null && <MetaRow label="DRC hồ" value={`${fmtFixed2(tank.drc_ho_pct)}%${tank.tsc_ho_g != null ? ` (TSC ${fmtFixed2(tank.tsc_ho_g)} g)` : ""}`} />}
                   {tank.c_formic_pct != null && <MetaRow label="C% acid formic" value={`${fmtNum(tank.c_formic_pct, 2)}%`} />}
-                  {isCvGrade(tank.csr_du_kien) && <MetaRow label="pH HAS · Mooney" value={`${tank.ph_co_has ?? "—"} · ${tank.mooney_test_nhanh ?? "—"}`} />}
+                  {isCvGrade(tank.csr_du_kien) && <MetaRow label="pH HAS · Mooney" value={`${fmtFixed2(tank.ph_co_has) || "—"} · ${tank.mooney_test_nhanh ?? "—"}`} />}
                   <MetaRow label="Chế độ sấy" value={[tank.nhiet_do_dau_1, tank.nhiet_do_dau_2].filter((v) => v != null).map((v) => `${v}°`).join(" – ") + (tank.thoi_gian_say != null ? ` · ${tank.thoi_gian_say} ph` : "") || "—"} />
                   {tank.ghi_chu && <MetaRow label="Ghi chú" value={tank.ghi_chu} />}
                 </MetaList>
