@@ -20,6 +20,7 @@ import { MonthlyTimesheet } from "./_components/monthly-timesheet"
 import { attendanceCanSeeUnitReports } from "@/lib/attendance/scope"
 import { YearlyRanking } from "./_components/yearly-ranking"
 import { ActivityAnalysis } from "./_components/activity-analysis"
+import { UnsentAttendanceBanner } from "./_components/unsent-attendance-banner"
 
 type TabKey = "calendar" | "sheets" | "leave" | "payroll" | "yearly" | "activity"
 
@@ -101,6 +102,9 @@ export default function AttendancePage() {
           ...(canAudit ? [{ key: "activity" as const, label: "Phân tích thao tác", icon: Activity }] : []),
         ]}
       />
+      {!loading && factoryId && canShift ? (
+        <UnsentAttendanceBanner factoryId={factoryId} user={user} />
+      ) : null}
       {loading ? (
         <ListState kind="loading" />
       ) : !factoryId ? (

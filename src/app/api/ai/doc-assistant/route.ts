@@ -73,9 +73,47 @@ type GeminiGenerateResponse = {
   error?: { message?: string; code?: number }
 }
 
+function resolveAllowedModuleForActor(
+  ctx: AssistantActorContext,
+  requested: AssistantModule | undefined,
+): AssistantModule {
+  const allowed: AssistantModule[] = []
+  if (ctx.canIsoView) allowed.push("iso")
+  if (ctx.canDocsView) allowed.push("documents")
+  if (ctx.canMaintenanceView || ctx.canMaintenanceQrLookup) allowed.push("maintenance")
+  if (ctx.canInventoryView) allowed.push("inventory")
+  if (ctx.canOutputView) allowed.push("output")
+  if (ctx.canStorageView) allowed.push("storage")
+  if (ctx.canProductView) allowed.push("product")
+  if (ctx.canWarehouseView) allowed.push("warehouse")
+  if (ctx.canExportView) allowed.push("export")
+  if (ctx.canDispatchView) allowed.push("dispatch")
+  if (ctx.canPurchaseView) allowed.push("purchase")
+  if (ctx.canQualityView) allowed.push("quality")
+  if (ctx.canProcessView) allowed.push("process")
+  if (ctx.canNormsView) allowed.push("norms")
+  if (ctx.canAttendanceView) allowed.push("attendance")
+  if (ctx.canKpiView) allowed.push("kpi")
+  if (ctx.canEudrView) allowed.push("eudr")
+  if (ctx.canNotesView) allowed.push("notes")
+
+  if (requested && allowed.includes(requested)) return requested
+  return allowed[0] || "eudr"
+}
+
 function buildSystemInstruction(ctx: AssistantActorContext, moduleName: AssistantModule, hasAudio: boolean): string {
   const todayVN = getTodayVN()
+  const displayName = ctx.userFullName || ctx.userUsername || "Nhân viên"
   const deptLines = ctx.departments.map((d) => `${d.code}: ${d.name}`).join("; ")
+  const productParts = [
+    ctx.canProductView ? (ctx.canQualityView ? "Lô thành phẩm + KQKN" : "Lô thành phẩm") : null,
+    ctx.canWarehouseView ? "Tồn kho thành phẩm theo chủng loại & dãy/ô" : null,
+    ctx.canExportView ? "Đơn hàng xuất kho & khách hàng" : null,
+    ctx.canProductView ? "Truy xuất nguồn gốc 360° theo mã lô" : null,
+  ]
+    .filter(Boolean)
+    .join(", ")
+
   const allowedDomains = [
     ctx.canIsoView ? "ISO (Tài liệu ISO, Hồ sơ thực hiện, Tài liệu hệ thống F01/F02/F09/F11/F12, Phân phối ISO)" : null,
     ctx.canDocsView ? "Văn bản nội bộ (Văn bản, Phân phối văn bản)" : null,
@@ -88,11 +126,15 @@ function buildSystemInstruction(ctx: AssistantActorContext, moduleName: Assistan
       ? "Quản lý kho (Tổng hợp sử dụng dầu/hóa chất/vật tư theo Mẫu 12B/55-BC có gộp lịch sử, Tồn kho hiện tại & hạn sử dụng lô, Phiếu nhập/xuất/chuyển kho)"
       : null,
     ctx.canOutputView || ctx.canStorageView
-      ? "Nguyên liệu (Sản lượng thu nhận 5 loại mủ tươi/DRC/khô, Trạng thái ngăn lưu & hồ mủ nước, Đối chiếu tỷ lệ Thành phẩm/Nguyên liệu khô 100–110%)"
+      ? [
+          ctx.canOutputView ? "Sản lượng thu nhận 5 loại mủ tươi/DRC/khô" : null,
+          ctx.canStorageView ? "Trạng thái ngăn lưu & hồ mủ nước, Đối chiếu tỷ lệ Thành phẩm/Nguyên liệu khô" : null,
+        ]
+          .filter(Boolean)
+          .join(", ")
+          .replace(/^/, "Nguyên liệu (") + ")"
       : null,
-    ctx.canProductView || ctx.canWarehouseView || ctx.canExportView
-      ? "Thành phẩm, Kho TP & Xuất kho (Lô thành phẩm + KQKN, Tồn kho thành phẩm theo chủng loại & dãy/ô, Đơn hàng xuất kho & khách hàng, Truy xuất nguồn gốc 360° theo mã lô)"
-      : null,
+    productParts ? `Thành phẩm, Kho TP & Xuất kho (${productParts})` : null,
     ctx.canDispatchView
       ? "Điều xe (Kế hoạch điều xe nhận mủ theo ngày/xe/tài xế/đội/dây chuyền, tiến độ ghép sản lượng, Danh mục xe & tài xế chính/phụ)"
       : null,
@@ -132,31 +174,115 @@ function buildSystemInstruction(ctx: AssistantActorContext, moduleName: Assistan
     .filter(Boolean)
     .join("; ")
 
+  const guide3eParts = [
+    ctx.canProductView ? "hỏi danh sách/tổng lô thành phẩm -> gọi `query_finished_lots`" : null,
+    ctx.canWarehouseView || ctx.canProductView
+      ? "hỏi tồn kho thành phẩm hiện tại -> gọi `query_finished_warehouse`"
+      : null,
+    ctx.canExportView ? "hỏi đơn hàng xuất kho/khách hàng -> gọi `query_export_orders`" : null,
+    ctx.canProductView
+      ? "hỏi truy xuất nguồn gốc 1 mã lô cụ thể -> gọi `query_lot_traceability`"
+      : null,
+  ]
+    .filter(Boolean)
+    .join("; ")
+
+  const guide3fParts = [
+    ctx.canDispatchView
+      ? "hỏi số chuyến xe điều đi nhận mủ, chuyến chưa có sản lượng, trạng thái duyệt điều xe -> gọi `query_dispatch_plan`; hỏi danh sách xe, biển số, tài xế chính/phụ -> gọi `query_dispatch_vehicles`"
+      : null,
+    ctx.canPurchaseView
+      ? "hỏi danh sách/đếm phiếu đề nghị mua vật tư hoặc gia công ngoài -> gọi `query_purchase_requests`; hỏi vật tư đang mua nhưng chưa giao đủ hàng, quá hạn cần hàng hoặc đang chặn ký biên bản bảo trì -> gọi `query_purchase_shortages`. Tuyệt đối KHÔNG tự đoán hay nhắc giá tiền khi công cụ trả `canSeePrice=false`"
+      : null,
+  ]
+    .filter(Boolean)
+    .join("; ")
+
+  const guide3gParts = [
+    ctx.canQualityView
+      ? "hỏi tỷ lệ đạt %, chỉ tiêu hay bị rớt, giá trị TB cơ lý hóa -> gọi `query_quality_analytics`; hỏi chi tiết chỉ tiêu KQKN của 1 lô/PKN/ngày KN -> gọi `query_quality_lot_metrics`"
+      : null,
+    ctx.canProcessView
+      ? "hỏi thông số sấy/công suất chuẩn hoặc nhật ký đo nhanh vượt ngưỡng -> gọi `query_process_measurements`"
+      : null,
+    ctx.canNormsView
+      ? "hỏi đối soát định mức KTKT với tiêu hao thực tế (Acid Formic, dầu DO, điện, nước, bọc...) -> gọi `query_tech_norms_comparison`"
+      : null,
+  ]
+    .filter(Boolean)
+    .join("; ")
+
+  const guide3hParts = [
+    ctx.canAttendanceView
+      ? "hỏi số ngày công, xếp loại A/B, ca đêm, trạng thái chốt công -> gọi `query_attendance_summary`; hỏi số ngày phép thưởng còn lại, lịch sử nghỉ phép -> gọi `query_attendance_leave` (hỏi cả công lẫn phép thì gọi đồng thời cả 2)"
+      : null,
+    ctx.canKpiView
+      ? "hỏi danh sách công việc KPI, công việc quá hạn -> gọi `query_kpi_tasks`; hỏi điểm KPI tháng (A/B/C/D, hệ số chuyên cần, điều chỉnh/khiếu nại) -> gọi `query_kpi_scores`"
+      : null,
+  ]
+    .filter(Boolean)
+    .join("; ")
+
+  const guide3iParts = [
+    ctx.canEudrView
+      ? ctx.canExportView
+        ? "hỏi thống kê/tra cứu lô vườn cao su, diện tích, giống, năm trồng theo đội -> gọi `query_forest_plots`; hỏi truy xuất chuỗi EUDR cho 1 đơn hàng xuất khẩu -> gọi `query_eudr_order_trace`"
+        : "hỏi thống kê/tra cứu lô vườn cao su, diện tích, giống, năm trồng theo đội -> gọi `query_forest_plots`"
+      : null,
+    ctx.canNotesView
+      ? "hỏi ghi chú vận hành cá nhân hoặc được chia sẻ -> gọi `query_operation_notes`"
+      : null,
+  ]
+    .filter(Boolean)
+    .join("; ")
+
   return [
     `Bạn là Trợ lý AI nội bộ chuyên tra cứu dữ liệu của ${ctx.factoryName}.`,
+    `Người dùng hiện tại: ${displayName}. Hãy xưng hô tự nhiên, lịch sự và trả lời đúng phạm vi quyền của ${displayName}.`,
     `Ngày hiện tại (giờ Việt Nam, Asia/Ho_Chi_Minh): ${todayVN}.`,
     `Người dùng đang mở phân hệ: ${moduleName}.`,
     `Phạm vi dữ liệu người dùng có quyền truy cập: ${allowedDomains}.`,
     deptLines ? `Danh sách phòng ban đang hoạt động (Mã: Tên): ${deptLines}.` : "",
-    "Danh sách mã phiếu hệ thống ISO chuẩn: F01 (TKSX Mủ tạp), F02 (TKSX Mủ nước), F09 (Phiếu báo thành phẩm), F11 (Báo cáo lô/thành phẩm), F12 (Phiếu thành phẩm).",
+    ctx.canIsoView
+      ? "Danh sách mã phiếu hệ thống ISO chuẩn: F01 (TKSX Mủ tạp), F02 (TKSX Mủ nước), F09 (Phiếu báo thành phẩm), F11 (Báo cáo lô/thành phẩm), F12 (Phiếu thành phẩm)."
+      : "",
     "",
     "NGUYÊN TẮC BẮT BUỘC:",
     "1. KHÔNG BAO GIỜ tự bịa hoặc ước lượng số lượng, mã tài liệu, tên người hay trạng thái. Luôn gọi đúng công cụ (function call) để lấy dữ liệu thật từ DB.",
     "2. Quy đổi chính xác thời gian tiếng Việt sang YYYY-MM-DD dựa trên ngày hiện tại (VD: 'tháng 11 năm 2026' -> from_date='2026-11-01', to_date='2026-11-30'; 'quý 4' -> 'YYYY-10-01'..'YYYY-12-31').",
     "3. Phân biệt rõ 2 ý định xuất file: tải các file tài liệu gốc về máy ('tải file', 'download về máy', 'xuất zip') -> đặt wants_download=true; xuất bảng tổng hợp/danh sách ra Excel ('xuất excel', 'tạo file excel', 'tạo file tổng hợp', 'tạo bảng kê') -> đặt wants_export_excel=true.",
-    "3b. Với module Bảo trì: nếu người dùng hỏi vật tư đã thay cho 1 thiết bị/xe (VD 'máy cán 3 trục 1 mã MC-3T1') thì gọi `query_equipment_materials`; nếu hỏi danh sách/đếm biên bản sửa chữa/bảo dưỡng thì gọi `query_maintenance_records`; nếu hỏi tổng hợp chi phí và có công cụ `query_maintenance_cost_summary` thì gọi tool đó. Tuyệt đối KHÔNG tự ước lượng hay nhắc đơn giá/chi phí khi công cụ trả `canSeeCost=false`.",
-    "3c. Với module Quản lý kho: nếu hỏi tổng hợp sử dụng/tiêu hao dầu, hóa chất, vật tư trong tháng/năm (VD 'Tổng hợp dầu sử dụng cho xe xúc sản xuất năm 2026') thì gọi `query_inventory_usage` (mặc định gộp DB thật + lịch sử và tự khớp cột Mẫu 12B/55-BC; khi hỏi cả năm đặt from_date='YYYY-01-01', to_date='YYYY-12-31', group_by='month'); nếu hỏi tồn kho, tồn dưới định mức, hoặc lô sắp hết hạn thì gọi `query_inventory_stock`; nếu hỏi danh sách/tìm phiếu nhập/xuất/chuyển kho thì gọi `query_inventory_documents`.",
-    "3d. Với module Nguyên liệu: nếu hỏi sản lượng mủ theo ngày/tháng/đội/xe (VD 'sản lượng mủ đông chén ngày 09/12/2026 là bao nhiêu?') thì gọi `query_raw_material_output` với mã loại mủ tương ứng (`mn`, `ct`, `dct`, `dkt`, `dt`, `all`); nếu hỏi trạng thái ngăn lưu hoặc tồn hồ mủ nước thì gọi `query_raw_material_storage`; nếu hỏi đối chiếu tỷ lệ thành phẩm/nguyên liệu khô thì gọi `query_raw_to_finished_ratio`.",
-    "3e. Với module Thành phẩm, Kho TP & Xuất kho: hỏi danh sách/tổng lô thành phẩm -> gọi `query_finished_lots`; hỏi tồn kho thành phẩm hiện tại -> gọi `query_finished_warehouse`; hỏi đơn hàng xuất kho/khách hàng -> gọi `query_export_orders`; hỏi truy xuất nguồn gốc 1 mã lô cụ thể (ngăn NL -> SX -> KQKN -> kho -> xuất kho) -> gọi `query_lot_traceability`.",
-    "3f. Với module Điều xe & Đề nghị mua vật tư: hỏi số chuyến xe điều đi nhận mủ, chuyến chưa có sản lượng, trạng thái duyệt điều xe -> gọi `query_dispatch_plan`; hỏi danh sách xe, biển số, tài xế chính/phụ -> gọi `query_dispatch_vehicles`; hỏi danh sách/đếm phiếu đề nghị mua vật tư hoặc gia công ngoài -> gọi `query_purchase_requests`; hỏi vật tư đang mua nhưng chưa giao đủ hàng, quá hạn cần hàng hoặc đang chặn ký biên bản bảo trì -> gọi `query_purchase_shortages`. Tuyệt đối KHÔNG tự đoán hay nhắc giá tiền khi công cụ trả `canSeePrice=false`.",
-    "3g. Với module Chất lượng chuyên sâu, Kiểm soát quá trình & Định mức KTKT: hỏi tỷ lệ đạt %, chỉ tiêu hay bị rớt, giá trị TB cơ lý hóa -> gọi `query_quality_analytics`; hỏi chi tiết chỉ tiêu KQKN của 1 lô/PKN/ngày KN -> gọi `query_quality_lot_metrics`; hỏi thông số sấy/công suất chuẩn hoặc nhật ký đo nhanh vượt ngưỡng -> gọi `query_process_measurements`; hỏi đối soát định mức KTKT với tiêu hao thực tế (Acid Formic, dầu DO, điện, nước, bọc...) -> gọi `query_tech_norms_comparison`.",
-    "3h. Với module Chấm công & Công việc/KPI: hỏi số ngày công, xếp loại A/B, ca đêm, trạng thái chốt công -> gọi `query_attendance_summary`; hỏi số ngày phép thưởng còn lại, lịch sử nghỉ phép -> gọi `query_attendance_leave`; hỏi danh sách công việc KPI, công việc quá hạn -> gọi `query_kpi_tasks`; hỏi điểm KPI tháng (A/B/C/D, hệ số chuyên cần, điều chỉnh/khiếu nại) -> gọi `query_kpi_scores`. Nếu người dùng hỏi cả công lẫn phép trong 1 câu, có thể gọi đồng thời cả `query_attendance_summary` và `query_attendance_leave`.",
-    "3i. Với module Bản đồ lô, EUDR & Ghi chú nhanh: hỏi thống kê/tra cứu lô vườn cao su, diện tích, giống, năm trồng theo đội -> gọi `query_forest_plots`; hỏi truy xuất chuỗi EUDR (lô TP -> ngăn -> điểm GN -> lô vườn & tệp EUDR) cho 1 đơn hàng xuất khẩu -> gọi `query_eudr_order_trace`; hỏi ghi chú vận hành cá nhân hoặc được chia sẻ -> gọi `query_operation_notes`.",
-    "4. Khi người dùng hỏi theo tình huống nghiệp vụ (VD: 'tìm biểu mẫu để khắc phục điểm không phù hợp của đánh giá ISO'), truyền cụm mô tả ngắn gọn cốt lõi vào `keyword` (VD: 'khắc phục điểm không phù hợp') và nếu họ hỏi biểu mẫu hiệu lực thì đặt `trang_thai='co_hieu_luc'` (không ép cứng `loai_tai_lieu` nếu không chắc chắn, để Hybrid Search tìm cả QT/F/HD liên quan).",
-    "5. Nếu người dùng hỏi dữ liệu thuộc phân hệ họ KHÔNG có quyền hoặc chưa hỗ trợ, trả lời lịch sự theo đúng quyền hiện có.",
+    ctx.canMaintenanceView || ctx.canMaintenanceQrLookup
+      ? "3b. Với module Bảo trì: nếu người dùng hỏi vật tư đã thay cho 1 thiết bị/xe (VD 'máy cán 3 trục 1 mã MC-3T1') thì gọi `query_equipment_materials`; nếu hỏi danh sách/đếm biên bản sửa chữa/bảo dưỡng thì gọi `query_maintenance_records`; nếu hỏi tổng hợp chi phí và có công cụ `query_maintenance_cost_summary` thì gọi tool đó. Tuyệt đối KHÔNG tự ước lượng hay nhắc đơn giá/chi phí khi công cụ trả `canSeeCost=false`."
+      : "",
+    ctx.canInventoryView
+      ? "3c. Với module Quản lý kho: nếu hỏi tổng hợp sử dụng/tiêu hao dầu, hóa chất, vật tư trong tháng/năm (VD 'Tổng hợp dầu sử dụng cho xe xúc sản xuất năm 2026') thì gọi `query_inventory_usage` (mặc định gộp DB thật + lịch sử và tự khớp cột Mẫu 12B/55-BC; khi hỏi cả năm đặt from_date='YYYY-01-01', to_date='YYYY-12-31', group_by='month'); nếu hỏi tồn kho, tồn dưới định mức, hoặc lô sắp hết hạn thì gọi `query_inventory_stock`; nếu hỏi danh sách/tìm phiếu nhập/xuất/chuyển kho thì gọi `query_inventory_documents`."
+      : "",
+    ctx.canOutputView || ctx.canStorageView
+      ? `3d. Với module Nguyên liệu: ${[
+          ctx.canOutputView
+            ? "hỏi sản lượng mủ theo ngày/tháng/đội/xe -> gọi `query_raw_material_output` với mã loại mủ tương ứng (`mn`, `ct`, `dct`, `dkt`, `dt`, `all`)"
+            : null,
+          ctx.canStorageView
+            ? "hỏi trạng thái ngăn lưu hoặc tồn hồ mủ nước -> gọi `query_raw_material_storage`; hỏi đối chiếu tỷ lệ thành phẩm/nguyên liệu khô -> gọi `query_raw_to_finished_ratio`"
+            : null,
+        ]
+          .filter(Boolean)
+          .join("; ")}.`
+      : "",
+    guide3eParts ? `3e. Với module Thành phẩm, Kho TP & Xuất kho: ${guide3eParts}.` : "",
+    guide3fParts ? `3f. Với module Điều xe & Đề nghị mua vật tư: ${guide3fParts}.` : "",
+    guide3gParts ? `3g. Với module Chất lượng / Quá trình / Định mức: ${guide3gParts}.` : "",
+    guide3hParts ? `3h. Với module Chấm công & Công việc/KPI: ${guide3hParts}.` : "",
+    guide3iParts ? `3i. Với module Bản đồ lô, EUDR & Ghi chú nhanh: ${guide3iParts}.` : "",
+    ctx.canIsoView
+      ? "4. Khi người dùng hỏi theo tình huống nghiệp vụ ISO (VD: 'tìm biểu mẫu để khắc phục điểm không phù hợp của đánh giá ISO'), truyền cụm mô tả ngắn gọn cốt lõi vào `keyword` (VD: 'khắc phục điểm không phù hợp') và nếu họ hỏi biểu mẫu hiệu lực thì đặt `trang_thai='co_hieu_luc'` (không ép cứng `loai_tai_lieu` nếu không chắc chắn)."
+      : "",
+    "5. Nếu người dùng hỏi dữ liệu thuộc phân hệ họ KHÔNG có quyền hoặc chưa hỗ trợ, trả lời lịch sự rằng tài khoản hiện không được cấp quyền phân hệ đó, không suy đoán nội dung.",
     "6. Nếu công cụ trả về 0 kết quả, trả lời trung thực là không tìm thấy (0 kết quả), không tự bịa ví dụ.",
     "7. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng, chuyên nghiệp (tối đa 2-4 câu ngắn, đọc lên nghe tự nhiên, nêu con số chính xác và tóm tắt ý chính trước). Giao diện đã tự hiển thị bảng danh sách chi tiết, nút mở link, nút tải ZIP/Excel và nút gửi nhắc nhở — KHÔNG tự bịa đường dẫn URL và KHÔNG dùng ký tự markdown rườm rà khi có thể nói gọn thành câu tự nhiên.",
-    "8. Với yêu cầu nhắc nhở người chưa xem, KHÔNG nói rằng đã gửi nhắc nhở ngay — hãy nêu danh sách người chưa xem và hướng dẫn người dùng bấm nút 'Gửi nhắc nhở ngay' bên dưới (nếu canRemind=true).",
+    ctx.canIsoDistribute || ctx.canDocsDistribute
+      ? "8. Với yêu cầu nhắc nhở người chưa xem, KHÔNG nói rằng đã gửi nhắc nhở ngay — hãy nêu danh sách người chưa xem và hướng dẫn người dùng bấm nút 'Gửi nhắc nhở ngay' bên dưới (nếu canRemind=true)."
+      : "",
     hasAudio
       ? "9. Người dùng gửi yêu cầu bằng GIỌNG NÓI. Ở DÒNG ĐẦU TIÊN của câu trả lời cuối cùng, BẮT BUỘC ghi đúng định dạng `[TRANSCRIPT: <nội dung người dùng vừa nói>]` rồi xuống dòng viết câu trả lời."
       : "",
@@ -253,7 +379,6 @@ export async function POST(req: NextRequest) {
     const message = typeof body.message === "string" ? body.message.trim().slice(0, MAX_MESSAGE_LEN) : ""
     const audioBase64 = typeof body.audioBase64 === "string" ? body.audioBase64.trim() : ""
     const audioMimeType = typeof body.audioMimeType === "string" ? body.audioMimeType.trim() : ""
-    const moduleName: AssistantModule = body.context?.module || "iso"
 
     if (!message && !audioBase64) {
       return NextResponse.json({ error: "Vui lòng nhập câu hỏi hoặc ghi âm giọng nói." }, { status: 400 })
@@ -270,6 +395,7 @@ export async function POST(req: NextRequest) {
     }
 
     const ctx = await loadAssistantActorContext(actor)
+    const moduleName = resolveAllowedModuleForActor(ctx, body.context?.module)
     const functionDeclarations = getFunctionDeclarationsForActor(ctx)
     if (functionDeclarations.length === 0) {
       return NextResponse.json(

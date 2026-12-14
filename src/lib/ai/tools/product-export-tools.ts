@@ -54,31 +54,37 @@ export function getProductExportFunctionDeclarations(
   const decls: Array<Record<string, unknown>> = []
 
   if (ctx.canProductView) {
+    const properties: Record<string, unknown> = {
+      from_date: { type: "STRING", description: "Ngày sản xuất bắt đầu YYYY-MM-DD." },
+      to_date: { type: "STRING", description: "Ngày sản xuất kết thúc YYYY-MM-DD." },
+      chung_loai: { type: "STRING", description: "Chủng loại cao su (vd: CSR10, CSR20, CSRL, CSR3L, CV60)." },
+      day_chuyen: { type: "STRING", enum: ["Mủ tạp", "Mủ nước"], description: "Dây chuyền sản xuất." },
+      ma_ngan: { type: "STRING", description: "Mã ngăn hoặc tên ngăn nguồn (vd: N5, BN)." },
+      trang_thai: {
+        type: "STRING",
+        enum: ["Dở dang", "Hoàn thành", "Xuất hàng"],
+        description: "Trạng thái lô thành phẩm.",
+      },
+      ...(ctx.canQualityView
+        ? {
+            qc_status: {
+              type: "STRING",
+              enum: ["dat", "khong_dat", "chua_kn"],
+              description: "Trạng thái kiểm nghiệm KQKN: dat (Đạt), khong_dat (Không đạt), chua_kn (Chưa kiểm nghiệm).",
+            },
+          }
+        : {}),
+      keyword: { type: "STRING", description: "Từ khóa tìm theo mã lô hoặc ghi chú." },
+      wants_export_excel: { type: "BOOLEAN", description: "True nếu muốn xuất file Excel (.xlsx)." },
+    }
     decls.push({
       name: "query_finished_lots",
-      description:
-        "Tra cứu, thống kê và xuất Excel danh sách lô thành phẩm (lots, ghép thêm KQKN từ qc_results nếu có quyền chất lượng) theo ngày SX/hoàn thành, chủng loại (CSR10, CSR20, CSRL, CSR3L...), dây chuyền (Mủ tạp/Mủ nước), mã ngăn, trạng thái (Dở dang/Hoàn thành/Xuất hàng) và trạng thái kiểm nghiệm.",
+      description: ctx.canQualityView
+        ? "Tra cứu, thống kê và xuất Excel danh sách lô thành phẩm (lots, ghép thêm KQKN từ qc_results) theo ngày SX/hoàn thành, chủng loại (CSR10, CSR20, CSRL, CSR3L...), dây chuyền (Mủ tạp/Mủ nước), mã ngăn, trạng thái (Dở dang/Hoàn thành/Xuất hàng) và trạng thái kiểm nghiệm."
+        : "Tra cứu, thống kê và xuất Excel danh sách lô thành phẩm (lots) theo ngày SX/hoàn thành, chủng loại (CSR10, CSR20, CSRL, CSR3L...), dây chuyền (Mủ tạp/Mủ nước), mã ngăn và trạng thái (Dở dang/Hoàn thành/Xuất hàng).",
       parameters: {
         type: "OBJECT",
-        properties: {
-          from_date: { type: "STRING", description: "Ngày sản xuất bắt đầu YYYY-MM-DD." },
-          to_date: { type: "STRING", description: "Ngày sản xuất kết thúc YYYY-MM-DD." },
-          chung_loai: { type: "STRING", description: "Chủng loại cao su (vd: CSR10, CSR20, CSRL, CSR3L, CV60)." },
-          day_chuyen: { type: "STRING", enum: ["Mủ tạp", "Mủ nước"], description: "Dây chuyền sản xuất." },
-          ma_ngan: { type: "STRING", description: "Mã ngăn hoặc tên ngăn nguồn (vd: N5, BN)." },
-          trang_thai: {
-            type: "STRING",
-            enum: ["Dở dang", "Hoàn thành", "Xuất hàng"],
-            description: "Trạng thái lô thành phẩm.",
-          },
-          qc_status: {
-            type: "STRING",
-            enum: ["dat", "khong_dat", "chua_kn"],
-            description: "Trạng thái kiểm nghiệm KQKN: dat (Đạt), khong_dat (Không đạt), chua_kn (Chưa kiểm nghiệm).",
-          },
-          keyword: { type: "STRING", description: "Từ khóa tìm theo mã lô hoặc ghi chú." },
-          wants_export_excel: { type: "BOOLEAN", description: "True nếu muốn xuất file Excel (.xlsx)." },
-        },
+        properties,
       },
     })
   }
@@ -127,10 +133,16 @@ export function getProductExportFunctionDeclarations(
   }
 
   if (ctx.canProductView) {
+    const traceParts = [
+      "Ngăn nguyên liệu nguồn",
+      "Thông tin sản xuất lô",
+      ...(ctx.canQualityView ? ["KQKN"] : []),
+      ...(ctx.canWarehouseView || ctx.canProductView ? ["Vị trí Kho thành phẩm"] : []),
+      ...(ctx.canExportView ? ["Đơn hàng Xuất kho & Khách hàng"] : []),
+    ]
     decls.push({
       name: "query_lot_traceability",
-      description:
-        "Truy xuất nguồn gốc 360 độ theo mã lô thành phẩm (ma_lo): Ngăn nguyên liệu nguồn → Thông tin sản xuất lô → KQKN (nếu có quyền) → Vị trí Kho thành phẩm → Đơn hàng Xuất kho & Khách hàng (nếu có quyền).",
+      description: `Truy xuất nguồn gốc 360 độ theo mã lô thành phẩm (ma_lo): ${traceParts.join(" → ")}.`,
       parameters: {
         type: "OBJECT",
         properties: {
@@ -436,7 +448,7 @@ async function handleQueryFinishedLots(
       if (chungLoai && !gradeMatches(item.lot.loai_csr, chungLoai)) return false
       if (trangThaiFilter && item.status !== trangThaiFilter) return false
       if (allowedLotIdsByNgan && !allowedLotIdsByNgan.has(item.lot.id)) return false
-      if (qcStatusFilter && item.qcStatusKey !== qcStatusFilter) return false
+      if (ctx.canQualityView && qcStatusFilter && item.qcStatusKey !== qcStatusFilter) return false
       if (keyword) {
         const s = scoreHybridKeywordMatch(keyword, {
           code: item.lot.ma_lo,

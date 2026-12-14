@@ -56,7 +56,7 @@ export default function DashboardPage() {
   }
 
   if (!hasPermission(currentUser, "dashboard.view")) {
-    return <ModuleLauncherFallback user={currentUser} factoryName={factoryName} />
+    return <ModuleLauncherFallback user={currentUser} factoryName={factoryName} factoryId={factoryId} />
   }
 
   const widgetProps = { factoryId, user: currentUser }

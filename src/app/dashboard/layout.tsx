@@ -1213,7 +1213,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <main className="flex-1 overflow-y-auto">
           <div className="p-6">{children}</div>
         </main>
-        {canUserUseErpAiAssistant(user) && !(pathname || "").includes("/print") && <DocAiAssistant />}
+        {canUserUseErpAiAssistant(user) && !(pathname || "").includes("/print") && <DocAiAssistant user={user} />}
       </div>
     </div>
   )

@@ -85,6 +85,8 @@ import { WorkerTile } from "./_components/worker-tile"
 import { JobSheet, type SheetVehicle } from "./_components/job-sheet"
 import { SubmitReview } from "./_components/submit-review"
 import { SendAllDialog, type SendAllItem } from "./_components/send-all-dialog"
+import { UnsentAttendanceBanner } from "../_components/unsent-attendance-banner"
+import type { UnsentAttendanceItem } from "@/lib/attendance/pending-submit"
 import { ReasonConfirmDialog } from "@/app/dashboard/_components/reason-confirm-dialog"
 import {
   DIAGRAM_DAY_CHUYEN,
@@ -251,6 +253,8 @@ export default function AttendanceShiftPage() {
   const [discarding, setDiscarding] = useState(false)
   const [recallOpen, setRecallOpen] = useState(false)
   const [recalling, setRecalling] = useState(false)
+  const [unsentRefreshKey, setUnsentRefreshKey] = useState(0)
+  const pendingAutoReviewRef = useRef(false)
 
   const T = useCallback((key: string, vars?: Record<string, string | number>) => at(lang, key, vars), [lang])
 
@@ -304,6 +308,7 @@ export default function AttendanceShiftPage() {
         const qr = params.get("qr")
         initialSectionRef.current = params.get("section")
         viaSectionRef.current = !!params.get("section")
+        if (params.get("openReview") === "1") pendingAutoReviewRef.current = true
         const pNgay = params.get("ngay")
         if (pNgay && /^\d{4}-\d{2}-\d{2}$/.test(pNgay) && pNgay <= addDaysISO(getFactoryTodayISO(), 1)) {
           urlNgayRef.current = pNgay
@@ -816,6 +821,7 @@ export default function AttendanceShiftPage() {
         setSavedVersion(v)
         setSavedAt(new Date())
         setSaveState("saved")
+        setUnsentRefreshKey((k) => k + 1)
         return true
       } catch (err) {
         setSaveState("error")
@@ -972,6 +978,30 @@ export default function AttendanceShiftPage() {
     setReviewOpen(true)
   }
 
+  const openReviewRef = useRef(openReview)
+  openReviewRef.current = openReview
+  useEffect(() => {
+    if (!pendingAutoReviewRef.current || opening || !section) return
+    pendingAutoReviewRef.current = false
+    openReviewRef.current()
+  }, [opening, section])
+
+  const handleUnsentSendNow = (item: UnsentAttendanceItem) => {
+    if (section?.id === item.sectionId) {
+      openReview()
+      return
+    }
+    void flushThen(() => {
+      pendingAutoReviewRef.current = true
+      setOpening(true)
+      setOpenError(null)
+      void loadSectionRef
+        .current(item.sectionId)
+        .catch((err) => setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không mở được phiếu ca.")))
+        .finally(() => setOpening(false))
+    })
+  }
+
   const confirmSubmit = async (updated: SheetLineDraft[]) => {
     if (!section) return
     setSubmitting(true)
@@ -1006,6 +1036,7 @@ export default function AttendanceShiftPage() {
         return
       }
       await loadSection(section.id)
+      setUnsentRefreshKey((k) => k + 1)
       // A4b — phiếu tổ: còn phân công người khác giao chưa gửi ⇒ phiếu chưa sang văn phòng.
       const part = typeof subRes === "string" && subRes.startsWith("mot_phan:") ? Number(subRes.split(":")[1]) || 0 : 0
       setNotice(part > 0 ? T("daGuiMotPhan", { n: part }) : T("daGuiOk"))
@@ -1123,6 +1154,7 @@ export default function AttendanceShiftPage() {
       }
       setSendAllItems(null)
       setNotice(T("daGuiTatCa", { n: sent }))
+      setUnsentRefreshKey((k) => k + 1)
     } catch (err) {
       setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không gửi được."))
       if (sent > 0) setNotice(T("daGuiTatCa", { n: sent }))
@@ -1163,6 +1195,7 @@ export default function AttendanceShiftPage() {
         setVersion(versionRef.current)
       }
       setNotice(T("daDeSau"))
+      setUnsentRefreshKey((k) => k + 1)
       void loadDaySections().catch(() => undefined)
     } catch (err) {
       setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không để sau được."))
@@ -1180,6 +1213,7 @@ export default function AttendanceShiftPage() {
       if (rpcErr) throw rpcErr
       setOffOpen(false)
       await loadSection(section.id)
+      setUnsentRefreshKey((k) => k + 1)
       setNotice(T("daBaoNghi"))
     } catch (err) {
       setError(isNetworkError(err) ? T("loiMang") : errMsg(err, "Không báo nghỉ được."))
@@ -2342,6 +2376,15 @@ export default function AttendanceShiftPage() {
             </div>
           </div>
         ) : null}
+        <UnsentAttendanceBanner
+          factoryId={factoryId}
+          user={user}
+          lang={lang}
+          refreshKey={unsentRefreshKey}
+          currentSectionId={section?.id || null}
+          onSendNow={handleUnsentSendNow}
+          compact
+        />
         {fromProduct ? (
           <div className="space-y-2 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm">
             <span className="block font-semibold text-brand-800">{T("tuManQuetGoiY")}</span>

@@ -292,6 +292,15 @@
     { "key": "trungDayChuyenKhacGui", "nhom": "Tổ dùng chung", "vi": "Chưa gửi được — trùng với phiếu dây chuyền kia: {ds}", "km": "មិនទាន់ផ្ញើបាន — ជាន់ជាមួយសន្លឹកខ្សែផលិតម្ខាងទៀត៖ {ds}", "nguon": "may_dich" },
     { "key": "daDdDayChuyenKhac", "nhom": "Tổ dùng chung", "vi": "Đã ĐD {dc} {gio}", "km": "បានស្រង់ {dc} {gio}", "nguon": "may_dich" },
     { "key": "xacNhanXoaHet2", "nhom": "Lưới", "vi": "Xoá việc của {n} người do bạn giao trong {donVi}? Giữ nguyên {m} dòng đã gửi / người khác giao.", "km": "លុបការងាររបស់ {n} នាក់ដែលអ្នកបានចាត់ក្នុង {donVi}? រក្សាទុក {m} ជួរដែលបានផ្ញើ / អ្នកផ្សេងចាត់។", "nguon": "may_dich" },
-    { "key": "khongCoViecDeXoa", "nhom": "Lưới", "vi": "Không có việc nào bạn được xoá (các dòng đã gửi hoặc do người khác giao).", "km": "គ្មានការងារដែលអ្នកអាចលុបបានទេ (ជួរបានផ្ញើ ឬអ្នកផ្សេងចាត់)។", "nguon": "may_dich" }
+    { "key": "khongCoViecDeXoa", "nhom": "Lưới", "vi": "Không có việc nào bạn được xoá (các dòng đã gửi hoặc do người khác giao).", "km": "គ្មានការងារដែលអ្នកអាចលុបបានទេ (ជួរបានផ្ញើ ឬអ្នកផ្សេងចាត់)។", "nguon": "may_dich" },
+    { "key": "chuaGuiVpMot", "nhom": "Cảnh báo gửi văn phòng", "vi": "Ngày {ngay} · {donVi} ({dc}) — bạn đang chấm công chưa gửi văn phòng ({n} người)", "km": "ថ្ងៃ {ngay} · {donVi} ({dc}) — អ្នកកំពុងស្រង់វត្តមាន មិនទាន់ផ្ញើទៅការិយាល័យ ({n} នាក់)", "nguon": "may_dich" },
+    { "key": "chuaGuiVpNhieu", "nhom": "Cảnh báo gửi văn phòng", "vi": "Bạn có {n} phiếu đang chấm công chưa gửi văn phòng", "km": "អ្នកមានសន្លឹកវត្តមាន {n} ដែលមិនទាន់ផ្ញើទៅការិយាល័យ", "nguon": "may_dich" },
+    { "key": "guiNgay", "nhom": "Cảnh báo gửi văn phòng", "vi": "Gửi ngay", "km": "ផ្ញើឥឡូវ", "nguon": "may_dich" },
+    { "key": "daGuiDuGanDay", "nhom": "Cảnh báo gửi văn phòng", "vi": "Tất cả phiếu chấm công gần đây của bạn đã được gửi văn phòng.", "km": "សន្លឹកវត្តមានថ្មីៗទាំងអស់របស់អ្នកត្រូវបានផ្ញើទៅការិយាល័យរួចរាល់។", "nguon": "may_dich" },
+    { "key": "homNay", "nhom": "Cảnh báo gửi văn phòng", "vi": "Hôm nay", "km": "ថ្ងៃនេះ", "nguon": "may_dich" },
+    { "key": "homQua", "nhom": "Cảnh báo gửi văn phòng", "vi": "Hôm qua", "km": "ម្សិលមិញ", "nguon": "may_dich" },
+    { "key": "nguoi", "nhom": "Cảnh báo gửi văn phòng", "vi": "người", "km": "នាក់", "nguon": "may_dich" },
+    { "key": "xemThem", "nhom": "Cảnh báo gửi văn phòng", "vi": "Xem thêm {n} phiếu", "km": "មើលបន្ថែម {n} សន្លឹក", "nguon": "may_dich" },
+    { "key": "thuGonDs", "nhom": "Cảnh báo gửi văn phòng", "vi": "Thu gọn", "km": "បង្រួម", "nguon": "may_dich" }
   ]
 }

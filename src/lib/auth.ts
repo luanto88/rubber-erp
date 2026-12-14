@@ -73,6 +73,23 @@ export function clearLegacySession() {
     localStorage.removeItem("inventory-issue-draft-v4")
     localStorage.removeItem("inventory-receipt-draft-v5")
     localStorage.removeItem("inventory-transfer-draft-v3")
+    // Dọn cache chat Trợ lý AI dùng chung bản cũ & mọi phiên chat tạm khi đăng xuất.
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage.removeItem("erp_ai_chat_session_v1")
+        window.sessionStorage.removeItem("erp_ai_avatar_kind")
+        const aiKeys: string[] = []
+        for (let i = 0; i < window.sessionStorage.length; i += 1) {
+          const k = window.sessionStorage.key(i)
+          if (k && (k.startsWith("erp_ai_chat_session_v2:") || k.startsWith("erp_ai_avatar_kind_v2:"))) {
+            aiKeys.push(k)
+          }
+        }
+        for (const k of aiKeys) window.sessionStorage.removeItem(k)
+      } catch {
+        // sessionStorage bị chặn
+      }
+    }
   } catch {
     // storage bị chặn — không có gì để dọn
   }

@@ -91,7 +91,7 @@ function isDetailRoute(pathname: string): boolean {
   return false
 }
 
-export function resolveAssistantModuleFromPath(pathname: string): AssistantModule {
+export function resolveAssistantModuleFromPath(pathname: string): AssistantModule | null {
   const p = pathname || ""
   if (p.startsWith("/dashboard/documents")) return "documents"
   if (p.startsWith("/dashboard/iso")) return "iso"
@@ -111,7 +111,46 @@ export function resolveAssistantModuleFromPath(pathname: string): AssistantModul
   if (p.startsWith("/dashboard/warehouse")) return "warehouse"
   if (p.startsWith("/dashboard/export")) return "export"
   if (p.startsWith("/dashboard/product")) return "product"
-  return "iso"
+  return null
+}
+
+const ASSISTANT_MODULE_ORDER: Array<{
+  module: AssistantModule
+  shortLabel: string
+  check: (user: SessionUser) => boolean
+}> = [
+  { module: "product", shortLabel: "Thành phẩm", check: (u) => hasPermission(u, "product.view") },
+  { module: "attendance", shortLabel: "Chấm công", check: (u) => hasPermission(u, "attendance.view") },
+  { module: "output", shortLabel: "Sản lượng", check: (u) => hasPermission(u, "output.view") },
+  { module: "storage", shortLabel: "Kho nguyên liệu", check: (u) => hasPermission(u, "storage.view") },
+  { module: "warehouse", shortLabel: "Kho thành phẩm", check: (u) => hasPermission(u, "warehouse.view") },
+  { module: "quality", shortLabel: "Chất lượng", check: (u) => hasPermission(u, "quality.view") },
+  { module: "export", shortLabel: "Xuất hàng", check: (u) => hasPermission(u, "export.view") },
+  { module: "dispatch", shortLabel: "Điều xe", check: (u) => hasPermission(u, "dispatch.view") },
+  { module: "inventory", shortLabel: "Quản lý kho", check: (u) => hasPermission(u, "inventory.view") },
+  {
+    module: "maintenance",
+    shortLabel: "Bảo trì",
+    check: (u) => hasPermission(u, "maintenance.view") || hasPermission(u, "maintenance.qr_lookup"),
+  },
+  { module: "purchase", shortLabel: "Mua vật tư", check: (u) => hasPermission(u, "purchase.view") },
+  { module: "process", shortLabel: "Kiểm soát quá trình", check: (u) => hasPermission(u, "process.view") },
+  { module: "norms", shortLabel: "Định mức KTKT", check: (u) => hasPermission(u, "norms.view") },
+  { module: "kpi", shortLabel: "Công việc & KPI", check: (u) => hasPermission(u, "kpi.view") },
+  { module: "iso", shortLabel: "ISO", check: (u) => hasPermission(u, "iso.view") },
+  { module: "documents", shortLabel: "Văn bản", check: (u) => hasPermission(u, "documents.view") },
+  { module: "notes", shortLabel: "Ghi chú", check: (u) => hasPermission(u, "notes.view") },
+  { module: "eudr", shortLabel: "Bản đồ lô & EUDR", check: (u) => u.role !== "customer" },
+]
+
+export const MODULE_SHORT_LABELS: Record<AssistantModule, string> = Object.fromEntries(
+  ASSISTANT_MODULE_ORDER.map((m) => [m.module, m.shortLabel]),
+) as Record<AssistantModule, string>
+
+export function getAllowedAssistantModules(user: SessionUser | null | undefined): AssistantModule[] {
+  if (!user || user.role === "customer") return []
+  if (user.role === "admin") return ASSISTANT_MODULE_ORDER.map((m) => m.module)
+  return ASSISTANT_MODULE_ORDER.filter((m) => m.check(user)).map((m) => m.module)
 }
 
 const AI_SUPPORTED_PERMISSIONS = [
@@ -273,6 +312,27 @@ const MODULE_PROMPT_CHIPS: Record<AssistantModule, string[]> = {
   ],
 }
 
+function getPromptChipsForModule(mod: AssistantModule, user: SessionUser | null | undefined): string[] {
+  const base = [...(MODULE_PROMPT_CHIPS[mod] || [])]
+  const isAdmin = user?.role === "admin"
+  if (mod === "product" && !isAdmin && !hasPermission(user, "quality.view")) {
+    return base.map((c) =>
+      c.includes("KQKN") ? "Tổng sản lượng thành phẩm tuần này theo dây chuyền và số kiện" : c,
+    )
+  }
+  if (mod === "eudr" && !isAdmin && !hasPermission(user, "export.view")) {
+    return base.map((c) =>
+      c.includes("đơn hàng xuất khẩu") ? "Kiểm tra danh sách lô vườn cao su đang khai thác và diện tích theo đội" : c,
+    )
+  }
+  if (mod === "maintenance" && !isAdmin && !hasPermission(user, "maintenance.view_cost")) {
+    return base.map((c) =>
+      c.includes("chi phí bảo trì") ? "Thống kê số lượt sửa chữa theo thiết bị trong tháng này và xuất Excel" : c,
+    )
+  }
+  return base
+}
+
 /** Làm sạch câu trả lời để đọc giọng nói tiếng Việt nhanh, tự nhiên, không đọc ký hiệu Markdown. */
 function prepareSpeechText(raw: string): string {
   const cleaned = (raw || "")
@@ -345,7 +405,14 @@ function blobToBase64(blob: Blob): Promise<string> {
   })
 }
 
-const CHAT_SESSION_STORAGE_KEY = "erp_ai_chat_session_v1"
+const LEGACY_SHARED_SESSION_KEYS = ["erp_ai_chat_session_v1", "erp_ai_avatar_kind"] as const
+const LEGACY_SHARED_LOCAL_KEYS = ["erp_ai_fab_pos", "erp_ai_fab_collapsed", "erp_ai_auto_speak"] as const
+
+const chatSessionKey = (uid: string) => `erp_ai_chat_session_v2:${uid}`
+const avatarKindKey = (uid: string) => `erp_ai_avatar_kind_v2:${uid}`
+const fabPosKey = (uid: string) => `erp_ai_fab_pos_v2:${uid}`
+const fabCollapsedKey = (uid: string) => `erp_ai_fab_collapsed_v2:${uid}`
+const autoSpeakKey = (uid: string) => `erp_ai_auto_speak_v2:${uid}`
 
 // ── Nút tròn kéo được (2026-12-12) ──
 type FabPos = { x: number; y: number }
@@ -354,10 +421,7 @@ const FAB_SIZE = 52
 const FAB_MARGIN = 16
 const FAB_TOP_RESERVED = 64 // chừa header dashboard
 const FAB_DRAG_THRESHOLD = 5
-const FAB_POS_STORAGE_KEY = "erp_ai_fab_pos"
-const FAB_COLLAPSED_STORAGE_KEY = "erp_ai_fab_collapsed"
 const FAB_BLUE = "#2563EB"
-const AVATAR_KIND_STORAGE_KEY = "erp_ai_avatar_kind"
 
 /** Bề rộng / cao khung nhìn KHÔNG gồm thanh cuộn (window.innerWidth gồm thanh cuộn ⇒ nút lẹm mép phải). */
 function viewportSize(): { w: number; h: number } {
@@ -383,9 +447,10 @@ function fabOnLeftHalf(p: FabPos | null): boolean {
   return p.x + FAB_SIZE / 2 < viewportSize().w / 2
 }
 
-function loadFabPos(): FabPos | null {
+function loadFabPos(uid: string): FabPos | null {
+  if (!uid) return null
   try {
-    const raw = localStorage.getItem(FAB_POS_STORAGE_KEY)
+    const raw = localStorage.getItem(fabPosKey(uid))
     if (!raw) return null
     const v = JSON.parse(raw) as Partial<FabPos>
     if (typeof v.x !== "number" || typeof v.y !== "number" || !Number.isFinite(v.x) || !Number.isFinite(v.y)) return null
@@ -395,30 +460,30 @@ function loadFabPos(): FabPos | null {
   }
 }
 
-function saveFabPos(p: FabPos) {
+function saveFabPos(uid: string, p: FabPos) {
+  if (!uid) return
   try {
-    localStorage.setItem(FAB_POS_STORAGE_KEY, JSON.stringify(p))
+    localStorage.setItem(fabPosKey(uid), JSON.stringify(p))
   } catch {
     // WebView chặn storage ⇒ bỏ qua
   }
 }
 
 /** Giới tính trợ lý = ngược giới tính người đăng nhập (maintenance_staff.gioi_tinh theo profile_id); lỗi / chưa khai ⇒ nữ. */
-async function loadAssistantKind(): Promise<AiAvatarKind> {
+async function loadAssistantKind(user: SessionUser | null | undefined): Promise<AiAvatarKind> {
+  if (!user?.id) return "nu"
   try {
-    const cached = sessionStorage.getItem(AVATAR_KIND_STORAGE_KEY)
+    const cached = sessionStorage.getItem(avatarKindKey(user.id))
     if (cached === "nam" || cached === "nu") return cached
   } catch {
     // ignore
   }
-  const user = readCachedSessionUser()
-  if (!user?.id) return "nu"
   try {
     const { data } = await supabase.from("maintenance_staff").select("gioi_tinh").eq("profile_id", user.id).limit(1)
     const g = (data?.[0] as { gioi_tinh?: string | null } | undefined)?.gioi_tinh
     const kind = assistantKindForUser(genderKind(g))
     try {
-      sessionStorage.setItem(AVATAR_KIND_STORAGE_KEY, kind)
+      sessionStorage.setItem(avatarKindKey(user.id), kind)
     } catch {
       // ignore
     }
@@ -428,9 +493,31 @@ async function loadAssistantKind(): Promise<AiAvatarKind> {
   }
 }
 
-export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModule }) {
+export function DocAiAssistant({
+  module: moduleProp,
+  user: userProp,
+}: {
+  module?: AssistantModule
+  user?: SessionUser | null
+}) {
   const pathname = usePathname() || ""
-  const activeModule: AssistantModule = moduleProp || resolveAssistantModuleFromPath(pathname)
+  const effectiveUser = userProp ?? readCachedSessionUser()
+  const userId = effectiveUser?.id || ""
+  const allowedModules = useMemo(() => getAllowedAssistantModules(effectiveUser), [effectiveUser])
+  const routeModule = resolveAssistantModuleFromPath(pathname)
+  const [selectedModule, setSelectedModule] = useState<AssistantModule | null>(null)
+
+  useEffect(() => {
+    setSelectedModule(null)
+  }, [pathname, userId])
+
+  const activeModule: AssistantModule = useMemo(() => {
+    if (moduleProp && allowedModules.includes(moduleProp)) return moduleProp
+    if (selectedModule && allowedModules.includes(selectedModule)) return selectedModule
+    if (routeModule && allowedModules.includes(routeModule)) return routeModule
+    return allowedModules[0] || "eudr"
+  }, [moduleProp, selectedModule, routeModule, allowedModules])
+
   const elevatedMobile = isDetailRoute(pathname)
 
   const [open, setOpen] = useState(false)
@@ -446,31 +533,28 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
   const dragRef = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null)
 
   useEffect(() => {
-    setFabPos(loadFabPos())
-    try {
-      setFabCollapsed(localStorage.getItem(FAB_COLLAPSED_STORAGE_KEY) === "1")
-    } catch {
-      // ignore
-    }
     const onResize = () => setFabPos((p) => (p ? clampFabPos(p) : p))
+    const onExternalOpen = () => setOpen(true)
     window.addEventListener("resize", onResize)
     window.addEventListener("orientationchange", onResize)
+    window.addEventListener("erp-ai:open", onExternalOpen)
     return () => {
       window.removeEventListener("resize", onResize)
       window.removeEventListener("orientationchange", onResize)
+      window.removeEventListener("erp-ai:open", onExternalOpen)
     }
   }, [])
 
   useEffect(() => {
     let alive = true
     void (async () => {
-      const kind = await loadAssistantKind()
+      const kind = await loadAssistantKind(effectiveUser)
       if (alive) setAvatarKind(kind)
     })()
     return () => {
       alive = false
     }
-  }, [])
+  }, [effectiveUser])
 
   const onFabPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return
@@ -507,7 +591,7 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
       // Thả ra ⇒ đứng YÊN đúng chỗ thả (đã kẹp lề 16px), lưu vị trí cho lần sau.
       setFabDragging(false)
       setFabPos((p) => {
-        if (p) saveFabPos(p)
+        if (p && userId) saveFabPos(userId, p)
         return p
       })
       return
@@ -516,8 +600,9 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
   }
   const setCollapsed = (v: boolean) => {
     setFabCollapsed(v)
+    if (!userId) return
     try {
-      localStorage.setItem(FAB_COLLAPSED_STORAGE_KEY, v ? "1" : "0")
+      localStorage.setItem(fabCollapsedKey(userId), v ? "1" : "0")
     } catch {
       // ignore
     }
@@ -534,7 +619,7 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
   const [messages, setMessages] = useState<AssistantChatMessage[]>([])
   const [input, setInput] = useState("")
   const [sending, setSending] = useState(false)
-  const sessionHydratedRef = useRef(false)
+  const hydratedUserIdRef = useRef<string | null>(null)
 
   // Voice states (STT + TTS trả lời nhanh bằng giọng nói)
   const [speechSupported, setSpeechSupported] = useState(false)
@@ -564,9 +649,16 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
   const mediaStopTimeoutRef = useRef<number | null>(null)
 
   const promptChips = useMemo(
-    () => MODULE_PROMPT_CHIPS[activeModule] || MODULE_PROMPT_CHIPS.iso,
-    [activeModule],
+    () => getPromptChipsForModule(activeModule, effectiveUser),
+    [activeModule, effectiveUser],
   )
+  const displayName = (effectiveUser?.full_name || effectiveUser?.username || "").trim()
+  const allowedModuleNamesText = useMemo(
+    () => allowedModules.map((m) => MODULE_SHORT_LABELS[m]).join(", "),
+    [allowedModules],
+  )
+  const supportsZipDownload =
+    allowedModules.includes("iso") || allowedModules.includes("documents")
 
   const stopSpeaking = useCallback(() => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -609,13 +701,13 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
       const next = !prev
       if (!next) stopSpeaking()
       try {
-        localStorage.setItem("erp_ai_auto_speak", next ? "1" : "0")
+        if (userId) localStorage.setItem(autoSpeakKey(userId), next ? "1" : "0")
       } catch {
         // ignore
       }
       return next
     })
-  }, [stopSpeaking])
+  }, [stopSpeaking, userId])
 
   useEffect(() => {
     let alive = true
@@ -635,30 +727,12 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
           // ignore
         }
       }
+      // Dọn các key cũ dùng chung giữa nhiều tài khoản để tránh rò rỉ lịch sử chat.
       try {
-        const saved = localStorage.getItem("erp_ai_auto_speak")
-        if (saved === "0") setAutoSpeakOnVoice(false)
+        for (const k of LEGACY_SHARED_SESSION_KEYS) sessionStorage.removeItem(k)
+        for (const k of LEGACY_SHARED_LOCAL_KEYS) localStorage.removeItem(k)
       } catch {
         // ignore
-      }
-      try {
-        const rawSession = sessionStorage.getItem(CHAT_SESSION_STORAGE_KEY)
-        if (rawSession) {
-          const parsed = JSON.parse(rawSession) as {
-            messages?: AssistantChatMessage[]
-            input?: string
-          }
-          if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
-            setMessages(parsed.messages.slice(-30))
-          }
-          if (typeof parsed.input === "string" && parsed.input) {
-            setInput(parsed.input)
-          }
-        }
-      } catch {
-        // ignore
-      } finally {
-        sessionHydratedRef.current = true
       }
     })
     return () => {
@@ -666,15 +740,68 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
     }
   }, [])
 
-  // Lưu hội thoại & câu đang gõ vào sessionStorage để di chuyển sang phân hệ khác không bao giờ mất dữ liệu
+  // Nạp lại toàn bộ phiên chat, vị trí nút AI và cài đặt giọng nói theo đúng userId đang đăng nhập.
   useEffect(() => {
-    if (!sessionHydratedRef.current) return
+    hydratedUserIdRef.current = null
+    stopSpeaking()
+    setMessages([])
+    setInput("")
+    setZipJobs({})
+    setExcelJobs({})
+    setRemindStates({})
+    autoDownloadedIdsRef.current.clear()
+
+    if (!userId) {
+      setFabPos(null)
+      setFabCollapsed(false)
+      setAutoSpeakOnVoice(true)
+      hydratedUserIdRef.current = ""
+      return
+    }
+
+    setFabPos(loadFabPos(userId))
     try {
+      setFabCollapsed(localStorage.getItem(fabCollapsedKey(userId)) === "1")
+    } catch {
+      setFabCollapsed(false)
+    }
+    try {
+      const savedSpeak = localStorage.getItem(autoSpeakKey(userId))
+      setAutoSpeakOnVoice(savedSpeak !== "0")
+    } catch {
+      setAutoSpeakOnVoice(true)
+    }
+    try {
+      const rawSession = sessionStorage.getItem(chatSessionKey(userId))
+      if (rawSession) {
+        const parsed = JSON.parse(rawSession) as {
+          messages?: AssistantChatMessage[]
+          input?: string
+        }
+        if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
+          setMessages(parsed.messages.slice(-30))
+        }
+        if (typeof parsed.input === "string" && parsed.input) {
+          setInput(parsed.input)
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      hydratedUserIdRef.current = userId
+    }
+  }, [stopSpeaking, userId])
+
+  // Lưu hội thoại & câu đang gõ theo đúng userId vào sessionStorage để đổi trang không mất dữ liệu
+  useEffect(() => {
+    if (!userId || hydratedUserIdRef.current !== userId) return
+    try {
+      const key = chatSessionKey(userId)
       if (messages.length === 0 && !input) {
-        sessionStorage.removeItem(CHAT_SESSION_STORAGE_KEY)
+        sessionStorage.removeItem(key)
       } else {
         sessionStorage.setItem(
-          CHAT_SESSION_STORAGE_KEY,
+          key,
           JSON.stringify({
             messages: messages.slice(-30),
             input,
@@ -684,7 +811,7 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
     } catch {
       // ignore quota errors
     }
-  }, [messages, input])
+  }, [messages, input, userId])
 
   useEffect(() => {
     if (open) {
@@ -1386,6 +1513,8 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
     )
   }
 
+  if (allowedModules.length === 0) return null
+
   return (
     <>
       {/* Nút nổi mở / khôi phục Trợ lý AI */}
@@ -1482,7 +1611,7 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
               <div className="min-w-0">
                 <div className="truncate text-sm font-extrabold leading-tight">Trợ lý AI ERP</div>
                 <div className="truncate text-[11px] font-medium text-white/80">
-                  {MODULE_LABELS[activeModule]} · Giọng nói & Chat · ZIP & Excel
+                  {MODULE_LABELS[activeModule]} · Giọng nói & Chat{supportsZipDownload ? " · ZIP & Excel" : " · Excel"}
                 </div>
               </div>
             </div>
@@ -1517,7 +1646,7 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
                     setRemindStates({})
                     autoDownloadedIdsRef.current.clear()
                     try {
-                      sessionStorage.removeItem(CHAT_SESSION_STORAGE_KEY)
+                      if (userId) sessionStorage.removeItem(chatSessionKey(userId))
                     } catch {
                       // ignore
                     }
@@ -1558,13 +1687,50 @@ export function DocAiAssistant({ module: moduleProp }: { module?: AssistantModul
             {messages.length === 0 ? (
               <div className="space-y-3 py-2">
                 <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-                  <div className="text-xs font-extrabold text-slate-800">Xin chào! Tôi có thể giúp gì cho bạn?</div>
+                  <div className="text-xs font-extrabold text-slate-800">
+                    {displayName ? `Xin chào ${displayName}! Tôi có thể giúp gì cho bạn?` : "Xin chào! Tôi có thể giúp gì cho bạn?"}
+                  </div>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                    Bấm nút <strong>Micro</strong> để hỏi nhanh bằng giọng nói (AI tự đọc trả lời) hoặc gõ câu hỏi về{" "}
-                    <strong>ISO, Văn bản, Bảo trì, Kho vật tư/dầu, Sản lượng, Kho NL, Thành phẩm, Kho TP & Xuất kho</strong>.
-                    Hỗ trợ tự tải <strong>ZIP</strong> hoặc xuất <strong>Excel (.xlsx)</strong>.
+                    Bấm nút <strong>Micro</strong> để hỏi nhanh bằng giọng nói (AI tự đọc trả lời) hoặc gõ câu hỏi trong phạm vi{" "}
+                    <strong>{allowedModuleNamesText || "các phân hệ được cấp"}</strong>.
+                    {supportsZipDownload ? (
+                      <>
+                        {" "}Hỗ trợ tự tải <strong>ZIP</strong> hoặc xuất <strong>Excel (.xlsx)</strong>.
+                      </>
+                    ) : (
+                      <>
+                        {" "}Hỗ trợ xuất báo cáo <strong>Excel (.xlsx)</strong>.
+                      </>
+                    )}
                   </p>
                 </div>
+
+                {allowedModules.length > 1 && (
+                  <div className="space-y-1.5">
+                    <div className="px-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+                      Phân hệ của bạn ({allowedModules.length})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {allowedModules.map((mod) => {
+                        const selected = mod === activeModule
+                        return (
+                          <button
+                            key={mod}
+                            type="button"
+                            onClick={() => setSelectedModule(mod)}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-all ${
+                              selected
+                                ? "border-brand-600 bg-brand-600 text-white shadow-2xs"
+                                : "border-slate-200 bg-white text-slate-600 hover:border-brand-300 hover:bg-brand-50/60 hover:text-brand-800"
+                            }`}
+                          >
+                            {MODULE_SHORT_LABELS[mod]}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <div className="px-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">
