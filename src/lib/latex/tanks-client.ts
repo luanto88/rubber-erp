@@ -119,6 +119,56 @@ export type LatexTankRow = {
 /** Vị trí hồ gợi ý: H{hồ}{lần} — 2 hồ, mỗi hồ tối đa 2 lần/ngày. Cho gõ tay mã khác. */
 export const LATEX_TANK_POSITIONS = ["H11", "H12", "H21", "H22"] as const
 
+export type LatexTankOccupancy = {
+  /** Hồ khác đã lưu (trừ hồ đang sửa): khoá `ngày|MÃ` để chặn trùng ngay khi nhập. */
+  tankKeys: Set<string>
+  /** Mã hồ đã từng dùng (gợi ý) ∪ H11/H12/H21/H22, sắp tự nhiên. */
+  positions: string[]
+  /** Mương thực tế của hồ khác: mã mương → các hồ đang dùng. */
+  troughs: Map<string, { maHo: string; ngay: string; trangThai: string }[]>
+}
+
+/** Mương còn bận cho hồ ngày `ngay`: hồ khác cùng ngày đánh đông, hoặc hồ khác chưa "Đã sản xuất" (khớp latex_tank_save 20261275). */
+export function busyTroughOwner(occ: LatexTankOccupancy | null, ma: string, ngay: string) {
+  if (!occ || !ma) return null
+  const list = occ.troughs.get(ma.trim().toUpperCase()) || []
+  return list.find((x) => x.ngay === ngay || x.trangThai !== "Đã sản xuất") || null
+}
+
+/** Tải mã hồ + mương của mọi hồ khác (chặn trùng ngay khi nhập ở form hồ). */
+export async function loadLatexTankOccupancy(factoryId: string, excludeTankId?: string | null): Promise<LatexTankOccupancy> {
+  type TankLite = { id: string; ma_ho: string | null; vi_tri: string | null; ngay_danh_dong: string; ngans: { trang_thai: string } | { trang_thai: string }[] | null }
+  const tanks = await fetchAllPaginated<TankLite>((from, to) =>
+    supabase.from("latex_tanks").select("id, ma_ho, vi_tri, ngay_danh_dong, ngans(trang_thai)").eq("factory_id", factoryId)
+      .order("ngay_danh_dong", { ascending: false }).order("id").range(from, to),
+  )
+  const troughRows = await fetchAllPaginated<{ tank_id: string; ma_muong: string | null; la_bot: boolean }>((from, to) =>
+    supabase.from("latex_tank_troughs").select("tank_id, ma_muong, la_bot").eq("factory_id", factoryId).order("id").range(from, to),
+  )
+  const tankKeys = new Set<string>()
+  const posSet = new Set<string>(LATEX_TANK_POSITIONS)
+  const info = new Map<string, { maHo: string; ngay: string; trangThai: string }>()
+  for (const t of tanks) {
+    const ma = (t.vi_tri || t.ma_ho || "").trim().toUpperCase()
+    if (ma) posSet.add(ma)
+    if (t.id === excludeTankId) continue
+    const ng = Array.isArray(t.ngans) ? t.ngans[0] : t.ngans
+    if (ma) tankKeys.add(`${t.ngay_danh_dong}|${ma}`)
+    info.set(t.id, { maHo: ma || "Hồ", ngay: t.ngay_danh_dong, trangThai: ng?.trang_thai || "" })
+  }
+  const troughs = new Map<string, { maHo: string; ngay: string; trangThai: string }[]>()
+  for (const r of troughRows) {
+    if (r.la_bot || !r.ma_muong) continue
+    const owner = info.get(r.tank_id)
+    if (!owner) continue
+    const k = r.ma_muong.trim().toUpperCase()
+    if (!troughs.has(k)) troughs.set(k, [])
+    troughs.get(k)!.push(owner)
+  }
+  const positions = [...posSet].sort((a, b) => a.localeCompare(b, "vi", { numeric: true }))
+  return { tankKeys, positions, troughs }
+}
+
 /** Nhãn nguồn gốc: '' ⇒ Nông trường. */
 export function nguonGocLabel(note: string | null | undefined): string {
   const v = String(note || "").trim()

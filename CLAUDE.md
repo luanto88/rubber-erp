@@ -616,6 +616,9 @@ Vi du:
 - 2026-12-14 (cuối ngày): 20261271 → 20261274 ĐÃ CHẠY, test PASS (Mủ nước đồng bộ Sản lượng, định dạng, Meta / QK hồ, PDF TSC, Định
   mức 5A bước 3,4,5,7,8 — bước 6 N/A); sửa chớp form Sửa hồ lúc đang tải. ĐÃ commit chung (CHƯA push) — production chạy 20261268 →
   20261274 TRƯỚC deploy.
+- 2026-12-14 (cải tiến sau test): chặn trùng mã hồ / mương còn bận ngay khi nhập, Enter sang ô kế tiếp, điền TSC dữ liệu cũ (ĐÃ
+  `--apply`) — ĐÃ push main; production chạy `20261275_latex_trough_busy.sql` rồi test tay:
+  `.claude/plans/ban-giao-latex-cai-tien-2026-12-14.md`.
 
 ## Nhật ký các phiên cũ
 
@@ -624,7 +627,7 @@ Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguy�
 
 ## Prompt mở đầu phiên sau
 
-Mủ nước đồng bộ Sản lượng + Định mức 5A bước 4–8: ĐÃ test PASS + commit 2026-12-14 (chưa push).
+Ưu tiên: Mủ nước cải tiến sau test — "Prompt mở đầu phiên sau" trong `.claude/plans/ban-giao-latex-cai-tien-2026-12-14.md`.
 Định mức Đợt 5A tiếp theo (Pha 2B Mẫu 4b): "Prompt mở đầu phiên sau" trong
 `.claude/plans/ban-giao-dot5a-xong-2026-12-14.md`.
 Dùng "Prompt phiên sau" trong `.claude/plans/ban-giao-khac-phuc-2026-11-30.md` (kế hoạch khắc phục: test GĐ7 + GĐ10 → commit). Rà soát D:

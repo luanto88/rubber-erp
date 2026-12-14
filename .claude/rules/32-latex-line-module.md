@@ -249,3 +249,14 @@ Migration `20261274_latex_fixes_after_test.sql` (chạy SAU 20261273; mọi `CRE
 - (2026-12-14, sau test 20261274 PASS) Form hồ chờ chuyến (`loadAvailableLatexTrips`, khoá ngày + hồ) và bể NH3 (`latex_nh3_xe_pools`,
   khoá danh sách xe) tải xong mới đánh giá giới hạn KL / NH3 và hiện nhãn "Sản lượng": trong lúc tải ô hiện "đang tải…", chân form
   "Đang tải giới hạn Sản lượng / NH3…", nút Lưu khoá (`tripsReady` / `nh3Ready` / `limitsReady`).
+
+## Cải tiến sau test (2026-12-14, chờ chạy migration 20261275 + test tay)
+- Mã hồ trùng ngày: form chặn NGAY khi gõ (đỏ dưới ô Vị trí hồ + chân form "Còn lỗi", nút Lưu khoá). Gợi ý mã hồ = mọi mã đã từng
+  lưu ∪ H11/H12/H21/H22 (`loadLatexTankOccupancy`, `src/lib/latex/tanks-client.ts`). RPC vẫn chặn như cũ.
+- Mương còn bận: số mương thực tế đang thuộc hồ khác CHƯA "Đã sản xuất" (hoặc cùng ngày đánh đông) ⇒ ô mương đỏ "Bận: H11 15/12",
+  chặn lưu (`busyTroughOwner` ↔ `latex_tank_save` 20261275 — 2 nơi phải khớp). Hồ chuyển Đã sản xuất ⇒ mương rảnh.
+  Mọi `CREATE OR REPLACE latex_tank_save` về sau chép từ `20261275_latex_trough_busy.sql`.
+- Phím Enter: sang ô nhập kế tiếp (input / select theo thứ tự màn hình; textarea giữ xuống dòng; ô datalist chờ điền gợi ý) —
+  `use-arrow-nav.ts`.
+- TSC dữ liệu cũ: `scripts/fill-latex-tsc.mjs` (xem trước → `--apply`): TSC = DRC ÷ hệ số ÷ 10 (2 số lẻ), DRC tính lại, tính lại
+  `ngans.tong_kho`. ĐÃ `--apply` 2026-12-14: 1 hồ + 17 xe (sao lưu `../rubber-erp-backups/fill-latex-tsc-*.json`).

@@ -40,6 +40,8 @@ import { summarizeMissing, tankMissingFields } from "@/lib/latex/tank-completene
 import {
   closeLatexTank,
   loadAvailableLatexTrips,
+  loadLatexTankOccupancy,
+  busyTroughOwner,
   latexTripBusinessKey,
   loadInventoryWarehousesAndItems,
   loadKddLotBalances,
@@ -59,6 +61,7 @@ import {
   saveTankLp152,
   suggestLp152,
   LATEX_TANK_POSITIONS,
+  type LatexTankOccupancy,
   type AvailableTrip,
   type InvItemLite,
   type KddLotStock,
@@ -294,6 +297,8 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
   /** Khoá dữ liệu đã tải xong (chuyến theo ngày + hồ; bể NH3 theo danh sách xe) — chưa khớp ⇒ chưa đánh giá giới hạn. */
   const [tripsReadyKey, setTripsReadyKey] = useState<string | null>(null)
   const [nh3ReadyKey, setNh3ReadyKey] = useState<string | null>(null)
+  /** Mã hồ + mương của các hồ khác — chặn trùng ngay khi nhập. */
+  const [occupancy, setOccupancy] = useState<LatexTankOccupancy | null>(null)
 
   // Hóa chất tổ đánh đông (Đợt 2B)
   const [chemConfig, setChemConfig] = useState<LatexChemicalConfig | null>(null)
@@ -380,6 +385,12 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
       setOpenSlots(initialOpen)
       setChemDrafts(drafts)
     })()
+    return () => { alive = false }
+  }, [factoryId, tank?.id])
+
+  useEffect(() => {
+    let alive = true
+    void loadLatexTankOccupancy(factoryId, tank?.id).then((o) => { if (alive) setOccupancy(o) }).catch(() => { /* server vẫn chặn */ })
     return () => { alive = false }
   }, [factoryId, tank?.id])
 
@@ -896,6 +907,13 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
       seen.add(m)
     }
   }
+  // Mương còn bận ở hồ khác (cùng ngày, hoặc hồ đó chưa "Đã sản xuất") — chặn cứng
+  const busyOf = (so: string) => busyTroughOwner(occupancy, troughMa(so), ngay)
+  const busyTroughs = schedule.filter((r) => !r.la_bot && troughMa(r.so_muong) && busyOf(r.so_muong))
+  const posKey = viTri.trim().toUpperCase()
+  const dupTank = !!(occupancy && posKey && ngay && occupancy.tankKeys.has(`${ngay}|${posKey}`))
+  if (dupTank) blockers.unshift(`${posKey} ngày ${fmtDateShort(ngay)} đã có`)
+  for (const r of busyTroughs) blockers.push(`Mương ${troughMa(r.so_muong)} còn bận (${busyOf(r.so_muong)!.maHo})`)
   const fillSequential = () => {
     const first = parseInt(troughMa("M1"), 10)
     if (!Number.isFinite(first)) return
@@ -922,6 +940,7 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     if (!ngay) return setError("Chọn ngày đánh đông.")
     const pos = viTri.trim().toUpperCase()
     if (!pos || pos.length > 10) return setError("Nhập vị trí hồ (vd H11).")
+    if (dupTank) return setError(`${pos} ngày ${fmtDateShort(ngay)} đã có — chọn mã hồ khác.`)
     if (theTichVal !== null && theTichVal <= 0) return setError("Thể tích hồ phải lớn hơn 0.")
     if (tscHo.trim() && tscHoVal != null && drcHoVal == null) return setError("TSC hồ phải lớn hơn 0 và tối đa 10 g.")
     if (tscHo.trim() && tscHoVal == null) return setError("TSC hồ không hợp lệ.")
@@ -956,6 +975,10 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
     const missingMa = schedule.find((r) => !r.la_bot && !troughMa(r.so_muong))
     if (missingMa) return setError(`Nhập số mương thực tế cho ${missingMa.so_muong}.`)
     if (dupMa.size > 0) return setError(`Số mương ${[...dupMa].join(", ")} bị trùng trong hồ.`)
+    if (busyTroughs.length > 0) {
+      const b = busyOf(busyTroughs[0].so_muong)!
+      return setError(`Mương ${troughMa(busyTroughs[0].so_muong)} còn bận: đang chứa mủ của ${b.maHo} ngày ${fmtDateShort(b.ngay)} (${b.trangThai}) — chưa cán xong.`)
+    }
     for (const r of schedule) {
       const phT = phTextOf(r.so_muong, phExpectedOf(r))
       if (phT.trim() && !isValidPh(parseDecimal(phT))) {
@@ -1107,8 +1130,9 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
             <label className="block"><span className={labelCls}>Ngày đánh đông</span>
               <input type="date" value={ngay} onChange={(e) => changeNgay(e.target.value)} className={inputCls} /></label>
             <label className="block"><span className={labelCls}>Vị trí hồ</span>
-              <input list="latex-tank-positions" maxLength={10} value={viTri} onChange={(e) => setViTri(e.target.value.toUpperCase())} className={inputCls} />
-              <datalist id="latex-tank-positions">{LATEX_TANK_POSITIONS.map((p) => <option key={p} value={p} />)}</datalist></label>
+              <input list="latex-tank-positions" maxLength={10} value={viTri} onChange={(e) => setViTri(e.target.value.toUpperCase())} className={`${inputCls} ${dupTank ? badInput : ""}`} />
+              <datalist id="latex-tank-positions">{(occupancy?.positions || [...LATEX_TANK_POSITIONS]).map((p) => <option key={p} value={p} />)}</datalist>
+              {dupTank && <span className="mt-0.5 block text-[11px] font-bold text-red-600">{posKey} ngày {fmtDateShort(ngay)} đã có — chọn mã khác</span>}</label>
             <div><span className={labelCls}>Mã nguồn gốc</span>
               <RequiredNoteSelect factoryId={factoryId} value={nguon} onChange={setNguon} emptyLabel="Nông trường" placeholder="Nông trường" showQuickAdd={false} className={inputCls} /></div>
             <label className="block"><span className={labelCls}>Chứng nhận</span>
@@ -1365,12 +1389,15 @@ export function LatexTankForm({ factoryId, csrOptions, chungNhanOptions, initial
                       const tgttTt = thucTeIso && r.gio_danh_dong ? (new Date(thucTeIso).getTime() - new Date(r.gio_danh_dong).getTime()) / 3_600_000 : null
                       const tgttWarn = !!(parem && tgtt != null && tgttTt != null && Math.abs(tgttTt - tgtt) > parem.tgtt_dung_sai_gio + 1e-9)
                       const ma = troughMa(r.so_muong)
-                      const maBad = !r.la_bot && (!ma || dupMa.has(ma))
+                      const busy = !r.la_bot && ma ? busyOf(r.so_muong) : null
+                      const maBad = !r.la_bot && (!ma || dupMa.has(ma) || !!busy)
                       return (
                         <tr key={r.so_muong} className={r.la_bot ? "bg-slate-50" : undefined}>
                           <td className="font-semibold">{r.so_muong}</td>
                           <td><input data-nav-grid="troughs" data-nav-row={rowIdx} data-nav-col="ma" value={ex.ma} onChange={(e) => setEx({ ma: e.target.value.toUpperCase() })} maxLength={8}
-                            className={`h-8 w-20 rounded-lg border px-2 text-sm outline-none focus:border-mod-600 ${maBad ? badInput : "border-slate-300"}`} /></td>
+                            title={busy ? `Mương ${ma} còn bận: ${busy.maHo} ngày ${fmtDateShort(busy.ngay)} (${busy.trangThai}) — chưa cán xong` : undefined}
+                            className={`h-8 w-20 rounded-lg border px-2 text-sm outline-none focus:border-mod-600 ${maBad ? badInput : "border-slate-300"}`} />
+                            {busy && <span className="block whitespace-nowrap text-[10px] font-bold text-red-600">Bận: {busy.maHo} {fmtDateShort(busy.ngay).slice(0, 5)}</span>}</td>
                           <td className="font-code">{r.la_bot ? "" : fmtTime(r.gio_danh_dong)}</td>
                           <td className="text-right font-code">{r.kl_uoc_tinh_kg != null ? fmtKg(r.kl_uoc_tinh_kg) : ""}</td>
                           <td className="font-code">{r.la_bot ? "" : fmtTime(r.gio_can_du_kien, true)}</td>
