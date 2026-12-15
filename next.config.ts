@@ -38,6 +38,12 @@ const nextConfig: NextConfig = {
           { key: "Expires", value: "0" },
         ],
       },
+      {
+        source: "/manifest.json",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, must-revalidate" },
+        ],
+      },
     ]
   },
   outputFileTracingIncludes: {
@@ -60,6 +66,18 @@ const nextConfig: NextConfig = {
       "./node_modules/pdfjs-dist/cmaps/**/*",
       "./node_modules/pdfjs-dist/standard_fonts/**/*",
       "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+    ],
+  },
+  images: {
+    localPatterns: [
+      {
+        pathname: "/**",
+        search: "",
+      },
+      {
+        pathname: "/logo-phk-*.png",
+        search: "?v=20261215",
+      },
     ],
   },
 }

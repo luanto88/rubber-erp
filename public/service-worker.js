@@ -20,7 +20,14 @@ const CONFIRM_CACHE = `${PREFIX}confirm-${VERSION}`
 const META_CACHE = `${PREFIX}meta`
 const META_KEY = "/__sw-versions"
 const KEEP_VERSIONS = 2
-const STATIC_ASSETS = ["/manifest.json", "/icon-192.png", "/icon-512.png"]
+const STATIC_ASSETS = [
+  "/manifest.json",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-maskable-192.png",
+  "/icon-maskable-512.png",
+  "/apple-touch-icon.png",
+]
 const CONFIRM_PATH = "/dashboard/product/confirm"
 const TB_CACHE = `${PREFIX}tb-${VERSION}`
 const TB_PAGES_CACHE = `${PREFIX}tb-pages`
@@ -328,6 +335,16 @@ self.addEventListener("fetch", (event) => {
     return
   }
   if (STATIC_ASSETS.includes(url.pathname)) {
-    event.respondWith(caches.match(req).then((cached) => cached || fetch(req)))
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone()
+            caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy))
+          }
+          return res
+        })
+        .catch(() => caches.open(SHELL_CACHE).then((c) => c.match(req, { ignoreSearch: true })))
+    )
   }
 })

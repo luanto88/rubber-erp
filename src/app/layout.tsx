@@ -8,11 +8,11 @@ import { ServiceWorkerRegister } from "./_components/sw-register"
 export const metadata: Metadata = {
   title: "Công ty TNHH PTCS Phước Hòa Kampong - NMCB",
   description: "Nhà máy chế biến cao su Phước Hòa Kampong Thom - Sản xuất CSR10, CSR20, CSR3L theo tiêu chuẩn PEFC CS. Thành lập 2019 tại Campuchia.",
-  manifest: "/manifest.json",
+  manifest: "/manifest.json?v=20261215",
   icons: {
-    icon: "/icon-192.png",
-    shortcut: "/icon-192.png",
-    apple: "/apple-touch-icon.png",
+    icon: "/icon-192.png?v=20261215",
+    shortcut: "/icon-192.png?v=20261215",
+    apple: "/apple-touch-icon.png?v=20261215",
   },
   appleWebApp: {
     capable: true,

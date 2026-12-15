@@ -39,8 +39,8 @@ export type ProductLabelPdfOptions = {
 // logoSize x logoSize — nhưng crop đó vô tình cắt mất dòng chữ viết tắt. Fix đúng: dùng lại
 // ảnh gốc đầy đủ, vẽ theo ĐÚNG tỷ lệ khung hình gốc (LOGO_ASPECT) thay vì ép vuông — vừa giữ
 // vòng tròn không méo, vừa giữ nguyên dòng chữ viết tắt (dù nhỏ do khung header thấp).
-const LOGO_PATH = "/logo-phk-1.png"
-const LOGO_ASPECT = 2090 / 1378 // width / height gốc của logo PHK_mới 1.png
+const LOGO_PATH = "/logo-phk-1.png?v=20261215"
+const LOGO_ASPECT = 1024 / 675 // width / height gốc của logo PHK trong suốt mới
 const DEFAULT_COMPANY_LINE_1 = COMPANY_HEADING_LINE_1
 const DEFAULT_COMPANY_LINE_2 = COMPANY_HEADING_LINE_2
 const DEFAULT_COMPANY_LINE_3 = COMPANY_HEADING_LINE_3

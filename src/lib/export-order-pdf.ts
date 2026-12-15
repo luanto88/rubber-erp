@@ -55,8 +55,8 @@ export type ExportOrderPdfInput = {
 // Loại pallet xuất "Rời" (tên) — không có nắp đi kèm nên không in dòng "Kèm nắp".
 const isRoiName = (s: string | null | undefined) => String(s || "").normalize("NFC").trim().toLowerCase() === "rời"
 
-const LOGO_PATH = "/logo-phk-1.png"
-const LOGO_ASPECT = 2090 / 1378 // width / height gốc — logo PHK_mới 1.png
+const LOGO_PATH = "/logo-phk-1.png?v=20261215"
+const LOGO_ASPECT = 1024 / 675 // width / height gốc — logo PHK trong suốt mới
 const DEFAULT_FACTORY_NAME = "CÔNG TY TNHH PTCS PHƯỚC HÒA KAMPONG THOM"
 
 const INK: [number, number, number] = [15, 23, 42]

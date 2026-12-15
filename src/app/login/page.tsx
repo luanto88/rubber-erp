@@ -574,9 +574,9 @@ function LoginPageContent() {
 
         <div className="relative z-10">
           <div className="mb-6 flex items-center">
-            <div className="inline-flex items-center justify-center rounded-2xl bg-white/95 px-3.5 py-2 shadow-md">
+            <div className="inline-flex items-center justify-center rounded-2xl bg-white px-3.5 py-2 shadow-md">
               <Image
-                src="/logo-phk-2.png"
+                src="/logo-phk-2.png?v=20261215"
                 alt="VRG Rubber - Phước Hòa Kampong Thom"
                 width={220}
                 height={76}
@@ -632,9 +632,9 @@ function LoginPageContent() {
       <div className="relative z-10 hidden h-screen max-w-[540px] flex-col justify-between py-11 pl-12 text-white lg:flex">
         <div>
           <div className="mb-6 flex items-center">
-            <div className="inline-flex items-center justify-center rounded-2xl bg-white/95 px-4 py-2.5 shadow-md">
+            <div className="inline-flex items-center justify-center rounded-2xl bg-white px-4 py-2.5 shadow-md">
               <Image
-                src="/logo-phk-2.png"
+                src="/logo-phk-2.png?v=20261215"
                 alt="VRG Rubber - Phước Hòa Kampong Thom"
                 width={240}
                 height={83}

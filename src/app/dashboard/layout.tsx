@@ -855,7 +855,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           {!collapsed ? (
             <div className="min-w-0 flex-1 rounded-xl bg-white px-2.5 py-1.5 shadow-sm">
               <Image
-                src="/logo-phk-2.png"
+                src="/logo-phk-2.png?v=20261215"
                 alt="VRG Rubber - Phước Hòa Kampong Thom"
                 width={200}
                 height={69}
@@ -864,9 +864,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               />
             </div>
           ) : (
-            <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl border border-emerald-500/40 bg-white p-1 shadow-sm">
+            <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white p-1 shadow-sm">
               <Image
-                src="/logo-phk-mark.png"
+                src="/logo-phk-mark.png?v=20261215"
                 alt="Logo VRG PHK"
                 width={36}
                 height={36}
@@ -974,15 +974,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <Menu size={18} />
             </button>
           ) : (
-            <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex min-w-0 shrink items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => router.push("/dashboard")}
-                className="flex items-center gap-2 rounded-xl border border-emerald-200/80 bg-white px-2 py-1 shadow-2xs transition-colors hover:border-emerald-300"
+                className="flex shrink-0 items-center gap-2 rounded-lg p-0.5 transition-colors hover:bg-slate-50"
                 title={LAUNCHER_UI[launcherLang].backToLauncher}
               >
                 <Image
-                  src="/logo-phk-mark.png"
+                  src="/logo-phk-mark.png?v=20261215"
                   alt="Logo VRG PHK"
                   width={28}
                   height={28}
@@ -990,7 +990,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   priority
                 />
                 <Image
-                  src="/logo-phk-2.png"
+                  src="/logo-phk-2.png?v=20261215"
                   alt="VRG Rubber - Phước Hòa Kampong Thom"
                   width={150}
                   height={52}
@@ -1002,16 +1002,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <button
                   type="button"
                   onClick={() => router.push("/dashboard")}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#aed1c4] bg-[#eef5f2] px-3 py-1.5 text-xs font-bold text-[#1c3a32] transition-colors hover:bg-[#d6e8e1]"
+                  className="inline-flex max-w-[140px] sm:max-w-none shrink items-center gap-1.5 rounded-xl border border-[#aed1c4] bg-[#eef5f2] px-3 py-1.5 text-xs font-bold text-[#1c3a32] transition-colors hover:bg-[#d6e8e1]"
                 >
-                  <ArrowLeft size={14} />
-                  <span>{LAUNCHER_UI[launcherLang].backToLauncher}</span>
+                  <ArrowLeft size={14} className="shrink-0" />
+                  <span className="truncate">{LAUNCHER_UI[launcherLang].backToLauncher}</span>
                 </button>
               )}
             </div>
           )}
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-          {hideSidebar && (
+          {hideSidebar && pathname === "/dashboard" && (
             <div
               className="inline-flex shrink-0 items-center rounded-xl border border-slate-200 bg-[#eef5f2] p-0.5"
               role="group"
