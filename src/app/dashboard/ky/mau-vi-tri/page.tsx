@@ -966,9 +966,9 @@ export default function SignTemplateEditorPage() {
 
   // Giá trị phụ thuộc tài liệu đang mở, đọc qua ref để effect nạp mẫu KHÔNG chạy lại mỗi khi
   // chúng đổi (trước đây deps có isoChildDocs/isExemptIsoDoc ⇒ nạp chồng 3-4 lần khi chuyển thẻ).
-  const docCtxRef = useRef({ isoChildDocs, isExemptIsoDoc, isoDocData, paramStepsJson, paramSoBuocTong, docLoaded, docFetchOk })
+  const docCtxRef = useRef({ isoChildDocs, isExemptIsoDoc, isoDocData, paramStepsJson, paramSoBuocTong, docLoaded, docFetchOk, docSteps })
   useEffect(() => {
-    docCtxRef.current = { isoChildDocs, isExemptIsoDoc, isoDocData, paramStepsJson, paramSoBuocTong, docLoaded, docFetchOk }
+    docCtxRef.current = { isoChildDocs, isExemptIsoDoc, isoDocData, paramStepsJson, paramSoBuocTong, docLoaded, docFetchOk, docSteps }
   })
 
   useEffect(() => {
@@ -1005,9 +1005,14 @@ export default function SignTemplateEditorPage() {
       const canReconcileIso = isIso && ctx.docLoaded && ctx.docFetchOk && (!!isoDocData || !!paramStepsJson)
       const commit = (list: EditorRole[], existed: boolean, hasBoxes: boolean) => {
         if (cancelled) return
+        // Văn bản: mẫu nạp lại sau lần đối chiếu đầu (đổi loại, nạp chậm) cũng phải khớp số bước thật,
+        // nếu không khung "Ký bước" dư (vd văn bản chỉ Lãnh đạo ký) lại hiện và bị đòi đặt.
+        const canReconcileVb = !isIso && !!docId && ctx.docLoaded && ctx.docFetchOk
         const reconciled = canReconcileIso
           ? reconcileIsoRoles(list, isoSteps, isoTotalSteps, isExemptIsoDoc, cloneSeqRef)
-          : list
+          : canReconcileVb
+            ? reconcileForDoc(list, ctx.docSteps, cloneSeqRef)
+            : list
         // Khi nạp từ mẫu đã lưu trong DB: luôn khởi tạo lại kích thước khung QR về chuẩn 12 mm × 12 mm
         // (giữ nguyên vị trí & neo trang của mẫu cũ) để tránh kế thừa khung quá to/nhỏ ở văn bản hoặc
         // phụ lục ISO. Trong phiên làm việc hiện tại, người dùng vẫn kéo đổi cỡ (≥ 8 mm) bình thường.
@@ -1756,6 +1761,9 @@ export default function SignTemplateEditorPage() {
       }
       if ((!!docId || !!formInstanceId) && !role.hiddenForDoc) {
         if (role.baseId === "ky_buoc" || role.id.startsWith("ky_buoc")) {
+          // Văn bản thật: khung "Ký bước" chỉ bắt buộc khi văn bản CÓ bước đó. Văn bản chỉ Lãnh đạo
+          // ký (0 bước) ⇒ không bắt người soạn thảo đặt khung cho chính mình (batBuoc của mẫu bỏ qua).
+          if (!isIso) return roleCloneIndex(role) <= docSteps.length
           const cIdx = roleCloneIndex(role)
           if (cIdx <= docSteps.length) return true
         }

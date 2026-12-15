@@ -386,3 +386,18 @@ Quy tắc này áp dụng khác với Soạn thảo (điền khi trống). Khôn
 3. Ghi chú lịch sử cũ
 
 File này là bản rút gọn, UTF-8 sạch, đã bỏ các đoạn mâu thuẫn cũ.
+
+## Đóng dấu hết hiệu lực — quy cách mới (2026-12-15, chờ test tay, không migration)
+Logic vẽ PDF tách sang `src/lib/iso/invalidated-pdf-stamp.ts` (route `restamp-pdf` chỉ gọi lại). Thay mục "Restamp PDF hết hiệu lực":
+- Chữ gom theo ĐOẠN (cùng dòng, hở ngang ≤ max(8pt, 0,9 × cỡ chữ)) — không theo cả dòng gộp toạ độ Y (bug cũ: khung trắng phủ cả
+  ô bên cạnh, xoá đường kẻ bảng). Khung trắng = đúng bề ngang đoạn, cao trong thân chữ; chữ mới tự co (cho rộng tối đa 1,2× đoạn,
+  chặn bởi đoạn kế bên).
+- Header: "Ngày hiệu lực: …" → "Ngày hết hiệu lực: <ngày>"; "Tình trạng/Trạng thái: …" → nhãn đen + "Hết hiệu lực" đỏ.
+- Chân trang hồ sơ con: "MÃ (lần-ngày hết hiệu lực)" — KHÔNG ghi chữ trạng thái (DOCX/XLSX cũng vậy).
+- Dấu: khung + chữ đỏ 38 × 13 mm, nền trong suốt, mờ 45 %, `BlendMode.Multiply`, xoay theo đường chéo trang, giữa mọi trang.
+  DOCX giữ bảng 1 ô đầu thân như cũ.
+- Đoạn đã có "hết hiệu lực" / đã có "MÃ (lần-ngày)" bỏ qua ⇒ đóng dấu lại không chồng chữ. Ngày theo giờ nhà máy.
+- Tìm bản `co_hieu_luc` cần hết hiệu lực khi phê duyệt nay phân trang (`fetchAllPaginated`).
+- Kiểm: script tạm dựng PDF bảng header → hàm thật → pdfjs trích chữ (16/16 PASS, cả khổ dọc / ngang). File đã đóng dấu trước đây bất biến.
+- (Sau test 2026-12-15) Dấu lặp dọc đường chéo dưới-trái → trên-phải: các dấu cách nhau 2 cm (mép tới mép), cả dãy căn giữa
+  đường chéo, chừa 15 mm mỗi đầu (`diagonalStampCenters`); A4 dọc / ngang = 6 dấu / trang.

@@ -6,6 +6,9 @@ import { MobileSignBar, pickReturnAction } from "../../../_components/doc-ui/mob
 import { Fragment, useCallback, useEffect, useRef, useState } from "react"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { supabase } from "@/lib/supabase"
+import { fetchAllPaginated } from "@/lib/supabase-helpers"
+import { getErrorMessage } from "@/lib/error-message"
+import { DocFileCard } from "@/app/dashboard/_components/doc-ui/doc-file-card"
 import { getActiveFactoryId, getFreshAuthSession, hasPermission, type SessionUser } from "@/lib/auth"
 // Vá bảo mật 2026-09-20: bucket iso-documents đang chuyển private — mọi nơi mở/tải file/ảnh
 // chữ ký phải mint Signed URL qua route xác thực thay vì đọc thẳng cột file_*_url/getPublicUrl
@@ -1851,12 +1854,22 @@ export default function IsoDocumentDetailPage() {
         const newDocumentCode = doc.doi_ma_tai_lieu && doc.ma_tai_lieu_moi ? doc.ma_tai_lieu_moi : doc.ma_tai_lieu
         const { codes: reviewCodesToInvalidate, approvingIds } = collectReviewCodesToInvalidate()
         if (reviewCodesToInvalidate.length > 0) {
-          const { data: toInvalidate, error: invalidateLookupError } = await supabase
-            .from("iso_documents")
-            .select("id, ma_tai_lieu")
-            .eq("factory_id", factoryId)
-            .eq("trang_thai", "co_hieu_luc")
-          if (invalidateLookupError) { showToast(false, invalidateLookupError.message); return }
+          // Phân trang: bảng có thể > 1000 dòng, PostgREST cắt im lặng (rule 04).
+          let toInvalidate: Array<{ id: string; ma_tai_lieu: string | null }> = []
+          try {
+            toInvalidate = await fetchAllPaginated<{ id: string; ma_tai_lieu: string | null }>((from, to) =>
+              supabase
+                .from("iso_documents")
+                .select("id, ma_tai_lieu")
+                .eq("factory_id", factoryId)
+                .eq("trang_thai", "co_hieu_luc")
+                .order("id", { ascending: true })
+                .range(from, to),
+            )
+          } catch (invalidateLookupError) {
+            showToast(false, getErrorMessage(invalidateLookupError, "Không tải được danh sách tài liệu cần hết hiệu lực"))
+            return
+          }
           const reviewCodeSet = new Set(reviewCodesToInvalidate)
           invalidatedIds = ((toInvalidate || []) as Array<{ id: string; ma_tai_lieu: string | null }>)
             .filter((item) => reviewCodeSet.has(normalizeDocumentCode(item.ma_tai_lieu)))
@@ -3627,6 +3640,160 @@ export default function IsoDocumentDetailPage() {
   }
   const isoTimelineDone = isoTimeline.filter((t) => t.state === "done").length
 
+  // Thẻ "Tệp tài liệu" dùng chung (rule 29 mục L). Sửa/tạo: grid item đầu cột phải (mobile lên đầu trang);
+  // xem: trong cột phải sau Trạng thái + Hành động ký.
+  const fileCardAtTop = !isViewMode && !(isNew && form.phan_loai_tl === "con")
+  const renderMainFileCard = (className = "") => (
+              <DocFileCard
+                id="file-goc-upload"
+                className={className}
+                title={fileSectionLabel}
+                hint="Tên file tự điền phòng ban, loại, số hiệu, tên nếu đang trống"
+                fileName={doc?.file_signed_pdf_url ? (mainFileName || `${doc.ma_tai_lieu || "tai-lieu"}.pdf`) : (mainFileUrl ? mainFileName : null)}
+                fileNote={doc?.file_signed_pdf_url ? "Đã ký điện tử (PAdES)" : undefined}
+                canChange={isEditable}
+                uploading={fileUploading}
+                onPick={(f) => void handleFileUpload(f)}
+                onView={!isNew && mainFileUrl && canOpenThisFile
+                  ? () => void openSecureFile(`/api/iso/documents/${docId}/file-url?variant=main`)
+                  : undefined}
+              >
+              {isOfficeUrl(uploadedFileUrl || doc?.file_goc_url) && (
+                <label className={`flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 transition-all ${canToggleAutoConvert ? "cursor-pointer hover:bg-slate-50" : "cursor-default opacity-70"}`}>
+                  <input
+                    type="checkbox"
+                    checked={!!doc?.auto_convert_pdf}
+                    disabled={!canToggleAutoConvert}
+                    onChange={async (e) => {
+                      if (!canToggleAutoConvert) return
+                      const val = e.target.checked
+                      setDoc((prev) => prev ? { ...prev, auto_convert_pdf: val } : prev)
+                      if (!isNew) await supabase.from("iso_documents").update({ auto_convert_pdf: val }).eq("id", docId)
+                    }}
+                    className="rounded border-slate-300 text-brand-700 focus:ring-brand-500 disabled:cursor-default"
+                  />
+                  <div>
+                    <span className="text-[11px] font-medium text-slate-700">Tự động chuyển sang PDF sau phê duyệt</span>
+                    {canToggleAutoConvert
+                      ? <p className="text-[10px] text-slate-500 mt-0.5">Chỉ người soạn thảo chọn được, trước khi gửi xem xét.</p>
+                      : doc?.auto_convert_pdf
+                        ? <p className="text-[10px] font-bold text-brand-700 mt-0.5">Đã bật — sẽ tự động chuyển sau phê duyệt</p>
+                        : <p className="text-[10px] text-slate-400 mt-0.5">Không bật</p>
+                    }
+                  </div>
+                </label>
+              )}
+              {form.phan_loai_tl !== "con" && form.chon_quy_trinh !== "Soát xét" && (isEditable || (!isNew && childDocs.length > 0)) && (
+                <div className="mb-3 rounded-xl border border-sky-200 bg-sky-50 p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-extrabold text-sky-800">Hồ sơ của tài liệu này</p>
+                      <p className="text-[11px] text-sky-700">
+                        {isEditable ? "Bấm Thêm hồ sơ, nhập từng dòng và upload một file riêng cho mỗi hồ sơ." : "Danh sách hồ sơ đã lưu."}
+                      </p>
+                    </div>
+                    {isEditable && (
+                      <button
+                        type="button"
+                        onClick={addChildDraftRow}
+                        className="rounded-lg border border-sky-500 !bg-sky-600 px-3 py-1.5 text-xs font-bold !text-white shadow-sm hover:!bg-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                      >
+                        Thêm hồ sơ
+                      </button>
+                    )}
+                  </div>
+                  {renderSavedChildDocs()}
+                  {isEditable && (
+                  <div className="space-y-2">
+                    {childDraftRows.map((row) => (
+                      <div key={row.id} className="rounded-xl bg-white/85 p-2 ring-1 ring-sky-100">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <label className="text-[11px] font-bold text-slate-600">
+                            Mã hồ sơ
+                            <input value={childRecordCode(row)} readOnly className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-[11px] text-slate-700" />
+                            {isDuplicateChildDraftCode(row) && (
+                              <span className="mt-1 block text-[10px] font-bold text-red-600">{"M\u00e3 n\u00e0y \u0111ang tr\u00f9ng trong danh s\u00e1ch"}</span>
+                            )}
+                          </label>
+                          <label className="text-[11px] font-bold text-slate-600">
+                            Loại hồ sơ
+                            <select value={row.loai_tai_lieu} onChange={(e) => updateChildDraftRow(row.id, { loai_tai_lieu: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs">
+                              {childTypeOptions.map((type) => <option key={type} value={type}>{type} - {childTypeLabelMap[type]}</option>)}
+                            </select>
+                          </label>
+                          <label className="text-[11px] font-bold text-slate-600">
+                            Tên hồ sơ
+                            <input value={row.ten_tai_lieu} onChange={(e) => updateChildDraftRow(row.id, { ten_tai_lieu: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" />
+                          </label>
+                          <label className="text-[11px] font-bold text-slate-600">
+                            Số hiệu
+                            <input type="number" min="1" value={row.so_hieu} onChange={(e) => updateChildDraftRow(row.id, { so_hieu: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" />
+                          </label>
+                          <label className="text-[11px] font-bold text-slate-600">
+                            Lần ban hành
+                            <input type="text" value={row.lan_ban_hanh} onChange={(e) => updateChildDraftRow(row.id, { lan_ban_hanh: e.target.value })} placeholder="VD: 00 hoặc 01/01" className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-mono" />
+                          </label>
+                          <div className="text-[11px] font-bold text-slate-600">
+                            File hồ sơ
+                            <label className="mt-1 flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-dashed border-sky-300 px-2 py-1.5 text-left text-xs text-sky-700 hover:border-sky-500">
+                              <span className="truncate">{row.file_name ? stripFileExtension(row.file_name) : "Chọn file"}</span>
+                              <Upload size={13} />
+                              <input
+                                type="file"
+                                accept=".pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0]
+                                  if (f) void handleChildRowFileUpload(f, row.id)
+                                  e.target.value = ""
+                                }}
+                              />
+                            </label>
+                          </div>
+                          <label className="col-span-2 text-[11px] font-bold text-slate-600">
+                            Ghi chú
+                            <input value={row.ghi_chu} onChange={(e) => updateChildDraftRow(row.id, { ghi_chu: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" />
+                          </label>
+                        </div>
+                        <button type="button" onClick={() => setChildDraftRows((rows) => rows.filter((item) => item.id !== row.id))} className="mt-2 text-[11px] font-bold text-red-600 hover:text-red-700">
+                          Xóa dòng
+                        </button>
+                      </div>
+                    ))}
+                    {childDraftRows.length === 0 && childDocs.length === 0 && (
+                      <p className="rounded-lg bg-white/70 px-3 py-2 text-[11px] text-sky-700">Chưa có hồ sơ nào. Bấm &quot;Thêm hồ sơ&quot; để bắt đầu.</p>
+                    )}
+                  </div>
+                  )}
+                </div>
+              )}
+
+
+              {/* Hướng dẫn nhãn header & tag — Mặc định đóng */}
+              {form.chon_quy_trinh !== "Soát xét" && (
+                <details className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+                  <summary className="cursor-pointer select-none font-extrabold text-slate-700">
+                    Chi tiết kỹ thuật & Hướng dẫn cài đặt tag cho DOCX/XLSX
+                  </summary>
+                  <div className="mt-3 space-y-3">
+                    <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-700">
+                      <p className="font-bold mb-1">Nhãn hệ thống tự nhận diện trong phần header tài liệu:</p>
+                      <ul className="list-disc list-inside space-y-0.5">
+                        <li><code className="bg-blue-100 px-1 rounded">Mã tài liệu:</code></li>
+                        <li><code className="bg-blue-100 px-1 rounded">Lần ban hành:</code> hoặc <code className="bg-blue-100 px-1 rounded">Lần sửa đổi:</code></li>
+                        <li><code className="bg-blue-100 px-1 rounded">Tình trạng:</code></li>
+                        <li><code className="bg-blue-100 px-1 rounded">Ngày hiệu lực:</code></li>
+                        <li><code className="bg-blue-100 px-1 rounded">QR:</code> hoặc <code className="bg-blue-100 px-1 rounded">QR</code></li>
+                      </ul>
+                      <p className="mt-1 text-blue-600">Nếu dùng nhãn khác (VD: &quot;Trạng thái:&quot;, &quot;Mã hồ sơ:&quot;), hệ thống sẽ cảnh báo và không điền vào đó.</p>
+                    </div>
+                    {renderOfficeTagGuide()}
+                  </div>
+                </details>
+              )}
+              </DocFileCard>
+  )
+
   return (
     <IsoShell>
       <div className="space-y-4">
@@ -3876,13 +4043,19 @@ export default function IsoDocumentDetailPage() {
         <div
           className={isViewMode
             ? "grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(320px,3fr)] lg:items-start"
-            : "grid grid-cols-1 gap-4 lg:grid-cols-3"}
+            : fileCardAtTop
+              ? "grid grid-cols-1 gap-4 lg:grid-cols-3 lg:grid-rows-[auto_1fr] lg:items-start"
+              : "grid grid-cols-1 gap-4 lg:grid-cols-3"}
         >
+          {/* Thẻ Tệp tài liệu: cột phải trên cùng, mobile lên đầu trang (tên file tự điền form) — rule 29 mục L */}
+          {fileCardAtTop && renderMainFileCard("lg:col-start-3 lg:row-start-1")}
           {/* Form chính / cột tài liệu */}
           <div
             className={isViewMode
               ? `min-w-0 flex-col gap-5 ${mobilePane === "doc" ? "flex" : "hidden"} lg:flex`
-              : "lg:col-span-2 flex flex-col gap-5"}
+              : fileCardAtTop
+                ? "flex flex-col gap-5 lg:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-1"
+                : "lg:col-span-2 flex flex-col gap-5"}
           >
             {isViewMode ? (
               <>
@@ -4068,7 +4241,7 @@ export default function IsoDocumentDetailPage() {
           <div
             className={isViewMode
               ? `min-w-0 space-y-4 ${mobilePane === "info" ? "" : "hidden"} lg:block`
-              : "space-y-4"}
+              : fileCardAtTop ? "space-y-4 lg:col-start-3 lg:row-start-2" : "space-y-4"}
           >
             {isViewMode && doc && (
               <>
@@ -4407,210 +4580,7 @@ export default function IsoDocumentDetailPage() {
                 </div>
               </div>
             )}
-            {/* File đính kèm — ẩn khi TẠO MỚI hồ sơ con (TH2/TH4). Hiện khi: cha mới, tài liệu đã tồn tại (kể cả hồ sơ con đang xem xét) */}
-            {/* order-first: trên màn hẹp khối file nhảy lên đầu cột — trước đây nằm tận cuối
-                trang, phải cuộn qua toàn bộ form mới bấm được Xem/Tải. Desktop giữ nguyên chỗ cũ. */}
-            {!(isNew && form.phan_loai_tl === "con") && (
-            <div id="file-goc-upload" className="order-first lg:order-none bg-white rounded-xl border border-slate-200 shadow-sm p-5">
-              <h2 className="text-sm font-extrabold text-slate-700 mb-3">{fileSectionLabel}</h2>
-              <p className="text-xs text-slate-500 mb-3">PDF, DOCX hoặc XLSX</p>
-
-              {doc?.file_signed_pdf_url ? (
-                <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50 p-3.5 shadow-2xs">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <CheckCircle2 size={18} className="text-brand-700 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-brand-950 truncate">
-                        {mainFileName || `${doc.ma_tai_lieu || "tai-lieu"}.pdf`}
-                      </p>
-                      <p className="text-[11px] text-brand-800 font-medium">Đã ký điện tử phê duyệt (PAdES)</p>
-                    </div>
-                  </div>
-                  {isEditable && (
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={fileUploading}
-                      className="shrink-0 rounded-lg border border-dashed border-brand-300 bg-white px-2.5 py-1 text-xs font-semibold text-brand-800 hover:bg-brand-50 disabled:opacity-50 transition-all"
-                    >
-                      {fileUploading ? "Đang tải..." : "Thay file"}
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="mb-3 rounded-xl border border-brand-200 bg-brand-50 p-3">
-                  {mainFileUrl ? (
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2 rounded-xl bg-white/80 p-3">
-                        <FileText size={16} className="text-brand-700 shrink-0" />
-                        <span className="text-xs text-slate-700 flex-1 truncate">{mainFileName}</span>
-                      </div>
-                      {isEditable && (
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          disabled={fileUploading}
-                          className="w-full px-3 py-2 border border-dashed border-brand-300 hover:border-brand-500 text-brand-800 text-xs font-medium rounded-xl transition-all"
-                        >
-                          {fileUploading ? "Đang tải..." : "Thay file"}
-                        </button>
-                      )}
-                      {isOfficeUrl(uploadedFileUrl || doc?.file_goc_url) && (
-                        <label className={`flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 transition-all ${canToggleAutoConvert ? "cursor-pointer hover:bg-slate-50" : "cursor-default opacity-70"}`}>
-                          <input
-                            type="checkbox"
-                            checked={!!doc?.auto_convert_pdf}
-                            disabled={!canToggleAutoConvert}
-                            onChange={async (e) => {
-                              if (!canToggleAutoConvert) return
-                              const val = e.target.checked
-                              setDoc((prev) => prev ? { ...prev, auto_convert_pdf: val } : prev)
-                              if (!isNew) await supabase.from("iso_documents").update({ auto_convert_pdf: val }).eq("id", docId)
-                            }}
-                            className="rounded border-slate-300 text-brand-700 focus:ring-brand-500 disabled:cursor-default"
-                          />
-                          <div>
-                            <span className="text-[11px] font-medium text-slate-700">Tự động chuyển sang PDF sau phê duyệt</span>
-                            {canToggleAutoConvert
-                              ? <p className="text-[10px] text-slate-500 mt-0.5">Chỉ người soạn thảo chọn được, trước khi gửi xem xét.</p>
-                              : doc?.auto_convert_pdf
-                                ? <p className="text-[10px] font-bold text-brand-700 mt-0.5">Đã bật — sẽ tự động chuyển sau phê duyệt</p>
-                                : <p className="text-[10px] text-slate-400 mt-0.5">Không bật</p>
-                            }
-                          </div>
-                        </label>
-                      )}
-                    </div>
-                  ) : (
-                    isEditable && (
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={fileUploading}
-                        className="w-full flex flex-col items-center justify-center gap-2 p-5 border-2 border-dashed border-brand-200 hover:border-brand-400 rounded-xl text-brand-600 hover:text-brand-800 bg-white/70 transition-all"
-                      >
-                        <Upload size={20} />
-                        <span className="text-xs font-medium">
-                          {fileUploading ? "Đang tải lên..." : "Nhấn để chọn file"}
-                        </span>
-                      </button>
-                    )
-                  )}
-                </div>
-              )}
-
-              {form.phan_loai_tl !== "con" && form.chon_quy_trinh !== "Soát xét" && (isEditable || (!isNew && childDocs.length > 0)) && (
-                <div className="mb-3 rounded-xl border border-sky-200 bg-sky-50 p-3">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-extrabold text-sky-800">Hồ sơ của tài liệu này</p>
-                      <p className="text-[11px] text-sky-700">
-                        {isEditable ? "Bấm Thêm hồ sơ, nhập từng dòng và upload một file riêng cho mỗi hồ sơ." : "Danh sách hồ sơ đã lưu."}
-                      </p>
-                    </div>
-                    {isEditable && (
-                      <button
-                        type="button"
-                        onClick={addChildDraftRow}
-                        className="rounded-lg border border-sky-500 !bg-sky-600 px-3 py-1.5 text-xs font-bold !text-white shadow-sm hover:!bg-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-                      >
-                        Thêm hồ sơ
-                      </button>
-                    )}
-                  </div>
-                  {renderSavedChildDocs()}
-                  {isEditable && (
-                  <div className="space-y-2">
-                    {childDraftRows.map((row) => (
-                      <div key={row.id} className="rounded-xl bg-white/85 p-2 ring-1 ring-sky-100">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <label className="text-[11px] font-bold text-slate-600">
-                            Mã hồ sơ
-                            <input value={childRecordCode(row)} readOnly className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-[11px] text-slate-700" />
-                            {isDuplicateChildDraftCode(row) && (
-                              <span className="mt-1 block text-[10px] font-bold text-red-600">{"M\u00e3 n\u00e0y \u0111ang tr\u00f9ng trong danh s\u00e1ch"}</span>
-                            )}
-                          </label>
-                          <label className="text-[11px] font-bold text-slate-600">
-                            Loại hồ sơ
-                            <select value={row.loai_tai_lieu} onChange={(e) => updateChildDraftRow(row.id, { loai_tai_lieu: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs">
-                              {childTypeOptions.map((type) => <option key={type} value={type}>{type} - {childTypeLabelMap[type]}</option>)}
-                            </select>
-                          </label>
-                          <label className="text-[11px] font-bold text-slate-600">
-                            Tên hồ sơ
-                            <input value={row.ten_tai_lieu} onChange={(e) => updateChildDraftRow(row.id, { ten_tai_lieu: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" />
-                          </label>
-                          <label className="text-[11px] font-bold text-slate-600">
-                            Số hiệu
-                            <input type="number" min="1" value={row.so_hieu} onChange={(e) => updateChildDraftRow(row.id, { so_hieu: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" />
-                          </label>
-                          <label className="text-[11px] font-bold text-slate-600">
-                            Lần ban hành
-                            <input type="text" value={row.lan_ban_hanh} onChange={(e) => updateChildDraftRow(row.id, { lan_ban_hanh: e.target.value })} placeholder="VD: 00 hoặc 01/01" className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-mono" />
-                          </label>
-                          <div className="text-[11px] font-bold text-slate-600">
-                            File hồ sơ
-                            <label className="mt-1 flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-dashed border-sky-300 px-2 py-1.5 text-left text-xs text-sky-700 hover:border-sky-500">
-                              <span className="truncate">{row.file_name ? stripFileExtension(row.file_name) : "Chọn file"}</span>
-                              <Upload size={13} />
-                              <input
-                                type="file"
-                                accept=".pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                                className="hidden"
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0]
-                                  if (f) void handleChildRowFileUpload(f, row.id)
-                                  e.target.value = ""
-                                }}
-                              />
-                            </label>
-                          </div>
-                          <label className="col-span-2 text-[11px] font-bold text-slate-600">
-                            Ghi chú
-                            <input value={row.ghi_chu} onChange={(e) => updateChildDraftRow(row.id, { ghi_chu: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" />
-                          </label>
-                        </div>
-                        <button type="button" onClick={() => setChildDraftRows((rows) => rows.filter((item) => item.id !== row.id))} className="mt-2 text-[11px] font-bold text-red-600 hover:text-red-700">
-                          Xóa dòng
-                        </button>
-                      </div>
-                    ))}
-                    {childDraftRows.length === 0 && childDocs.length === 0 && (
-                      <p className="rounded-lg bg-white/70 px-3 py-2 text-[11px] text-sky-700">Chưa có hồ sơ nào. Bấm &quot;Thêm hồ sơ&quot; để bắt đầu.</p>
-                    )}
-                  </div>
-                  )}
-                </div>
-              )}
-
-
-              {/* Hướng dẫn nhãn header & tag — Mặc định đóng */}
-              {form.chon_quy_trinh !== "Soát xét" && (
-                <details className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-                  <summary className="cursor-pointer select-none font-extrabold text-slate-700">
-                    Chi tiết kỹ thuật & Hướng dẫn cài đặt tag cho DOCX/XLSX
-                  </summary>
-                  <div className="mt-3 space-y-3">
-                    <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-700">
-                      <p className="font-bold mb-1">Nhãn hệ thống tự nhận diện trong phần header tài liệu:</p>
-                      <ul className="list-disc list-inside space-y-0.5">
-                        <li><code className="bg-blue-100 px-1 rounded">Mã tài liệu:</code></li>
-                        <li><code className="bg-blue-100 px-1 rounded">Lần ban hành:</code> hoặc <code className="bg-blue-100 px-1 rounded">Lần sửa đổi:</code></li>
-                        <li><code className="bg-blue-100 px-1 rounded">Tình trạng:</code></li>
-                        <li><code className="bg-blue-100 px-1 rounded">Ngày hiệu lực:</code></li>
-                        <li><code className="bg-blue-100 px-1 rounded">QR:</code> hoặc <code className="bg-blue-100 px-1 rounded">QR</code></li>
-                      </ul>
-                      <p className="mt-1 text-blue-600">Nếu dùng nhãn khác (VD: &quot;Trạng thái:&quot;, &quot;Mã hồ sơ:&quot;), hệ thống sẽ cảnh báo và không điền vào đó.</p>
-                    </div>
-                    {renderOfficeTagGuide()}
-                  </div>
-                </details>
-              )}
-
-
-            </div>
-            )}
+            {isViewMode && !(isNew && form.phan_loai_tl === "con") && renderMainFileCard()}
 
             {form.chon_quy_trinh === "Soát xét" && form.phan_loai_tl !== "con" && (isEditable || childDocs.length > 0 || childReviewRows.length > 0 || childDraftRows.length > 0) && (
               <div className="mb-3 space-y-3 rounded-xl border border-brand-200 bg-brand-50/70 p-3">

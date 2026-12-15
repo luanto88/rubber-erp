@@ -628,6 +628,13 @@ Vi du:
   Sau đó (cùng ngày): route tải file ISO / Văn bản khớp quy tắc, Ban TGĐ ở tìm kiếm VB, font rút gọn cho ký số (file ký giảm ~80%),
   modal ký ISO tải song song — ĐÃ CODE, CHƯA commit, không migration (rule 16 mục "Sửa sau test 20261277").
 
+- 2026-12-15 (sau): Dấu "HẾT HIỆU LỰC" mới (khung đỏ 38×13 mm chéo, mờ 45 % Multiply, giữa mọi trang; header chỉ thay giá trị trong ô;
+  chân trang bỏ chữ trạng thái — rule 17 mục cuối) + thẻ "Tệp tài liệu" dùng chung 4 màn (rule 29 mục L) — ĐÃ CODE, CHƯA commit,
+  không migration, test tay theo rule 17 / 29.
+
+- 2026-12-15 (sau test): dấu hết hiệu lực lặp dọc đường chéo (cách 2 cm, căn giữa), chữ ký mặc định màn ký ISO phủ khung,
+  văn bản chỉ Lãnh đạo ký không bắt người soạn thảo đặt khung Ký bước — ĐÃ CODE, CHƯA commit, không migration.
+
 ## Nhật ký các phiên cũ
 
 Toàn bộ nhật ký từng phiên (2026-05 → 2026-10-27) đã chuyển nguyên văn sang

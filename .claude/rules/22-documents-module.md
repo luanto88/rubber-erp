@@ -1261,3 +1261,8 @@ Báo cáo định mức "Ký nhiều bước qua Văn bản nội bộ" tạo v�
 ## Quy tắc xem thống nhất + tab "Được phân phối cho tôi" (2026-12-15)
 RLS văn bản giữ 6 nhánh 20260916, thêm Ban TGĐ (20261277). Danh sách phân phối: người không quản lý chỉ thấy lượt của mình.
 Tab mới `?tab=mine`. Chi tiết: rule 16 mục cuối.
+
+## Màn cài đặt vị trí — văn bản chỉ Lãnh đạo ký (2026-12-15, chờ test tay)
+`ky/mau-vi-tri`: khung "Ký bước" của Văn bản chỉ bắt buộc khi văn bản có bước đó (`roleCloneIndex ≤ docSteps.length`), bỏ qua
+`batBuoc` của mẫu ⇒ văn bản 0 bước không bắt người soạn thảo đặt khung cho mình. Mỗi lần nạp mẫu Văn bản đều `reconcileForDoc`
+lại (trước chỉ 1 lần lúc mở ⇒ mẫu nạp chậm làm khung Ký bước dư hiện lại).

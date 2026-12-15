@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
-import { PDFDocument, rgb } from "pdf-lib"
+import { PDFDocument } from "pdf-lib"
 import fontkit from "@pdf-lib/fontkit"
-import fs from "fs"
 import { readFile } from "fs/promises"
 import path from "path"
-import { pathToFileURL } from "url"
 import JSZip from "jszip"
 import ExcelJS from "exceljs"
 import { requireAuthUser, assertAccountActive } from "@/app/api/account/_lib/security"
+import { formatFactoryDateVN } from "@/lib/date-utils"
+import { replaceInvalidatedPdfText, stampPdfInvalidatedMark } from "@/lib/iso/invalidated-pdf-stamp"
 
 // Polyfill DOMMatrix for pdfjs-dist v5 on Node.js (Vercel Node runtime lacks this Web API)
 if (typeof globalThis.DOMMatrix === "undefined") {
@@ -94,26 +94,13 @@ type InvalidatedDoc = {
   file_signed_office_type: string | null
 }
 
-type PdfjsTextItem = {
-  str: string
-  transform: number[]
-  width: number
-  height: number
-}
-
-type PdfTextLine = {
-  text: string
-  minX: number
-  minY: number
-  maxX: number
-  maxY: number
-}
-
 function fmtDate(iso: string | null | undefined): string {
   if (!iso) return ""
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso.split("-").reverse().join("/")
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`
+  // Theo giờ nhà máy — server Vercel chạy UTC, 00:00–06:59 sáng VN sẽ lùi 1 ngày nếu dùng getDate().
+  return formatFactoryDateVN(d)
 }
 
 function normalizeRevisionText(value: unknown): string {
@@ -235,206 +222,6 @@ async function downloadStorageFile(fileUrl: string | null): Promise<ArrayBuffer>
   throw new Error(`Không tải được file cần đóng dấu hết hiệu lực. ${errors.join("; ")}`)
 }
 
-function groupTextItemsIntoLines(items: PdfjsTextItem[]): PdfTextLine[] {
-  const sorted = [...items]
-    .filter((item) => item.str && item.str.trim())
-    .sort((a, b) => {
-      const dy = b.transform[5] - a.transform[5]
-      if (Math.abs(dy) > 2) return dy
-      return a.transform[4] - b.transform[4]
-    })
-
-  const lines: Array<PdfTextLine & { items: PdfjsTextItem[] }> = []
-  for (const item of sorted) {
-    const y = item.transform[5]
-    const x = item.transform[4]
-    const width = item.width || 0
-    const height = item.height || 10
-    const line = lines.find((candidate) => Math.abs(candidate.items[0].transform[5] - y) <= 2)
-    if (!line) {
-      lines.push({
-        items: [item],
-        text: item.str,
-        minX: x,
-        minY: y,
-        maxX: x + width,
-        maxY: y + height,
-      })
-      continue
-    }
-
-    line.items.push(item)
-    line.items.sort((a, b) => a.transform[4] - b.transform[4])
-    line.text = line.items.map((part) => part.str).join(" ").replace(/\s+/g, " ").trim()
-    line.minX = Math.min(line.minX, x)
-    line.minY = Math.min(line.minY, y)
-    line.maxX = Math.max(line.maxX, x + width)
-    line.maxY = Math.max(line.maxY, y + height)
-  }
-
-  return lines.map((line) => ({
-    text: line.text,
-    minX: line.minX,
-    minY: line.minY,
-    maxX: line.maxX,
-    maxY: line.maxY,
-  }))
-}
-
-function getInvalidatedReplacement(lineText: string, maTl: string, revision: string, expiredDate: string): { text: string; color: ReturnType<typeof rgb> } | null {
-  const normalizedLine = normalizeSearchText(lineText)
-  if (!normalizedLine || normalizedLine.includes("het hieu luc")) return null
-
-  if (normalizedLine.startsWith("ngay hieu luc") || normalizedLine.startsWith("ngay het hieu luc")) {
-    return { text: `Ngày hết hiệu lực: ${expiredDate}`, color: rgb(0.15, 0.15, 0.15) }
-  }
-
-  if (normalizedLine.includes("tinh trang")) {
-    return { text: "Tình trạng: Hết hiệu lực", color: rgb(0.85, 0, 0) }
-  }
-
-  if (/\d{2}\/\d{2}\/\d{4}/.test(lineText) && /(co hieu luc|cho xem xet|cho phe duyet|tra ve|phe duyet tu choi)/.test(normalizedLine)) {
-    return { text: `${maTl} (${revision}-${expiredDate}) Hết hiệu lực`, color: rgb(0.85, 0, 0) }
-  }
-
-  return null
-}
-
-async function replaceInvalidatedPdfText(
-  pdfDoc: PDFDocument,
-  pdfBytes: ArrayBuffer,
-  font: Awaited<ReturnType<PDFDocument["embedFont"]>>,
-  maTl: string,
-  revision: string,
-  expiredDate: string,
-) {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const pdfjsLib: any = await import("pdfjs-dist/legacy/build/pdf.mjs")
-    const cmapsDir = path.join(process.cwd(), "node_modules", "pdfjs-dist", "cmaps")
-    const hasCMaps = fs.existsSync(cmapsDir)
-    const cMapUrl = hasCMaps ? pathToFileURL(cmapsDir).href + "/" : undefined
-    console.log("[restamp-pdfjs] cmapsDir exists:", hasCMaps)
-    const loadingTask = pdfjsLib.getDocument({
-      data: pdfBytes,
-      disableWorker: true,
-      useWorkerFetch: false,
-      isEvalSupported: false,
-      disableFontFace: true,
-      ...(cMapUrl ? { cMapUrl, cMapPacked: true } : {}),
-    })
-    const pdfJsDoc = await loadingTask.promise
-    const pages = pdfDoc.getPages()
-
-    for (let pageIdx = 0; pageIdx < pdfJsDoc.numPages; pageIdx++) {
-      const pdfJsPage = await pdfJsDoc.getPage(pageIdx + 1)
-      const textContent = await pdfJsPage.getTextContent()
-      const pdfLibPage = pages[pageIdx]
-      if (!pdfLibPage) continue
-
-      const { width: pageWidth, height: pageHeight } = pdfLibPage.getSize()
-      const viewport = pdfJsPage.getViewport({ scale: 1 })
-      const scaleX = viewport.width / pageWidth
-      const scaleY = viewport.height / pageHeight
-      const lines = groupTextItemsIntoLines(textContent.items as PdfjsTextItem[])
-
-      for (const line of lines) {
-        const replacement = getInvalidatedReplacement(line.text, maTl, revision, expiredDate)
-        if (!replacement) continue
-
-        const x = line.minX / scaleX
-        const y = line.minY / scaleY
-        const lineWidth = (line.maxX - line.minX) / scaleX
-        const lineHeight = Math.max((line.maxY - line.minY) / scaleY, 10)
-        const fontSize = Math.max(lineHeight * 0.9, 8)
-        const coverWidth = Math.max(lineWidth, font.widthOfTextAtSize(replacement.text, fontSize)) + 8
-
-        pdfLibPage.drawRectangle({
-          x: x - 2,
-          y: y - 2,
-          width: coverWidth,
-          height: lineHeight + 5,
-          color: rgb(1, 1, 1),
-          opacity: 1,
-        })
-        pdfLibPage.drawText(replacement.text, {
-          x,
-          y,
-          size: fontSize,
-          font,
-          color: replacement.color,
-        })
-      }
-    }
-  } catch {
-    // best effort only
-  }
-}
-
-// Quy cách con dấu "HẾT HIỆU LỰC" (chốt với nghiệp vụ 2026-09-08): chữ phải nằm TRONG một khung
-// viền đỏ, kích thước TOÀN KHUNG (tính cả nét viền) là 38mm ngang × 13mm dọc — tỉ lệ của con dấu
-// chữ nhật nằm ngang, khớp với chiều chữ "HẾT HIỆU LỰC".
-const MM_TO_PT = 72 / 25.4
-const STAMP_BOX_WIDTH_PT = 38 * MM_TO_PT // ~107.7pt
-const STAMP_BOX_HEIGHT_PT = 13 * MM_TO_PT // ~36.9pt
-const STAMP_BORDER_PT = 1.5
-const STAMP_INNER_PADDING_PT = 3
-const STAMP_TOP_MARGIN_PT = 18
-const STAMP_RED = rgb(0.85, 0, 0)
-
-function stampPdfInvalidatedMark(
-  pdfDoc: PDFDocument,
-  font: Awaited<ReturnType<PDFDocument["embedFont"]>>,
-) {
-  const stampText = "HẾT HIỆU LỰC"
-
-  for (const page of pdfDoc.getPages()) {
-    const { width, height } = page.getSize()
-
-    // Khổ giấy hẹp bất thường thì co khung lại cho khỏi tràn mép, còn lại giữ đúng 38×13mm.
-    const boxWidth = Math.min(STAMP_BOX_WIDTH_PT, width - 24)
-    const boxHeight = STAMP_BOX_HEIGHT_PT
-    const boxX = (width - boxWidth) / 2
-    const boxY = height - STAMP_TOP_MARGIN_PT - boxHeight
-
-    // Thu nhỏ cỡ chữ tới khi nằm lọt trong lòng khung (đã trừ nét viền + padding 2 bên).
-    const innerWidth = boxWidth - 2 * (STAMP_BORDER_PT + STAMP_INNER_PADDING_PT)
-    let fontSize = 18
-    while (fontSize > 6 && font.widthOfTextAtSize(stampText, fontSize) > innerWidth) {
-      fontSize -= 0.5
-    }
-
-    const textWidth = font.widthOfTextAtSize(stampText, fontSize)
-    // Căn giữa theo chiều dọc: pdf-lib nhận toạ độ ĐƯỜNG CHÂN CHỮ (baseline), nên phải cộng thêm
-    // phần chân chữ thò xuống (descender) mới ra giữa khung thật sự.
-    const glyphHeight = font.heightAtSize(fontSize)
-    const descender = glyphHeight - font.heightAtSize(fontSize, { descender: false })
-    const baselineY = boxY + (boxHeight - glyphHeight) / 2 + descender
-
-    // Đường kẻ mảnh chân trang — giữ nguyên từ bản cũ, không liên quan con dấu.
-    page.drawLine({
-      start: { x: 28, y: 26 },
-      end: { x: width - 28, y: 26 },
-      thickness: 0.4,
-      color: rgb(0.75, 0.8, 0.85),
-    })
-    page.drawRectangle({
-      x: boxX,
-      y: boxY,
-      width: boxWidth,
-      height: boxHeight,
-      borderColor: STAMP_RED,
-      borderWidth: STAMP_BORDER_PT,
-    })
-    page.drawText(stampText, {
-      x: boxX + (boxWidth - textWidth) / 2,
-      y: baselineY,
-      size: fontSize,
-      font,
-      color: STAMP_RED,
-    })
-  }
-}
 
 function docxParagraphVisibleText(paragraphXml: string): string {
   return [...paragraphXml.matchAll(/<(?:w|a):t\b[^>]*>([\s\S]*?)<\/(?:w|a):t>/g)]
@@ -451,7 +238,8 @@ function replaceInvalidationVisibleText(text: string, maTl: string, revision: st
   if (/\d{2}\/\d{2}\/\d{4}/.test(next) && /(co hieu luc|cho xem xet|cho phe duyet|tra ve|phe duyet tu choi|tinh trang)/.test(normalizedLine)) {
     const footerLike = /^(?:[A-Z]{2,}(?:-[A-Z0-9Đ]+)+|Mã\s+(?:tài\s+liệu|hồ\s+sơ))\s*\([^)]*\)\s*.*$/u
     if (footerLike.test(next.trim())) {
-      next = `${maTl} (${revision}-${expiredDate}) Hết hiệu lực`
+      // 2026-12-15: chân trang chỉ còn "MÃ (lần-ngày hết hiệu lực)", bỏ chữ trạng thái (dấu đã thể hiện).
+      next = `${maTl} (${revision}-${expiredDate})`
     }
   }
 

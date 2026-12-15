@@ -797,3 +797,11 @@ Nguồn DUY NHẤT: `src/lib/doc-access/rules.ts` (thuần) ↔ SQL `20261277_do
   nạp sẵn pdf.js khi mở trang, ảnh trang xuất JPEG 0,92 thay PNG.
 - Chưa làm: bucket `signing-documents` vẫn PUBLIC (file ký Bảo trì / Đề nghị mua / F11-F12) — `ky/[id]` đọc thẳng URL public; chuyển
   private cần đổi luồng xem qua route token.
+
+## Dấu hết hiệu lực + thẻ Tệp tài liệu (2026-12-15, chờ test tay)
+Quy cách dấu "HẾT HIỆU LỰC" mới: rule 17 mục cuối. Màn tạo/sửa tài liệu ISO, Thực hiện hồ sơ, Soạn thảo văn bản, Upload ký tay dùng
+thẻ `DocFileCard` (rule 29 mục L).
+- (Sau test 2026-12-15) Màn ký ISO hàng loạt: khối chữ ký mặc định (chưa kéo) phủ gần trọn bề ngang khung + phần cao phía trên
+  dòng chức vụ / họ tên đang hiện (`defaultSigInner`, dùng chung lúc hiển thị và quy đổi toạ độ PDF); trước bị kẹp 100 × 42 px.
+- (Sau test 2026-12-15) Màn ký ISO hàng loạt: thẻ Họ tên / Chức vụ bỏ đệm phải 24 px + chữ 13px khớp ô đo `computeSnugBoxSize`,
+  không cắt "…" ⇒ hiển thị đủ tên như màn ký Văn bản. Thực hiện hồ sơ ISO dùng chữ tự co (`previewTextStyle`), không lỗi này.

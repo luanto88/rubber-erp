@@ -153,3 +153,12 @@ TRƯỚC mọi `return` sớm của trang. Trang chi tiết mới có ký số �
 - Sau test 2026-12-08: dấu luôn có link — có mã bản cứng ⇒ `/xac-thuc-ban-cung/<mã>`, chưa có ⇒ trang chi tiết phiếu
   (`linkStampPdf(…, fallbackUrl)`, `appAbsoluteUrl`). Migration chưa chạy ⇒ toast vàng "Chưa bật lưu bản cứng…". Test localhost
   2026-12-08 không thấy link vì 20261249 CHƯA CHẠY (DB chưa có bảng / bucket / cột).
+
+## L. Thẻ "Tệp tài liệu" dùng chung (2026-12-15, chờ test tay)
+`src/app/dashboard/_components/doc-ui/doc-file-card.tsx` (`DocFileCard`): tiêu đề + badge định dạng; trống = vùng chọn / kéo thả gọn
++ gợi ý; có file = dòng file (ô đuôi, tên, ghi chú) + nút Xem · Thay file · Gỡ (tuỳ prop); `children` cho phần riêng (vị trí ký, Tự
+chuyển PDF, hồ sơ con). Thẻ KHÔNG tự tải lên — trang nhận file qua `onPick`.
+- Vị trí: CỘT PHẢI. Màn tạo / sửa: thẻ đầu cột phải bằng lưới 3 khối `lg:grid-cols-3 lg:grid-rows-[auto_1fr]` (thẻ `col-start-3
+  row-start-1`, form `col-span-2 row-span-2`, phần còn lại `col-start-3 row-start-2`) ⇒ mobile thẻ lên ĐẦU trang (tên file tự điền
+  form), không render trùng. Màn chi tiết: sau Trạng thái + Hành động ký.
+- Đã áp: Tạo/sửa tài liệu ISO (`renderMainFileCard`), Thực hiện hồ sơ ISO ("Tệp hồ sơ"), Soạn thảo văn bản, Upload văn bản ký tay.

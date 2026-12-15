@@ -73,6 +73,7 @@ import {
 } from "../../_components/iso-types"
 import { FormStatusBadge } from "../../_components/form-status-badge"
 import { getKyBuocColor, ROLE_COLORS } from "@/lib/signing/template-colors"
+import { DocFileCard } from "@/app/dashboard/_components/doc-ui/doc-file-card"
 import { DetailSplitLayout } from "@/app/dashboard/_components/doc-ui/detail-split-layout"
 import { pickReturnAction } from "@/app/dashboard/_components/doc-ui/mobile-sign-bar"
 import { DetailPageHeader, HeaderButton } from "@/app/dashboard/_components/doc-ui/detail-page-header"
@@ -2680,6 +2681,13 @@ export default function IsoFormInstancePage() {
   }, [factoryId, template?.ma_tai_lieu, template?.loai_tai_lieu])
 
   // ── Upload file ──────────────────────────────────────────────────────────
+  // Chọn / kéo thả file hồ sơ (dùng chung khung trống + thẻ Tệp hồ sơ).
+  const pickDraftFile = (f: File) => {
+    setUploadFile(f)
+    setDocxPreviewHtml(null)
+    if (f.name.toLowerCase().endsWith(".docx")) void loadDocxPreview(f)
+    void handleUpload(f)
+  }
   const handleUpload = async (file?: File) => {
     const fileToUpload = file ?? uploadFile
     if (!fileToUpload || !factoryId || !instance) return
@@ -3736,12 +3744,7 @@ export default function IsoFormInstancePage() {
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0]
-                  if (f) {
-                    setUploadFile(f)
-                    setDocxPreviewHtml(null)
-                    if (f.name.toLowerCase().endsWith(".docx")) void loadDocxPreview(f)
-                    void handleUpload(f)
-                  }
+                  if (f) pickDraftFile(f)
                   e.target.value = ""
                 }}
               />
@@ -3871,29 +3874,20 @@ export default function IsoFormInstancePage() {
                 ? <>Chờ <b>{firstStep.ten?.trim() || stepDisplayLabel(firstStep)}</b> ký bước 1 (người lập). Chỉ người được giao bước 1 ký được.</>
                 : undefined}
             />
-            {/* Tệp hồ sơ — gom Thay file + mẫu vị trí ký + tuỳ chọn PDF (2026-12-06, trước nằm rời rạc 3 nơi). */}
-            {canManageDraft && instance.draft_file_url && (
-              <div className="w-full rounded-[14px] border border-slate-200 bg-white shadow-sm overflow-hidden">
-                <div className="flex items-center gap-2.5 px-4 py-3 bg-slate-50/80 border-b border-slate-100">
-                  <span className="w-8 h-8 rounded-full bg-sky-100 grid place-items-center text-sky-800 shrink-0">
-                    <FileText size={16} />
-                  </span>
-                  <h2 className="text-sm font-extrabold text-slate-800">Tệp hồ sơ</h2>
-                  <span className="ml-auto rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold uppercase text-slate-600">
-                    {viewerExt}
-                  </span>
-                </div>
-                <div className="space-y-3 p-4">
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={uploading}
-                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold text-slate-700 hover:border-brand-300 hover:bg-brand-50 disabled:opacity-50"
-                    >
-                      {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-                      {uploading ? "Đang tải lên..." : "Thay file"}
-                    </button>
+            {/* Tệp hồ sơ — thẻ dùng chung (rule 29 mục L): Xem · Thay file + mẫu vị trí ký + tuỳ chọn PDF. */}
+            {canManageDraft && (
+              <DocFileCard
+                title="Tệp hồ sơ"
+                accept=".docx,.xlsx,.pdf"
+                hint="Tải lên .docx, .xlsx hoặc .pdf để ký và phê duyệt"
+                fileName={instance.draft_file_url ? `${instance.tieu_de || "ho-so"}.${viewerExt || instance.draft_file_type || "pdf"}` : null}
+                uploading={uploading}
+                onPick={pickDraftFile}
+                onView={fileUrl ? () => void openSecureFile(`/api/iso/forms/${instanceId}/file-url`) : undefined}
+              >
+                {instance.draft_file_url && (
+                  <>
+                  <div className="grid grid-cols-1 gap-2">
                     {needsSignTemplate && templateSignSetupUrl && (
                       <button
                         type="button"
@@ -3929,8 +3923,9 @@ export default function IsoFormInstancePage() {
                       </span>
                     </label>
                   )}
-                </div>
-              </div>
+                  </>
+                )}
+              </DocFileCard>
             )}
 
             {/* Người ký — chỉ khi đang lập / bị từ chối; nút Lưu ở cuối thẻ. */}

@@ -112,6 +112,22 @@ export type BatchBox = {
   boxDomH?: number
 }
 
+/**
+ * Khối chữ ký mặc định (khi người ký chưa kéo/co giãn): phủ gần trọn bề ngang khung và
+ * toàn bộ phần cao phía trên dòng chức vụ / họ tên đang hiện. Màn hiển thị và lúc quy đổi
+ * sang toạ độ PDF dùng chung hàm này để không lệch nhau.
+ */
+function defaultSigInner(bw: number, bh: number, box: Pick<BatchBox, "showName" | "showChucVu">) {
+  const textRows = (box.showName ? 1 : 0) + (box.showChucVu ? 1 : 0)
+  const textTop = bh - textRows * 22
+  const y = 4
+  return {
+    w: Math.max(30, bw - 8),
+    h: Math.max(15, textTop - y - 4),
+    y,
+  }
+}
+
 function BatchInteractiveSignBox({
   box,
   isSelected,
@@ -169,10 +185,11 @@ function BatchInteractiveSignBox({
   const bw = boxSize.w || box.boxDomW || 150
   const bh = boxSize.h || box.boxDomH || 75
 
-  const sigInnerW = Math.min(bw, Math.max(30, box.sigInnerW || Math.min(bw - 8, 100)))
-  const sigInnerH = Math.min(bh, Math.max(15, box.sigInnerH || Math.min(bh * 0.55, 42)))
+  const sigDefault = defaultSigInner(bw, bh, box)
+  const sigInnerW = Math.min(bw, Math.max(30, box.sigInnerW || sigDefault.w))
+  const sigInnerH = Math.min(bh, Math.max(15, box.sigInnerH || sigDefault.h))
   const sigInnerX = Math.max(0, Math.min(bw - sigInnerW, box.sigInnerX ?? Math.max(0, (bw - sigInnerW) / 2)))
-  const sigInnerY = Math.max(0, Math.min(bh - sigInnerH, box.sigInnerY ?? 4))
+  const sigInnerY = Math.max(0, Math.min(bh - sigInnerH, box.sigInnerY ?? sigDefault.y))
 
   const effectiveCvText =
     (box.chucVuKey === "kiem_nhiem" ? signerChucVuByKey?.kiem_nhiem : signerChucVuByKey?.chinh_quyen) ||
@@ -345,15 +362,18 @@ function BatchInteractiveSignBox({
               cursor: "move",
               userSelect: "none",
               fontFamily: "'Times New Roman', Times, serif",
+              // Cùng cỡ chữ với ô đo `computeSnugBoxSize` (13pt ⇒ 13px) — chữ nhỏ hơn / đệm phải lớn
+              // khiến tên bị cắt "Tô Thành L…" (2026-12-15).
+              fontSize: 13,
             }}
-            className={`border py-0.5 rounded pl-1.5 pr-6 select-none shadow-xs text-center leading-none font-normal flex items-center justify-center relative transition-all touch-none ${
+            className={`border py-0.5 rounded px-1.5 select-none shadow-xs text-center leading-none font-normal flex items-center justify-center relative transition-all touch-none ${
               box.showChucVu
-                ? "border-violet-400 bg-violet-50/95 text-violet-950 text-xs hover:border-violet-600"
-                : "border-dashed border-slate-300 bg-slate-100/85 text-slate-400 text-xs opacity-60"
+                ? "border-violet-400 bg-violet-50/95 text-violet-950 hover:border-violet-600"
+                : "border-dashed border-slate-300 bg-slate-100/85 text-slate-400 opacity-60"
             }`}
             title={box.showChucVu ? "Kéo để di chuyển vị trí chức vụ trong khung" : "Chức vụ đang ẩn — Bấm icon mắt để hiện lại"}
           >
-            <span className={`truncate w-full ${box.showChucVu ? "" : "line-through"}`}>
+            <span className={`whitespace-nowrap ${box.showChucVu ? "" : "line-through"}`}>
               {effectiveCvText}
             </span>
             <button
@@ -438,15 +458,18 @@ function BatchInteractiveSignBox({
               cursor: "move",
               userSelect: "none",
               fontFamily: "'Times New Roman', Times, serif",
+              // Cùng cỡ chữ với ô đo `computeSnugBoxSize` (13pt ⇒ 13px) — chữ nhỏ hơn / đệm phải lớn
+              // khiến tên bị cắt "Tô Thành L…" (2026-12-15).
+              fontSize: 13,
             }}
-            className={`border py-0.5 rounded pl-1.5 pr-6 select-none shadow-xs text-center leading-none font-normal flex items-center justify-center relative transition-all touch-none ${
+            className={`border py-0.5 rounded px-1.5 select-none shadow-xs text-center leading-none font-normal flex items-center justify-center relative transition-all touch-none ${
               box.showName
-                ? "border-sky-400 bg-sky-50/95 text-sky-950 text-xs hover:border-sky-600"
-                : "border-dashed border-slate-300 bg-slate-100/85 text-slate-400 text-xs opacity-60"
+                ? "border-sky-400 bg-sky-50/95 text-sky-950 hover:border-sky-600"
+                : "border-dashed border-slate-300 bg-slate-100/85 text-slate-400 opacity-60"
             }`}
             title={box.showName ? "Kéo để di chuyển vị trí tên trong khung" : "Tên đang ẩn — Bấm icon mắt để hiện lại"}
           >
-            <span className={`truncate w-full ${box.showName ? "" : "line-through"}`}>
+            <span className={`whitespace-nowrap ${box.showName ? "" : "line-through"}`}>
               {toTitleCase(signerName || "Người ký")}
             </span>
             <button
@@ -1485,10 +1508,11 @@ export function IsoBatchSignModal({
           const bDomW = b.boxDomW || 150
           const bDomH = b.boxDomH || 75
 
-          const sInnerW = b.sigInnerW || Math.min(bDomW - 8, 100)
-          const sInnerH = b.sigInnerH || Math.min(bDomH * 0.55, 42)
+          const sDefault = defaultSigInner(bDomW, bDomH, b)
+          const sInnerW = b.sigInnerW || sDefault.w
+          const sInnerH = b.sigInnerH || sDefault.h
           const sInnerX = b.sigInnerX ?? Math.max(0, (bDomW - sInnerW) / 2)
-          const sInnerY = b.sigInnerY ?? 4
+          const sInnerY = b.sigInnerY ?? sDefault.y
 
           const sW_pt = Math.min(bwPt, Math.max(20, (sInnerW / bDomW) * bwPt))
           const sH_pt = Math.min(bhPt, Math.max(10, (sInnerH / bDomH) * bhPt))

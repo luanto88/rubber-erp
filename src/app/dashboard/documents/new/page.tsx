@@ -31,6 +31,7 @@ import {
   Sparkles,
   FileSignature,
 } from "lucide-react"
+import { DocFileCard, formatFileSize } from "@/app/dashboard/_components/doc-ui/doc-file-card"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
 
@@ -347,8 +348,7 @@ export default function NewDocumentPage() {
   // tiếp theo hợp lệ (qua effect nextSoPreview), vì đây là văn bản đang soạn thảo
   // mới, số trong tên file (nếu có) chỉ là số nháp người dùng tự đặt, không phải số
   // chính thức đã cấp.
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0] || null
+  const handleFileChange = (f: File | null) => {
     setFile(f)
     if (!f) return
 
@@ -615,58 +615,27 @@ export default function NewDocumentPage() {
         storageKey="banner_collapsed_documents_new"
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* Lưới 3 khối (rule 29 mục L): thẻ Tệp tài liệu cột phải trên cùng; mobile thẻ tệp lên đầu trang
+          vì tên file tự điền xuống form. */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 lg:grid-rows-[auto_1fr] lg:items-start">
+        <DocFileCard
+          className="lg:col-start-3 lg:row-start-1"
+          title="Tệp văn bản (tùy chọn)"
+          accept=".pdf,.docx,.xlsx,.doc,.xls"
+          hint="Tên file tự điền tên và mã văn bản nếu đang trống"
+          fileName={file?.name}
+          fileMeta={file ? formatFileSize(file.size) : undefined}
+          onPick={(f) => handleFileChange(f)}
+          onRemove={() => setFile(null)}
+        />
         {/* Cột trái: thông tin văn bản */}
-        <div className="lg:col-span-2 space-y-5">
+        <div className="space-y-5 lg:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-1">
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-6">
             <h2 className="text-base font-extrabold text-slate-800 mb-4 flex items-center gap-2">
               <span className="w-2 h-5 rounded-full bg-brand-600 inline-block" />
               Thông tin văn bản
             </h2>
             <div className="space-y-4">
-
-              {/* File đính kèm — đặt đầu tiên vì các trường bên dưới phụ thuộc auto-fill từ tên file */}
-              <div>
-                <label className="text-xs font-bold text-slate-600 block mb-1.5">
-                  File đính kèm (tùy chọn)
-                </label>
-                {file ? (
-                  <div className="flex items-center gap-3 px-4 py-3 bg-brand-50/50 border border-brand-200/80 rounded-2xl">
-                    <FileText size={18} className="text-brand-700 shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-slate-800 truncate">{file.name}</p>
-                      <p className="text-xs text-slate-400">{(file.size / 1024).toFixed(1)} KB</p>
-                    </div>
-                    <button
-                      onClick={() => setFile(null)}
-                      className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-white rounded-lg transition-all"
-                      title="Gỡ file"
-                    >
-                      <X size={16} />
-                    </button>
-                  </div>
-                ) : (
-                  <label className="flex flex-col sm:flex-row items-center justify-center gap-2.5 px-4 py-5 border-2 border-dashed border-slate-300 hover:border-brand-500 hover:bg-brand-50/40 rounded-2xl cursor-pointer transition-all text-center sm:text-left group">
-                    <div className="w-9 h-9 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center group-hover:scale-105 transition-transform shrink-0">
-                      <Plus size={18} />
-                    </div>
-                    <div>
-                      <span className="text-sm font-bold text-slate-700 group-hover:text-brand-800">
-                        Đính kèm file nháp (.pdf, .docx, .xlsx)
-                      </span>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Tên file sẽ tự động điền vào tên và mã văn bản nếu để trống
-                      </p>
-                    </div>
-                    <input
-                      type="file"
-                      accept=".pdf,.docx,.xlsx,.doc,.xls"
-                      className="hidden"
-                      onChange={handleFileChange}
-                    />
-                  </label>
-                )}
-              </div>
 
               {/* Phạm vi lưu hành | Phạm vi hiển thị — 2 cột cân đối, dùng chung Soạn thảo/Upload/Sửa */}
               <DocumentScopeFields
@@ -849,7 +818,7 @@ export default function NewDocumentPage() {
         </div>
 
         {/* Cột phải: vòng ký + người phê duyệt */}
-        <div className="space-y-4">
+        <div className="space-y-4 lg:col-start-3 lg:row-start-2">
           {/* Người phê duyệt cuối — đặt trước vòng ký để approverDept luôn được chọn trước */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5">
             <h2 className="text-sm font-extrabold text-slate-800 mb-3 flex items-center gap-2">
