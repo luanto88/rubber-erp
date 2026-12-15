@@ -87,12 +87,21 @@ export const VAN_BAN_SIGNER_NAME_STYLE: NameStyle = {
   minMaxWidth: 60,
 }
 
-/** Đọc font Times New Roman dùng để vẽ tên người ký — dùng chung cho mọi route ký PDF. */
+/**
+ * Đọc font Times New Roman dùng để vẽ tên người ký — dùng chung cho mọi route ký PDF.
+ * 2026-12-15: dùng bản RÚT GỌN `TimesNewRoman-VN.ttf` (~230 KB, đủ chữ Việt — tạo bằng
+ * `scripts/build-subset-fonts.py`) thay bản gốc 1,15 MB: pdf-lib nhúng nguyên file font ở MỖI lượt ký (không dùng
+ * được `subset: true`, xem requests.ts) ⇒ file ký phình 1,15 MB / lượt, màn ký tải chậm. Thiếu file rút gọn ⇒ bản gốc.
+ */
 export function loadSignerNameFont(): Buffer | null {
   try {
-    return fs.readFileSync(path.join(process.cwd(), "public/fonts/TimesNewRoman.ttf"))
+    return fs.readFileSync(path.join(process.cwd(), "public/fonts/TimesNewRoman-VN.ttf"))
   } catch {
-    return null
+    try {
+      return fs.readFileSync(path.join(process.cwd(), "public/fonts/TimesNewRoman.ttf"))
+    } catch {
+      return null
+    }
   }
 }
 

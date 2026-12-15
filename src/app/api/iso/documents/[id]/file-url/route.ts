@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { requireAuthUser, assertAccountActive, isSessionExpiredError } from "@/app/api/account/_lib/security"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { mintSignedFileUrl } from "@/lib/secure-file-url"
+import { canOpenIsoDocFile } from "@/lib/doc-access/rules"
 
 export const dynamic = "force-dynamic"
 
@@ -26,6 +27,7 @@ const DOC_COLS = [
   "trang_thai",
   "ma_tai_lieu",
   "ten_tai_lieu",
+  "parent_doc_id",
   "created_by",
   "soan_thao_user_id",
   "xem_xet_user_id",
@@ -45,6 +47,7 @@ type DocRow = {
   trang_thai: string
   ma_tai_lieu: string | null
   ten_tai_lieu: string
+  parent_doc_id: string | null
   created_by: string | null
   soan_thao_user_id: string | null
   xem_xet_user_id: string | null
@@ -115,18 +118,6 @@ async function fetchPermissionCodesServerSide(
   return codes
 }
 
-/** Mirror `canOpenIsoFile()` (iso-file-access.ts) — xem cảnh báo ở đầu file. */
-function canOpenFile(doc: DocRow, isAdmin: boolean, hasExpiredPermission: boolean, currentUserId: string): boolean {
-  if (doc.trang_thai !== "het_hieu_luc") return true
-  if (isAdmin || hasExpiredPermission) return true
-  return (
-    doc.created_by === currentUserId ||
-    doc.soan_thao_user_id === currentUserId ||
-    doc.xem_xet_user_id === currentUserId ||
-    doc.phe_duyet_user_id === currentUserId
-  )
-}
-
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const authUser = await requireAuthUser(req)
@@ -169,10 +160,46 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "Bạn không có quyền xem tài liệu ISO" }, { status: 403 })
     }
 
-    const hasExpiredPermission = isAdmin || permCodes.has("iso.view_het_hieu_luc")
-    if (!canOpenFile(doc, isAdmin, hasExpiredPermission, authUser.id)) {
+    // Quy tắc thống nhất (2026-12-15, src/lib/doc-access/rules.ts `canOpenIsoDocFile`): trước đây mọi người có
+    // `iso.view` tải được file NHÁP / đang ký của người khác chỉ cần biết UUID.
+    const uid = authUser.id
+    let isParticipant = [doc.created_by, doc.soan_thao_user_id, doc.xem_xet_user_id, doc.phe_duyet_user_id].includes(uid)
+    let isDistributed = false
+    if (!isAdmin && !isParticipant) {
+      const docIds = [doc.id, doc.parent_doc_id].filter((v): v is string => !!v)
+      const [famRes, distRes] = await Promise.all([
+        admin.rpc("iso_doc_family_participant", { p_doc_id: doc.id, p_parent_id: doc.parent_doc_id, p_user_id: uid }),
+        admin
+          .from("iso_distribution_recipients")
+          .select("id")
+          .eq("factory_id", profile.factory_id)
+          .eq("recipient_user_id", uid)
+          .in("iso_document_id", docIds)
+          .limit(1),
+      ])
+      isParticipant = famRes.data === true
+      isDistributed = (distRes.data || []).length > 0
+    }
+    const allowed = canOpenIsoDocFile({
+      trangThai: doc.trang_thai,
+      isAdmin,
+      isParticipant,
+      isDistributed,
+      // Có hiệu lực: quyền kho, hoặc người lập / xem toàn bộ hồ sơ thực hiện (cần mở biểu mẫu gốc để điền).
+      hasLibrary:
+        permCodes.has("iso.view_library") || permCodes.has("iso.forms.create") || permCodes.has("iso.forms.view_all"),
+      hasExpired: permCodes.has("iso.view_het_hieu_luc"),
+    })
+    if (!allowed) {
       return NextResponse.json(
-        { error: 'Tài liệu đã hết hiệu lực — cần quyền "Xem file bản hết hiệu lực" mới mở/tải được' },
+        {
+          error:
+            doc.trang_thai === "het_hieu_luc"
+              ? 'Tài liệu đã hết hiệu lực — cần quyền "Xem file bản hết hiệu lực" mới mở/tải được'
+              : doc.trang_thai === "co_hieu_luc"
+                ? "Bạn chưa có quyền xem kho tài liệu ISO và tài liệu này chưa được phân phối cho bạn"
+                : "Tài liệu đang soạn / chờ ký — chỉ người tham gia ký mới mở được",
+        },
         { status: 403 },
       )
     }

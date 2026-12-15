@@ -1061,3 +1061,8 @@ theo mã + cảnh báo vàng, tự gắn lại khi kho ISO có biểu mẫu.
   - Bộ lọc Phòng ban mặc định = phòng của người đăng nhập (1 lần, "Xóa lọc" bỏ được).
   - Ô tick chỉ hiện sau khi bấm "Tải ZIP" (chế độ chọn): ô tiêu đề = chọn tất cả dòng đang lọc, thanh "Tải N phiếu (ZIP)" / "Hủy";
     đổi bộ lọc / tab ⇒ bỏ chọn; tải xong thoát chế độ.
+
+## Phạm vi xem thống nhất (2026-12-15)
+Thay quy tắc GĐ5 "lãnh đạo phòng thấy cả phòng": MỌI người cùng phòng (theo phòng ban biểu mẫu gốc) thấy hồ sơ / phiếu hệ thống của
+phòng; toàn nhà máy chỉ admin | iso.forms.view_all | Ban TGĐ; iso.view_library không mở hồ sơ. RLS `iso_form_instances_select` siết
+(migration 20261277). Chi tiết: rule 16 mục cuối.

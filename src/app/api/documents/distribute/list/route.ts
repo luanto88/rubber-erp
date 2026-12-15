@@ -232,7 +232,13 @@ export async function GET(req: NextRequest) {
     for (const [dId, list] of groupedRaw.entries()) {
       const docMeta = docsMap.get(dId)
       if (!canSeeDoc(docMeta, list)) continue
-      const recipients: DistRecipientDetail[] = list.map((r) => {
+      const canManage = isAdmin || canDistribute || docMeta!.phe_duyet_user_id === authUser.id
+      // Người không quản lý phân phối: chỉ thấy lượt giao cho CHÍNH mình / do mình phân phối (2026-12-15).
+      const visibleList = canManage
+        ? list
+        : list.filter((r) => r.recipient_user_id === authUser.id || batchesMap.get(r.batch_id)?.distributed_by === authUser.id)
+      if (visibleList.length === 0) continue
+      const recipients: DistRecipientDetail[] = visibleList.map((r) => {
         const prof = profileMap.get(r.recipient_user_id)
         const batch = batchesMap.get(r.batch_id)
         const distByProf = batch?.distributed_by ? profileMap.get(batch.distributed_by) : null
@@ -268,7 +274,7 @@ export async function GET(req: NextRequest) {
         trang_thai: docMeta!.trang_thai,
         che_do_xem: docMeta!.che_do_xem,
         latest_distributed_at: recipients[0]?.created_at || "",
-        canManage: isAdmin || canDistribute || docMeta!.phe_duyet_user_id === authUser.id,
+        canManage,
         isMyReceipt: list.some((r) => r.recipient_user_id === authUser.id),
         recipients,
       })

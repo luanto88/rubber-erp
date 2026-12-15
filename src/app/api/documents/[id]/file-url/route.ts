@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server"
 import { requireAuthUser, assertAccountActive, isSessionExpiredError } from "@/app/api/account/_lib/security"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { mintSignedFileUrl } from "@/lib/secure-file-url"
+import { resolveUserDeptCode } from "@/lib/documents-dept"
+import { canViewVanBan } from "@/lib/doc-access/rules"
 
 export const dynamic = "force-dynamic"
 
@@ -19,10 +21,10 @@ export const dynamic = "force-dynamic"
 //   2. Quyền app-level `documents.view` — không nằm trong RLS, chỉ có ở tầng ứng dụng (mirror
 //      `search/route.ts` dòng ~42-64).
 //
-// ⚠️ CỐ Ý KHÔNG áp thêm điều kiện "cùng phòng ban" mà `search/route.ts` dùng cho văn bản
-// `cong_khai` — điều kiện đó chỉ là narrowing UX riêng cho kết quả tìm kiếm AI (giữ kết quả liên
-// quan phòng ban), KHÔNG phải ranh giới bảo mật: RLS SELECT thật cho `cong_khai` chỉ đòi factory
-// khớp. Thêm điều kiện phòng ban vào đây sẽ chặn nhầm người xem văn bản công khai hợp lệ.
+// Cập nhật 2026-12-15 (quy tắc thống nhất src/lib/doc-access/rules.ts `canViewVanBan`): RLS SELECT từ 20260915/20260916
+// đã giới hạn văn bản CÔNG KHAI theo phòng ban, 20261277 thêm Ban TGĐ — route này khớp đúng RLS: admin | Ban TGĐ |
+// tham gia / được phân phối | (công khai ⇒ cùng phòng ban). Trước đây công khai chỉ đòi cùng nhà máy ⇒ người phòng khác
+// tải được file qua UUID dù danh sách không hiện.
 
 const BUCKET = "iso-documents"
 
@@ -30,6 +32,7 @@ type DocRow = {
   id: string
   factory_id: string
   che_do_xem: string
+  phong_ban: string | null
   ten_van_ban: string
   ma_van_ban: string | null
   created_by: string | null
@@ -91,7 +94,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     const { data, error } = await admin
       .from("van_ban_documents")
-      .select("id, factory_id, che_do_xem, ten_van_ban, ma_van_ban, created_by, soan_thao_user_id, phe_duyet_user_id, file_goc_url, file_signed_pdf_url, file_signed_office_url")
+      .select("id, factory_id, che_do_xem, phong_ban, ten_van_ban, ma_van_ban, created_by, soan_thao_user_id, phe_duyet_user_id, file_goc_url, file_signed_pdf_url, file_signed_office_url")
       .eq("id", id)
       .maybeSingle()
     if (error) {
@@ -111,19 +114,41 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "Bạn không có quyền xem văn bản nội bộ" }, { status: 403 })
     }
 
-    if (doc.che_do_xem === "gioi_han" && !isAdmin) {
+    if (!isAdmin) {
       const isDirectOwner =
         doc.created_by === authUser.id ||
         doc.soan_thao_user_id === authUser.id ||
         doc.phe_duyet_user_id === authUser.id
-      let allowed = isDirectOwner
-      if (!allowed) {
-        const { data: ok } = await admin.rpc("van_ban_is_participant", { p_doc_id: id, p_user_id: authUser.id })
-        allowed = ok === true
-      }
+      const [partRes, topRes, profRes] = await Promise.all([
+        isDirectOwner
+          ? Promise.resolve({ data: true })
+          : admin.rpc("van_ban_is_participant", { p_doc_id: id, p_user_id: authUser.id }),
+        admin.rpc("doc_viewer_is_top_board", { p_user_id: authUser.id }),
+        admin.from("profiles").select("department, department_id").eq("id", authUser.id).maybeSingle(),
+      ])
+      const deptCode = profRes.data
+        ? await resolveUserDeptCode(admin, {
+            department: (profRes.data.department as string | null) ?? null,
+            department_id: (profRes.data.department_id as string | null) ?? null,
+          })
+        : null
+      const allowed = canViewVanBan(
+        {
+          che_do_xem: doc.che_do_xem,
+          phong_ban: doc.phong_ban,
+          // van_ban_is_participant() gồm cả người được phân phối.
+          distributed: partRes.data === true,
+        },
+        { userId: authUser.id, isAdmin, deptCode, isTopBoard: topRes.data === true },
+      )
       if (!allowed) {
         return NextResponse.json(
-          { error: "Văn bản này ở chế độ giới hạn — bạn không thuộc danh sách được xem" },
+          {
+            error:
+              doc.che_do_xem === "gioi_han"
+                ? "Văn bản này ở chế độ giới hạn — bạn không thuộc danh sách được xem"
+                : "Văn bản thuộc phòng ban khác và chưa được phân phối cho bạn",
+          },
           { status: 403 },
         )
       }

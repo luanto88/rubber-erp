@@ -338,10 +338,15 @@ function fmtDate(iso: string | null | undefined): string {
 }
 
 function loadViFont(): Buffer | null {
+  // 2026-12-15: bản rút gọn NotoSans-VN.ttf (~170 KB, đủ chữ Việt) thay bản gốc ~1 MB — pdf-lib nhúng nguyên file.
   try {
-    return fs.readFileSync(path.join(process.cwd(), "public/fonts/NotoSans-Regular.ttf"))
+    return fs.readFileSync(path.join(process.cwd(), "public/fonts/NotoSans-VN.ttf"))
   } catch {
-    return null
+    try {
+      return fs.readFileSync(path.join(process.cwd(), "public/fonts/NotoSans-Regular.ttf"))
+    } catch {
+      return null
+    }
   }
 }
 

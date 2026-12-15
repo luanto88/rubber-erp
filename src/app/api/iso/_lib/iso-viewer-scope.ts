@@ -3,30 +3,21 @@
 // - leaderDeptCode: = deptCode khi người gọi là lãnh đạo phòng (Giám đốc / Phó GĐ / Trưởng / Phó phòng / TGĐ / Phó TGĐ),
 //   khớp ĐÚNG chức danh như SQL `kpi_is_department_leader` và `src/lib/kpi-department-leaders.ts` (file đó "use client"
 //   nên không import được ở route — giữ 2 danh sách đồng bộ).
+// - isBoardLeader (2026-12-15): CHỈ Ban Tổng giám đốc (TGĐ / Phó TGĐ) — GĐ / Phó GĐ nhà máy là lãnh đạo phòng ban.
+//   Danh sách chức danh: src/lib/doc-access/rules.ts.
 
 import { supabaseAdmin } from "@/app/api/account/_lib/security"
 import { resolveUserDeptCode } from "@/lib/documents-dept"
 import type { IsoActor } from "@/app/api/iso/_lib/iso-actor"
+import { isDeptLeaderTitle, isTopBoardTitle, type DocViewer } from "@/lib/doc-access/rules"
 
-const BOARD_TITLES = new Set([
-  "giám đốc",
-  "phó giám đốc",
-  "tổng giám đốc",
-  "phó tổng giám đốc",
-])
-
-const LEADER_TITLES = new Set([
-  ...BOARD_TITLES,
-  "trưởng phòng",
-  "phó phòng",
-])
-
-const isLeaderTitle = (t: string | null | undefined) => !!t && LEADER_TITLES.has(t.trim().toLowerCase())
-const isBoardTitle = (t: string | null | undefined) => !!t && BOARD_TITLES.has(t.trim().toLowerCase())
+const isLeaderTitle = (t: string | null | undefined) => isDeptLeaderTitle(t)
+const isBoardTitle = (t: string | null | undefined) => isTopBoardTitle(t)
 
 export type IsoViewerScope = {
   deptCode: string | null
   leaderDeptCode: string | null
+  /** Ban TỔNG giám đốc (TGĐ / Phó TGĐ) — xem toàn nhà máy. GĐ / Phó GĐ nhà máy KHÔNG thuộc nhóm này (2026-12-15). */
   isBoardLeader: boolean
 }
 
@@ -54,4 +45,16 @@ export async function resolveIsoViewerScope(actor: IsoActor): Promise<IsoViewerS
     (s) => isBoardTitle(s.chuc_vu_chinh_quyen as string | null) || isBoardTitle(s.chuc_vu as string | null),
   )
   return { deptCode, leaderDeptCode: isLeader ? deptCode : null, isBoardLeader }
+}
+
+/** Người xem theo quy tắc thống nhất (src/lib/doc-access/rules.ts). */
+export async function resolveDocViewer(actor: IsoActor, hasViewAllPerm = false): Promise<DocViewer & IsoViewerScope> {
+  const scope = await resolveIsoViewerScope(actor)
+  return {
+    ...scope,
+    userId: actor.userId,
+    isAdmin: actor.isAdmin,
+    isTopBoard: scope.isBoardLeader,
+    hasViewAllPerm,
+  }
 }

@@ -321,14 +321,22 @@ export function VanBanDistributionTab({
               <button
                 type="button"
                 onClick={() => setOnlyMine((v) => !v)}
+                title="Lọc trong bảng này: chỉ giữ các mục có bạn trong danh sách người nhận"
                 className={`rounded-xl border px-3 py-2 text-xs font-bold transition-all ${
                   onlyMine
                     ? "border-brand-700 bg-brand-700 text-white shadow-xs"
                     : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                 }`}
               >
-                Phân phối cho tôi
+                Chỉ lượt giao cho tôi
               </button>
+              <Link
+                href="/dashboard/iso/kho"
+                title="Xem MỌI tài liệu ISO, hồ sơ, phiếu hệ thống và văn bản được phân phối cho bạn ở cùng một nơi"
+                className="rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-xs font-bold text-brand-800 hover:bg-brand-100"
+              >
+                Được phân phối cho tôi →
+              </Link>
               <div className="relative min-w-[200px] flex-1">
                 <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input

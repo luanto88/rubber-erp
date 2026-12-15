@@ -1,12 +1,15 @@
 // GĐ5 (2026-12-07) — lõi dùng chung của các route /api/iso/generated-records/* (service role).
-// Cập nhật 2026-12-10: Phiếu hệ thống là hồ sơ ISO công khai theo nhà máy / phòng ban:
-// - Admin | Ban Giám đốc (TGĐ/Phó TGĐ/GĐ/Phó GĐ) | iso.forms.view_all | iso.view_library: xem toàn nhà máy.
-// - Trưởng/Phó phòng & Nhân viên: xem toàn bộ phiếu công khai thuộc phòng ban mình + phiếu mình lập/ký/được phân phối.
+// Cập nhật 2026-12-15 (quy tắc thống nhất src/lib/doc-access/rules.ts):
+// - Admin | Ban TỔNG giám đốc (TGĐ / Phó TGĐ) | iso.forms.view_all: xem toàn nhà máy.
+//   `iso.view_library` ("xem kho tài liệu ISO") KHÔNG còn mở phiếu hệ thống của phòng khác.
+// - Mọi người khác (kể cả GĐ / Phó GĐ nhà máy, Trưởng / Phó phòng): phiếu của phòng ban mình + phiếu mình lập / ký /
+//   được phân phối.
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { isoActorHasPermission, type IsoActor } from "@/app/api/iso/_lib/iso-actor"
 import { resolveIsoViewerScope, type IsoViewerScope } from "@/app/api/iso/_lib/iso-viewer-scope"
 import { resolveIsoTemplate } from "@/lib/iso/generated-records"
+import { canViewDeptRecord } from "@/lib/doc-access/rules"
 import {
   GENERATED_RECORD_TABLE,
   type GeneratedRecordRow,
@@ -14,7 +17,7 @@ import {
 } from "@/lib/iso/generated-record-types"
 
 export async function actorSeesAllGenerated(actor: IsoActor): Promise<boolean> {
-  return actor.isAdmin || (await isoActorHasPermission(actor, ["iso.forms.view_all", "iso.view_library"]))
+  return actor.isAdmin || (await isoActorHasPermission(actor, ["iso.forms.view_all"]))
 }
 
 export type GeneratedAccess = IsoViewerScope & {
@@ -47,11 +50,20 @@ export async function resolveGeneratedAccess(actor: IsoActor, scope: "all" | "mi
 
 export function canSeeGeneratedRow(row: GeneratedRecordRow, actor: IsoActor, access: GeneratedAccess): boolean {
   if (row.factory_id !== actor.factoryId) return false
-  if (access.seeAll) return true
-  if (access.deptCode && row.phong_ban === access.deptCode) return true
-  if (access.leaderDeptCode && row.phong_ban === access.leaderDeptCode) return true
-  if (access.distributedIds.has(row.id)) return true
-  return row.nguoi_lap_id === actor.userId || (row.nguoi_ky_ids || []).includes(actor.userId)
+  return canViewDeptRecord(
+    {
+      phong_ban: row.phong_ban,
+      participantIds: [row.nguoi_lap_id, ...(row.nguoi_ky_ids || [])],
+      distributed: access.distributedIds.has(row.id),
+    },
+    {
+      userId: actor.userId,
+      isAdmin: actor.isAdmin,
+      deptCode: access.deptCode,
+      isTopBoard: access.isBoardLeader,
+      hasViewAllPerm: access.seeAll,
+    },
+  )
 }
 
 /**

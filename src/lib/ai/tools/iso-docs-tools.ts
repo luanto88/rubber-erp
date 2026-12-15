@@ -1032,9 +1032,10 @@ async function execQueryIsoForms(
     if (!seeAll) {
       const isRelated = isFormRelatedServer(inst, uid)
       const isShared = sharedFormIds.has(inst.id)
-      const isLeaderOfDept =
-        !!ctx.viewer.leaderDeptCode && !!tmpl?.phong_ban && tmpl.phong_ban === ctx.viewer.leaderDeptCode
-      if (!isRelated && !isShared && !isLeaderOfDept) return false
+      // Quy tắc thống nhất (src/lib/doc-access/rules.ts): cả phòng thấy hồ sơ của phòng (không chỉ lãnh đạo).
+      const isSameDept =
+        !!ctx.viewer.deptCode && !!tmpl?.phong_ban && tmpl.phong_ban.toUpperCase() === ctx.viewer.deptCode.toUpperCase()
+      if (!isRelated && !isShared && !isSameDept) return false
     }
 
     if (trangThai && inst.trang_thai !== trangThai) return false
@@ -1363,8 +1364,8 @@ async function execQueryVanBan(
 
   const scored: Array<{ doc: VanBanRow; score: number }> = []
   for (const d of allDocs) {
-    // 1. Strict RLS parity (20260915 + 20261253)
-    if (!ctx.actor.isAdmin) {
+    // 1. Strict RLS parity (20260915 + 20261253 + 20261277: Ban TGĐ xem tất cả)
+    if (!ctx.actor.isAdmin && !ctx.viewer.isBoardLeader) {
       const isPart = isVanBanParticipantServer(d, uid, userDeptCode, distributedIds)
       if (d.che_do_xem === "gioi_han") {
         if (!isPart) continue
@@ -1821,7 +1822,7 @@ async function loadIsoDistGroups(ctx: AssistantActorContext, todayVN: string): P
       if (!sys) continue
       const isPart = sys.nguoi_lap_id === uid || (Array.isArray(sys.nguoi_ky_ids) && sys.nguoi_ky_ids.includes(uid))
       const isSameDept = !!ctx.viewer.deptCode && sys.phong_ban === ctx.viewer.deptCode
-      const isLeader = !!ctx.viewer.leaderDeptCode && (ctx.viewer.isBoardLeader || sys.phong_ban === ctx.viewer.leaderDeptCode)
+      const isLeader = ctx.viewer.isBoardLeader || (!!ctx.viewer.leaderDeptCode && sys.phong_ban === ctx.viewer.leaderDeptCode)
       if (isPart || isSameDept || ctx.viewer.isBoardLeader) canSee = true
       if (isLeader || isPart) canManage = true
       code = sys.ma_tai_lieu

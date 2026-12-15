@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
-import { isoAuthErrorStatus, resolveIsoActor } from "@/app/api/iso/_lib/iso-actor"
+import { isoActorHasPermission, isoAuthErrorStatus, resolveIsoActor } from "@/app/api/iso/_lib/iso-actor"
+import { canViewDeptRecord, type DocViewer } from "@/lib/doc-access/rules"
 import { resolveIsoViewerScope } from "@/app/api/iso/_lib/iso-viewer-scope"
 import { isIsoFormApprover, isIsoGlobalDistributor } from "@/app/api/iso/distribute/_auth"
 import {
@@ -33,10 +34,18 @@ export async function GET(req: NextRequest) {
     const singleItemType = (searchParams.get("singleItemType") || null) as IsoDistItemType | null
 
     const sb = getSupabaseAdmin()
-    const [isGlobal, viewerScope] = await Promise.all([
+    const [isGlobal, viewerScope, hasFormsViewAll] = await Promise.all([
       isIsoGlobalDistributor(actor),
       resolveIsoViewerScope(actor),
+      isoActorHasPermission(actor, ["iso.forms.view_all"]),
     ])
+    const docViewer: DocViewer = {
+      userId: actor.userId,
+      isAdmin: actor.isAdmin,
+      deptCode: viewerScope.deptCode,
+      isTopBoard: viewerScope.isBoardLeader,
+      hasViewAllPerm: hasFormsViewAll,
+    }
 
     const fullCols =
       "id, batch_id, iso_document_id, iso_form_instance_id, iso_generated_record_id, item_type, recipient_user_id, vai_tro, han_xu_ly, first_viewed_at, first_downloaded_at, last_reminded_at, remind_count, created_at"
@@ -334,11 +343,17 @@ export async function GET(req: NextRequest) {
         if (!form) continue
         const steps = Array.isArray(form.thu_tu_ky_json) ? form.thu_tu_ky_json : []
         const inSteps = steps.some((s) => s && stepSignerUserId(s) === uid)
-        if (form.nguoi_tao === uid || form.xem_xet_user_id === uid || form.phe_duyet_user_id === uid || inSteps) {
+        const tmpl = form.template_doc_id ? tmplMap.get(form.template_doc_id) : null
+        if (
+          form.nguoi_tao === uid ||
+          form.xem_xet_user_id === uid ||
+          form.phe_duyet_user_id === uid ||
+          inSteps ||
+          canViewDeptRecord({ phong_ban: tmpl?.phong_ban }, docViewer)
+        ) {
           canSee = true
         }
         if (isIsoFormApprover(form, uid)) canManage = true
-        const tmpl = form.template_doc_id ? tmplMap.get(form.template_doc_id) : null
         ma = tmpl?.ma_tai_lieu || "Biểu mẫu"
         ten = form.tieu_de || tmpl?.ten_tai_lieu || "Hồ sơ thực hiện"
         loai = "Hồ sơ thực hiện"
@@ -350,9 +365,11 @@ export async function GET(req: NextRequest) {
         if (!sys) continue
         const isSysParticipant =
           sys.nguoi_lap_id === uid || (Array.isArray(sys.nguoi_ky_ids) && sys.nguoi_ky_ids.includes(uid))
-        const isSameDept = !!viewerScope.deptCode && sys.phong_ban === viewerScope.deptCode
-        const isLeader = !!viewerScope.leaderDeptCode && (viewerScope.isBoardLeader || sys.phong_ban === viewerScope.leaderDeptCode)
-        if (isSysParticipant || isSameDept || viewerScope.isBoardLeader) canSee = true
+        const isLeader =
+          viewerScope.isBoardLeader || (!!viewerScope.leaderDeptCode && sys.phong_ban === viewerScope.leaderDeptCode)
+        if (canViewDeptRecord({ phong_ban: sys.phong_ban, participantIds: [sys.nguoi_lap_id, ...(sys.nguoi_ky_ids || [])] }, docViewer)) {
+          canSee = true
+        }
         if (isLeader || isSysParticipant) canManage = true
         ma = sys.ma_tai_lieu
         ten = sys.tieu_de
@@ -365,7 +382,14 @@ export async function GET(req: NextRequest) {
 
       if (!canSee) continue
 
-      const recipients: IsoDistRecipientDetail[] = rows.map((r) => {
+      // Người không quản lý phân phối: chỉ thấy lượt giao cho CHÍNH mình hoặc lượt do mình phân phối —
+      // không lộ danh sách người nhận khác (2026-12-15).
+      const visibleRows = canManage
+        ? rows
+        : rows.filter((r) => r.recipient_user_id === uid || batchesMap.get(r.batch_id)?.distributed_by === uid)
+      if (visibleRows.length === 0) continue
+
+      const recipients: IsoDistRecipientDetail[] = visibleRows.map((r) => {
         const prof = profileMap.get(r.recipient_user_id)
         const batch = batchesMap.get(r.batch_id)
         const distByProf = batch?.distributed_by ? profileMap.get(batch.distributed_by) : null

@@ -628,6 +628,8 @@ export function IsoBatchSignModal({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const renderTaskRef = useRef<{ cancel: () => void } | null>(null)
   const pdfDocsCache = useRef<Record<string, unknown>>({})
+  // Bộ tài liệu chờ dựng thumbnail — dựng sau khi trang chính vẽ xong lần đầu.
+  const pendingThumbDocsRef = useRef<BatchSignDoc[] | null>(null)
   const [canvasDims, setCanvasDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
   // Phóng to / thu nhỏ trang (2026-12-06) — mặc định vừa bề ngang.
   const signZoom = useSignZoom(canvasDims.w)
@@ -910,26 +912,43 @@ export function IsoBatchSignModal({
 
         const initializedDocs: BatchSignDoc[] = []
 
-        for (const rDoc of rawDocs) {
-          let numPages = 1
+        // 2026-12-15 (màn ký chậm): tải các file của bộ SONG SONG (tối đa 3 cùng lúc) thay vì lần lượt từng file —
+        // bộ có nhiều phụ lục trước đây phải chờ tổng thời gian tải mọi file mới hiện màn ký.
+        const loadMeta = async (rDoc: (typeof rawDocs)[number]) => {
           const dims: Record<number, { w: number; h: number }> = {}
-
+          let numPages = 1
           try {
-            const pdf = await pdfjsLib.getDocument({
-              url: rDoc.url,
-            }).promise
+            const pdf = await pdfjsLib.getDocument({ url: rDoc.url }).promise
             pdfDocsCache.current[rDoc.url] = pdf
             numPages = pdf.numPages
-
-            for (let p = 1; p <= numPages; p++) {
-              const page = await pdf.getPage(p)
+            const pages = await Promise.all(
+              Array.from({ length: numPages }, (_, i) => pdf.getPage(i + 1)),
+            )
+            pages.forEach((page, i) => {
               const vp = page.getViewport({ scale: 1 })
-              dims[p] = { w: vp.width, h: vp.height }
-            }
+              dims[i + 1] = { w: vp.width, h: vp.height }
+            })
           } catch (e) {
             console.warn("Không load được metadata PDF của " + rDoc.label, e)
             dims[1] = { w: 595.28, h: 841.89 }
           }
+          return { numPages, dims }
+        }
+        const metas: Array<{ numPages: number; dims: Record<number, { w: number; h: number }> }> = new Array(rawDocs.length)
+        let nextIdx = 0
+        await Promise.all(
+          Array.from({ length: Math.min(3, rawDocs.length) }, async () => {
+            while (nextIdx < rawDocs.length) {
+              const i = nextIdx++
+              metas[i] = await loadMeta(rawDocs[i])
+            }
+          }),
+        )
+        if (cancelled) return
+
+        for (let rIdx = 0; rIdx < rawDocs.length; rIdx++) {
+          const rDoc = rawDocs[rIdx]
+          const { numPages, dims } = metas[rIdx]
 
           // Đối chiếu template: ưu tiên iso:code:..., fallback iso:loai:...
           const tmpl = tmplMap[`iso:code:${rDoc.code}`]
@@ -1097,8 +1116,9 @@ export function IsoBatchSignModal({
         }
         setLoading(false)
 
-        // Render thumbnails ngầm không làm đơ giao diện
-        void generateThumbnails(initializedDocs)
+        // Thumbnail chạy SAU khi trang chính đã vẽ (không tranh luồng pdf.js với trang người ký đang xem), tài liệu đang
+        // mở làm trước (2026-12-15).
+        pendingThumbDocsRef.current = initializedDocs
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Không tải được bộ hồ sơ ISO")
@@ -1196,6 +1216,11 @@ export function IsoBatchSignModal({
         const task = page.render({ canvasContext: ctx, viewport: vp })
         renderTaskRef.current = task
         await task.promise
+      }
+      const pendingThumbs = pendingThumbDocsRef.current
+      if (pendingThumbs) {
+        pendingThumbDocsRef.current = null
+        void generateThumbnails(pendingThumbs)
       }
     } catch (e: unknown) {
       if (e && typeof e === "object" && "name" in e && (e as { name: string }).name === "RenderingCancelledException") {

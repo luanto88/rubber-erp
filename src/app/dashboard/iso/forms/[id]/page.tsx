@@ -2266,6 +2266,8 @@ export default function IsoFormInstancePage() {
   const [userRole, setUserRole] = useState<string | null>(null)
   // GĐ3: không có iso.forms.view_all thì chỉ mở được hồ sơ mình liên quan.
   const [seeAllForms, setSeeAllForms] = useState(false)
+  // Quyền xem theo phòng ban / được phân phối (kiểm ở máy chủ — src/lib/doc-access/rules.ts). null = đang kiểm.
+  const [serverCanView, setServerCanView] = useState<boolean | null>(null)
   const [userChucVu, setUserChucVu] = useState("")
   const [userStaffTitles, setUserStaffTitles] = useState<{ kiem_nhiem: string; chinh_quyen: string }>({ kiem_nhiem: "", chinh_quyen: "" })
   // Biểu mẫu này đã có mẫu vị trí ký chưa — nguồn sự thật là bảng `mau_vi_tri`, KHÔNG dùng cờ
@@ -2362,6 +2364,24 @@ export default function IsoFormInstancePage() {
       body: JSON.stringify({ docId: instanceId, action: "view", itemType: "form" }),
     }).catch(() => {})
   }, [instanceId, userId])
+
+  const needsServerAccessCheck = !!instance && !seeAllForms && !isFormInstanceRelated(instance, userId)
+  useEffect(() => {
+    if (!needsServerAccessCheck || !instanceId) return
+    let alive = true
+    setServerCanView(null)
+    void authFetch(`/api/iso/forms/${instanceId}/access`)
+      .then(async (res) => {
+        const json = (await res.json().catch(() => ({}))) as { canView?: boolean }
+        if (alive) setServerCanView(!!json.canView)
+      })
+      .catch(() => {
+        if (alive) setServerCanView(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [needsServerAccessCheck, instanceId])
 
   // Bootstrap
   useEffect(() => {
@@ -3316,14 +3336,23 @@ export default function IsoFormInstancePage() {
     )
   }
 
-  if (!seeAllForms && !isFormInstanceRelated(instance, userId)) {
+  if (needsServerAccessCheck && serverCanView === null) {
+    return (
+      <IsoShell>
+        <div className="p-12 text-center text-slate-400">Đang kiểm tra quyền xem hồ sơ...</div>
+      </IsoShell>
+    )
+  }
+
+  if (needsServerAccessCheck && !serverCanView) {
     return (
       <IsoShell>
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-10 text-center space-y-3">
           <AlertTriangle size={32} className="mx-auto text-amber-500" />
           <p className="text-base font-bold text-slate-700">Bạn không có quyền xem hồ sơ này</p>
           <p className="text-sm text-slate-500">
-            Chỉ người lập, người có tên trong luồng ký, hoặc người có quyền &quot;Xem tất cả hồ sơ thực hiện&quot; mới mở được.
+            Chỉ người lập, người có tên trong luồng ký, người cùng phòng ban với hồ sơ, người được phân phối, hoặc người có
+            quyền &quot;Xem tất cả hồ sơ thực hiện&quot; mới mở được.
           </p>
           <button onClick={() => router.push("/dashboard/iso/forms")} className="px-4 py-2 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-sm font-bold shadow-xs">
             Về Thực hiện hồ sơ

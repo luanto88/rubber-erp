@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server"
 import { requireAuthUser, assertAccountActive, isSessionExpiredError } from "@/app/api/account/_lib/security"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { mintSignedFileUrl } from "@/lib/secure-file-url"
+import {
+  canActorViewFormInstance,
+  FORM_INSTANCE_ACCESS_COLS,
+  type FormInstanceAccessRow,
+} from "@/app/api/iso/_lib/form-instance-access"
 
 export const dynamic = "force-dynamic"
 
@@ -48,7 +53,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     const { data: profile, error: profileError } = await admin
       .from("profiles")
-      .select("factory_id")
+      .select("factory_id, role")
       .eq("id", authUser.id)
       .maybeSingle()
     if (profileError || !profile?.factory_id) {
@@ -59,7 +64,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     const { data, error } = await admin
       .from("iso_form_instances")
-      .select("id, factory_id, trang_thai, tieu_de, template_doc_id, draft_file_url, draft_file_type, final_pdf_url, final_office_url, soan_thao_signed_url")
+      .select(`trang_thai, tieu_de, draft_file_url, draft_file_type, final_pdf_url, final_office_url, soan_thao_signed_url, ${FORM_INSTANCE_ACCESS_COLS}`)
       .eq("id", id)
       .maybeSingle()
     if (error) {
@@ -69,7 +74,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!inst) {
       return NextResponse.json({ error: "Không tìm thấy hồ sơ này" }, { status: 404 })
     }
-    if (inst.factory_id !== profile.factory_id) {
+    // Quy tắc thống nhất (2026-12-15): tham gia | cùng phòng | được phân phối | toàn nhà máy.
+    const actor = {
+      userId: authUser.id,
+      factoryId: profile.factory_id as string,
+      role: (profile.role as string) || "",
+      isAdmin: profile.role === "admin",
+    }
+    if (!(await canActorViewFormInstance(actor, inst as unknown as FormInstanceAccessRow))) {
       return NextResponse.json({ error: "Không có quyền xem hồ sơ này" }, { status: 403 })
     }
 

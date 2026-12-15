@@ -3,7 +3,7 @@
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { useEffect, useState } from "react"
 import { usePathname } from "next/navigation"
-import { FileText, LayoutDashboard, ClipboardCheck, FolderEdit, type LucideIcon } from "lucide-react"
+import { FileText, LayoutDashboard, ClipboardCheck, FolderEdit, Inbox, type LucideIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { supabase } from "@/lib/supabase"
 import { getActiveFactoryId, getFreshAuthSession } from "@/lib/auth"
@@ -45,6 +45,13 @@ const tabs: NavTab[] = [
     label: "Việc của tôi",
     icon: ClipboardCheck,
     matchPrefixes: ["/dashboard/iso/my-tasks"],
+  },
+  {
+    // 2026-12-15: 1 nơi xem mọi tài liệu / hồ sơ / phiếu / văn bản được phân phối cho mình (kèm người phân phối).
+    href: "/dashboard/iso/kho",
+    label: "Được phân phối cho tôi",
+    icon: Inbox,
+    matchPrefixes: ["/dashboard/iso/kho"],
   },
 ]
 

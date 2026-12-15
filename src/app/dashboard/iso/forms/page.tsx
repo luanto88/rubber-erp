@@ -463,7 +463,7 @@ export default function IsoFormsPage() {
   const [sysFromDate, setSysFromDate] = useState("")
   const [sysToDate, setSysToDate] = useState("")
   const [sysInitialFilters, setSysInitialFilters] = useState<SystemRecordsInitialFilters | null>(null)
-  const [viewer, setViewer] = useState<{ deptCode: string | null; leaderDeptCode: string | null } | null>(null)
+  const [viewer, setViewer] = useState<{ deptCode: string | null; leaderDeptCode: string | null; isBoardLeader: boolean } | null>(null)
   const [viewerReady, setViewerReady] = useState(false)
 
   // Dialogs & permissions
@@ -477,6 +477,8 @@ export default function IsoFormsPage() {
   const [canDistributeGlobal, setCanDistributeGlobal] = useState(false)
   const [seeAllForms, setSeeAllForms] = useState(false)
   const [delConfirm, setDelConfirm] = useState<string | null>(null)
+  const [deletingInst, setDeletingInst] = useState(false)
+  const [delInstError, setDelInstError] = useState<string | null>(null)
 
   // Distribution modal + toast (dùng chung cho cả Hồ sơ thực hiện & Tài liệu hệ thống)
   const [distributeTarget, setDistributeTarget] = useState<{
@@ -578,7 +580,9 @@ export default function IsoFormsPage() {
     }
   }, [applyUrlQueryParams])
 
-  const loadInstances = useCallback(async (fid: string, uid: string | null, seeAll: boolean, leaderDept: string | null) => {
+  // Quy tắc thống nhất (src/lib/doc-access/rules.ts): hồ sơ của phòng ban mình (theo phòng ban biểu mẫu gốc) | tham gia |
+  // được phân phối; toàn nhà máy khi có iso.forms.view_all / admin / Ban TGĐ.
+  const loadInstances = useCallback(async (fid: string, uid: string | null, seeAll: boolean, deptScope: string | null) => {
     setInstLoading(true)
     try {
       const baseQuery = () =>
@@ -606,8 +610,8 @@ export default function IsoFormsPage() {
           .eq("factory_id", fid)
           .eq("recipient_user_id", uid)
           .not("iso_form_instance_id", "is", null),
-        leaderDept
-          ? supabase.from("iso_documents").select("id").eq("factory_id", fid).eq("phong_ban", leaderDept)
+        deptScope
+          ? supabase.from("iso_documents").select("id").eq("factory_id", fid).eq("phong_ban", deptScope)
           : Promise.resolve({ data: [] as { id: string }[], error: null }),
       ])
       const merged = new Map<string, IsoFormInstance>()
@@ -641,22 +645,23 @@ export default function IsoFormsPage() {
     }
   }, [])
 
-  const leaderDeptCode = viewer?.leaderDeptCode ?? null
+  const deptScopeCode = viewer?.deptCode ?? null
+  const seeAllFormsEff = seeAllForms || !!viewer?.isBoardLeader
 
   // Sửa dứt điểm lỗi reload 2 lần sau 3 giây:
   // Khi seeAllForms = true, tải Hồ sơ thực hiện ĐÚNG 1 LẦN, KHÔNG chờ và KHÔNG phụ thuộc viewerReady/leaderDeptCode.
   useEffect(() => {
     if (!factoryId) return
-    if (seeAllForms) {
+    if (seeAllFormsEff) {
       if (instancesLoadedOnceRef.current) return
       instancesLoadedOnceRef.current = true
       void loadInstances(factoryId, userId, true, null)
       return
     }
     if (viewerReady) {
-      void loadInstances(factoryId, userId, false, leaderDeptCode)
+      void loadInstances(factoryId, userId, false, deptScopeCode)
     }
-  }, [factoryId, userId, seeAllForms, viewerReady, leaderDeptCode, loadInstances])
+  }, [factoryId, userId, seeAllFormsEff, viewerReady, deptScopeCode, loadInstances])
 
   // Tải Tài liệu hệ thống độc lập — không ảnh hưởng state của tab Hồ sơ thực hiện
   const loadSystem = useCallback(async () => {
@@ -670,10 +675,14 @@ export default function IsoFormsPage() {
       const json = (await res.json()) as {
         rows?: SystemRecordRowWithPerm[]
         error?: string
-        viewer?: { deptCode: string | null; leaderDeptCode: string | null }
+        viewer?: { deptCode: string | null; leaderDeptCode: string | null; isBoardLeader?: boolean }
       }
       if (json.viewer) {
-        setViewer({ deptCode: json.viewer.deptCode ?? null, leaderDeptCode: json.viewer.leaderDeptCode ?? null })
+        setViewer({
+          deptCode: json.viewer.deptCode ?? null,
+          leaderDeptCode: json.viewer.leaderDeptCode ?? null,
+          isBoardLeader: !!json.viewer.isBoardLeader,
+        })
       }
       if (!res.ok) throw new Error(json.error || "Không tải được tài liệu hệ thống.")
       setSysRows(json.rows || [])
@@ -829,9 +838,36 @@ export default function IsoFormsPage() {
 
   const handleDeleteInst = async (instId: string) => {
     if (!factoryId || !userId) return
-    await supabase.from("iso_form_instances").delete().eq("id", instId)
-    setDelConfirm(null)
-    void loadInstances(factoryId, userId, seeAllForms, leaderDeptCode)
+    setDeletingInst(true)
+    setDelInstError(null)
+    try {
+      const { data, error } = await supabase
+        .from("iso_form_instances")
+        .delete()
+        .eq("id", instId)
+        .select("id")
+      if (error) {
+        if (error.code === "23503") {
+          setDelInstError(
+            `Không thể xóa hồ sơ vì đang có dữ liệu liên quan trong hệ thống (${error.message}).`,
+          )
+        } else {
+          setDelInstError(`Xóa hồ sơ thất bại: ${error.message}`)
+        }
+        return
+      }
+      if (!data || data.length === 0) {
+        setDelInstError(
+          "Không thể xóa hồ sơ: chỉ người tạo hồ sơ ở trạng thái Nháp hoặc Admin cùng nhà máy mới có quyền xóa.",
+        )
+        return
+      }
+      setDelConfirm(null)
+      setDelInstError(null)
+      void loadInstances(factoryId, userId, seeAllFormsEff, deptScopeCode)
+    } finally {
+      setDeletingInst(false)
+    }
   }
 
   const handleSearch = async () => {
@@ -1334,7 +1370,15 @@ export default function IsoFormsPage() {
                                   <IconAction icon={Pencil} label="Sửa hồ sơ" tone="amber" href={`/dashboard/iso/forms/${inst.id}`} />
                                 )}
                                 {canDeleteInst && (
-                                  <IconAction icon={Trash2} label="Xóa hồ sơ" tone="danger" onClick={() => setDelConfirm(inst.id)} />
+                                  <IconAction
+                                    icon={Trash2}
+                                    label="Xóa hồ sơ"
+                                    tone="danger"
+                                    onClick={() => {
+                                      setDelInstError(null)
+                                      setDelConfirm(inst.id)
+                                    }}
+                                  />
                                 )}
                               </IconActionGroup>
                             </td>
@@ -1393,23 +1437,47 @@ export default function IsoFormsPage() {
               Xóa hồ sơ?
             </span>
           }
-          onClose={() => setDelConfirm(null)}
+          onClose={() => {
+            if (deletingInst) return
+            setDelConfirm(null)
+            setDelInstError(null)
+          }}
           maxWidth="sm"
           footer={
             <>
-              <button onClick={() => setDelConfirm(null)} className="rounded-xl px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100">
+              <button
+                type="button"
+                disabled={deletingInst}
+                onClick={() => {
+                  setDelConfirm(null)
+                  setDelInstError(null)
+                }}
+                className="rounded-xl px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+              >
                 Hủy
               </button>
               <button
+                type="button"
+                disabled={deletingInst}
                 onClick={() => void handleDeleteInst(delConfirm)}
-                className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Xóa
+                {deletingInst && <Loader2 size={14} className="animate-spin" />}
+                {deletingInst ? "Đang xóa..." : "Xóa"}
               </button>
             </>
           }
         >
-          <p className="text-sm text-slate-600">Hành động này không thể hoàn tác. Hồ sơ và file đính kèm sẽ bị xóa vĩnh viễn.</p>
+          <div className="space-y-3">
+            <p className="text-sm text-slate-600">
+              Hành động này không thể hoàn tác. Hồ sơ, lịch sử thao tác và file đính kèm sẽ bị xóa vĩnh viễn.
+            </p>
+            {delInstError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">
+                {delInstError}
+              </div>
+            )}
+          </div>
         </ModalShell>
       )}
 

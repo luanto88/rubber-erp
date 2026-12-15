@@ -92,7 +92,8 @@ export async function canActorManageIsoItems(
     rows.length === itemIds.length &&
     rows.every(
       (r) =>
-        (!!scope.leaderDeptCode && (scope.isBoardLeader || r.phong_ban === scope.leaderDeptCode)) ||
+        scope.isBoardLeader ||
+        (!!scope.leaderDeptCode && r.phong_ban === scope.leaderDeptCode) ||
         r.nguoi_lap_id === actor.userId ||
         (Array.isArray(r.nguoi_ky_ids) && r.nguoi_ky_ids.includes(actor.userId)),
     )

@@ -15,8 +15,8 @@ export const dynamic = "force-dynamic"
 
 // GET ?from=YYYY-MM-DD&to=YYYY-MM-DD&scope=all|mine&status=da_phe_duyet — Phiếu hệ thống (GĐ5).
 // Phạm vi xem công khai theo nhà máy / phòng ban:
-// - admin | Ban GĐ | iso.forms.view_all | iso.view_library: xem toàn nhà máy.
-// - Trưởng/Phó phòng & Nhân viên: xem toàn bộ phiếu công khai thuộc phòng ban mình + phiếu lập/ký/được phân phối.
+// - admin | Ban TỔNG giám đốc | iso.forms.view_all: xem toàn nhà máy (src/lib/doc-access/rules.ts).
+// - Mọi người khác: xem toàn bộ phiếu công khai thuộc phòng ban mình + phiếu lập/ký/được phân phối.
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const PAGE = 1000

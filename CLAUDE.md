@@ -372,6 +372,8 @@ Vi du:
 - `src/lib/signing/`: client chỉ được import module thuần (`template-layout.ts`, `template-colors.ts`, `placement-preview.ts`); `stamp-pdf.ts`, `apply-template.ts`, `pades.ts`, `requests.ts` là server-only (fs/forge/admin). tsc không bắt được lỗi này.
 - Ký nhiều lượt: `@cantoo/pdf-lib` `forIncrementalUpdate` + `commit()` trên CÙNG 1 doc sống; không `save()` rồi reload (bug 74.8MB, mất chữ ký người trước).
 - node-forge: `commonName` ép `valueTagClass: UTF8`; `emailAddress` phải ASCII.
+- Font nhúng bằng pdf-lib (đóng dấu ký) PHẢI là bản rút gọn `public/fonts/*-VN.ttf` (`scripts/build-subset-fonts.py`) — bản gốc
+  1,15 MB nhúng lại mỗi lượt ký làm file 2–4 MB, màn ký chậm. jsPDF tự rút gọn, không cần.
 - jsPDF chỉ chắc JPEG/PNG; nhận diện ảnh theo magic bytes (`src/lib/image-format.ts`), không tin `file.type` (HEIC đội lốt .jpg). Font NotoSans chỉ có regular (bold/italic là giả) — không dùng ký tự ✓ ⚠ ៛.
 - Mọi phiếu PDF có URL riêng: QR góc phải trên. Xem file đã ký qua route token `/api/files/view/...`, không href thẳng Storage.
 
@@ -619,6 +621,12 @@ Vi du:
 - 2026-12-14 (cải tiến sau test): chặn trùng mã hồ / mương còn bận ngay khi nhập, Enter sang ô kế tiếp, điền TSC dữ liệu cũ (ĐÃ
   `--apply`) — ĐÃ push main; production chạy `20261275_latex_trough_busy.sql` rồi test tay:
   `.claude/plans/ban-giao-latex-cai-tien-2026-12-14.md`.
+
+- 2026-12-15: Hợp nhất quy tắc xem ISO + Văn bản (`src/lib/doc-access/rules.ts`; Ban TGĐ xem toàn NM, GĐ nhà máy = lãnh đạo
+  phòng; iso.view_library không mở hồ sơ; cả phòng thấy hồ sơ của phòng) + tab "Được phân phối cho tôi" (ISO + Văn bản) — ĐÃ CODE,
+  CHƯA commit; chạy `20261277_doc_access_unified.sql` TRƯỚC deploy rồi test tay (rule 16 mục cuối). 20261277 ĐÃ CHẠY, test PASS.
+  Sau đó (cùng ngày): route tải file ISO / Văn bản khớp quy tắc, Ban TGĐ ở tìm kiếm VB, font rút gọn cho ký số (file ký giảm ~80%),
+  modal ký ISO tải song song — ĐÃ CODE, CHƯA commit, không migration (rule 16 mục "Sửa sau test 20261277").
 
 ## Nhật ký các phiên cũ
 

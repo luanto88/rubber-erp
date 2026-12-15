@@ -270,6 +270,12 @@ export default function SignScreenPage() {
     setLoading(false)
   }, [yeuCauId])
 
+  // 2026-12-15 (màn ký chậm): nạp sẵn thư viện pdf.js ngay khi mở trang, song song với đọc hồ sơ — trước đây chỉ bắt
+  // đầu tải chunk này sau khi đã có yeu_cau_ky.
+  useEffect(() => {
+    void import("pdfjs-dist").catch(() => {})
+  }, [])
+
   useEffect(() => {
     let cancelled = false
     const bootstrap = async () => {
@@ -395,7 +401,7 @@ export default function SignScreenPage() {
         // mọi trang ở scale 2 mới hiện 1 lần — PDF nhiều trang trên điện thoại rất lâu mới thấy
         // gì). Scale bám theo mật độ điểm ảnh thật, trần 2; màn hẹp dùng 1.5 cho nhẹ bộ nhớ.
         // Sửa 2026-11-30 (PDF mờ trên mobile): vẽ theo BỀ RỘNG HIỂN THỊ THẬT × DPR (tới 3) — trước đây cố định 1.5 trên
-        // màn hẹp ⇒ điện thoại DPR 3 bị phóng ảnh ~1.3 lần. Xuất PNG (chữ, nét bảng không nhoè như JPEG); ảnh giữ trong
+        // màn hẹp ⇒ điện thoại DPR 3 bị phóng ảnh ~1.3 lần. (2026-12-15 đổi sang JPEG 0,92 cho nhanh); ảnh giữ trong
         // blob URL để đỡ tốn bộ nhớ hơn data URL.
         const viewportW = typeof window !== "undefined" ? window.innerWidth - 16 : PAGE_MAX_PX
         for (let p = 1; p <= pdf.numPages; p++) {
@@ -418,13 +424,16 @@ export default function SignScreenPage() {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           await page.render({ canvasContext: ctx, viewport } as any).promise
           if (cancelled) return
-          const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"))
+          // JPEG 0,92 (nền đã tô trắng): nén nhanh hơn PNG nhiều lần ở độ nét ×2–3 trên điện thoại, chữ vẫn nét (2026-12-15).
+          const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92))
           canvas.width = 1
           canvas.height = 1
           if (cancelled || !blob) continue
           const url = URL.createObjectURL(blob)
           createdUrls.push(url)
           setPageImages((prev) => ({ ...prev, [p]: url }))
+          // Nhả luồng chính giữa các trang để thao tác cuộn / bấm không bị khựng.
+          await new Promise((r) => setTimeout(r, 0))
         }
       } catch {
         if (!cancelled) setPdfLoadError("Không hiển thị được nội dung file — vẫn có thể ký bình thường.")

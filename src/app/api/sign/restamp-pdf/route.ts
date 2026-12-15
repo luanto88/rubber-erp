@@ -646,7 +646,10 @@ export async function POST(req: NextRequest) {
     }
 
     const results: Array<{ id: string; ok: boolean; type?: string; error?: string }> = []
-    const fontBytes = await readFile(path.join(process.cwd(), "public", "fonts", "TimesNewRoman.ttf"))
+    // 2026-12-15: bản rút gọn (~230 KB) thay bản gốc 1,15 MB — pdf-lib nhúng nguyên file font.
+    const fontBytes = await readFile(path.join(process.cwd(), "public", "fonts", "TimesNewRoman-VN.ttf")).catch(() =>
+      readFile(path.join(process.cwd(), "public", "fonts", "TimesNewRoman.ttf")),
+    )
 
     for (const rawDoc of docs as InvalidatedDoc[]) {
       try {

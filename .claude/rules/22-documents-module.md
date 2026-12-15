@@ -1257,3 +1257,7 @@ Báo cáo định mức "Ký nhiều bước qua Văn bản nội bộ" tạo v�
 `gui_ky` ghi `placement_ky._mau.file_goc`. Lần gửi sau (vd sau Trả về) cùng file gốc ⇒ nút "Gửi ký" gửi thẳng với
 `giu_vi_tri: true`; route trả 409 `CAN_CAI_DAT_VI_TRI` khi file hoặc phiên bản mẫu đã đổi ⇒ client chuyển màn cài đặt. Nút phụ
 "Cài đặt lại vị trí" luôn có khi Nháp / Bị trả về (vị trí sai). Văn bản chốt trước bản này (không có file_goc) ⇒ như cũ.
+
+## Quy tắc xem thống nhất + tab "Được phân phối cho tôi" (2026-12-15)
+RLS văn bản giữ 6 nhánh 20260916, thêm Ban TGĐ (20261277). Danh sách phân phối: người không quản lý chỉ thấy lượt của mình.
+Tab mới `?tab=mine`. Chi tiết: rule 16 mục cuối.

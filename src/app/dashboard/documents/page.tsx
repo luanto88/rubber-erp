@@ -20,7 +20,7 @@ import {
   type VanBanDocument,
   type VanBanTrangThai,
 } from "./_components/documents-types"
-import { FileText, Search, Eye, Sparkles, Loader2, X, BarChart2, Pencil, Trash2, Download, FileSignature, Lock, Share2 } from "lucide-react"
+import { FileText, Search, Eye, Sparkles, Loader2, X, BarChart2, Pencil, Trash2, Download, FileSignature, Lock, Share2, Inbox } from "lucide-react"
 import { VanBanDistributionModal } from "./_components/van-ban-distribution-modal"
 import { VanBanDistributionTab } from "./_components/van-ban-distribution-tab"
 import Link from "next/link"
@@ -31,6 +31,7 @@ import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
 import { DocCodePill } from "@/app/dashboard/_components/doc-ui/doc-code-pill"
+import { MyDistributionsView } from "@/app/dashboard/_components/my-distributions-view"
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action"
 import { ExpandableRow, ExpandHeaderCell, ExpandAllToggle } from "@/app/dashboard/_components/doc-ui/expandable-row"
@@ -57,7 +58,7 @@ export default function DocumentsPage() {
   const [myDeptCode, setMyDeptCode] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [docs, setDocs] = useState<VanBanDocument[]>([])
-  const [activeTab, setActiveTab] = useState<"list" | "distribution" | "stats">("list")
+  const [activeTab, setActiveTab] = useState<"list" | "mine" | "distribution" | "stats">("list")
   const [distributeTarget, setDistributeTarget] = useState<{
     id: string
     ma_van_ban: string | null
@@ -143,7 +144,7 @@ export default function DocumentsPage() {
   const applyDocsQuery = useCallback((searchStr: string) => {
     const sp = new URLSearchParams(searchStr)
     const tabParam = sp.get("tab")
-    if (tabParam === "list" || tabParam === "distribution" || tabParam === "stats") {
+    if (tabParam === "list" || tabParam === "mine" || tabParam === "distribution" || tabParam === "stats") {
       setActiveTab(tabParam)
     } else if (sp.get("pb") || sp.get("status") || sp.get("loai") || sp.get("q")) {
       setActiveTab("list")
@@ -358,6 +359,7 @@ export default function DocumentsPage() {
           onChange={(k) => setActiveTab(k)}
           items={[
             { key: "list", label: "Danh sách", icon: FileText },
+            { key: "mine", label: "Được phân phối cho tôi", icon: Inbox },
             { key: "distribution", label: "Phân phối", icon: Share2 },
             { key: "stats", label: "Thống kê", icon: BarChart2 },
           ]}
@@ -384,6 +386,9 @@ export default function DocumentsPage() {
           {distToast}
         </div>
       )}
+
+      {/* Tab Được phân phối cho tôi (2026-12-15) — chỉ văn bản; mục ISO xem ở ISO → Được phân phối cho tôi */}
+      {activeTab === "mine" && <MyDistributionsView types={["van_ban"]} />}
 
       {/* Tab Phân phối & Theo dõi */}
       {activeTab === "distribution" && factoryId && (

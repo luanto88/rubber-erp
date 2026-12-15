@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase"
 import { getActiveFactoryId, getFreshAuthSession, type SessionUser } from "@/lib/auth"
@@ -11,10 +11,12 @@ import { ModalShell } from "../../_components/modal-shell"
 import {
   LOAI_TAI_LIEU_OPTIONS,
   ISO_STANDARD_FALLBACK,
+  FORM_INSTANCE_STATUS_LABEL,
   isoDocumentTypeFallback,
   fmtDate,
   type IsoDocument,
   type IsoDocumentTypeMaster,
+  type IsoFormInstanceStatus,
   type IsoStandard,
   type IsoTrangThai,
 } from "../_components/iso-types"
@@ -31,6 +33,9 @@ import {
   FileSignature,
   ShieldCheck,
   BarChart2,
+  AlertTriangle,
+  ExternalLink,
+  Loader2,
 } from "lucide-react"
 import Link from "next/link"
 import { DistributionModal } from "../_components/distribution-modal"
@@ -51,6 +56,13 @@ import { ExpandableRow, ExpandHeaderCell, ExpandAllToggle } from "@/app/dashboar
 import { DocCodePill } from "@/app/dashboard/_components/doc-ui/doc-code-pill"
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action"
+
+type DeleteBlockInfo = {
+  loading: boolean
+  formInstances: { id: string; tieu_de: string; trang_thai: string }[]
+  formInstanceCount: number
+  distributionCount: number
+}
 
 export default function IsoDocumentsPage() {
   const router = useRouter()
@@ -73,7 +85,11 @@ export default function IsoDocumentsPage() {
   const [hasLibraryPerm, setHasLibraryPerm] = useState(true)
   const [loading, setLoading] = useState(true)
   const [docs, setDocs] = useState<IsoDocument[]>([])
-  const [delConfirm, setDelConfirm] = useState<string | null>(null)
+  const [delConfirm, setDelConfirm] = useState<IsoDocument | null>(null)
+  const [delBlockInfo, setDelBlockInfo] = useState<DeleteBlockInfo | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [delError, setDelError] = useState<string | null>(null)
+  const delCheckSeqRef = useRef(0)
   const [standards, setStandards] = useState<IsoStandard[]>(ISO_STANDARD_FALLBACK)
   const [docTypes, setDocTypes] = useState<IsoDocumentTypeMaster[]>(isoDocumentTypeFallback())
   const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({})
@@ -258,11 +274,92 @@ export default function IsoDocumentsPage() {
     else if (factoryId && !hasLibraryPerm) setLoading(false)
   }, [factoryId, hasLibraryPerm, loadData])
 
+  const closeDeleteModal = () => {
+    if (deleting) return
+    delCheckSeqRef.current += 1
+    setDelConfirm(null)
+    setDelBlockInfo(null)
+    setDelError(null)
+  }
+
+  const openDeleteConfirm = async (doc: IsoDocument) => {
+    const seq = ++delCheckSeqRef.current
+    setDelConfirm(doc)
+    setDelError(null)
+    setDeleting(false)
+
+    if (!factoryId) {
+      setDelBlockInfo({ loading: false, formInstances: [], formInstanceCount: 0, distributionCount: 0 })
+      return
+    }
+
+    setDelBlockInfo({ loading: true, formInstances: [], formInstanceCount: 0, distributionCount: 0 })
+
+    const [instRes, distRes] = await Promise.all([
+      supabase
+        .from("iso_form_instances")
+        .select("id, tieu_de, trang_thai", { count: "exact" })
+        .eq("factory_id", factoryId)
+        .eq("template_doc_id", doc.id)
+        .order("created_at", { ascending: false })
+        .limit(5),
+      supabase
+        .from("iso_distribution_recipients")
+        .select("id", { count: "exact", head: true })
+        .eq("factory_id", factoryId)
+        .eq("iso_document_id", doc.id),
+    ])
+
+    if (delCheckSeqRef.current !== seq) return
+
+    const formInstances = (instRes.data || []) as { id: string; tieu_de: string; trang_thai: string }[]
+    setDelBlockInfo({
+      loading: false,
+      formInstances,
+      formInstanceCount: instRes.count ?? formInstances.length,
+      distributionCount: distRes.count ?? 0,
+    })
+  }
+
   const handleDeleteDoc = async (docId: string) => {
     if (!factoryId) return
-    await supabase.from("iso_documents").delete().eq("id", docId)
-    setDelConfirm(null)
-    void loadData(factoryId)
+    setDeleting(true)
+    setDelError(null)
+    try {
+      const { data, error } = await supabase.from("iso_documents").delete().eq("id", docId).select("id")
+      if (error) {
+        if (error.code === "23503") {
+          const detail = `${error.message || ""} ${error.details || ""}`
+          if (detail.includes("iso_form_instances")) {
+            setDelError(
+              "Không thể xóa vì tài liệu này đang có hồ sơ thực hiện liên quan. Vui lòng vào mục Thực hiện hồ sơ ISO để xóa các hồ sơ đó trước (lịch sử thao tác của từng hồ sơ sẽ tự động xóa theo), sau đó quay lại xóa tài liệu.",
+            )
+          } else if (detail.includes("iso_distribution_recipients")) {
+            setDelError(
+              "Không thể xóa vì tài liệu này đang có lượt phân phối. Vui lòng vào tab Phân phối để thu hồi toàn bộ lượt phân phối trước, sau đó quay lại xóa tài liệu.",
+            )
+          } else {
+            setDelError(`Không thể xóa vì tài liệu đang có dữ liệu liên quan trong hệ thống (${error.message}).`)
+          }
+        } else {
+          setDelError(`Xóa tài liệu thất bại: ${error.message}`)
+        }
+        return
+      }
+      if (!data || data.length === 0) {
+        setDelError(
+          "Không thể xóa tài liệu: bạn không có quyền xóa tài liệu ở trạng thái này hoặc tài liệu thuộc nhà máy khác.",
+        )
+        return
+      }
+      delCheckSeqRef.current += 1
+      setDelConfirm(null)
+      setDelBlockInfo(null)
+      setDelError(null)
+      void loadData(factoryId)
+    } finally {
+      setDeleting(false)
+    }
   }
 
   const isMyTurnToAct = useCallback(
@@ -683,7 +780,7 @@ export default function IsoDocumentsPage() {
                                 />
                               )}
                               {canDeleteDoc && (
-                                <IconAction icon={Trash2} label="Xóa tài liệu" tone="danger" onClick={() => setDelConfirm(d.id)} />
+                                <IconAction icon={Trash2} label="Xóa tài liệu" tone="danger" onClick={() => void openDeleteConfirm(d)} />
                               )}
                             </IconActionGroup>
                           )
@@ -814,40 +911,152 @@ export default function IsoDocumentsPage() {
       </div>
 
       {/* Delete confirm dialog */}
-      {delConfirm && (
-        <ModalShell
-          title={
-            <span className="flex items-center gap-3">
-              <span className="rounded-xl bg-red-100 p-2">
-                <Trash2 size={18} className="text-red-600" />
+      {delConfirm && (() => {
+        const hasBlockers =
+          !!delBlockInfo &&
+          !delBlockInfo.loading &&
+          (delBlockInfo.formInstanceCount > 0 || delBlockInfo.distributionCount > 0)
+
+        return (
+          <ModalShell
+            title={
+              <span className="flex items-center gap-3">
+                <span className={`rounded-xl p-2 ${hasBlockers ? "bg-amber-100" : "bg-red-100"}`}>
+                  {hasBlockers ? (
+                    <AlertTriangle size={18} className="text-amber-600" />
+                  ) : (
+                    <Trash2 size={18} className="text-red-600" />
+                  )}
+                </span>
+                {hasBlockers ? "Không thể xóa tài liệu" : "Xóa tài liệu?"}
               </span>
-              Xóa tài liệu?
-            </span>
-          }
-          onClose={() => setDelConfirm(null)}
-          maxWidth="sm"
-          footer={
-            <>
-              <button
-                onClick={() => setDelConfirm(null)}
-                className="rounded-xl px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100"
-              >
-                Hủy
-              </button>
-              <button
-                onClick={() => void handleDeleteDoc(delConfirm)}
-                className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700"
-              >
-                Xóa
-              </button>
-            </>
-          }
-        >
-          <p className="text-sm text-slate-600">
-            Hành động này không thể hoàn tác. Tài liệu và file liên quan sẽ bị xóa vĩnh viễn.
-          </p>
-        </ModalShell>
-      )}
+            }
+            onClose={closeDeleteModal}
+            maxWidth={hasBlockers ? "md" : "sm"}
+            footer={
+              <>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={closeDeleteModal}
+                  className="rounded-xl px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  {hasBlockers ? "Đóng" : "Hủy"}
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting || delBlockInfo?.loading || hasBlockers}
+                  onClick={() => void handleDeleteDoc(delConfirm.id)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {deleting && <Loader2 size={14} className="animate-spin" />}
+                  {deleting ? "Đang xóa..." : "Xóa"}
+                </button>
+              </>
+            }
+          >
+            <div className="space-y-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                {delConfirm.ma_tai_lieu && (
+                  <span className="mr-1.5 font-mono font-bold text-slate-900">{delConfirm.ma_tai_lieu}</span>
+                )}
+                <span className="font-semibold">{delConfirm.ten_tai_lieu}</span>
+              </div>
+
+              {delBlockInfo?.loading ? (
+                <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-600">
+                  <Loader2 size={14} className="animate-spin text-slate-500" />
+                  Đang kiểm tra dữ liệu liên quan...
+                </div>
+              ) : hasBlockers && delBlockInfo ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-900">
+                  <p className="font-bold">
+                    Tài liệu này đang có dữ liệu liên quan trong hệ thống. Vui lòng xóa theo thứ tự sau:
+                  </p>
+                  <ol className="mt-2 list-decimal space-y-2.5 pl-4 text-xs leading-relaxed">
+                    {delBlockInfo.formInstanceCount > 0 && (
+                      <li>
+                        <div>
+                          Xóa{" "}
+                          <span className="font-bold">{delBlockInfo.formInstanceCount}</span>{" "}
+                          hồ sơ thực hiện đang sử dụng biểu mẫu này trong mục{" "}
+                          <span className="font-bold">Thực hiện hồ sơ ISO</span> (lịch sử thao tác của từng hồ sơ sẽ tự động xóa theo).
+                        </div>
+                        {delBlockInfo.formInstances.length > 0 && (
+                          <ul className="mt-1.5 space-y-1 rounded-lg border border-amber-200/80 bg-white/70 p-2">
+                            {delBlockInfo.formInstances.map((inst) => (
+                              <li key={inst.id} className="flex items-center justify-between gap-2 text-[11px]">
+                                <Link
+                                  href={`/dashboard/iso/forms/${inst.id}`}
+                                  onClick={closeDeleteModal}
+                                  className="truncate font-semibold text-amber-950 underline decoration-amber-400 underline-offset-2 hover:text-brand-700"
+                                >
+                                  {inst.tieu_de}
+                                </Link>
+                                <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  {FORM_INSTANCE_STATUS_LABEL[inst.trang_thai as IsoFormInstanceStatus] ?? inst.trang_thai}
+                                </span>
+                              </li>
+                            ))}
+                            {delBlockInfo.formInstanceCount > delBlockInfo.formInstances.length && (
+                              <li className="text-[11px] font-medium text-amber-800">
+                                … và {delBlockInfo.formInstanceCount - delBlockInfo.formInstances.length} hồ sơ khác
+                              </li>
+                            )}
+                          </ul>
+                        )}
+                        <Link
+                          href="/dashboard/iso/forms"
+                          onClick={closeDeleteModal}
+                          className="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                        >
+                          Mở mục Thực hiện hồ sơ ISO
+                          <ExternalLink size={12} />
+                        </Link>
+                      </li>
+                    )}
+
+                    {delBlockInfo.distributionCount > 0 && (
+                      <li>
+                        <div>
+                          Thu hồi toàn bộ{" "}
+                          <span className="font-bold">{delBlockInfo.distributionCount}</span>{" "}
+                          lượt phân phối của tài liệu này tại tab <span className="font-bold">Phân phối</span>.
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeDeleteModal()
+                            setActiveTab("distribution")
+                          }}
+                          className="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                        >
+                          Mở tab Phân phối
+                        </button>
+                      </li>
+                    )}
+
+                    <li>
+                      Quay lại danh sách <span className="font-bold">Tài liệu ISO</span> và bấm{" "}
+                      <span className="font-bold">Xóa</span> tài liệu này.
+                    </li>
+                  </ol>
+                </div>
+              ) : (
+                <p className="text-sm text-slate-600">
+                  Hành động này không thể hoàn tác. Tài liệu và file liên quan sẽ bị xóa vĩnh viễn.
+                </p>
+              )}
+
+              {delError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">
+                  {delError}
+                </div>
+              )}
+            </div>
+          </ModalShell>
+        )
+      })()}
 
       {/* Distribution modal chuẩn eOffice */}
       {distributeTarget && factoryId && (

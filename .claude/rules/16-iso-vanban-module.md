@@ -768,3 +768,32 @@ Kế hoạch 5 GĐ: `C:\Users\Software\.claude\plans\lexical-waddling-moonbeam-o
   này khớp `file_goc_url` + mẫu có QR; thay file ⇒ phải cài đặt lại. Migration đánh dấu sẵn tài liệu không còn Nháp/Trả về.
   Khung QR của mẫu = VÙNG CHO PHÉP (tối thiểu 12 mm, không giới hạn trên); lúc ký Soạn thảo QR vuông 12–25 mm đặt giữa vùng,
   chỉ kéo / co giãn TRONG vùng (`qrConfig.region`, viền nét đứt). Thay quy tắc GĐ1b "ép ô QR ≤ 25 mm ở màn cài đặt".
+
+## Quy tắc xem thống nhất ISO + Văn bản (2026-12-15, chờ chạy migration 20261277 + test tay)
+Nguồn DUY NHẤT: `src/lib/doc-access/rules.ts` (thuần) ↔ SQL `20261277_doc_access_unified.sql` — sửa 1 nơi phải sửa nơi kia.
+- Toàn nhà máy: admin | `iso.forms.view_all` | Ban TỔNG giám đốc (TGĐ / Phó TGĐ, `doc_viewer_is_top_board`). GĐ / Phó GĐ nhà
+  máy = lãnh đạo phòng ban. `IsoViewerScope.isBoardLeader` nay CHỈ là Ban TGĐ.
+- Tài liệu ISO gốc: như cũ (`canSeeIsoDocInLibrary`) + được phân phối luôn xem được.
+- Hồ sơ đã điền (phiếu hệ thống + hồ sơ thực hiện lập tay): cùng phòng ban (hồ sơ lập tay theo `phong_ban` biểu mẫu gốc) | tham
+  gia | được phân phối. `iso.view_library` KHÔNG còn mở phiếu hệ thống phòng khác (lỗi chot1981 thấy cả 75 phiếu NMCB).
+- Văn bản: như 20260916 + Ban TGĐ.
+- "Được phân phối cho tôi": tab ISO `/dashboard/iso/kho` + tab Văn bản `?tab=mine` (`MyDistributionsView`, API
+  `/api/distribution/mine` — chỉ dòng của chính người gọi, kèm người phân phối / ghi chú / vai trò / hạn). Tab "Phân phối" cũ chỉ
+  để theo dõi; người không quản lý chỉ thấy lượt giao cho mình hoặc do mình phân phối. Nút trong tab đổi tên "Chỉ lượt giao cho tôi".
+- Hồ sơ thực hiện: quyền xem chi tiết / tải file kiểm ở máy chủ (`api/iso/_lib/form-instance-access.ts`, route `forms/[id]/access`).
+- Kiểm: `node --experimental-strip-types --env-file=.env.local scripts/check-doc-access.mjs --user=<username>` (chỉ đọc).
+
+## Sửa sau test 20261277 + màn ký chậm (2026-12-15, chờ test tay, không migration)
+- Route tải file khớp quy tắc thống nhất: `api/iso/documents/[id]/file-url` dùng `canOpenIsoDocFile` (rules.ts — nháp / đang ký
+  chỉ người tham gia cả bộ; có hiệu lực cần quyền kho HOẶC iso.forms.create / view_all để mở biểu mẫu gốc; hết hiệu lực cần
+  view_het_hieu_luc; được phân phối tài liệu / tài liệu cha luôn mở). `api/documents/[id]/file-url` dùng `canViewVanBan` (công khai ⇒
+  cùng phòng; trước chỉ cùng nhà máy — chú thích cũ "RLS công khai chỉ đòi factory" đã lỗi thời từ 20260915). Tìm kiếm Văn bản + AI
+  `query_van_ban` thêm Ban TGĐ.
+- Màn ký chậm — nguyên nhân đo thật: pdf-lib nhúng NGUYÊN `TimesNewRoman.ttf` 1,15 MB ở MỖI lượt ký (jsPDF thì tự rút gọn font, không
+  phải thủ phạm) ⇒ file ký 2–4 MB. Nay dùng font rút gọn `public/fonts/TimesNewRoman-VN.ttf` (230 KB) + `NotoSans-VN.ttf` (172 KB, cho
+  generate-pdf), tạo bằng `python scripts/build-subset-fonts.py` (đổi font gốc ⇒ chạy lại). Kiểm 2 lượt ký: 1.980 KB → 410 KB, đủ dấu.
+  Ký tự mới in lên PDF nằm ngoài dải của script ⇒ thêm dải rồi chạy lại. File đã ký trước đó bất biến.
+- Modal ký ISO hàng loạt tải các file của bộ song song (tối đa 3), thumbnail chạy sau khi trang chính vẽ xong. Màn ký chung `ky/[id]`
+  nạp sẵn pdf.js khi mở trang, ảnh trang xuất JPEG 0,92 thay PNG.
+- Chưa làm: bucket `signing-documents` vẫn PUBLIC (file ký Bảo trì / Đề nghị mua / F11-F12) — `ky/[id]` đọc thẳng URL public; chuyển
+  private cần đổi luồng xem qua route token.

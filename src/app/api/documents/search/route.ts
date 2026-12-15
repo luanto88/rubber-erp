@@ -108,7 +108,11 @@ export async function POST(req: NextRequest) {
     // ── Lọc phân quyền xem văn bản (Công khai theo phòng ban + Hạn chế theo người tham gia) ──
     const rows = (results || []) as { id: string }[]
     let visible = rows
-    if (rows.length && !isAdmin) {
+    // Ban Tổng giám đốc xem được mọi văn bản như admin (RLS 20261277, src/lib/doc-access/rules.ts).
+    const { data: isTopBoard } = rows.length && !isAdmin
+      ? await supabaseAdmin.rpc("doc_viewer_is_top_board", { p_user_id: authUserId })
+      : { data: false }
+    if (rows.length && !isAdmin && isTopBoard !== true) {
       const { resolveUserDeptCode } = await import("@/lib/documents-dept")
       const userDeptCode = await resolveUserDeptCode(supabaseAdmin, {
         department: profile.department as string | null,
