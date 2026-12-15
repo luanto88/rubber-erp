@@ -529,22 +529,37 @@ export default function ProductPredictPage() {
     [histFrom, histTo, histNgans, histCsr, histKind, lineFilter],
   );
 
+  // Số thứ tự lượt tải: đổi dây chuyền / bộ lọc ⇒ bỏ phản hồi của lượt cũ (về muộn từng đè danh sách mới,
+  // làm tab Mủ nước hiện thoáng đợt của ngăn Mủ tạp).
+  const histSeqRef = useRef(0);
   const loadHistory = useCallback(
     async (fid: string, append = false) => {
+      const seq = ++histSeqRef.current;
       setBatchesLoading(true);
       setBatchesError(null);
+      if (!append) {
+        setBatches([]);
+        setBatchesHasMore(false);
+      }
       try {
         const offset = append ? batchesRef.current.length : 0;
         const res = await withFreshTok((t) => loadPredictionBatches(t, fid, { ...histFilter, offset, limit: HISTORY_PAGE }));
+        if (seq !== histSeqRef.current) return;
         setBatches((prev) => (append ? [...prev, ...res.rows] : res.rows));
         setBatchesHasMore(res.hasMore);
       } catch (err) {
+        if (seq !== histSeqRef.current) return;
         setBatchesError(err instanceof Error ? err.message : "Không tải được lịch sử dự đoán.");
       } finally {
-        setBatchesLoading(false);
+        if (seq === histSeqRef.current) setBatchesLoading(false);
       }
     },
     [histFilter],
+  );
+  // Lưới an toàn: chỉ hiện đợt đúng dây chuyền đang xem (cùng quy tắc lọc ở server — null ⇒ Mủ tạp).
+  const lineBatches = useMemo(
+    () => batches.filter((b) => ((b.day_chuyen || "").toLowerCase().includes("nước") ? "Mủ nước" : "Mủ tạp") === lineFilter),
+    [batches, lineFilter],
   );
 
   const loadClosed = useCallback(async (fid: string) => {
@@ -1248,6 +1263,8 @@ export default function ProductPredictPage() {
               onClick={() => {
                 if (dc === lineFilter) return;
                 setLineFilter(dc);
+                setBatches([]);
+                setBatchesHasMore(false);
                 setSelectedNganIds([]);
                 setLoaiCsr("");
                 setBoc("");
@@ -1975,7 +1992,7 @@ export default function ProductPredictPage() {
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-600">Loại CSR</label>
               <FilterMultiSelect
-                options={[...new Set([...csrOptions, ...batches.map((b) => b.loai_csr)])]}
+                options={[...new Set([...csrOptions, ...lineBatches.map((b) => b.loai_csr)])]}
                 selected={histCsr}
                 onChange={setHistCsr}
                 placeholder="Tất cả"
@@ -2043,12 +2060,12 @@ export default function ProductPredictPage() {
                       </tr>
                     ) : null}
                   </>
-                ) : batches.length === 0 && batchesLoading ? (
+                ) : lineBatches.length === 0 && batchesLoading ? (
                   <ListState kind="loading" asRow colSpan={7} />
-                ) : batches.length === 0 ? (
+                ) : lineBatches.length === 0 ? (
                   <ListState kind="empty" message="Chưa có đợt dự đoán nào khớp bộ lọc." asRow colSpan={7} />
                 ) : (
-                  batches.map((batch) => (
+                  lineBatches.map((batch) => (
                     <ExpandableRow
                       key={batch.id}
                       expanded={expandedBatchId === batch.id}

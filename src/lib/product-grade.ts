@@ -202,13 +202,12 @@ export async function loadGradeConfigWith(client: SupabaseClient, factoryId: str
   if (!factoryId) return defaultGradeConfig()
   let prefix: CsrPrefix = "CSR"
   try {
-    const { data: f } = await client.from("factories").select("name, prefix").eq("id", factoryId).maybeSingle()
+    // 2 truy vấn độc lập ⇒ chạy song song (màn quét gọi mỗi lần tra kiện).
+    const [{ data: f }, { data, error }] = await Promise.all([
+      client.from("factories").select("name, prefix").eq("id", factoryId).maybeSingle(),
+      client.from("product_grade_types").select(GRADE_SELECT).eq("factory_id", factoryId).order("sort_order"),
+    ])
     prefix = resolveFactoryPrefix(f?.prefix, f?.name)
-    const { data, error } = await client
-      .from("product_grade_types")
-      .select(GRADE_SELECT)
-      .eq("factory_id", factoryId)
-      .order("sort_order")
     if (error) console.warn("[grade] dùng quy tắc mặc định:", error.message)
     return buildGradeConfig(data, !!error, prefix)
   } catch (e) {

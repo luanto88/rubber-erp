@@ -1042,3 +1042,18 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 - Ô "Ghi chú" khi quét nhớ 5 ghi chú gần nhất theo tài khoản (`localStorage confirm_note_recent:{uid}`), chip chạm = điền, × = bỏ.
 - Trần hồ Mủ nước 105% QK (dự đoán + quét + RPC gửi nháp) — `LATEX_TANK_CAP_RATIO` (`product-prediction-3tier.ts`) khớp SQL 20261270.
 - PDF chi tiết lô: dòng `lots.ghi_chu` ghi "Mã nguồn gốc". F11 / F12 giữ cột "Ghi chú" theo mẫu giấy ISO.
+
+## 4.36. Sửa sau test Mủ nước 2026-12-16 (Đợt 1, không migration)
+- Dự đoán số lô → Lịch sử: đổi dây chuyền xoá danh sách ngay + bỏ phản hồi của lượt tải cũ (`histSeqRef`) + lọc thêm ở
+  client theo `day_chuyen` của đợt (`lineBatches`) — trước đây tab Mủ nước hiện thoáng đợt ngăn Mủ tạp. Dữ liệu đợt không lệch.
+- Kết thúc ca (màn quét): dây chuyền của lần kết thúc ca tính TRƯỚC (`resolveEndShiftLine`: kiện quét gần nhất → nháp mới
+  nhất → dây chuyền đầu tiên), dùng chung cho cảnh báo nháp chưa gửi, lô dở dang và F09. `checkIncompleteLotsForDay(…,
+  dayChuyen)` chỉ giữ lô đúng dây chuyền (`lots.day_chuyen || dayChuyenForCsr`), mỗi dòng `02cs/26 · 35 kg · CV50 — Kiện C, D`.
+- Màn quét nhanh hơn (đo bằng `scripts/measure-confirm-lookup.mjs`, mỗi request ~210 ms từ máy văn phòng): tra kiện
+  1,6 s → 0,45 s; danh sách hồ 1,15 s → 0,44 s; cảnh báo lô dở dang 0,9 s → 0,23 s. Cách làm: ngăn đã biết tra cùng vòng
+  với giao dịch; `loadLatexTankBalancesServer` 3 truy vấn song song, giao dịch join `lots(ma_lo, loai_csr)` (bỏ 2 vòng tuần
+  tự); `loadGradeConfigWith` 2 truy vấn song song; `loadGradeConfigServer` cache 60 giây theo nhà máy (sửa Quy cách chủng
+  loại có hiệu lực ở màn quét sau ≤ 60 s); danh sách ngăn/hồ chọn tay tải nền, form hiện ngay. Kết quả tra giống hệt bản cũ.
+- F09: cột Loại CSR 15 → 19 mm (tổng vẫn 182 mm), cột Lô số + Loại CSR co chữ luôn 1 dòng. Bản cứng cũ bất biến.
+- CHƯA LÀM (đã chốt với người dùng): Đợt 2 chặn ngày SX lùi (chỉ admin nhập bù, mốc 05:00) và Đợt 3 gửi kiện theo công suất
+  — `.claude/plans/ban-giao-man-quet-dot2-3-2026-12-16.md`.

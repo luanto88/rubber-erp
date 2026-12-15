@@ -158,7 +158,8 @@ type PdfWithTable = jsPDF & { lastAutoTable?: { finalY: number } };
 // chung cho cả bảng chi tiết từng ca lẫn bảng "Tổng hợp" bên dưới để các bảng thẳng cột với nhau.
 // Thêm cột "Ngăn SX" (2026-07-13) vì 1 lô/kiện có thể sản xuất từ nhiều ngăn khác nhau; nếu 1
 // dòng gộp nhiều giao dịch dùng khác ngăn, cột này hiện đủ tất cả (cách nhau ", ").
-const COLUMN_WIDTHS = [24, 15, 12, 16, 36, 20, 34, 25];
+// 2026-12-16: Loại CSR 15 → 19 mm ("CSRCV60" từng xuống dòng "CSRCV6 / 0"), tổng vẫn 182 mm.
+const COLUMN_WIDTHS = [22, 19, 12, 16, 35, 20, 33, 25];
 const NGAN_COL_INDEX = 6;
 const TRUC_CA_COL_INDEX = 7;
 const columnStyles = {
@@ -386,6 +387,11 @@ function renderCaSection(
       }
       if (hookData.column.index === 4) {
         fitOneLine(bocWidth, false);
+        return;
+      }
+      // Lô số + Loại CSR luôn 1 dòng (co chữ theo bề rộng ô, trừ đệm 2 bên).
+      if (hookData.column.index === 0 || hookData.column.index === 1) {
+        fitOneLine(COLUMN_WIDTHS[hookData.column.index] - bodyStyles.cellPadding * 2, false);
         return;
       }
       if (hookData.column.index === TRUC_CA_COL_INDEX) {

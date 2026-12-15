@@ -127,6 +127,11 @@ import { dayChuyenForCsr } from "@/lib/product-lot-config";
 
 const LAST_CA_STORAGE_KEY = "product_confirm_last_ca";
 
+/** Loại bành hiển thị kiểu Việt Nam: 35 → "35", 33.33 → "33,33". */
+function formatBanhKg(v: number): string {
+  return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100).replace(".", ",");
+}
+
 /** Dây chuyền của kiện quét gần nhất trong lịch sử ca (chỉ nhận dây chuyền có trong `lines`). */
 function lastScannedLine(history: ShiftHistoryEntry[], lines: string[]): string | null {
   const latest = [...history]
@@ -340,6 +345,9 @@ export default function ConfirmKienProductionPage() {
     "confirm",
   );
   const [endShiftIncomplete, setEndShiftIncomplete] = useState<LotCompletenessWarning[]>([]);
+  // Dây chuyền của lần "Kết thúc ca" đang mở — tính 1 lần lúc bấm Xác nhận, dùng chung cho cảnh báo nháp /
+  // lô dở dang lẫn phiếu F09 (trước đây cảnh báo dở dang không lọc dây chuyền ⇒ Mủ nước lẫn lô Mủ tạp).
+  const [endShiftLine, setEndShiftLine] = useState<string | null>(null);
   const [endShiftReportPreview, setEndShiftReportPreview] = useState<ShiftReportBundle | null>(null);
   const [endShiftGenerating, setEndShiftGenerating] = useState(false);
   const [endShiftError, setEndShiftError] = useState<string | null>(null);
@@ -938,8 +946,13 @@ export default function ConfirmKienProductionPage() {
                 ),
               );
             } else {
-              const ngans = await loadActiveNgansForFactory(factoryId, result.dayChuyen);
-              if (alive) setActiveNgans(ngans);
+              // Tải nền — không giữ spinner chờ danh sách ngăn (2026-12-16: màn quét chậm).
+              setActiveNgans([]);
+              void loadActiveNgansForFactory(factoryId, result.dayChuyen)
+                .then((ngans) => {
+                  if (alive) setActiveNgans(ngans);
+                })
+                .catch(() => {});
             }
           }
         }
@@ -1569,21 +1582,42 @@ export default function ConfirmKienProductionPage() {
   const openEndShiftModal = () => {
     setEndShiftPhase("confirm");
     setEndShiftIncomplete([]);
+    setEndShiftLine(null);
     setEndShiftReportPreview(null);
     setEndShiftError(null);
     setEndShiftConfirmOpen(true);
   };
 
-  const proceedGenerateEndShiftReport = async () => {
+  // F09 tách dây chuyền: "Kết thúc ca" in phiếu của dây chuyền có kiện quét gần nhất trong ca (lịch sử ca
+  // đang hiển thị) → dây chuyền của nháp chưa gửi mới nhất → dây chuyền đầu tiên có dữ liệu.
+  const resolveEndShiftLine = async (): Promise<string> => {
+    if (endShiftLine) return endShiftLine;
+    let line: string | null = null;
+    try {
+      const info = await loadShiftReportLines(factoryId as string, historyNgay);
+      line = lastScannedLine(history, info.lines);
+      if (!line) {
+        const latestDraft = [...pendingDrafts].sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))[0];
+        if (latestDraft) line = latestDraft.dayChuyen || dayChuyenForCsr(latestDraft.loaiCsr);
+      }
+      if (!line) line = info.lines[0] || null;
+    } catch {
+      line = null;
+    }
+    const resolved = line || "Mủ tạp";
+    setEndShiftLine(resolved);
+    return resolved;
+  };
+
+  const draftLineOf = (d: ConfirmDraftRow) => d.dayChuyen || dayChuyenForCsr(d.loaiCsr);
+
+  const proceedGenerateEndShiftReport = async (lineArg?: string) => {
     if (!factoryId) return;
     setEndShiftGenerating(true);
     setEndShiftError(null);
     try {
-      // F09 tách dây chuyền: "Kết thúc ca" in phiếu của dây chuyền có kiện quét gần nhất trong ca (lịch sử ca
-      // đang hiển thị); không xác định được ⇒ dây chuyền đầu tiên có dữ liệu.
-      const info = await loadShiftReportLines(factoryId, historyNgay);
-      const lastLine = lastScannedLine(history, info.lines);
-      const shift = await loadShiftReport(factoryId, historyNgay, lastLine || info.lines[0] || "Mủ tạp");
+      const line = lineArg || (await resolveEndShiftLine());
+      const shift = await loadShiftReport(factoryId, historyNgay, line);
       if (shift.sections.length === 0) {
         setEndShiftError(tt("endShiftNoData"));
         setEndShiftPhase("confirm");
@@ -1614,14 +1648,15 @@ export default function ConfirmKienProductionPage() {
     setEndShiftGenerating(true);
     setEndShiftError(null);
     try {
-      const incomplete = await checkIncompleteLotsForDay(factoryId, historyNgay);
+      const line = await resolveEndShiftLine();
+      const incomplete = await checkIncompleteLotsForDay(factoryId, historyNgay, {}, line);
       if (incomplete.length > 0) {
         setEndShiftIncomplete(incomplete);
         setEndShiftPhase("warning");
         setEndShiftGenerating(false);
         return;
       }
-      await proceedGenerateEndShiftReport();
+      await proceedGenerateEndShiftReport(line);
     } catch (err) {
       setEndShiftError(err instanceof Error ? err.message : tt("endShiftReportError"));
       setEndShiftGenerating(false);
@@ -1649,7 +1684,10 @@ export default function ConfirmKienProductionPage() {
     // Mục "Kết thúc ca nên cảnh báo còn nháp chưa gửi": dùng lại state pendingDrafts đã được Hub
     // tự tải (view vẫn là "hub" trong lúc modal này mở) — nếu còn nháp, chặn lại ở giai đoạn riêng
     // trước khi kiểm tra lô dở dang, để tránh xuất phiếu thiếu dữ liệu do quên gửi.
-    if (pendingDrafts.length > 0) {
+    setEndShiftGenerating(true);
+    const line = await resolveEndShiftLine();
+    setEndShiftGenerating(false);
+    if (pendingDrafts.some((d) => draftLineOf(d) === line)) {
       setEndShiftPhase("pendingDrafts");
       return;
     }
@@ -1665,7 +1703,7 @@ export default function ConfirmKienProductionPage() {
       const result = await submitConfirmDraftBatch(
         (await getFreshAuthSession())?.access_token ?? null,
         factoryId,
-        pendingDrafts.map((d) => d.id),
+        pendingDrafts.filter((d) => !endShiftLine || draftLineOf(d) === endShiftLine).map((d) => d.id),
       );
       if (!result.success) {
         setEndShiftError(result.error);
@@ -2598,7 +2636,8 @@ export default function ConfirmKienProductionPage() {
           generating={endShiftGenerating}
           error={endShiftError}
           incomplete={endShiftIncomplete}
-          pendingDrafts={pendingDrafts}
+          line={endShiftLine}
+          pendingDrafts={pendingDrafts.filter((d) => !endShiftLine || draftLineOf(d) === endShiftLine)}
           reportPreview={endShiftReportPreview}
           onCancel={() => {
             if (endShiftGenerating) return;
@@ -2608,7 +2647,7 @@ export default function ConfirmKienProductionPage() {
           onConfirm={handleEndShiftFirstConfirm}
           onSendDraftsAndContinue={handleEndShiftSendDraftsAndContinue}
           onIgnoreDraftsAndContinue={handleEndShiftIgnoreDraftsAndContinue}
-          onProceedAnyway={proceedGenerateEndShiftReport}
+          onProceedAnyway={() => void proceedGenerateEndShiftReport(endShiftLine || undefined)}
           onFinish={handleFinishEndShift}
         />
       )}
@@ -3327,6 +3366,7 @@ function EndShiftConfirmModal({
   generating,
   error,
   incomplete,
+  line,
   pendingDrafts,
   reportPreview,
   onCancel,
@@ -3341,6 +3381,7 @@ function EndShiftConfirmModal({
   generating: boolean;
   error: string | null;
   incomplete: LotCompletenessWarning[];
+  line: string | null;
   pendingDrafts: ConfirmDraftRow[];
   reportPreview: ShiftReportBundle | null;
   onCancel: () => void;
@@ -3442,14 +3483,20 @@ function EndShiftConfirmModal({
             <div className="flex items-start gap-2">
               <AlertTriangle size={20} className="mt-0.5 shrink-0 text-amber-500" />
               <h3 className="text-base font-extrabold text-slate-800">
-                {tt("endShiftIncompleteTitle", { count: incomplete.length })}
+                {line
+                  ? tt("endShiftIncompleteTitleLine", {
+                      count: incomplete.length,
+                      line: line === "Mủ nước" ? tt("lineMuNuoc") : line === "Mủ tạp" ? tt("lineMuTap") : line,
+                    })
+                  : tt("endShiftIncompleteTitle", { count: incomplete.length })}
               </h3>
             </div>
             <p className="mt-2 text-sm text-slate-500">{tt("endShiftIncompleteBody")}</p>
             <div className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-xl border border-amber-200 bg-amber-50 p-2.5">
               {incomplete.map((w) => (
-                <div key={w.maLo} className="text-xs font-semibold text-amber-800">
-                  {w.maLo} — {tt("kienLabel")} {w.missingKien.join(", ")}
+                <div key={w.lotId} className="text-xs font-semibold text-amber-800">
+                  <span className="font-bold">{w.maLo}</span> · {formatBanhKg(w.loaiBanh)} kg ·{" "}
+                  {w.loaiCsr.replace(/^(CSR|SVR)/i, "")} — {tt("kienLabel")} {w.missingKien.join(", ")}
                 </div>
               ))}
             </div>
