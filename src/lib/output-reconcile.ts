@@ -1,0 +1,1339 @@
+import ExcelJS from "exceljs"
+import type { ParsedOutputReport, ParsedSlTruckRow } from "@/lib/output-parser"
+import {
+  buildLoThuHoach,
+  calcManhattanKm,
+  getAllowedDoi,
+  resolveTripDoiNhos,
+  type DiemGN,
+} from "@/lib/dispatch-master"
+import { normalizeDateInput } from "@/lib/date-utils"
+import {
+  buildProductionRecordKey,
+  resolveVehicleTrip,
+} from "@/app/dashboard/output/_components/output-types"
+
+export type ReconcileLine = "Mủ tạp" | "Mủ nước"
+
+export type LatexMatKey = "mn" | "ct" | "dct" | "dkt" | "dt"
+
+export const LATEX_MATERIAL_KEYS: readonly LatexMatKey[] = ["mn", "ct", "dct", "dkt", "dt"]
+
+export interface AddedWeightRow {
+  id: string
+  ngay?: string
+  raw_xe: string
+  base_xe: string
+  doi_raw: string
+  doi: number | null
+  doi_nho: string | null
+  ref_dct_tuoi?: number
+  ref_dt_tuoi?: number
+  add_mn_tuoi: number
+  add_ct_tuoi: number
+  add_dct_tuoi: number
+  add_dkt_tuoi: number
+  add_dt_tuoi: number
+  source: "ocr" | "excel" | "manual"
+}
+
+export interface AddedRowValidation {
+  id: string
+  unknownDoiNho: boolean
+  invalidVehicle: boolean
+  zeroAdded: boolean
+  message: string
+}
+
+export interface TeamCrossDiff {
+  doi: number
+  ctyDry: number
+  doiDry: number
+  ctyDctTuoi: number
+  doiDctTuoi: number
+  diffDry: number
+  matched: boolean
+}
+
+export interface CrossCheckResult {
+  hasCompanyFile: boolean
+  dateMismatch: boolean
+  ctyDate: string
+  doiDate: string
+  thuMuaDry: number
+  companyTotalDry: number
+  detailTotalDry: number
+  teamDiffs: TeamCrossDiff[]
+  allMatched: boolean
+}
+
+export interface DispatchEntryLite {
+  id: string
+  ngay: string
+  day_chuyen?: string | null
+  trang_thai_duyet?: string | null
+  rows: Record<string, unknown>[]
+}
+
+export interface ReconciledRow extends ParsedSlTruckRow {
+  uid: string
+  is_phantom: boolean
+  ghi_chu: string
+  source_added_id?: string
+  doi_nho_hint?: string | null
+  line: ReconcileLine
+  dispatch_entry_id: string | null
+  dispatch_row_uid: string | null
+  tai_xe: string
+  diem_gn: string[]
+  status: "match_ready" | "auto_patch" | "needs_input" | "warn_duplicate" | "error_blocking"
+  warnings: string[]
+  blockingErrors: string[]
+  selected: boolean
+}
+
+export type DispatchPatchKind =
+  | "swap_vehicle"
+  | "update_trip"
+  | "add_real_trip"
+  | "add_phantom_trip"
+
+export interface DispatchPatchItem {
+  id: string
+  kind: DispatchPatchKind
+  target_entry_id: string | null
+  line: ReconcileLine
+  target_row_uid?: string
+  source_row_uid?: string
+  old_so_xe?: string
+  so_xe: string
+  chuyen: number
+  doi: number | null
+  doi_nho_hint?: string | null
+  tai_xe: string
+  diem_gn: string[]
+  phien: string[]
+  stops_detail?: Array<{ diem: string; phien: string[] }> | null
+  lo_trinh: string[]
+  so_km: number
+  ghi_chu: string
+  needs_manual_route: boolean
+  reason: string
+  enabled: boolean
+  linked_output_uid: string
+}
+
+export interface PatchOverride {
+  so_xe?: string
+  tai_xe?: string
+  diem_gn?: string[]
+  chuyen?: number
+  enabled?: boolean
+}
+
+export interface ReconcileResult {
+  rows: ReconciledRow[]
+  patches: DispatchPatchItem[]
+  addedValidations: AddedRowValidation[]
+  hasBlockingErrors: boolean
+  hasUnknownDoiNho: boolean
+  hasUnresolvedManualRoute: boolean
+  realCount: number
+  phantomCount: number
+  totalRealDry: number
+  totalPhantomDry: number
+  totalCombinedDry: number
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100
+}
+
+export function normalizeVehicleBase(raw: string): string {
+  return String(raw || "").trim().toUpperCase().replace(/^0+(\d)/, "$1")
+}
+
+/**
+ * Chuẩn hóa chuỗi Đội / Đội nhỏ từ bảng Số thêm vô:
+ * - "3,4" / "3.4" -> { doi: 3, doi_nho: "3.4" }
+ * - "1" / "Đội 1" -> { doi: 1, doi_nho: null }
+ */
+export function parseDoiOrDoiNho(raw: string): { doi: number | null; doi_nho: string | null } {
+  const s = String(raw || "").trim().replace(",", ".")
+  if (!s) return { doi: null, doi_nho: null }
+
+  const smallMatch = s.match(/^(?:đội\s*)?(\d+)\.(\d+)$/i)
+  if (smallMatch) {
+    const major = parseInt(smallMatch[1], 10)
+    const minor = parseInt(smallMatch[2], 10)
+    if (major >= 0 && major <= 20) {
+      return { doi: major, doi_nho: `${major}.${minor}` }
+    }
+  }
+
+  const majorMatch = s.match(/^(?:đội\s*)?(\d+)$/i)
+  if (majorMatch) {
+    const major = parseInt(majorMatch[1], 10)
+    if (major >= 0 && major <= 20) {
+      return { doi: major, doi_nho: null }
+    }
+  }
+
+  return { doi: null, doi_nho: null }
+}
+
+export function validateAddedRows(
+  addedRows: AddedWeightRow[],
+  deliveryPoints: DiemGN[],
+): AddedRowValidation[] {
+  const validDoiNhos = new Set(
+    deliveryPoints.map((p) => (p.doi_nho || "").trim()).filter(Boolean),
+  )
+
+  return addedRows.map((r) => {
+    const msgs: string[] = []
+    let unknownDoiNho = false
+    if (r.doi_nho && validDoiNhos.size > 0 && !validDoiNhos.has(r.doi_nho)) {
+      unknownDoiNho = true
+      msgs.push(`Đội nhỏ "${r.doi_nho}" lạ (không có trong danh mục Điều xe)`)
+    }
+    const invalidVehicle = !normalizeVehicleBase(r.base_xe || r.raw_xe)
+    if (invalidVehicle) msgs.push("Thiếu số xe")
+
+    const addedSum =
+      (r.add_mn_tuoi || 0) +
+      (r.add_ct_tuoi || 0) +
+      (r.add_dct_tuoi || 0) +
+      (r.add_dkt_tuoi || 0) +
+      (r.add_dt_tuoi || 0)
+    const zeroAdded = addedSum <= 0
+    if (zeroAdded) msgs.push("Số thêm vô = 0")
+
+    return {
+      id: r.id,
+      unknownDoiNho,
+      invalidVehicle,
+      zeroAdded,
+      message: msgs.join("; "),
+    }
+  })
+}
+
+export function crossCheckCompanyVsTeam(
+  slDoi: ParsedOutputReport | null,
+  slCty: ParsedOutputReport | null,
+): CrossCheckResult {
+  const doiRows = slDoi?.rows || []
+  const detailTotalDry = round2(doiRows.reduce((s, r) => s + (r.tong_kho || 0), 0))
+
+  if (!slCty) {
+    return {
+      hasCompanyFile: false,
+      dateMismatch: false,
+      ctyDate: "",
+      doiDate: slDoi?.detectedDate || "",
+      thuMuaDry: 0,
+      companyTotalDry: 0,
+      detailTotalDry,
+      teamDiffs: [],
+      allMatched: true,
+    }
+  }
+
+  const doiAgg = new Map<number, { dry: number; dctTuoi: number }>()
+  for (const r of doiRows) {
+    const cur = doiAgg.get(r.doi) || { dry: 0, dctTuoi: 0 }
+    cur.dry = round2(cur.dry + (r.tong_kho || 0))
+    cur.dctTuoi = round2(cur.dctTuoi + (r.dct_tuoi || 0))
+    doiAgg.set(r.doi, cur)
+  }
+
+  const teamMap = new Map<number, { ctyDry: number; ctyDctTuoi: number }>()
+  for (const t of slCty.teamSummaries || []) {
+    teamMap.set(t.doi, { ctyDry: t.tong_kho || 0, ctyDctTuoi: t.dct_tuoi || 0 })
+  }
+
+  const allDois = [...new Set([...teamMap.keys(), ...doiAgg.keys()])].sort((a, b) => a - b)
+  const teamDiffs: TeamCrossDiff[] = allDois.map((doi) => {
+    const cty = teamMap.get(doi) || { ctyDry: 0, ctyDctTuoi: 0 }
+    const d = doiAgg.get(doi) || { dry: 0, dctTuoi: 0 }
+    const diffDry = round2(cty.ctyDry - d.dry)
+    return {
+      doi,
+      ctyDry: round2(cty.ctyDry),
+      doiDry: round2(d.dry),
+      ctyDctTuoi: round2(cty.ctyDctTuoi),
+      doiDctTuoi: round2(d.dctTuoi),
+      diffDry,
+      matched: Math.abs(diffDry) <= 0.5,
+    }
+  })
+
+  const ctyDate = slCty.detectedDate || ""
+  const doiDate = slDoi?.detectedDate || ""
+  const dateMismatch = Boolean(ctyDate && doiDate && ctyDate !== doiDate)
+  const allMatched = !dateMismatch && teamDiffs.every((t) => t.matched)
+
+  return {
+    hasCompanyFile: true,
+    dateMismatch,
+    ctyDate,
+    doiDate,
+    thuMuaDry: round2(slCty.thuMuaDry || 0),
+    companyTotalDry: round2(slCty.companyTotalDry || 0),
+    detailTotalDry,
+    teamDiffs,
+    allMatched,
+  }
+}
+
+export function detectRowLine(
+  row: Pick<ParsedSlTruckRow, "mn_tuoi" | "mn_kho" | "ct_tuoi" | "dct_tuoi" | "dkt_tuoi" | "dt_tuoi">,
+): ReconcileLine {
+  const hasMn = (row.mn_tuoi || 0) > 0 || (row.mn_kho || 0) > 0
+  const hasTap =
+    (row.ct_tuoi || 0) > 0 ||
+    (row.dct_tuoi || 0) > 0 ||
+    (row.dkt_tuoi || 0) > 0 ||
+    (row.dt_tuoi || 0) > 0
+  return hasMn && !hasTap ? "Mủ nước" : "Mủ tạp"
+}
+
+export function pickTargetDispatchEntry(
+  entriesForDate: DispatchEntryLite[],
+  line: ReconcileLine,
+): DispatchEntryLite | null {
+  if (entriesForDate.length === 0) return null
+  if (entriesForDate.length === 1) return entriesForDate[0]
+  const exact = entriesForDate.find((e) => (e.day_chuyen || "Mủ tạp") === line)
+  return exact || entriesForDate[0]
+}
+
+interface InternalDispatchTrip {
+  entryId: string
+  line: ReconcileLine
+  rowUid: string
+  rowIdx: number
+  so_xe: string
+  chuyen: number
+  tai_xe: string
+  diem_gn: string[]
+  phien: string[]
+  stops_detail: Array<{ diem: string; phien: string[] }> | null
+  lo_trinh: string[]
+  so_km: number
+  dois: number[]
+  doiNhos: string[]
+  ghi_chu: string
+  isPhantom: boolean
+}
+
+function parseDispatchTripList(
+  entriesForDate: DispatchEntryLite[],
+  deliveryPoints: DiemGN[],
+): InternalDispatchTrip[] {
+  const trips: InternalDispatchTrip[] = []
+  for (const entry of entriesForDate) {
+    const entryLine: ReconcileLine = entry.day_chuyen === "Mủ nước" ? "Mủ nước" : "Mủ tạp"
+    const rows = Array.isArray(entry.rows) ? entry.rows : []
+    rows.forEach((raw, idx) => {
+      const diem_gn = Array.isArray(raw.diem_gn) ? raw.diem_gn.map(String) : []
+      const phien = Array.isArray(raw.phien) ? raw.phien.map(String) : []
+      const lo_trinh = Array.isArray(raw.lo_trinh) ? raw.lo_trinh.map(String) : []
+      const rawDois = Array.isArray(raw.doi) ? raw.doi.map(Number).filter((n) => n > 0) : []
+      const dois = rawDois.length > 0 ? rawDois : getAllowedDoi(deliveryPoints, diem_gn)
+      const doiNhos = resolveTripDoiNhos(diem_gn, deliveryPoints)
+      const so_xe = normalizeVehicleBase(String(raw.so_xe || ""))
+      if (!so_xe) return
+      const ghi_chu = String(raw.ghi_chu || "").trim()
+      const rowLine: ReconcileLine =
+        raw.day_chuyen === "Mủ nước" ? "Mủ nước" : raw.day_chuyen === "Mủ tạp" ? "Mủ tạp" : entryLine
+      trips.push({
+        entryId: entry.id,
+        line: rowLine,
+        rowUid: String(raw.uid || `${entry.id}_r${idx}`),
+        rowIdx: idx,
+        so_xe,
+        chuyen: Number(raw.chuyen || 1) || 1,
+        tai_xe: String(raw.tai_xe || "").trim(),
+        diem_gn,
+        phien,
+        stops_detail: Array.isArray(raw.stops_detail)
+          ? (raw.stops_detail as Array<{ diem: string; phien: string[] }>)
+          : null,
+        lo_trinh,
+        so_km: Number(raw.so_km || 0) || 0,
+        dois,
+        doiNhos,
+        ghi_chu,
+        isPhantom: ghi_chu.toUpperCase() === "T",
+      })
+    })
+  }
+  return trips
+}
+
+function recalcRowTotalDry(r: Pick<ParsedSlTruckRow, "mn_kho" | "ct_kho" | "dct_kho" | "dkt_kho" | "dt_kho">): number {
+  return round2((r.mn_kho || 0) + (r.ct_kho || 0) + (r.dct_kho || 0) + (r.dkt_kho || 0) + (r.dt_kho || 0))
+}
+
+function buildReconciledMaNguon(r: { doi: number | null; ghi_chu?: string | null }): string {
+  return r.doi === 0 || (r.ghi_chu || "").trim().toUpperCase() === "TM" ? "m" : "cs"
+}
+
+export function reconcileOutputAndDispatch(params: {
+  slDoiRows: ParsedSlTruckRow[]
+  addedRows: AddedWeightRow[]
+  entriesForDate: DispatchEntryLite[]
+  deliveryPoints: DiemGN[]
+  defaultDriverByVehicle: Map<string, string>
+  existingProdKeys: Set<string>
+  overrides?: Record<string, PatchOverride>
+}): ReconcileResult {
+  const {
+    slDoiRows,
+    addedRows,
+    entriesForDate,
+    deliveryPoints,
+    defaultDriverByVehicle,
+    existingProdKeys,
+    overrides = {},
+  } = params
+
+  const addedValidations = validateAddedRows(addedRows, deliveryPoints)
+  const validationById = new Map(addedValidations.map((v) => [v.id, v]))
+
+  const allDispatchTrips = parseDispatchTripList(entriesForDate, deliveryPoints)
+  const vehiclesOfDay = new Set(allDispatchTrips.map((t) => t.so_xe))
+
+  // Chuẩn hóa danh sách dòng từ SL_doi
+  interface WorkingRealRow extends ParsedSlTruckRow {
+    uid: string
+    line: ReconcileLine
+    blockingErrors: string[]
+    warnings: string[]
+  }
+
+  const workingReal: WorkingRealRow[] = slDoiRows.map((inputRow, idx) => {
+    let row = { ...inputRow }
+    if (!row.chuyen_tu_ten) {
+      const resolved = resolveVehicleTrip(row.base_xe || row.raw_xe, vehiclesOfDay)
+      if (resolved.split) {
+        row = {
+          ...row,
+          base_xe: resolved.base_xe,
+          chuyen: resolved.chuyen,
+          chuyen_tu_ten: true,
+        }
+      } else {
+        row.base_xe = normalizeVehicleBase(row.base_xe || row.raw_xe)
+      }
+    } else {
+      row.base_xe = normalizeVehicleBase(row.base_xe || row.raw_xe)
+    }
+
+    return {
+      ...row,
+      uid: `real_${idx}_${row.doi}_${row.base_xe}_${row.chuyen}`,
+      line: detectRowLine(row),
+      blockingErrors: [],
+      warnings: [],
+    }
+  })
+
+  // Step A: Tách dòng thật & dòng khống (T) từ bảng Số thêm vô
+  interface WorkingPhantomRow extends ParsedSlTruckRow {
+    uid: string
+    source_added_id: string
+    doi_nho_hint: string | null
+    line: ReconcileLine
+    blockingErrors: string[]
+    warnings: string[]
+  }
+
+  const workingPhantoms: WorkingPhantomRow[] = []
+  const usedRealIndicesForAdded = new Set<number>()
+
+  for (const added of addedRows) {
+    const addedTotal =
+      (added.add_mn_tuoi || 0) +
+      (added.add_ct_tuoi || 0) +
+      (added.add_dct_tuoi || 0) +
+      (added.add_dkt_tuoi || 0) +
+      (added.add_dt_tuoi || 0)
+    if (addedTotal <= 0) continue
+
+    const vBase = normalizeVehicleBase(added.base_xe || added.raw_xe)
+    if (!vBase) continue
+
+    const vInfo = validationById.get(added.id)
+    const warnings: string[] = []
+    const blockingErrors: string[] = []
+    if (vInfo?.unknownDoiNho) {
+      blockingErrors.push(vInfo.message)
+    }
+
+    // Tìm dòng thật tương ứng trong SL_doi (ưu tiên khớp đúng xe + đội lớn + chưa ghép thêm vô)
+    let matchIdx = workingReal.findIndex(
+      (r, idx) =>
+        !usedRealIndicesForAdded.has(idx) &&
+        r.base_xe === vBase &&
+        (added.doi === null || r.doi === added.doi),
+    )
+    if (matchIdx === -1) {
+      matchIdx = workingReal.findIndex(
+        (r) => r.base_xe === vBase && (added.doi === null || r.doi === added.doi),
+      )
+    }
+    if (matchIdx === -1) {
+      matchIdx = workingReal.findIndex((r) => r.base_xe === vBase)
+    }
+
+    if (matchIdx >= 0) {
+      usedRealIndicesForAdded.add(matchIdx)
+      const real = workingReal[matchIdx]
+
+      const splitMat = (
+        tuoiKey: "mn_tuoi" | "ct_tuoi" | "dct_tuoi" | "dkt_tuoi" | "dt_tuoi",
+        drcKey: "mn_drc" | "ct_drc" | "dct_drc" | "dkt_drc" | "dt_drc",
+        khoKey: "mn_kho" | "ct_kho" | "dct_kho" | "dkt_kho" | "dt_kho",
+        addVal: number,
+        label: string,
+      ) => {
+        if (!addVal || addVal <= 0) return { tuoi: 0, drc: 0, kho: 0 }
+        const origTuoi = real[tuoiKey] || 0
+        const drc = real[drcKey] || 0
+        const nextRealTuoi = round2(origTuoi - addVal)
+        if (nextRealTuoi < 0) {
+          const msg = `Số thêm vô ${label} (${addVal} kg) vượt quá sản lượng gốc (${origTuoi} kg) của xe ${vBase}`
+          real.blockingErrors.push(msg)
+          blockingErrors.push(msg)
+        }
+        real[tuoiKey] = Math.max(0, nextRealTuoi)
+        real[khoKey] = drc > 0 ? round2((real[tuoiKey] * drc) / 100) : 0
+        const phKho = drc > 0 ? round2((addVal * drc) / 100) : 0
+        return { tuoi: round2(addVal), drc, kho: phKho }
+      }
+
+      const mn = splitMat("mn_tuoi", "mn_drc", "mn_kho", added.add_mn_tuoi, "Mủ nước")
+      const ct = splitMat("ct_tuoi", "ct_drc", "ct_kho", added.add_ct_tuoi, "Mủ chén")
+      const dct = splitMat("dct_tuoi", "dct_drc", "dct_kho", added.add_dct_tuoi, "Mủ đông chén")
+      const dkt = splitMat("dkt_tuoi", "dkt_drc", "dkt_kho", added.add_dkt_tuoi, "Mủ đông khối")
+      const dt = splitMat("dt_tuoi", "dt_drc", "dt_kho", added.add_dt_tuoi, "Mủ dây")
+
+      real.tong_kho = recalcRowTotalDry(real)
+
+      const phRow: WorkingPhantomRow = {
+        row_index: real.row_index,
+        ngay: real.ngay || added.ngay || "",
+        doi: added.doi ?? real.doi,
+        raw_xe: vBase,
+        base_xe: vBase,
+        chuyen: 1,
+        chuyen_tu_ten: false,
+        ghi_chu: "T",
+        mn_tuoi: mn.tuoi, mn_drc: mn.drc, mn_kho: mn.kho,
+        ct_tuoi: ct.tuoi, ct_drc: ct.drc, ct_kho: ct.kho,
+        dct_tuoi: dct.tuoi, dct_drc: dct.drc, dct_kho: dct.kho,
+        dkt_tuoi: dkt.tuoi, dkt_drc: dkt.drc, dkt_kho: dkt.kho,
+        dt_tuoi: dt.tuoi, dt_drc: dt.drc, dt_kho: dt.kho,
+        tong_kho: 0,
+        uid: `phantom_${added.id}`,
+        source_added_id: added.id,
+        doi_nho_hint: added.doi_nho,
+        line: real.line,
+        blockingErrors,
+        warnings,
+      }
+      phRow.tong_kho = recalcRowTotalDry(phRow)
+      workingPhantoms.push(phRow)
+    } else {
+      // Xe khống không tìm thấy dòng gốc trong SL_doi
+      warnings.push(`Xe ${vBase} có trong Số thêm vô nhưng chưa thấy trong file SL_doi`)
+      const phRow: WorkingPhantomRow = {
+        row_index: 999,
+        ngay: added.ngay || slDoiRows[0]?.ngay || "",
+        doi: added.doi ?? 1,
+        raw_xe: vBase,
+        base_xe: vBase,
+        chuyen: 1,
+        chuyen_tu_ten: false,
+        ghi_chu: "T",
+        mn_tuoi: added.add_mn_tuoi, mn_drc: 0, mn_kho: 0,
+        ct_tuoi: added.add_ct_tuoi, ct_drc: 0, ct_kho: 0,
+        dct_tuoi: added.add_dct_tuoi, dct_drc: 0, dct_kho: 0,
+        dkt_tuoi: added.add_dkt_tuoi, dkt_drc: 0, dkt_kho: 0,
+        dt_tuoi: added.add_dt_tuoi, dt_drc: 0, dt_kho: 0,
+        tong_kho: 0,
+        uid: `phantom_${added.id}`,
+        source_added_id: added.id,
+        doi_nho_hint: added.doi_nho,
+        line: added.add_mn_tuoi > 0 && !added.add_dct_tuoi && !added.add_dt_tuoi ? "Mủ nước" : "Mủ tạp",
+        blockingErrors,
+        warnings,
+      }
+      workingPhantoms.push(phRow)
+    }
+  }
+
+  // Step B: Đối soát các dòng thật với Phiếu điều xe & đề xuất sửa/thêm chuyến thật
+  const patches: DispatchPatchItem[] = []
+  const matchedDispatchRowUids = new Set<string>()
+  const realDispatchTrips = allDispatchTrips.filter((t) => !t.isPhantom)
+
+  // Lưu thông tin chuyến thật (kể cả chuyến mới hoặc chuyến đổi xe) để dòng khống T copy
+  interface VirtualTripState {
+    entryId: string | null
+    line: ReconcileLine
+    rowUid: string | null
+    so_xe: string
+    chuyen: number
+    tai_xe: string
+    diem_gn: string[]
+    phien: string[]
+    stops_detail: Array<{ diem: string; phien: string[] }> | null
+    lo_trinh: string[]
+    so_km: number
+    dois: number[]
+    doiNhos: string[]
+  }
+
+  const virtualTrips: VirtualTripState[] = realDispatchTrips.map((t) => ({
+    entryId: t.entryId,
+    line: t.line,
+    rowUid: t.rowUid,
+    so_xe: t.so_xe,
+    chuyen: t.chuyen,
+    tai_xe: t.tai_xe,
+    diem_gn: [...t.diem_gn],
+    phien: [...t.phien],
+    stops_detail: t.stops_detail,
+    lo_trinh: [...t.lo_trinh],
+    so_km: t.so_km,
+    dois: [...t.dois],
+    doiNhos: [...t.doiNhos],
+  }))
+
+  // 1) Ghép các dòng thật đã khớp chính xác trước (để biết dòng điều xe nào còn dư / bị đổi xe)
+  const realAssigned = new Map<string, VirtualTripState>()
+  const unmatchedRealRows: WorkingRealRow[] = []
+
+  // Helper kiểm tra xe của dòng điều xe có nằm trong SL_doi của đội đó không
+  const slDoiVehiclesByTeam = new Map<number, Set<string>>()
+  for (const r of workingReal) {
+    const s = slDoiVehiclesByTeam.get(r.doi) || new Set<string>()
+    s.add(r.base_xe)
+    slDoiVehiclesByTeam.set(r.doi, s)
+  }
+
+  // Pass 1: exact match (chuyen_tu_ten hoặc cùng xe + cùng đội)
+  for (const r of workingReal) {
+    const targetEntry = pickTargetDispatchEntry(entriesForDate, r.line)
+    const candidates = virtualTrips.filter(
+      (t) =>
+        (!targetEntry || t.entryId === targetEntry.id) &&
+        !matchedDispatchRowUids.has(t.rowUid || "") &&
+        t.so_xe === r.base_xe,
+    )
+
+    let matched: VirtualTripState | undefined
+    if (r.chuyen_tu_ten) {
+      matched = candidates.find((t) => t.chuyen === r.chuyen && (t.dois.length === 0 || t.dois.includes(r.doi)))
+      if (!matched) matched = candidates.find((t) => t.chuyen === r.chuyen)
+    } else {
+      const teamMatched = candidates.filter((t) => t.dois.includes(r.doi))
+      if (teamMatched.length >= 1) {
+        matched = teamMatched[0]
+      } else if (candidates.length === 1 && r.doi === 0) {
+        matched = candidates[0]
+      }
+    }
+
+    if (matched) {
+      if (matched.rowUid) matchedDispatchRowUids.add(matched.rowUid)
+      r.chuyen = matched.chuyen
+      realAssigned.set(r.uid, matched)
+    } else {
+      unmatchedRealRows.push(r)
+    }
+  }
+
+  // Pass 2: Phát hiện Đổi xe cùng Đội (e.g. dx_bf có 12B Đội 12, SL_doi là 2A Đội 12) hoặc lệch Đội hoặc thiếu chuyến
+  for (const r of unmatchedRealRows) {
+    const targetEntry = pickTargetDispatchEntry(entriesForDate, r.line)
+
+    // 2a. Có xe trong điều xe nhưng lệch đội (DOI_MISMATCH)
+    const sameVehOtherTeam = virtualTrips.find(
+      (t) =>
+        (!targetEntry || t.entryId === targetEntry.id) &&
+        !matchedDispatchRowUids.has(t.rowUid || "") &&
+        t.so_xe === r.base_xe &&
+        (!r.chuyen_tu_ten || t.chuyen === r.chuyen),
+    )
+    if (sameVehOtherTeam) {
+      if (sameVehOtherTeam.rowUid) matchedDispatchRowUids.add(sameVehOtherTeam.rowUid)
+      const patchId = `patch_update_${r.uid}`
+      const ov = overrides[patchId] || {}
+      const effXe = normalizeVehicleBase(ov.so_xe ?? r.base_xe)
+      const effDiem = ov.diem_gn ?? sameVehOtherTeam.diem_gn
+      const effTaiXe = ov.tai_xe ?? sameVehOtherTeam.tai_xe
+      const effChuyen = ov.chuyen ?? sameVehOtherTeam.chuyen
+      const effDois = effDiem.length > 0 ? getAllowedDoi(deliveryPoints, effDiem) : sameVehOtherTeam.dois
+      const effLoTrinh = ov.diem_gn ? effDiem : sameVehOtherTeam.lo_trinh
+      const effKm = ov.diem_gn ? calcManhattanKm(effDiem, deliveryPoints) : sameVehOtherTeam.so_km
+      const enabled = ov.enabled ?? true
+
+      const patch: DispatchPatchItem = {
+        id: patchId,
+        kind: "update_trip",
+        target_entry_id: targetEntry?.id || sameVehOtherTeam.entryId,
+        line: r.line,
+        target_row_uid: sameVehOtherTeam.rowUid || undefined,
+        old_so_xe: sameVehOtherTeam.so_xe,
+        so_xe: effXe,
+        chuyen: effChuyen,
+        doi: r.doi,
+        tai_xe: effTaiXe,
+        diem_gn: effDiem,
+        phien: sameVehOtherTeam.phien,
+        stops_detail: sameVehOtherTeam.stops_detail,
+        lo_trinh: effLoTrinh,
+        so_km: effKm,
+        ghi_chu: "",
+        needs_manual_route: !effDois.includes(r.doi),
+        reason: `Xe ${r.base_xe} C${effChuyen} trên Điều xe đang gán Điểm GN (${sameVehOtherTeam.diem_gn.join(", ") || "trống"}) không thuộc Đội ${r.doi}`,
+        enabled,
+        linked_output_uid: r.uid,
+      }
+      patches.push(patch)
+
+      if (enabled) {
+        sameVehOtherTeam.so_xe = effXe
+        sameVehOtherTeam.chuyen = effChuyen
+        sameVehOtherTeam.tai_xe = effTaiXe
+        sameVehOtherTeam.diem_gn = effDiem
+        sameVehOtherTeam.dois = effDois
+        sameVehOtherTeam.lo_trinh = effLoTrinh
+        sameVehOtherTeam.so_km = effKm
+      }
+      r.base_xe = effXe
+      r.chuyen = effChuyen
+      realAssigned.set(r.uid, sameVehOtherTeam)
+      continue
+    }
+
+    // 2b. Đổi xe cùng Đội: tìm dòng điều xe chưa ghép thuộc đúng Đội r.doi mà xe cũ đó không xuất hiện trong SL_doi của Đội r.doi
+    const swapCandidate = virtualTrips.find((t) => {
+      if (targetEntry && t.entryId !== targetEntry.id) return false
+      if (matchedDispatchRowUids.has(t.rowUid || "")) return false
+      if (!t.dois.includes(r.doi)) return false
+      const teamSet = slDoiVehiclesByTeam.get(r.doi)
+      return !teamSet || !teamSet.has(t.so_xe)
+    })
+
+    if (swapCandidate) {
+      if (swapCandidate.rowUid) matchedDispatchRowUids.add(swapCandidate.rowUid)
+      const patchId = `patch_swap_${r.uid}`
+      const ov = overrides[patchId] || {}
+      const effXe = normalizeVehicleBase(ov.so_xe ?? r.base_xe)
+      const defaultDriver = defaultDriverByVehicle.get(effXe) || swapCandidate.tai_xe
+      const effTaiXe = ov.tai_xe ?? defaultDriver
+      const effDiem = ov.diem_gn ?? swapCandidate.diem_gn
+      const effChuyen = ov.chuyen ?? (r.chuyen_tu_ten ? r.chuyen : swapCandidate.chuyen)
+      const effLoTrinh = ov.diem_gn ? effDiem : swapCandidate.lo_trinh
+      const effKm = ov.diem_gn ? calcManhattanKm(effDiem, deliveryPoints) : swapCandidate.so_km
+      const enabled = ov.enabled ?? true
+
+      const patch: DispatchPatchItem = {
+        id: patchId,
+        kind: "swap_vehicle",
+        target_entry_id: targetEntry?.id || swapCandidate.entryId,
+        line: r.line,
+        target_row_uid: swapCandidate.rowUid || undefined,
+        old_so_xe: swapCandidate.so_xe,
+        so_xe: effXe,
+        chuyen: effChuyen,
+        doi: r.doi,
+        tai_xe: effTaiXe,
+        diem_gn: effDiem,
+        phien: swapCandidate.phien,
+        stops_detail: swapCandidate.stops_detail,
+        lo_trinh: effLoTrinh,
+        so_km: effKm,
+        ghi_chu: "",
+        needs_manual_route: false,
+        reason: `Đội ${r.doi}: Điều xe kế hoạch ghi xe ${swapCandidate.so_xe}, thực tế QLCL chạy xe ${effXe}`,
+        enabled,
+        linked_output_uid: r.uid,
+      }
+      patches.push(patch)
+
+      if (enabled) {
+        swapCandidate.so_xe = effXe
+        swapCandidate.chuyen = effChuyen
+        swapCandidate.tai_xe = effTaiXe
+        swapCandidate.diem_gn = effDiem
+        swapCandidate.lo_trinh = effLoTrinh
+        swapCandidate.so_km = effKm
+      }
+      r.base_xe = effXe
+      r.chuyen = effChuyen
+      realAssigned.set(r.uid, swapCandidate)
+      continue
+    }
+
+    // 2c. Thiếu chuyến thật trong Điều xe (xe mới phát sinh hoặc tăng chuyến)
+    const patchId = `patch_add_real_${r.uid}`
+    const ov = overrides[patchId] || {}
+    const effXe = normalizeVehicleBase(ov.so_xe ?? r.base_xe)
+    const existingForXe = virtualTrips.filter((t) => t.so_xe === effXe)
+    const maxReal = existingForXe.reduce((m, t) => Math.max(m, t.chuyen), 0)
+    const effChuyen = ov.chuyen ?? (r.chuyen_tu_ten ? r.chuyen : maxReal + 1)
+
+    // Gợi ý điểm giao nhận mặc định theo Đội nếu điểm chỉ có ít điểm hoặc lấy điểm đầu thuộc Đội đó
+    const teamTemplate = virtualTrips.find((t) => t.dois.includes(r.doi))
+    const teamPoints = deliveryPoints.filter((p) => p.doi === r.doi)
+    const defaultDiem =
+      ov.diem_gn ??
+      (teamTemplate?.diem_gn.length ? teamTemplate.diem_gn : teamPoints.length === 1 ? [teamPoints[0].ma_lo] : [])
+    const effTaiXe = ov.tai_xe ?? (defaultDriverByVehicle.get(effXe) || "")
+    const effPhien = teamTemplate?.phien.length ? teamTemplate.phien : ["A"]
+    const effKm = defaultDiem.length > 0 ? calcManhattanKm(defaultDiem, deliveryPoints) : 0
+    const enabled = ov.enabled ?? true
+    const needsManual = defaultDiem.length === 0 || !effTaiXe.trim()
+
+    const patch: DispatchPatchItem = {
+      id: patchId,
+      kind: "add_real_trip",
+      target_entry_id: targetEntry?.id || null,
+      line: r.line,
+      so_xe: effXe,
+      chuyen: effChuyen,
+      doi: r.doi,
+      tai_xe: effTaiXe,
+      diem_gn: defaultDiem,
+      phien: effPhien,
+      stops_detail: null,
+      lo_trinh: defaultDiem,
+      so_km: effKm,
+      ghi_chu: "",
+      needs_manual_route: needsManual,
+      reason: `Xe ${effXe} (Đội ${r.doi}) có sản lượng nhưng chưa có chuyến ${effChuyen} trên Điều xe`,
+      enabled,
+      linked_output_uid: r.uid,
+    }
+    patches.push(patch)
+
+    const virtual: VirtualTripState = {
+      entryId: targetEntry?.id || null,
+      line: r.line,
+      rowUid: null,
+      so_xe: effXe,
+      chuyen: effChuyen,
+      tai_xe: effTaiXe,
+      diem_gn: defaultDiem,
+      phien: effPhien,
+      stops_detail: null,
+      lo_trinh: defaultDiem,
+      so_km: effKm,
+      dois: defaultDiem.length > 0 ? getAllowedDoi(deliveryPoints, defaultDiem) : [r.doi],
+      doiNhos: resolveTripDoiNhos(defaultDiem, deliveryPoints),
+    }
+    if (enabled) virtualTrips.push(virtual)
+    r.base_xe = effXe
+    r.chuyen = effChuyen
+    realAssigned.set(r.uid, virtual)
+  }
+
+  // Tính maxChuyen hiện tại theo từng số xe trên toàn bộ chuyến thật + chuyến khống sẵn có trong Điều xe
+  const maxChuyenByVehicle = new Map<string, number>()
+  for (const t of virtualTrips) {
+    maxChuyenByVehicle.set(t.so_xe, Math.max(maxChuyenByVehicle.get(t.so_xe) || 0, t.chuyen))
+  }
+  for (const t of allDispatchTrips) {
+    maxChuyenByVehicle.set(t.so_xe, Math.max(maxChuyenByVehicle.get(t.so_xe) || 0, t.chuyen))
+  }
+
+  // Step C: Gán số chuyến & tạo patch cho các dòng khống (T) theo Phương án A:
+  // max chuyến hiện có của xe đó trong cả ngày + 1 (nếu xe chưa có chuyến nào -> C1)
+  const phantomAssigned = new Map<string, { trip: VirtualTripState; needsManual: boolean }>()
+
+  for (const ph of workingPhantoms) {
+    const patchId = `patch_phantom_${ph.uid}`
+    const ov = overrides[patchId] || {}
+    const effXe = normalizeVehicleBase(ov.so_xe ?? ph.base_xe)
+    const targetEntry = pickTargetDispatchEntry(entriesForDate, ph.line)
+
+    // Tìm chuyến thật liên quan của xe đó trong ngày để sao chép lộ trình/tài xế/km
+    const tripsOfVehicle = virtualTrips
+      .filter((t) => t.so_xe === effXe)
+      .sort((a, b) => b.chuyen - a.chuyen)
+
+    // Ưu tiên chuyến khớp đội nhỏ (nếu có), sau đó khớp đội lớn, sau đó chuyến gần nhất trong ngày
+    const sameDoiTrips = ph.doi ? tripsOfVehicle.filter((t) => t.dois.includes(ph.doi)) : []
+    const sourceTrip =
+      (ph.doi_nho_hint
+        ? sameDoiTrips.find((t) => t.doiNhos.includes(ph.doi_nho_hint!))
+        : undefined) ||
+      sameDoiTrips[0] ||
+      tripsOfVehicle[0] ||
+      null
+
+    const existingMax = maxChuyenByVehicle.get(effXe) || 0
+    const autoChuyen = existingMax > 0 ? existingMax + 1 : 1
+    const effChuyen = ov.chuyen ?? autoChuyen
+    maxChuyenByVehicle.set(effXe, Math.max(existingMax, effChuyen))
+
+    // Kiểm tra xem trong Điều xe đã có sẵn chuyến khống T cho xe+chuyến này chưa
+    const alreadyInDispatch = allDispatchTrips.find(
+      (t) => t.isPhantom && t.so_xe === effXe && t.chuyen === effChuyen,
+    )
+
+    if (sourceTrip) {
+      const effDiem = ov.diem_gn ?? sourceTrip.diem_gn
+      const effTaiXe = ov.tai_xe ?? sourceTrip.tai_xe
+      const effLoTrinh = ov.diem_gn ? effDiem : sourceTrip.lo_trinh
+      const effKm = ov.diem_gn ? calcManhattanKm(effDiem, deliveryPoints) : sourceTrip.so_km
+      const enabled = ov.enabled ?? true
+
+      if (!alreadyInDispatch) {
+        patches.push({
+          id: patchId,
+          kind: "add_phantom_trip",
+          target_entry_id: targetEntry?.id || sourceTrip.entryId,
+          line: ph.line,
+          source_row_uid: sourceTrip.rowUid || undefined,
+          so_xe: effXe,
+          chuyen: effChuyen,
+          doi: ph.doi,
+          doi_nho_hint: ph.doi_nho_hint,
+          tai_xe: effTaiXe,
+          diem_gn: effDiem,
+          phien: sourceTrip.phien,
+          stops_detail: sourceTrip.stops_detail,
+          lo_trinh: effLoTrinh,
+          so_km: effKm,
+          ghi_chu: "T",
+          needs_manual_route: effDiem.length === 0 || !effTaiXe.trim(),
+          reason: `Thêm chuyến khống (T) ${effXe} C${effChuyen} (lấy lộ trình & tài xế từ chuyến ${sourceTrip.chuyen})`,
+          enabled,
+          linked_output_uid: ph.uid,
+        })
+      }
+
+      ph.base_xe = effXe
+      ph.chuyen = effChuyen
+      phantomAssigned.set(ph.uid, {
+        trip: {
+          entryId: targetEntry?.id || sourceTrip.entryId,
+          line: ph.line,
+          rowUid: alreadyInDispatch?.rowUid || null,
+          so_xe: effXe,
+          chuyen: effChuyen,
+          tai_xe: effTaiXe,
+          diem_gn: effDiem,
+          phien: sourceTrip.phien,
+          stops_detail: sourceTrip.stops_detail,
+          lo_trinh: effLoTrinh,
+          so_km: effKm,
+          dois: effDiem.length > 0 ? getAllowedDoi(deliveryPoints, effDiem) : sourceTrip.dois,
+          doiNhos: resolveTripDoiNhos(effDiem, deliveryPoints),
+        },
+        needsManual: effDiem.length === 0 || !effTaiXe.trim(),
+      })
+    } else {
+      // Trường hợp xe khống chưa từng có chuyến nào trong ngày -> C1, yêu cầu chọn Điểm GN + Tài xế
+      const candidatePoints = deliveryPoints.filter(
+        (p) => (ph.doi_nho_hint && p.doi_nho === ph.doi_nho_hint) || (ph.doi && p.doi === ph.doi),
+      )
+      const autoDiem =
+        ov.diem_gn ?? (candidatePoints.length === 1 ? [candidatePoints[0].ma_lo] : [])
+      const effTaiXe = ov.tai_xe ?? (defaultDriverByVehicle.get(effXe) || "")
+      const effKm = autoDiem.length > 0 ? calcManhattanKm(autoDiem, deliveryPoints) : 0
+      const enabled = ov.enabled ?? true
+      const needsManual = autoDiem.length === 0 || !effTaiXe.trim()
+
+      if (!alreadyInDispatch) {
+        patches.push({
+          id: patchId,
+          kind: "add_phantom_trip",
+          target_entry_id: targetEntry?.id || null,
+          line: ph.line,
+          so_xe: effXe,
+          chuyen: effChuyen,
+          doi: ph.doi,
+          doi_nho_hint: ph.doi_nho_hint,
+          tai_xe: effTaiXe,
+          diem_gn: autoDiem,
+          phien: ["A"],
+          stops_detail: null,
+          lo_trinh: autoDiem,
+          so_km: effKm,
+          ghi_chu: "T",
+          needs_manual_route: needsManual,
+          reason: `Xe khống ${effXe} chưa có chuyến nào trong Điều xe ngày → gán C1 (cần chọn Điểm giao nhận & Tài xế)`,
+          enabled,
+          linked_output_uid: ph.uid,
+        })
+      }
+
+      ph.base_xe = effXe
+      ph.chuyen = effChuyen
+      phantomAssigned.set(ph.uid, {
+        trip: {
+          entryId: targetEntry?.id || null,
+          line: ph.line,
+          rowUid: alreadyInDispatch?.rowUid || null,
+          so_xe: effXe,
+          chuyen: effChuyen,
+          tai_xe: effTaiXe,
+          diem_gn: autoDiem,
+          phien: ["A"],
+          stops_detail: null,
+          lo_trinh: autoDiem,
+          so_km: effKm,
+          dois: autoDiem.length > 0 ? getAllowedDoi(deliveryPoints, autoDiem) : ph.doi ? [ph.doi] : [],
+          doiNhos: resolveTripDoiNhos(autoDiem, deliveryPoints),
+        },
+        needsManual,
+      })
+    }
+  }
+
+  // Tạo danh sách ReconciledRow cuối cùng (dòng thật trước, dòng khống sau)
+  const patchByOutputUid = new Map(patches.map((p) => [p.linked_output_uid, p]))
+  const reconciledRows: ReconciledRow[] = []
+
+  const buildProdStatus = (
+    ngay: string,
+    doi: number,
+    base_xe: string,
+    chuyen: number,
+    ghi_chu: string,
+    blockingErrors: string[],
+    warnings: string[],
+    linkedPatch: DispatchPatchItem | undefined,
+    needsManual: boolean,
+  ): { status: ReconciledRow["status"]; isDup: boolean } => {
+    if (blockingErrors.length > 0) return { status: "error_blocking", isDup: false }
+    if (needsManual) return { status: "needs_input", isDup: false }
+    const key = buildProductionRecordKey({
+      ngay,
+      doi,
+      so_xe: base_xe,
+      chuyen,
+      ma_nguon: buildReconciledMaNguon({ doi, ghi_chu }),
+    })
+    const isDup = existingProdKeys.has(key)
+    if (linkedPatch && linkedPatch.enabled) return { status: "auto_patch", isDup }
+    if (isDup) return { status: "warn_duplicate", isDup: true }
+    if (warnings.length > 0) return { status: "needs_input", isDup: false }
+    return { status: "match_ready", isDup: false }
+  }
+
+  for (const r of workingReal) {
+    const trip = realAssigned.get(r.uid)
+    const patch = patchByOutputUid.get(r.uid)
+    const zeroKl =
+      !r.mn_tuoi && !r.ct_tuoi && !r.dct_tuoi && !r.dkt_tuoi && !r.dt_tuoi &&
+      !r.mn_kho && !r.ct_kho && !r.dct_kho && !r.dkt_kho && !r.dt_kho
+    if (zeroKl) r.blockingErrors.push("Tất cả khối lượng tươi và khô bằng 0")
+
+    const needsManual = Boolean(patch?.needs_manual_route && patch.enabled)
+    const { status, isDup } = buildProdStatus(
+      r.ngay, r.doi, r.base_xe, r.chuyen, r.ghi_chu, r.blockingErrors, r.warnings, patch, needsManual,
+    )
+    const warnings = [...r.warnings]
+    if (isDup) warnings.push("Đã có sản lượng trong hệ thống (sẽ ghi đè)")
+    if (patch?.enabled && patch.kind === "swap_vehicle") {
+      warnings.push(`Sẽ đổi xe Điều xe: ${patch.old_so_xe} → ${patch.so_xe}`)
+    }
+
+    reconciledRows.push({
+      ...r,
+      is_phantom: false,
+      ghi_chu: r.ghi_chu || "",
+      line: r.line,
+      dispatch_entry_id: trip?.entryId || null,
+      dispatch_row_uid: trip?.rowUid || null,
+      tai_xe: trip?.tai_xe || "",
+      diem_gn: trip?.diem_gn || [],
+      status,
+      warnings,
+      blockingErrors: r.blockingErrors,
+      selected: r.blockingErrors.length === 0,
+    })
+  }
+
+  for (const ph of workingPhantoms) {
+    const assigned = phantomAssigned.get(ph.uid)
+    const patch = patchByOutputUid.get(ph.uid)
+    const trip = assigned?.trip
+    const needsManual = Boolean(assigned?.needsManual)
+
+    const warnings = [...ph.warnings]
+    if (ph.doi_nho_hint && trip?.doiNhos.length && !trip.doiNhos.includes(ph.doi_nho_hint)) {
+      warnings.push(
+        `Đội nhỏ từ bảng thêm vô (${ph.doi_nho_hint}) khác điểm GN trên Điều xe (${trip.doiNhos.join(", ")})`,
+      )
+    }
+
+    const { status, isDup } = buildProdStatus(
+      ph.ngay, ph.doi, ph.base_xe, ph.chuyen, "T", ph.blockingErrors, warnings, patch, needsManual,
+    )
+    if (isDup) warnings.push("Đã có sản lượng khống (T) trong hệ thống (sẽ ghi đè)")
+
+    reconciledRows.push({
+      ...ph,
+      is_phantom: true,
+      ghi_chu: "T",
+      source_added_id: ph.source_added_id,
+      doi_nho_hint: ph.doi_nho_hint,
+      line: ph.line,
+      dispatch_entry_id: trip?.entryId || null,
+      dispatch_row_uid: trip?.rowUid || null,
+      tai_xe: trip?.tai_xe || "",
+      diem_gn: trip?.diem_gn || [],
+      status,
+      warnings,
+      blockingErrors: ph.blockingErrors,
+      selected: ph.blockingErrors.length === 0,
+    })
+  }
+
+  const realCount = workingReal.length
+  const phantomCount = workingPhantoms.length
+  const totalRealDry = round2(workingReal.reduce((s, r) => s + r.tong_kho, 0))
+  const totalPhantomDry = round2(workingPhantoms.reduce((s, r) => s + r.tong_kho, 0))
+  const totalCombinedDry = round2(totalRealDry + totalPhantomDry)
+
+  const hasUnknownDoiNho = addedValidations.some((v) => v.unknownDoiNho)
+  const hasUnresolvedManualRoute = patches.some((p) => p.enabled && p.needs_manual_route)
+  const hasBlockingErrors =
+    reconciledRows.some((r) => r.blockingErrors.length > 0) ||
+    hasUnknownDoiNho
+
+  return {
+    rows: reconciledRows,
+    patches,
+    addedValidations,
+    hasBlockingErrors,
+    hasUnknownDoiNho,
+    hasUnresolvedManualRoute,
+    realCount,
+    phantomCount,
+    totalRealDry,
+    totalPhantomDry,
+    totalCombinedDry,
+  }
+}
+
+/**
+ * Áp dụng các patch đã xác nhận vào mảng `dispatch_entries.rows` (JSONB).
+ * Bảo toàn bất biến:
+ * - Dòng nhân bản/thêm mới LUÔN tạo `uid` mới và đặt `row_id: undefined` (tránh lỗi trùng row_id ở Kho NL).
+ */
+export function applyDispatchPatchesToRows(
+  existingRows: Record<string, unknown>[],
+  patches: DispatchPatchItem[],
+  deliveryPoints: DiemGN[],
+  dateISO: string,
+): Record<string, unknown>[] {
+  const normalizedDate = normalizeDateInput(dateISO) || dateISO
+  const enabledPatches = patches.filter((p) => p.enabled)
+  if (enabledPatches.length === 0) return existingRows
+
+  const nextRows = existingRows.map((r) => ({ ...r }))
+  const patchByTargetUid = new Map<string, DispatchPatchItem>()
+  const addPatches: DispatchPatchItem[] = []
+
+  for (const p of enabledPatches) {
+    if ((p.kind === "swap_vehicle" || p.kind === "update_trip") && p.target_row_uid) {
+      patchByTargetUid.set(p.target_row_uid, p)
+    } else if (p.kind === "add_real_trip" || p.kind === "add_phantom_trip") {
+      addPatches.push(p)
+    }
+  }
+
+  // 1. Cập nhật tại chỗ các dòng swap / update
+  for (let i = 0; i < nextRows.length; i++) {
+    const row = nextRows[i]
+    const uid = String(row.uid || "")
+    const patch = patchByTargetUid.get(uid)
+    if (!patch) continue
+
+    const prevDiem = Array.isArray(row.diem_gn) ? row.diem_gn.map(String) : []
+    const diemGn = patch.diem_gn
+    const diemChanged = JSON.stringify(prevDiem) !== JSON.stringify(diemGn)
+    const phien = patch.phien.length > 0 ? patch.phien : (Array.isArray(row.phien) ? row.phien.map(String) : ["A"])
+    const loThuHoach = diemChanged
+      ? (diemGn.length > 0 ? buildLoThuHoach(diemGn, phien, deliveryPoints, patch.stops_detail) : [])
+      : (Array.isArray(row.lo_thu_hoach) ? row.lo_thu_hoach : [])
+    const dois = diemChanged
+      ? (diemGn.length > 0 ? getAllowedDoi(deliveryPoints, diemGn) : (patch.doi ? [patch.doi] : []))
+      : (Array.isArray(row.doi) ? row.doi : (diemGn.length > 0 ? getAllowedDoi(deliveryPoints, diemGn) : []))
+    const soKm = diemChanged
+      ? (diemGn.length > 0 ? calcManhattanKm(diemGn, deliveryPoints) : Number(row.so_km || 0))
+      : Number(row.so_km || 0)
+
+    nextRows[i] = {
+      ...row,
+      so_xe: patch.so_xe,
+      chuyen: patch.chuyen,
+      tai_xe: patch.tai_xe,
+      diem_gn: diemGn,
+      phien,
+      lo_thu_hoach: loThuHoach,
+      lo_trinh: diemChanged ? (patch.lo_trinh.length > 0 ? patch.lo_trinh : diemGn) : (Array.isArray(row.lo_trinh) ? row.lo_trinh : patch.lo_trinh),
+      so_km: soKm,
+      doi: dois,
+    }
+  }
+
+  // 2. Chèn thêm dòng mới (ưu tiên chèn ngay sau dòng nguồn để giữ trật tự theo đội như dx_at.jpg)
+  const buildNewRow = (p: DispatchPatchItem, seq: number): Record<string, unknown> => {
+    const sourceRow = p.source_row_uid
+      ? nextRows.find((r) => String(r.uid || "") === p.source_row_uid)
+      : undefined
+    const baseTemplate = sourceRow ? { ...sourceRow } : {}
+    const newUid = `rc_${Date.now()}_${seq}_${Math.random().toString(36).slice(2, 7)}`
+    const diemGn = p.diem_gn
+    const phien = p.phien.length > 0 ? p.phien : ["A"]
+    const loThuHoach = diemGn.length > 0 ? buildLoThuHoach(diemGn, phien, deliveryPoints, p.stops_detail) : []
+    const dois = diemGn.length > 0 ? getAllowedDoi(deliveryPoints, diemGn) : (p.doi ? [p.doi] : [])
+    const soKm = p.so_km > 0 ? p.so_km : (diemGn.length > 0 ? calcManhattanKm(diemGn, deliveryPoints) : 0)
+
+    return {
+      ...baseTemplate,
+      uid: newUid,
+      row_id: undefined, // BẮT BUỘC reset row_id để tránh trùng trong Storage
+      _date: normalizedDate,
+      day_chuyen: p.line,
+      so_xe: p.so_xe,
+      chuyen: p.chuyen,
+      tai_xe: p.tai_xe,
+      diem_gn: diemGn,
+      phien,
+      stops_detail: p.stops_detail ?? baseTemplate.stops_detail ?? null,
+      lo_thu_hoach: loThuHoach,
+      xu_ly: String(baseTemplate.xu_ly || ""),
+      lo_trinh: p.lo_trinh.length > 0 ? p.lo_trinh : diemGn,
+      so_km: soKm,
+      doi: dois,
+      ghi_chu: p.ghi_chu,
+      ghi_chu_tu_do: "",
+      kl_ct: "", drc_c: "", kl_ck: "",
+      kl_dct: "", drc_dc: "", kl_dck: "",
+      kl_dkt: "", drc_dk: "", kl_dkk: "",
+      kl_dt: "", drc_d: "", kl_dk: "",
+      kl_mn: "", drc_mn: "", kl_mnk: "",
+      ngan_ref: [],
+    }
+  }
+
+  addPatches.forEach((p, idx) => {
+    const newRow = buildNewRow(p, idx)
+    if (p.source_row_uid) {
+      const srcIdx = nextRows.findIndex((r) => String(r.uid || "") === p.source_row_uid)
+      if (srcIdx >= 0) {
+        // Chèn sau các chuyến khống khác đã chèn cùng source_row_uid
+        let insertAt = srcIdx + 1
+        while (insertAt < nextRows.length && String(nextRows[insertAt].so_xe || "") === p.so_xe) {
+          insertAt++
+        }
+        nextRows.splice(insertAt, 0, newRow)
+        return
+      }
+    }
+    nextRows.push(newRow)
+  })
+
+  return nextRows
+}
+
+/**
+ * Xuất file Excel đối chiếu đúng bố cục mẫu NM_7.xlsx (dòng thật + dòng khống T).
+ */
+export async function exportReconciledNmExcel(
+  rows: ReconciledRow[],
+  dateISO: string,
+): Promise<Blob> {
+  const wb = new ExcelJS.Workbook()
+  wb.creator = "Rubber ERP - Output Reconcile"
+  wb.created = new Date()
+
+  const normalized = normalizeDateInput(dateISO) || dateISO
+  const [, mth, day] = normalized.split("-")
+  const sheetTitle = day && mth ? `${Number(day)}.${Number(mth)}` : "SanLuong_NM"
+  const ws = wb.addWorksheet(sheetTitle, { views: [{ showGridLines: true }] })
+
+  // Header 2 tầng giống NM_7.xlsx
+  ws.getCell("A1").value = "Ngày"
+  ws.getCell("B1").value = "Đội"
+  ws.getCell("C1").value = "Số xe"
+  ws.getCell("D1").value = "Mủ nước"
+  ws.getCell("G1").value = "Mủ chén"
+  ws.getCell("J1").value = "Mủ đông chén"
+  ws.getCell("M1").value = "Mủ đông khối"
+  ws.getCell("P1").value = "Mủ dây"
+  ws.getCell("S1").value = "Ghi chú"
+
+  const subHeaders = ["Tươi", "DRC", "Khô"]
+  let colIdx = 4
+  for (let g = 0; g < 5; g++) {
+    for (const h of subHeaders) {
+      ws.getRow(2).getCell(colIdx++).value = h
+    }
+  }
+
+  ws.mergeCells("A1:A2")
+  ws.mergeCells("B1:B2")
+  ws.mergeCells("C1:C2")
+  ws.mergeCells("D1:F1")
+  ws.mergeCells("G1:I1")
+  ws.mergeCells("J1:L1")
+  ws.mergeCells("M1:O1")
+  ws.mergeCells("P1:R1")
+  ws.mergeCells("S1:S2")
+
+  for (const rNum of [1, 2]) {
+    const r = ws.getRow(rNum)
+    r.font = { bold: true }
+    r.alignment = { vertical: "middle", horizontal: "center" }
+  }
+
+  const ordered = [
+    ...rows.filter((r) => !r.is_phantom).sort((a, b) => a.doi - b.doi || a.base_xe.localeCompare(b.base_xe) || a.chuyen - b.chuyen),
+    ...rows.filter((r) => r.is_phantom).sort((a, b) => a.doi - b.doi || a.base_xe.localeCompare(b.base_xe) || a.chuyen - b.chuyen),
+  ]
+
+  const nz = (v: number) => (v && v > 0 ? v : null)
+
+  ordered.forEach((r) => {
+    const xeCode = r.chuyen <= 1 ? r.base_xe : `${r.base_xe}${r.chuyen}`
+    const rowValues = [
+      r.ngay || normalized,
+      r.doi,
+      xeCode,
+      nz(r.mn_tuoi), nz(r.mn_drc), nz(r.mn_kho),
+      nz(r.ct_tuoi), nz(r.ct_drc), nz(r.ct_kho),
+      nz(r.dct_tuoi), nz(r.dct_drc), nz(r.dct_kho),
+      nz(r.dkt_tuoi), nz(r.dkt_drc), nz(r.dkt_kho),
+      nz(r.dt_tuoi), nz(r.dt_drc), nz(r.dt_kho),
+      r.ghi_chu || null,
+    ]
+    const excelRow = ws.addRow(rowValues)
+    if (r.is_phantom) {
+      excelRow.getCell(19).font = { bold: true, color: { argb: "FFB45309" } }
+    }
+  })
+
+  ws.columns.forEach((col, i) => {
+    col.width = i === 0 ? 13 : i === 2 ? 10 : i === 18 ? 10 : 11
+  })
+
+  const buf = await wb.xlsx.writeBuffer()
+  return new Blob([buf], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  })
+}

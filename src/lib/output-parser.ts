@@ -59,10 +59,15 @@ export interface ParsedSlTruckRow {
 export interface TeamSummary {
   doi: number
   ten_doi: string
+  mn_tuoi?: number
   mn_kho: number
+  ct_tuoi?: number
   ct_kho: number
+  dct_tuoi?: number
   dct_kho: number
+  dkt_tuoi?: number
   dkt_kho: number
+  dt_tuoi?: number
   dt_kho: number
   tong_kho: number
 }
@@ -218,26 +223,110 @@ function parseSummaryXlsx(rows: unknown[][]): {
 
     if (c0 && !isNaN(Number(c0)) && c1.toLowerCase().includes("đội")) {
       const doi = parseInt(c0, 10)
+      const mn_tuoi = toNum(row[2])
       const mn_kho = toNum(row[4])
+      const ct_tuoi = toNum(row[6])
       const ct_kho = toNum(row[9])
+      const dct_tuoi = toNum(row[11])
       const dct_kho = toNum(row[15])
+      const dkt_tuoi = toNum(row[16])
       const dkt_kho = toNum(row[18])
+      const dt_tuoi = toNum(row[20])
       const dt_kho = toNum(row[23])
       const tong_kho = toNum(row[25]) || Math.round((mn_kho + ct_kho + dct_kho + dkt_kho + dt_kho) * 100) / 100
 
       teamSummaries.push({
         doi,
         ten_doi: c1,
-        mn_kho, ct_kho, dct_kho, dkt_kho, dt_kho, tong_kho,
+        mn_tuoi, mn_kho,
+        ct_tuoi, ct_kho,
+        dct_tuoi, dct_kho,
+        dkt_tuoi, dkt_kho,
+        dt_tuoi, dt_kho,
+        tong_kho,
       })
     } else if (c0.includes("thu mua") || c1.toLowerCase().includes("thu mua")) {
-      thuMuaDry = toNum(row[25]) || toNum(row[30])
+      thuMuaDry = toNum(row[25])
     } else if (c0.includes("tổng cộng")) {
       companyTotalDry = toNum(row[25])
     }
   }
 
   return { detectedDate, teamSummaries, companyTotalDry, thuMuaDry }
+}
+
+/** Chuyển Excel serial date hoặc chuỗi ngày sang YYYY-MM-DD */
+function parseCellDate(v: unknown): string {
+  if (typeof v === "number" && v > 1000) {
+    const utcDays = Math.floor(v - 25569)
+    const d = new Date(utcDays * 86400 * 1000)
+    if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10)
+  }
+  return parseDateFromText(String(v ?? "")) || ""
+}
+
+/** Bóc tách mẫu SLRpt_SanLuongNgayAll / SLRpt_SanLuongNgay_TongHop: STT | Đội | Số xe | Ngày | 5 bộ Tươi/DRC/Khô | Tổng | Ghi chú */
+function parseFlatXlsx(rows: unknown[][]): { detectedDate: string; results: ParsedSlTruckRow[] } {
+  const head = (rows[0] ?? []).map((v) => String(v ?? "").trim().toLowerCase())
+  const isFlat = head[0] === "stt" && head[1].startsWith("đội") && head[2].includes("xe") && head[3] === "ngày"
+  if (!isFlat) return { detectedDate: "", results: [] }
+
+  let detectedDate = ""
+  const results: ParsedSlTruckRow[] = []
+
+  for (let i = 2; i < rows.length; i++) {
+    const row = rows[i] || []
+    const c0 = String(row[0] ?? "").trim()
+    const rawXe = String(row[2] ?? "").trim().toUpperCase()
+    if (!rawXe || /tổng/i.test(c0)) continue
+
+    const ngay = parseCellDate(row[3])
+    if (!ngay) continue
+    if (!detectedDate) detectedDate = ngay
+
+    const rawDoi = String(row[1] ?? "").trim()
+    const doiMatch = /(\d+)/.exec(rawDoi)
+    const doi = doiMatch ? parseInt(doiMatch[1], 10) : 0
+    if (doi < 0 || doi > 12) continue
+
+    const { base_xe, chuyen, chuyen_tu_ten } = parseVehicleCode(rawXe)
+    const triple = (idx: number) => {
+      const t = toNum(row[idx])
+      let d = toNum(row[idx + 1])
+      const k0 = toNum(row[idx + 2])
+      if (d > 100 && t > 0 && k0 > 0 && k0 <= t) d = Math.round((k0 / t) * 10000) / 100
+      const k = k0 || (t > 0 && d > 0 ? Math.round(((t * d) / 100) * 100) / 100 : 0)
+      return [t, d, k] as const
+    }
+
+    const [mn_tuoi, mn_drc, mn_kho] = triple(4)
+    const [ct_tuoi, ct_drc, ct_kho] = triple(7)
+    const [dct_tuoi, dct_drc, dct_kho] = triple(10)
+    const [dkt_tuoi, dkt_drc, dkt_kho] = triple(13)
+    const [dt_tuoi, dt_drc, dt_kho] = triple(16)
+    const calcTotal = Math.round((mn_kho + ct_kho + dct_kho + dkt_kho + dt_kho) * 100) / 100
+    let ghi_chu = String(row[20] ?? "").trim()
+    if (!ghi_chu && doi === 0) ghi_chu = "TM"
+
+    results.push({
+      row_index: i + 1,
+      ngay,
+      doi,
+      raw_xe: rawXe,
+      base_xe,
+      chuyen,
+      chuyen_tu_ten,
+      ghi_chu,
+      mn_tuoi, mn_drc, mn_kho,
+      ct_tuoi, ct_drc, ct_kho,
+      dct_tuoi, dct_drc, dct_kho,
+      dkt_tuoi, dkt_drc, dkt_kho,
+      dt_tuoi, dt_drc, dt_kho,
+      tong_kho: toNum(row[19]) || calcTotal,
+    })
+  }
+
+  return { detectedDate, results }
 }
 
 /** Nhận diện và bóc tách workbook Excel */
@@ -273,7 +362,17 @@ export function parseOutputExcel(buffer: Buffer): ParsedOutputReport {
     }
   }
 
-  // Fallback flat SLRpt_SanLuongNgay_TongHop
+  // Fallback flat SLRpt_SanLuongNgayAll / SLRpt_SanLuongNgay_TongHop
+  const flat = parseFlatXlsx(rows)
+  if (flat.results.length > 0) {
+    return {
+      success: true,
+      format: "flat_xlsx",
+      detectedDate: flat.detectedDate,
+      rows: flat.results,
+    }
+  }
+
   const { detectedDate, results } = parseDetailXlsx(rows)
   return {
     success: true,

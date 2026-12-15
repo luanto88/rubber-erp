@@ -17,6 +17,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   Weight,
@@ -48,6 +49,7 @@ import { OutputImport } from "./_components/output-import"
 import { OutputImportGuide } from "./_components/output-import-guide"
 import { OutputForm } from "./_components/output-form"
 import { OutputConverterView, FxToExcelIcon } from "./_components/output-converter-view"
+import { OutputReconcileView } from "./_components/output-reconcile-view"
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select"
 import { loadRequiredNotes } from "@/lib/required-notes"
 import { EMPTY_NOTE_FILTER, isBlankNoteContent, matchesNoteFilterMulti } from "@/lib/note-filter"
@@ -187,7 +189,7 @@ export default function OutputPage() {
   const [dispatches, setDispatches] = useState<DispatchEntry[]>([])
   const [deliveryPoints, setDeliveryPoints] = useState<DeliveryPoint[]>([])
 
-  const [view, setView] = useState<"list" | "converter">("list")
+  const [view, setView] = useState<"list" | "converter" | "reconcile">("list")
   const [lineTab, setLineTab] = useState<OutputLineTab>("Mủ tạp")
   const [tab, setTab] = useState<"list" | "stats" | "import">("list")
   const [showImport, setShowImport] = useState(false)
@@ -642,6 +644,8 @@ export default function OutputPage() {
     } else if (action === "import") {
       if (isAdmin || canImport) setShowImport(true)
       else if (canUseConverter) setView("converter")
+    } else if (action === "reconcile" && isAdmin) {
+      setView("reconcile")
     } else if (action === "create" && (isAdmin || canCreate)) {
       setEditRecord(null)
       setFormInitialDate(null)
@@ -821,6 +825,28 @@ export default function OutputPage() {
     }
   }
 
+  if (view === "reconcile" && factoryId && isAdmin) {
+    return (
+      <>
+      {converterToast && (
+        <div className={`fixed top-4 left-1/2 z-[120] max-w-xl -translate-x-1/2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-2xl ${converterToast.ok ? "bg-emerald-600" : "bg-red-600"}`}>
+          {converterToast.msg}
+        </div>
+      )}
+      <OutputReconcileView
+        currentUser={currentUser}
+        factoryId={factoryId}
+        showToast={showConverterToast}
+        onBack={() => setView("list")}
+        onSuccess={() => {
+          setView("list")
+          if (factoryId) void loadRecords(factoryId)
+        }}
+      />
+      </>
+    )
+  }
+
   if (view === "converter" && factoryId && canUseConverter) {
     return (
       <>
@@ -871,6 +897,17 @@ export default function OutputPage() {
                 className="flex items-center justify-center px-3 py-2 text-white border border-white/40 bg-white/15 hover:bg-white/25 active:scale-95 rounded-xl transition-all shadow-xs"
               >
                 <FxToExcelIcon className="w-9 h-5 text-white" />
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setView("reconcile")}
+                title="Đối soát Sản lượng · Tự chỉnh Điều xe · Tách khống (T) — Thử nghiệm Admin"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 text-amber-100 border border-amber-300/60 bg-amber-400/20 hover:bg-amber-400/30 active:scale-95 rounded-xl transition-all shadow-xs text-xs font-extrabold"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Đối soát + T</span>
               </button>
             )}
             {(isAdmin || canImport) && (

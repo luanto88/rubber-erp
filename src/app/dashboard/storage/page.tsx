@@ -48,7 +48,7 @@ import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
 import { getPrevMonthStartToTodayISO, isDateInRange, normalizeDateInput } from "@/lib/date-utils"
 import {
-  Warehouse, Plus, X, Search, History,
+  Warehouse, Plus, X, Search, History, AlertTriangle,
   Tag, MapPin, ShieldCheck, Weight, BarChart2, Activity, Droplets, Truck, FileText, QrCode,
   Map as MapIcon, Check, Printer, RefreshCw
 } from "lucide-react"
@@ -259,10 +259,14 @@ export default function StoragePage() {
   // unassigned summary
   const [unassignedSummary, setUnassignedSummary] = useState<{ total: number; byDate: Record<string, number> }>({ total: 0, byDate: {} })
 
+const isPhantomTrip = (t: Pick<TripItem, "ghi_chu">) =>
+  (t.ghi_chu || "").trim().toUpperCase() === "T"
+
   // trips
   const [linkedTrips, setLinkedTrips]       = useState<TripItem[]>([])
   const [availableTrips, setAvailableTrips] = useState<TripItem[]>([])
   const [selectedTrips, setSelectedTrips]   = useState<Set<string>>(new Set())
+  const [confirmPhantomSave, setConfirmPhantomSave] = useState(false)
   const [loadingTrips, setLoadingTrips]     = useState(false)
   const [tripNoteFilter, setTripNoteFilter] = useState<string[]>([]) // mặc định rỗng = hiển thị tất cả
   // Ký hiệu KT của ngăn do bộ lọc chuyến tự điền (để biết được phép thay tiếp khi đổi lọc). null = người dùng tự chọn.
@@ -275,6 +279,23 @@ export default function StoragePage() {
     () => new Set(dispatchTrips.map((trip) => trip.ref).filter(Boolean)),
     [dispatchTrips],
   )
+  const selectedPhantomTrips = useMemo(
+    () =>
+      dispatchTrips.filter(
+        (trip) =>
+          selectedTrips.has(trip.ref) &&
+          visibleTripUidSet.has(trip.ref) &&
+          isPhantomTrip(trip),
+      ),
+    [dispatchTrips, selectedTrips, visibleTripUidSet],
+  )
+  const selectedPhantomRefsKey = useMemo(
+    () => selectedPhantomTrips.map((t) => t.ref).sort().join("|"),
+    [selectedPhantomTrips],
+  )
+  useEffect(() => {
+    setConfirmPhantomSave(false)
+  }, [selectedPhantomRefsKey, modal])
   // Hợp của danh mục required_notes ∪ giá trị lịch sử còn tồn tại trong dữ liệu điều xe —
   // giữ khả năng lọc các chuyến cũ mang ghi chú tự do (trước khi ô Ghi chú của Điều xe
   // chuyển sang dropdown cứng), không chỉ dùng riêng danh mục chuẩn.
@@ -550,7 +571,7 @@ export default function StoragePage() {
 
           return true
         })
-      if (autoSelect) setSelectedTrips(new Set(trips.map(t => t.ref)))
+      if (autoSelect) setSelectedTrips(new Set(trips.filter(t => !isPhantomTrip(t)).map(t => t.ref)))
       return trips
     } finally {
       setLoadingTrips(false)
@@ -611,7 +632,7 @@ export default function StoragePage() {
     setLinkedTrips([])
     setAvailableTrips(trips)
     if (autoSelect) {
-      setSelectedTrips(new Set(trips.map((trip) => trip.ref)))
+      setSelectedTrips(new Set(trips.filter((trip) => !isPhantomTrip(trip)).map((trip) => trip.ref)))
       return
     }
     const allowed = new Set(trips.map((trip) => trip.ref))
@@ -748,6 +769,10 @@ export default function StoragePage() {
       const selectedTripList = dispatchTrips.filter((trip) =>
         selectedTrips.has(trip.ref) && visibleTripUidSet.has(trip.ref),
       )
+      if (selectedTripList.some((trip) => isPhantomTrip(trip)) && !confirmPhantomSave) {
+        setSaveError("Bạn đang chọn chuyến khống (T). Vui lòng bỏ chọn chuyến T hoặc tích xác nhận trên banner cảnh báo trước khi lưu.")
+        return
+      }
       const selectedTripUids = selectedTripList.map((trip) => trip.ref)
       const totals = selectedTripList.reduce(
         (acc, trip) => {
@@ -1841,7 +1866,7 @@ export default function StoragePage() {
                 className="px-5 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">
                 Hủy
               </button>
-              <button onClick={handleSave} disabled={saving}
+              <button onClick={handleSave} disabled={saving || (selectedPhantomTrips.length > 0 && !confirmPhantomSave)}
                 className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-xl shadow-md disabled:opacity-50">
                 {saving ? "Đang lưu..." : modal === "add" ? `Tạo ${subTerm.toLowerCase()}` : "Lưu thay đổi"}
               </button>
@@ -2066,6 +2091,7 @@ export default function StoragePage() {
                           {noteFilteredTrips.map(t => {
                             const checked = selectedTrips.has(t.ref)
                             const kl = getKLFromTrip(t, form.loai_nl)
+                            const phantom = isPhantomTrip(t)
                             return (
                               <tr key={t.ref}
                                 onClick={() => {
@@ -2076,7 +2102,11 @@ export default function StoragePage() {
                                     return next
                                   })
                                 }}
-                                className={`cursor-pointer transition-colors ${checked ? "bg-emerald-50" : "hover:bg-slate-50"}`}>
+                                className={`cursor-pointer transition-colors ${
+                                  checked
+                                    ? phantom ? "bg-amber-100/80" : "bg-emerald-50"
+                                    : phantom ? "bg-amber-50/40 hover:bg-amber-50" : "hover:bg-slate-50"
+                                }`}>
                                 <td className="px-3 py-2">
                                   <input type="checkbox" readOnly checked={checked}
                                     className="accent-emerald-600 cursor-pointer" />
@@ -2087,7 +2117,15 @@ export default function StoragePage() {
                                 <td className="px-3 py-2 font-bold text-slate-800">{t.so_xe}</td>
                                 <td className="px-3 py-2 text-slate-600">C{t.chuyen}</td>
                                 <td className="px-3 py-2 text-slate-600">{t.tai_xe}</td>
-                                <td className="px-3 py-2 text-slate-500">{t.ghi_chu || "—"}</td>
+                                <td className="px-3 py-2 text-slate-500">
+                                  {phantom ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-extrabold text-[10px]">
+                                      T (Khống)
+                                    </span>
+                                  ) : (
+                                    t.ghi_chu || "—"
+                                  )}
+                                </td>
                                 <td className="px-3 py-2 text-right font-semibold text-amber-600">
                                   {kl.tuoi.toLocaleString()}
                                 </td>
@@ -2101,6 +2139,43 @@ export default function StoragePage() {
                       </table>
                     </div>
                   )}
+                </div>
+              )}
+
+              {selectedPhantomTrips.length > 0 && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                      <div className="text-xs text-amber-950 space-y-0.5">
+                        <p className="font-extrabold">
+                          Cảnh báo: Đang chọn {selectedPhantomTrips.length} chuyến khống (T) vào {subTerm.toLowerCase()}
+                        </p>
+                        <p className="text-amber-800">
+                          {selectedPhantomTrips.map((t) => `${t.so_xe} C${t.chuyen}`).join(", ")} — Chuyến ký hiệu T thường không đưa vào {subTerm.toLowerCase()}.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const phantomRefs = new Set(selectedPhantomTrips.map((t) => t.ref))
+                        setSelectedTrips((prev) => new Set(Array.from(prev).filter((ref) => !phantomRefs.has(ref))))
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-bold text-xs shrink-0"
+                    >
+                      Bỏ chọn tất cả chuyến T
+                    </button>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-bold text-amber-950 cursor-pointer pt-1 border-t border-amber-200/80">
+                    <input
+                      type="checkbox"
+                      checked={confirmPhantomSave}
+                      onChange={(e) => setConfirmPhantomSave(e.target.checked)}
+                      className="accent-amber-600"
+                    />
+                    <span>Tôi xác nhận cố ý đưa {selectedPhantomTrips.length} chuyến khống (T) trên vào {subTerm.toLowerCase()} này</span>
+                  </label>
                 </div>
               )}
 

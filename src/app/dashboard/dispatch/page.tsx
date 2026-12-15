@@ -1,5 +1,6 @@
 "use client"
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
+import { useRouter } from "next/navigation"
 import { createPortal } from "react-dom"
 import dynamic from "next/dynamic"
 import { supabase } from "@/lib/supabase"
@@ -46,7 +47,7 @@ import { RequiredNoteSelect } from "@/app/dashboard/_components/required-note-se
 import { KpiLinkPrompt } from "@/app/dashboard/_components/kpi-link-prompt"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
-import { Truck, Plus, ChevronRight, X, Search, Calendar, Pencil, Check, Weight, Info, Download, Map as MapIcon, Lock, Unlock, Upload, BarChart3, FileText, Copy, UserX, Loader2, Eye, ImageIcon, ArrowUp, ArrowDown, QrCode, Share2, Send, Undo2, CircleCheck, Droplets, Layers } from "lucide-react"
+import { Truck, Plus, ChevronRight, X, Search, Calendar, Pencil, Check, Weight, Info, Download, Map as MapIcon, Lock, Unlock, Upload, BarChart3, FileText, Copy, UserX, Loader2, Eye, ImageIcon, ArrowUp, ArrowDown, QrCode, Share2, Send, Undo2, CircleCheck, Droplets, Layers, Sparkles } from "lucide-react"
 
 // html5-qrcode đụng navigator.mediaDevices ⇒ chỉ chạy ở client (mirror maintenance/history).
 const QrScanner = dynamic(
@@ -803,6 +804,7 @@ export default function DispatchPage() {
   const [factoryCode, setFactoryCode] = useState("")
   const [factoryNameKhmer, setFactoryNameKhmer] = useState<string | null>(null)
   const [isAdmin, setIsAdmin]       = useState(false)
+  const router = useRouter()
   const [makerName, setMakerName]   = useState("")
   const [importing, setImporting]   = useState(false)
   const importRef                   = useRef<HTMLInputElement>(null)
@@ -2146,6 +2148,17 @@ export default function DispatchPage() {
         icon={Truck}
         action={
           <>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard/output?action=reconcile")}
+                title="Đối soát Sản lượng · Tự chỉnh Điều xe · Tách khống (T) — Thử nghiệm Admin"
+                className="flex items-center gap-1.5 px-3.5 py-2.5 border border-amber-300/60 bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 font-extrabold text-xs sm:text-sm rounded-xl shadow-sm transition-all"
+              >
+                <Sparkles size={15} />
+                <span>Đối soát + T</span>
+              </button>
+            )}
             <button onClick={openAddBlank}
               className="flex items-center gap-2 px-4 py-2.5 border border-white/40 bg-white/15 hover:bg-white/25 text-white font-bold rounded-xl shadow-sm transition-all">
               <FileText size={16}/> Bảng trắng
