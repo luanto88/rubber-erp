@@ -545,7 +545,7 @@ export function OutputReconcileView({
       }
 
       // 3. Upsert toàn bộ bản ghi vào production_records (dòng thật + dòng T)
-      const batchId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+      const batchId = crypto.randomUUID()
       const selectedRows = reconcile.rows.filter((r) => r.selected)
 
       const insertPayload = selectedRows.map((r) => {
