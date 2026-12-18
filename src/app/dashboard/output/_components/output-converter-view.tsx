@@ -548,7 +548,7 @@ export function OutputConverterView({
 
     setSavingToDb(true)
     try {
-      const batchId = `batch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+      const batchId = crypto.randomUUID() // cột import_batch_id kiểu UUID
       const normalizedDate = normalizeDateInput(activeDate)
 
       // 1. Chuẩn bị payload nạp vào production_records
