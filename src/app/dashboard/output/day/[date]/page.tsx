@@ -181,7 +181,7 @@ export default function OutputDayDetailPage() {
   }, [records])
 
   const wrap = (node: ReactNode) => (
-    <div className={`space-y-4 p-4 sm:p-6 ${moduleThemeClass("forest")}`}>
+    <div className={`space-y-4 p-0 md:p-6 ${moduleThemeClass("forest")}`}>
       <PageBackgroundMotif theme="forest" />
       {node}
     </div>

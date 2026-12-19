@@ -216,7 +216,7 @@ export function PageHeaderBanner({
             )}
           </div>
         </div>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto [&>*:not([data-banner-toggle])]:min-w-0 [&>*:not([data-banner-toggle])]:flex-1 [&>*:not([data-banner-toggle])]:whitespace-nowrap sm:[&>*]:flex-none">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center [&>*:not([data-banner-toggle])]:min-w-0 [&>*:not([data-banner-toggle])]:w-full [&>*:not([data-banner-toggle])]:whitespace-normal [&>*:not([data-banner-toggle])]:h-auto [&>*:not([data-banner-toggle])]:text-left [&>*:not([data-banner-toggle])]:leading-snug [&>*:last-child:nth-child(odd)]:col-span-2 sm:[&>*]:w-auto sm:[&>*]:col-span-1 sm:[&>*]:flex-none">
           {action}
           {collapsible && (
             <button
