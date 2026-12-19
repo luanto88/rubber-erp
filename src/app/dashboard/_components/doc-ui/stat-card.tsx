@@ -40,7 +40,7 @@ export function StatCard({
   const body = (
     <>
       {Icon && (
-        <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[10px] bg-mod-50 text-mod-600">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-mod-50 text-mod-600 sm:h-[38px] sm:w-[38px]">
           <Icon size={18} />
         </span>
       )}
@@ -49,7 +49,7 @@ export function StatCard({
         {loading ? (
           <span className="mt-1.5 block h-6 w-16 animate-pulse rounded bg-slate-100" />
         ) : (
-          <span className={`mt-0.5 block text-2xl font-extrabold leading-tight tabular-nums ${valueCls}`}>{value}</span>
+          <span className={`mt-0.5 block max-w-full break-words text-lg font-extrabold leading-tight tabular-nums sm:text-2xl ${valueCls}`}>{value}</span>
         )}
         {sub && !loading && <span className="mt-0.5 block truncate text-xs text-slate-400">{sub}</span>}
       </span>
@@ -63,7 +63,7 @@ export function StatCard({
         onClick={onClick}
         aria-pressed={active}
         title={[hint, active ? "Đang lọc — bấm để bỏ lọc" : "Bấm để lọc"].filter(Boolean).join(" · ")}
-        className={`relative flex w-full cursor-pointer items-start gap-3 rounded-xl border p-3.5 shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-mod-600 hover:shadow-md active:translate-y-0 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mod-200 ${
+        className={`relative flex w-full min-w-0 cursor-pointer items-start gap-2.5 rounded-xl border p-3 shadow-sm sm:gap-3 sm:p-3.5 transition-all duration-150 hover:-translate-y-0.5 hover:border-mod-600 hover:shadow-md active:translate-y-0 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mod-200 ${
           active ? "border-mod-600 bg-mod-50 ring-2 ring-mod-200" : "border-slate-200 bg-white hover:bg-mod-50/60"
         }`}
       >
@@ -75,7 +75,7 @@ export function StatCard({
       </button>
     )
   }
-  return <div title={hint} className="flex w-full items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">{body}</div>
+  return <div title={hint} className="flex w-full min-w-0 items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:gap-3 sm:p-3.5">{body}</div>
 }
 
 /** Lưới thẻ số liệu: 2 cột (điện thoại) → 3 (sm) → 4 hoặc 5 (lg). */

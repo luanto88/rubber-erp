@@ -870,7 +870,7 @@ export default function OutputPage() {
   }
 
   return (
-    <div className={`p-4 sm:p-6 space-y-4 ${moduleThemeClass("forest")}`}>
+    <div className={`p-0 md:p-6 space-y-4 ${moduleThemeClass("forest")}`}>
       <PageBackgroundMotif theme="forest"/>
       {kpiPrompt && (
         <KpiLinkPrompt
