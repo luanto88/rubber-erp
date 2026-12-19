@@ -175,8 +175,8 @@ export function PageHeaderBanner({
     <div
       className={`relative overflow-hidden rounded-2xl shadow-md transition-all duration-200 ${
         collapsed
-          ? "mb-4 px-4 py-2.5 sm:px-5 sm:py-3"
-          : "mb-6 px-5 py-5 sm:px-6 sm:py-6"
+          ? "mb-3 px-3.5 py-2.5 sm:mb-4 sm:px-5 sm:py-3"
+          : "mb-4 px-4 py-4 sm:mb-6 sm:px-6 sm:py-6"
       } ${className}`}
       style={{
         backgroundImage: `${t.pattern}, linear-gradient(to bottom right, ${t.from}, ${t.to})`,
@@ -216,11 +216,12 @@ export function PageHeaderBanner({
             )}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto [&>*:not([data-banner-toggle])]:min-w-0 [&>*:not([data-banner-toggle])]:flex-1 [&>*:not([data-banner-toggle])]:whitespace-nowrap sm:[&>*]:flex-none">
           {action}
           {collapsible && (
             <button
               type="button"
+              data-banner-toggle
               onClick={toggleCollapsed}
               className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white/90 hover:text-white transition-all active:scale-95 flex items-center justify-center"
               title={collapsed ? "Mở rộng banner" : "Thu gọn banner để tăng không gian làm việc"}
