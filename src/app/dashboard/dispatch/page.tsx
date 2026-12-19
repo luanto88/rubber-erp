@@ -20,6 +20,7 @@ import { ReasonConfirmDialog } from "@/app/dashboard/_components/reason-confirm-
 import { RowAction } from "@/app/dashboard/_components/doc-ui/row-action"
 import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
+import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs"
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { StatCard, StatGrid } from "@/app/dashboard/_components/doc-ui/stat-card"
 import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme"
@@ -47,7 +48,7 @@ import { RequiredNoteSelect } from "@/app/dashboard/_components/required-note-se
 import { KpiLinkPrompt } from "@/app/dashboard/_components/kpi-link-prompt"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
-import { Truck, Plus, ChevronRight, X, Search, Calendar, Pencil, Check, Weight, Info, Download, Map as MapIcon, Lock, Unlock, Upload, BarChart3, FileText, Copy, UserX, Loader2, Eye, ImageIcon, ArrowUp, ArrowDown, QrCode, Share2, Send, Undo2, CircleCheck, Droplets, Layers, Sparkles } from "lucide-react"
+import { Truck, Plus, ChevronRight, X, Search, Calendar, Pencil, Check, Weight, Info, Download, Map as MapIcon, Lock, Unlock, Upload, BarChart3, FileText, Copy, UserX, Loader2, Eye, ImageIcon, ArrowUp, ArrowDown, QrCode, Share2, Send, Undo2, CircleCheck, Sparkles } from "lucide-react"
 
 // html5-qrcode đụng navigator.mediaDevices ⇒ chỉ chạy ở client (mirror maintenance/history).
 const QrScanner = dynamic(
@@ -2171,17 +2172,11 @@ export default function DispatchPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <SegmentedTabs
-          ariaLabel="Chọn dây chuyền điều xe"
-          value={dayChuyenTab}
-          onChange={handleDayChuyenTabChange}
-          items={[
-            { key: "Mủ tạp", label: `Mủ tạp (${muTapCount})`, icon: Layers },
-            { key: "Mủ nước", label: `Mủ nước (${muNuocCount})`, icon: Droplets },
-          ]}
-        />
-        <div className="flex items-center gap-2">
+      <LineTabs
+        value={dayChuyenTab}
+        onChange={handleDayChuyenTabChange}
+        counts={{ "Mủ tạp": muTapCount, "Mủ nước": muNuocCount }}
+        trailing={<>
           <SegmentedTabs
             ariaLabel="Chọn chế độ xem điều xe"
             value={listTab}
@@ -2196,8 +2191,8 @@ export default function DispatchPage() {
               <Loader2 size={15} className="animate-spin"/>
             </span>
           )}
-        </div>
-      </div>
+        </>}
+      />
 
       {/* Stats */}
       {listTab === "list" && (

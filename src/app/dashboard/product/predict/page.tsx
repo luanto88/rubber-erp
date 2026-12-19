@@ -15,6 +15,7 @@ import {
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner";
 import { FilterBar } from "@/app/dashboard/_components/filter-bar";
 import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme";
+import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs";
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs";
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge";
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state";
@@ -1252,39 +1253,24 @@ export default function ProductPredictPage() {
         }
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm" role="tablist" aria-label="Dây chuyền dự đoán">
-          {(["Mủ tạp", "Mủ nước"] as const).map((dc) => (
-            <button
-              key={dc}
-              type="button"
-              role="tab"
-              aria-selected={lineFilter === dc}
-              onClick={() => {
-                if (dc === lineFilter) return;
-                setLineFilter(dc);
-                setBatches([]);
-                setBatchesHasMore(false);
-                setSelectedNganIds([]);
-                setLoaiCsr("");
-                setBoc("");
-                setSuffix(null);
-                setHistNgans([]);
-                setHistCsr([]);
-                setClosedLoaiNl([]);
-                setClosedGhiChu([]);
-                setExpandedBatchId(null);
-              }}
-              className={`rounded-lg px-4 py-1.5 text-sm font-bold transition-colors ${
-                lineFilter === dc ? "bg-mod-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"
-              }`}
-            >
-              {dc}
-            </button>
-          ))}
-        </div>
-
-        <div className="max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <LineTabs
+        className=""
+        value={lineFilter}
+        onChange={(dc) => {
+          setLineFilter(dc);
+          setBatches([]);
+          setBatchesHasMore(false);
+          setSelectedNganIds([]);
+          setLoaiCsr("");
+          setBoc("");
+          setSuffix(null);
+          setHistNgans([]);
+          setHistCsr([]);
+          setClosedLoaiNl([]);
+          setClosedGhiChu([]);
+          setExpandedBatchId(null);
+        }}
+        trailing={
           <SegmentedTabs
             value={tab}
             onChange={(k) => {
@@ -1300,8 +1286,8 @@ export default function ProductPredictPage() {
             ]}
             ariaLabel="Chức năng dự đoán"
           />
-        </div>
-      </div>
+        }
+      />
 
       {tab === "create" && (
         <>

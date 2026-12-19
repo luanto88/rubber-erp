@@ -162,3 +162,10 @@ chuyển PDF, hồ sơ con). Thẻ KHÔNG tự tải lên — trang nhận file 
   row-start-1`, form `col-span-2 row-span-2`, phần còn lại `col-start-3 row-start-2`) ⇒ mobile thẻ lên ĐẦU trang (tên file tự điền
   form), không render trùng. Màn chi tiết: sau Trạng thái + Hành động ký.
 - Đã áp: Tạo/sửa tài liệu ISO (`renderMainFileCard`), Thực hiện hồ sơ ISO ("Tệp hồ sơ"), Soạn thảo văn bản, Upload văn bản ký tay.
+
+## M. Bộ chọn dây chuyền Mủ tạp | Mủ nước dùng chung (2026-12-19, chờ test tay)
+`doc-ui/line-tabs.tsx` (`LineTabs`): đặt NGAY DƯỚI banner; 2 nút bằng nhau (mobile trải đủ bề ngang, desktop 28rem), nút chọn nền
+đặc (Mủ tạp emerald, Mủ nước teal), `counts` / `labels` / `hints` tuỳ chọn; `trailing` = tab chế độ xem (Danh sách / Thống kê…) cùng
+hàng bên phải trên desktop, xuống dòng trên mobile. Đã áp: Sản lượng, Điều xe, Kho nguyên liệu (bỏ thẻ "Dây chuyến" trên banner, nhánh
+Mủ nước truyền qua prop `lineTabs` của `LatexStorageView`), Kho thành phẩm (KHO 1/KHO 2 ra khỏi banner, nhãn "Kho 1 · Mủ tạp"; bỏ `p-4`
+thừa ở gốc trang), Thành phẩm, Dự đoán số lô, Phiếu điểm danh. Module mới có 2 dây chuyền ⇒ dùng `LineTabs`, không tự vẽ nút.

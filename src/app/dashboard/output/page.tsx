@@ -13,7 +13,6 @@ import {
   CalendarDays,
   Droplet,
   FileText,
-  Layers,
   Pencil,
   Plus,
   Search,
@@ -26,6 +25,7 @@ import {
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
 import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme"
+import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs"
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { StatCard, StatGrid } from "@/app/dashboard/_components/doc-ui/stat-card"
 import { RowAction } from "@/app/dashboard/_components/doc-ui/row-action"
@@ -932,56 +932,23 @@ export default function OutputPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Chọn dây chuyền nguyên liệu"
-          className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs"
-        >
-          {(["Mủ tạp", "Mủ nước"] as const).map((line) => {
-            const active = lineTab === line
-            const count = line === "Mủ nước" ? latexRecordCount : cupLumpRecordCount
-            const Icon = line === "Mủ nước" ? Droplet : Layers
-            return (
-              <button
-                key={line}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => handleLineTabChange(line)}
-                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition-all ${
-                  active
-                    ? line === "Mủ nước"
-                      ? "bg-teal-600 text-white shadow-sm"
-                      : "bg-emerald-600 text-white shadow-sm"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                <Icon size={15} />
-                <span>{line}</span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${
-                    active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500"
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-
-        <SegmentedTabs
-          ariaLabel="Chọn chế độ xem sản lượng"
-          value={tab}
-          onChange={setTab}
-          items={[
-            { key: "list", label: "Danh sách", icon: Calendar },
-            { key: "stats", label: "Thống kê", icon: BarChart3 },
-            { key: "import", label: "Hướng dẫn Import", icon: Upload },
-          ]}
-        />
-      </div>
+      <LineTabs
+        value={lineTab}
+        onChange={handleLineTabChange}
+        counts={{ "Mủ tạp": cupLumpRecordCount, "Mủ nước": latexRecordCount }}
+        trailing={
+          <SegmentedTabs
+            ariaLabel="Chọn chế độ xem sản lượng"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { key: "list", label: "Danh sách", icon: Calendar },
+              { key: "stats", label: "Thống kê", icon: BarChart3 },
+              { key: "import", label: "Hướng dẫn Import", icon: Upload },
+            ]}
+          />
+        }
+      />
 
       <FilterBar
         className="mb-5"

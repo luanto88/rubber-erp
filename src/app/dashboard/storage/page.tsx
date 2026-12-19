@@ -52,6 +52,7 @@ import {
   Tag, MapPin, ShieldCheck, Weight, BarChart2, Activity, Droplets, Truck, FileText, QrCode,
   Map as MapIcon, Check, Printer, RefreshCw
 } from "lucide-react"
+import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { QrScanButton, QrScanPortal } from "@/app/dashboard/_components/qr-scan-portal"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
@@ -1180,6 +1181,14 @@ const isPhantomTrip = (t: Pick<TripItem, "ghi_chu">) =>
   }
 
   // ? Render ????
+  const lineTabsNode = (
+    <LineTabs
+      value={dayChuyen === "Mủ nước" ? "Mủ nước" : "Mủ tạp"}
+      onChange={(dc) => { setDayChuyen(dc); setFilterTT(""); setReportLoaiNL([]) }}
+      hints={{ "Mủ tạp": "Ngăn lưu", "Mủ nước": "Hồ chứa" }}
+    />
+  )
+
   return (
     <div className={moduleThemeClass("amber")}>
       <PageBackgroundMotif theme="amber"/>
@@ -1193,30 +1202,8 @@ const isPhantomTrip = (t: Pick<TripItem, "ghi_chu">) =>
           onDone={() => setKpiPrompt(null)}
         />
       )}
-      {/* Dây chuyến selector */}
-      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-4">
-        <label className="text-xs font-bold text-slate-600 block mb-1.5">
-          Dây chuyến <span className="text-red-500">*</span>
-        </label>
-        <div className="flex gap-3">
-          {(["Mủ tạp", "Mủ nước"] as const).map(dc => (
-            <button key={dc} onClick={() => { setDayChuyen(dc); setFilterTT(""); setReportLoaiNL([]) }}
-              className={`px-4 py-2 rounded-xl text-sm font-bold border-2 transition-all ${
-                dayChuyen === dc
-                  ? "border-emerald-500 bg-emerald-50 text-emerald-700"
-                  : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"
-              }`}>
-              {dc}
-            </button>
-          ))}
-        </div>
-        <p className="text-xs text-slate-400 mt-1">
-          {dayChuyen === "Mủ tạp" ? "→ Ngăn lưu" : "→ Hồ chứa"}
-        </p>
-      </div>
-
       {dayChuyen === "Mủ nước" && factoryId && (
-        <LatexStorageView factoryId={factoryId} currentUser={currentUser} unassignedTotal={unassignedSummary.total} chungNhanOptions={chungNhanOpts} />
+        <LatexStorageView lineTabs={lineTabsNode} factoryId={factoryId} currentUser={currentUser} unassignedTotal={unassignedSummary.total} chungNhanOptions={chungNhanOpts} />
       )}
 
       {dayChuyen === "Mủ tạp" && (<>
@@ -1253,6 +1240,8 @@ const isPhantomTrip = (t: Pick<TripItem, "ghi_chu">) =>
           ) : undefined
         }
       />
+
+      {lineTabsNode}
 
       {/* Scrollable content */}
       <div ref={revealRef} className="scroll-reveal">
