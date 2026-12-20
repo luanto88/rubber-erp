@@ -355,7 +355,7 @@ const MODULES: ModuleDef[] = [
     pattern: "output",
     permission: "output.view",
     quickActions: [
-      { label: "Upload file", path: "/dashboard/output?action=import", icon: Upload, anyPermissions: ["output.import", "output.tech_support"] },
+      { label: "Đối soát file", path: "/dashboard/output?action=reconcile", icon: Upload, anyPermissions: ["output.import"] },
       { label: "Thêm mới", path: "/dashboard/output?action=create", icon: Plus, anyPermissions: ["output.create"] },
     ],
   },

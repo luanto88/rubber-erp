@@ -486,6 +486,8 @@ export function reconcileOutputAndDispatch(params: {
   existingProdKeys: Set<string>
   overrides?: Record<string, PatchOverride>
   knownVehicleCodes?: Iterable<string>
+  /** Danh mục Mã nguồn gốc (required_notes). Có truyền ⇒ ghi chú lạ trong file chặn lưu (như Nhập file cũ). */
+  knownNotes?: Iterable<string>
 }): ReconcileResult {
   const {
     slDoiRows,
@@ -496,7 +498,9 @@ export function reconcileOutputAndDispatch(params: {
     existingProdKeys,
     overrides = {},
     knownVehicleCodes,
+    knownNotes,
   } = params
+  const noteSet = knownNotes ? new Set([...knownNotes].map((n) => n.trim().toUpperCase())) : null
 
   const addedValidations = validateAddedRows(addedRows, deliveryPoints)
   const validationById = new Map(addedValidations.map((v) => [v.id, v]))
@@ -1280,6 +1284,17 @@ export function reconcileOutputAndDispatch(params: {
       !r.mn_tuoi && !r.ct_tuoi && !r.dct_tuoi && !r.dkt_tuoi && !r.dt_tuoi &&
       !r.mn_kho && !r.ct_kho && !r.dct_kho && !r.dkt_kho && !r.dt_kho
     if (zeroKl) r.blockingErrors.push("Tất cả khối lượng tươi và khô bằng 0")
+    const badDrc = (
+      [["Mủ nước", r.mn_tuoi, r.mn_drc], ["Mủ chén", r.ct_tuoi, r.ct_drc], ["Mủ đông chén", r.dct_tuoi, r.dct_drc],
+        ["Mủ đông khối", r.dkt_tuoi, r.dkt_drc], ["Mủ dây", r.dt_tuoi, r.dt_drc]] as Array<[string, number, number]>
+    ).filter(([, t, d]) => t > 0 && (d < 0 || d > 100))
+    if (badDrc.length > 0) {
+      r.blockingErrors.push(`DRC ngoài 0–100: ${badDrc.map(([n, , d]) => `${n} ${d}`).join(", ")}`)
+    }
+    const note = (r.ghi_chu || "").trim().toUpperCase()
+    if (noteSet && note && note !== "TM" && note !== "T" && !noteSet.has(note)) {
+      r.blockingErrors.push(`Mã nguồn gốc "${r.ghi_chu}" chưa có trong danh mục (Cài đặt → Danh mục → Ghi chú bắt buộc)`)
+    }
 
     const thuMua = isThuMuaRow(r)
     const tripPhien = trip?.phien || []

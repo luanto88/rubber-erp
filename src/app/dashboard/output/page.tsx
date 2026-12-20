@@ -45,10 +45,8 @@ import {
   writeBackToDispatch,
   type WarnCode,
 } from "./_components/output-types"
-import { OutputImport } from "./_components/output-import"
 import { OutputImportGuide } from "./_components/output-import-guide"
 import { OutputForm } from "./_components/output-form"
-import { OutputConverterView, FxToExcelIcon } from "./_components/output-converter-view"
 import { OutputReconcileView } from "./_components/output-reconcile-view"
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select"
 import { loadRequiredNotes } from "@/lib/required-notes"
@@ -192,7 +190,6 @@ export default function OutputPage() {
   const [view, setView] = useState<"list" | "converter" | "reconcile">("list")
   const [lineTab, setLineTab] = useState<OutputLineTab>("Mủ tạp")
   const [tab, setTab] = useState<"list" | "stats" | "import">("list")
-  const [showImport, setShowImport] = useState(false)
   const [showForm, setShowForm] = useState(false)
   const [editRecord, setEditRecord] = useState<ProductionRecord | null>(null)
   const [formInitialDate, setFormInitialDate] = useState<string | null>(null)
@@ -248,8 +245,6 @@ export default function OutputPage() {
   const canImport = hasPermission(currentUser, "output.import")
   // Đối soát (QLCL ↔ Điều xe): mở cho người nhập file sản lượng (người dùng chốt 20/12/2026). Vá Điều xe vẫn cần dispatch.edit.
   const canReconcile = isAdmin || canImport
-  // Converter ghi thẳng vào production_records ⇒ ngoài quyền hỗ trợ kỹ thuật còn cần quyền ghi.
-  const canUseConverter = isAdmin || (hasPermission(currentUser, "output.tech_support") && (canImport || canCreate))
 
   // Phân trang (PostgREST cắt im lặng ở 1000 dòng); ngày rỗng = không giới hạn phía đó.
   const fetchRecords = useCallback((fid: string) =>
@@ -643,10 +638,8 @@ export default function OutputPage() {
       setEditRecord(null)
       setFormInitialDate(add)
       setShowForm(true)
-    } else if (action === "import") {
-      if (isAdmin || canImport) setShowImport(true)
-      else if (canUseConverter) setView("converter")
-    } else if (action === "reconcile" && canReconcile) {
+    } else if ((action === "reconcile" || action === "import") && canReconcile) {
+      // "Nhập file" và f(x) đã gộp vào Đối soát (2026-12-20) — link cũ ?action=import mở Đối soát.
       setView("reconcile")
     } else if (action === "create" && (isAdmin || canCreate)) {
       setEditRecord(null)
@@ -654,7 +647,7 @@ export default function OutputPage() {
       setShowForm(true)
     }
     if (day || add || action) window.history.replaceState(null, "", window.location.pathname)
-  }, [factoryId, currentUser, loading, filterFrom, filterTo, isAdmin, canCreate, canImport, canUseConverter, canReconcile])
+  }, [factoryId, currentUser, loading, filterFrom, filterTo, isAdmin, canCreate, canReconcile])
 
   const handleSave = async (form: OutputFormState) => {
     if (!factoryId) return
@@ -850,28 +843,6 @@ export default function OutputPage() {
     )
   }
 
-  if (view === "converter" && factoryId && canUseConverter) {
-    return (
-      <>
-      {converterToast && (
-        <div className={`fixed top-4 left-1/2 z-[120] max-w-xl -translate-x-1/2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-2xl ${converterToast.ok ? "bg-emerald-600" : "bg-red-600"}`}>
-          {converterToast.msg}
-        </div>
-      )}
-      <OutputConverterView
-        currentUser={currentUser}
-        factoryId={factoryId}
-        showToast={showConverterToast}
-        onBack={() => setView("list")}
-        onSuccess={() => {
-          setView("list")
-          if (factoryId) void loadRecords(factoryId)
-        }}
-      />
-      </>
-    )
-  }
-
   return (
     <div className={`p-0 md:p-6 space-y-4 ${moduleThemeClass("forest")}`}>
       <PageBackgroundMotif theme="forest"/>
@@ -892,16 +863,6 @@ export default function OutputPage() {
         icon={Droplet}
         action={
           <>
-            {canUseConverter && (
-              <button
-                type="button"
-                onClick={() => setView("converter")}
-                title="Hỗ trợ kỹ thuật: Bóc tách Báo cáo Trạm cân & Đối soát Điều xe"
-                className="flex items-center justify-center px-3 py-2 text-white border border-white/40 bg-white/15 hover:bg-white/25 active:scale-95 rounded-xl transition-all shadow-xs"
-              >
-                <FxToExcelIcon className="w-9 h-5 text-white" />
-              </button>
-            )}
             {canReconcile && (
               <button
                 type="button"
@@ -911,15 +872,6 @@ export default function OutputPage() {
               >
                 <Sparkles className="w-4 h-4" />
                 <span>Đối soát + T</span>
-              </button>
-            )}
-            {(isAdmin || canImport) && (
-              <button
-                onClick={() => setShowImport(true)}
-                className="flex items-center justify-center gap-2 rounded-xl border border-white/40 bg-white/15 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-all hover:bg-white/25"
-              >
-                <Upload size={15} />
-                Import file
               </button>
             )}
             {(isAdmin || canCreate) && (
@@ -947,7 +899,7 @@ export default function OutputPage() {
             items={[
               { key: "list", label: "Danh sách", icon: Calendar },
               { key: "stats", label: "Thống kê", icon: BarChart3 },
-              { key: "import", label: "Hướng dẫn Import", icon: Upload },
+              { key: "import", label: "Hướng dẫn", icon: Upload },
             ]}
           />
         }
@@ -1519,22 +1471,8 @@ export default function OutputPage() {
 
       {tab === "import" && (
         <OutputImportGuide
-          canImport={isAdmin || canImport}
-          canUseConverter={canUseConverter}
-          onStartImport={() => setShowImport(true)}
-          onOpenConverter={() => setView("converter")}
-        />
-      )}
-
-      {showImport && factoryId && (
-        <OutputImport
-          factoryId={factoryId}
-          dispatches={dispatches}
-          deliveryPoints={deliveryPoints}
-          supabase={supabase}
-          currentUser={currentUser}
-          onImported={() => { void loadRecords(factoryId) }}
-          onClose={() => setShowImport(false)}
+          canReconcile={canReconcile}
+          onOpenReconcile={() => setView("reconcile")}
         />
       )}
 

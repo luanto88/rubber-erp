@@ -32,7 +32,7 @@ import { supabase } from "@/lib/supabase"
 import { hasPermission, type SessionUser } from "@/lib/auth"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { formatDateDisplay, normalizeDateInput } from "@/lib/date-utils"
-import { createRequiredNote } from "@/lib/required-notes"
+import { createRequiredNote, loadRequiredNotes } from "@/lib/required-notes"
 import { loadOutputDayApproval } from "@/lib/output-approval"
 import type { ApprovalStamp } from "@/lib/pdf-approval-stamp"
 import {
@@ -130,34 +130,75 @@ export function OutputReconcileView({
   const addedImageInputRef = useRef<HTMLInputElement>(null)
   const addedExcelInputRef = useRef<HTMLInputElement>(null)
 
-  const activeDate = useMemo(() => {
-    const raw = slDoiReport?.detectedDate || slThuMuaReport?.detectedDate || slCtyReport?.detectedDate || ""
-    return raw ? normalizeDateInput(raw) : ""
-  }, [slDoiReport, slThuMuaReport, slCtyReport])
+  // File nhiều ngày (sl_mau, SLRpt): đối soát LẦN LƯỢT từng ngày — mọi logic Điều xe / duyệt / ghi ngược giữ theo 1 ngày.
+  const [pickedDate, setPickedDate] = useState("")
+  const [savedDates, setSavedDates] = useState<string[]>([])
+  const [knownNotes, setKnownNotes] = useState<string[] | null>(null)
 
-  // Dòng sản lượng đưa vào đối soát = file Chi tiết đội + file Thu mua (đội 0, ghép phiếu Điều xe chứng nhận "Không").
-  const slRows = useMemo(
-    () => [...(slDoiReport?.rows || []), ...(slThuMuaReport?.rows || [])],
+  const allSlRows = useMemo(
+    () => [...(slDoiReport?.rows || []), ...(slThuMuaReport?.rows || [])].map((r) => ({ ...r, ngay: normalizeDateInput(r.ngay) || r.ngay })),
     [slDoiReport, slThuMuaReport],
   )
+  const availableDates = useMemo(() => {
+    const set = new Set(allSlRows.map((r) => r.ngay).filter(Boolean))
+    if (set.size === 0) {
+      const raw = slDoiReport?.detectedDate || slThuMuaReport?.detectedDate || slCtyReport?.detectedDate || ""
+      if (raw) set.add(normalizeDateInput(raw))
+    }
+    return [...set].sort()
+  }, [allSlRows, slDoiReport, slThuMuaReport, slCtyReport])
+
+  const activeDate = useMemo(
+    () => (pickedDate && availableDates.includes(pickedDate) ? pickedDate : availableDates[0] || ""),
+    [pickedDate, availableDates],
+  )
+  const isMultiDay = availableDates.length > 1
+  const ctyDate = slCtyReport?.detectedDate ? normalizeDateInput(slCtyReport.detectedDate) : ""
+  const ctyForDay = slCtyReport && (!ctyDate || ctyDate === activeDate) ? slCtyReport : null
+
+  // Dòng sản lượng đưa vào đối soát = file Chi tiết đội + file Thu mua (đội 0, ghép phiếu Điều xe chứng nhận "Không") CỦA NGÀY ĐANG CHỌN.
+  const slRows = useMemo(() => allSlRows.filter((r) => r.ngay === activeDate), [allSlRows, activeDate])
+  const slDoiDayReport = useMemo(
+    () => (slDoiReport ? { ...slDoiReport, rows: slDoiReport.rows.filter((r) => (normalizeDateInput(r.ngay) || r.ngay) === activeDate) } : null),
+    [slDoiReport, activeDate],
+  )
+  const slThuMuaDayRows = useMemo(
+    () => (slThuMuaReport?.rows || []).filter((r) => (normalizeDateInput(r.ngay) || r.ngay) === activeDate),
+    [slThuMuaReport, activeDate],
+  )
+  const countByDate = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of allSlRows) m.set(r.ngay, (m.get(r.ngay) || 0) + 1)
+    return m
+  }, [allSlRows])
+
+  // Danh mục Mã nguồn gốc ⇒ ghi chú lạ trong file chặn lưu. Tải lỗi ⇒ không kiểm (không chặn oan).
+  useEffect(() => {
+    if (!factoryId) return
+    let alive = true
+    loadRequiredNotes(supabase, factoryId)
+      .then((list) => { if (alive) setKnownNotes(list.map((n) => n.content)) })
+      .catch(() => { if (alive) setKnownNotes(null) })
+    return () => { alive = false }
+  }, [factoryId])
   const hasQlclRows = !!slDoiReport || !!slThuMuaReport
 
   // Đối chiếu file Thu mua ↔ dòng "Thu mua" của file Toàn công ty.
   const thuMuaCheck = useMemo(() => {
     if (!slThuMuaReport) return null
-    const fileTuoi = Math.round(slThuMuaReport.rows.reduce((s, r) =>
+    const fileTuoi = Math.round(slThuMuaDayRows.reduce((s, r) =>
       s + (r.mn_tuoi || 0) + (r.ct_tuoi || 0) + (r.dct_tuoi || 0) + (r.dkt_tuoi || 0) + (r.dt_tuoi || 0), 0) * 100) / 100
-    const fileKho = Math.round(slThuMuaReport.rows.reduce((s, r) => s + (r.tong_kho || 0), 0) * 100) / 100
-    const cty = slCtyReport?.thuMuaSummary
+    const fileKho = Math.round(slThuMuaDayRows.reduce((s, r) => s + (r.tong_kho || 0), 0) * 100) / 100
+    const cty = ctyForDay?.thuMuaSummary
     const ctyTuoi = cty ? Math.round(((cty.mn_tuoi || 0) + (cty.ct_tuoi || 0) + (cty.dct_tuoi || 0) + (cty.dkt_tuoi || 0) + (cty.dt_tuoi || 0)) * 100) / 100 : null
-    const ctyKho = cty ? cty.tong_kho : slCtyReport ? (slCtyReport.thuMuaDry || 0) : null
-    const dateOk = !slDoiReport || normalizeDateInput(slDoiReport.detectedDate) === normalizeDateInput(slThuMuaReport.detectedDate)
+    const ctyKho = cty ? cty.tong_kho : ctyForDay ? (ctyForDay.thuMuaDry || 0) : null
+    const dateOk = slThuMuaDayRows.length > 0
     return {
       fileTuoi, fileKho, ctyTuoi, ctyKho, dateOk,
       matched: ctyKho === null || (Math.abs(fileKho - ctyKho) < 0.05 && (ctyTuoi === null || Math.abs(fileTuoi - ctyTuoi) < 0.05)),
       hasKhongEntry: entriesForDate.some((e) => isThuMuaDispatchEntry(e)),
     }
-  }, [slThuMuaReport, slCtyReport, slDoiReport, entriesForDate])
+  }, [slThuMuaReport, slThuMuaDayRows, ctyForDay, entriesForDate])
 
   // Load master data (delivery points, vehicles, drivers) once per factory
   useEffect(() => {
@@ -324,10 +365,14 @@ export function OutputReconcileView({
         } else if (data.format === "thu_mua_xlsx") {
           setSlThuMuaReport(data)
           setPatchOverrides({})
+          setPickedDate("")
+          setSavedDates([])
           loadedTm++
         } else {
           setSlDoiReport(data)
           setPatchOverrides({})
+          setPickedDate("")
+          setSavedDates([])
           loadedDoi++
         }
       }
@@ -452,23 +497,26 @@ export function OutputReconcileView({
 
   // Cross-check SL_cty vs SL_doi
   const crossCheck = useMemo(
-    () => crossCheckCompanyVsTeam(slDoiReport, slCtyReport),
-    [slDoiReport, slCtyReport],
+    () => crossCheckCompanyVsTeam(slDoiDayReport, ctyForDay),
+    [slDoiDayReport, ctyForDay],
   )
 
   // Core reconcile computation
   const reconcile = useMemo(() => {
     return reconcileOutputAndDispatch({
       slDoiRows: slRows,
-      addedRows,
+      addedRows: addedRows.filter((a) => !a.ngay || normalizeDateInput(a.ngay) === activeDate),
       entriesForDate,
       deliveryPoints,
       defaultDriverByVehicle,
       existingProdKeys,
       overrides: patchOverrides,
       knownVehicleCodes: vehicleOptions.map((v) => v.code),
+      knownNotes: knownNotes ?? undefined,
     })
   }, [
+    activeDate,
+    knownNotes,
     slRows,
     addedRows,
     entriesForDate,
@@ -756,6 +804,15 @@ export function OutputReconcileView({
         dxMsgParts.length > 0
           ? `Đã ${dxMsgParts.join(" & ")} (${totalPatchesApplied} điều chỉnh) & lưu ${selectedRows.length} bản ghi Sản lượng`
           : `Đã lưu ${selectedRows.length} bản ghi Sản lượng & đồng bộ ngược Điều xe`
+      const remaining = availableDates.filter((d) => d !== activeDate && !savedDates.includes(d))
+      if (isMultiDay && remaining.length > 0) {
+        // File nhiều ngày: lưu xong ngày này ⇒ chuyển sang ngày kế tiếp chưa lưu, KHÔNG đóng màn.
+        showToast(`${msg}. Còn ${remaining.length} ngày — chuyển sang ${formatDateDisplay(remaining[0])}`, true)
+        setSavedDates((prev) => [...prev, activeDate])
+        setPatchOverrides({})
+        setPickedDate(remaining[0])
+        return
+      }
       showToast(msg, true)
       onSuccess(selectedRows.length, activeDate)
     } catch (err) {
@@ -884,7 +941,7 @@ export function OutputReconcileView({
               Kéo thả hoặc nhấn để chọn <code className="bg-white px-1 rounded">SLRpt_SanLuongNgay*.xlsx</code> &amp;{" "}
               <code className="bg-white px-1 rounded">SLRpt_SLToanCongTy*.xlsx</code> &amp; báo cáo Thu mua
             </p>
-            <p className="text-[11px] text-slate-500 mt-1">Hỗ trợ chọn cùng lúc nhiều file Excel hoặc file PDF</p>
+            <p className="text-[11px] text-slate-500 mt-1">Chọn nhiều file Excel / PDF cùng lúc · nhận cả mẫu cũ <b>sl_mau</b> và file <b>TongHop</b> nhiều ngày</p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
@@ -903,7 +960,7 @@ export function OutputReconcileView({
               </div>
               <p className="text-[11px] text-slate-500 truncate mt-0.5">
                 {slDoiReport
-                  ? `${slDoiReport.filename} (${slDoiReport.rows.length} dòng · ${formatDateDisplay(slDoiReport.detectedDate)})`
+                  ? `${slDoiReport.filename} (${slDoiReport.rows.length} dòng · ${isMultiDay ? `${availableDates.length} ngày` : formatDateDisplay(slDoiReport.detectedDate)})`
                   : "SLRpt_SanLuongNgay / Doi"}
               </p>
             </div>
@@ -961,6 +1018,42 @@ export function OutputReconcileView({
             </div>
           </div>
 
+          {isMultiDay && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-2.5 space-y-1.5">
+              <p className="text-[11px] font-bold text-sky-800">
+                File có {availableDates.length} ngày — đối soát và lưu lần lượt từng ngày (lưu xong tự sang ngày kế tiếp).
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {availableDates.map((d) => {
+                  const active = d === activeDate
+                  const saved = savedDates.includes(d)
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      disabled={savingToDb}
+                      onClick={() => { setPickedDate(d); setPatchOverrides({}) }}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition-all ${
+                        active
+                          ? "bg-sky-600 text-white border-sky-600"
+                          : saved
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-white text-slate-700 border-slate-200 hover:border-sky-400"
+                      }`}
+                    >
+                      {saved && <CheckCircle2 className="w-3 h-3" />}
+                      {formatDateDisplay(d)}
+                      <span className={active ? "text-sky-100" : "text-slate-400"}>· {countByDate.get(d) || 0}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              {slCtyReport && ctyDate && !ctyForDay && (
+                <p className="text-[11px] text-amber-700">File Toàn công ty là ngày {formatDateDisplay(ctyDate)} — không đối chiếu cho ngày đang chọn.</p>
+              )}
+            </div>
+          )}
+
           {thuMuaCheck && (
             <div className={`rounded-xl border p-2.5 text-[11px] space-y-0.5 ${
               thuMuaCheck.matched && thuMuaCheck.dateOk
@@ -975,7 +1068,7 @@ export function OutputReconcileView({
                     : ` — LỆCH file Toàn công ty (${(thuMuaCheck.ctyTuoi ?? 0).toLocaleString("vi-VN")} tươi · ${thuMuaCheck.ctyKho.toLocaleString("vi-VN")} khô)`
                 )}
               </p>
-              {!thuMuaCheck.dateOk && <p>Ngày file Thu mua khác ngày file Chi tiết đội.</p>}
+              {!thuMuaCheck.dateOk && <p>File Thu mua không có lần cân nào ngày {formatDateDisplay(activeDate)}.</p>}
               {!thuMuaCheck.hasKhongEntry && (
                 <p>Chưa có phiếu Điều xe thu mua (chứng nhận &quot;Không&quot;) — hệ thống sẽ tự tạo phiếu mới kèm các chuyến thu mua khi bấm Xác nhận.</p>
               )}

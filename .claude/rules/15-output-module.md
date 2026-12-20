@@ -477,14 +477,14 @@ tạp. Xe/chuyến chỉ có ở 1 dây chuyền (dữ liệu cũ) ⇒ ghi đủ
 `production_records.mn_tu_ho` = số Mủ nước do hồ ghi. Nhập file / lưu tay (trình duyệt) ⇒ trigger đặt false (gốc) và gọi
 `syncProductionToLatex` cập nhật hồ. Hồ không bao giờ ghi đè số gốc. Chi tiết: rule 32 mục cuối.
 
-## Thu mua theo khách hàng + Đối soát 3 file QLCL (2026-12-20, chờ chạy script + test tay)
-Kế hoạch: `.claude/plans/san-luong-thu-mua-2026-12-20.md`.
-- Mã xe thu mua = `TM<nn>_<TÊN KHÁCH>` (TM01_CTY, TM09_RITHY, TM06_SUMLIM), loại "Thuê ngoài", biển + tài xế "Không xác định".
-  "TM9" / "TM09" / "TM 9 (3A-1106)" = cùng khách. Quy tắc thuần `src/lib/tm-vehicle-code.ts` (`resolveTmVehicle` dùng trong
-  `resolveVehicleTrip`); bản chép trong `scripts/merge-tm-vehicles.mjs` (gộp mã cũ + đổi dữ liệu mọi ngày + xoá mã cũ).
-- Phiếu Điều xe thu mua = chứng nhận "Không" (thu mua không có chứng nhận). `pickTargetDispatchEntry(entries, line, thuMua)`:
-  thu mua CHỈ ghép / vá vào phiếu "Không" (không có ⇒ chặn, không lấn phiếu PEFC CS); nhiều lần cân cùng khách ⇒ chuyến 1, 2… lần lượt.
-- Bộ đọc `output-parser.ts` nhận mẫu `thu_mua_xlsx` ("BÁO CÁO SẢN LƯỢNG THU MUA", dò cột theo tiêu đề); file Toàn công ty trả
-  `thuMuaSummary`. Đối soát có ô "Thu mua" + đối chiếu Σ file thu mua ↔ dòng Thu mua Toàn công ty.
-- Đối soát mở cho `output.import` (trước chỉ admin); vá Điều xe vẫn cần `dispatch.edit`. Thu mua lưu ĐỘI 0 (form tay cũng vậy).
-- Chưa làm (GĐ5): gỡ "Import file" + f(x) sau khi Đối soát test PASS.
+## Thu mua theo khách hàng + Đối soát là lối nhập DUY NHẤT (2026-12-20, script gộp mã ĐÃ --apply, chờ test tay GĐ5)
+Kế hoạch + bàn giao: `.claude/plans/san-luong-thu-mua-2026-12-20.md`.
+- Mã xe thu mua = `TM<nn>_<TÊN KHÁCH>` (TM01_CTY, TM09_RITHY, TM06_SUMLIM), "Thuê ngoài", tài xế "Không xác định"; "TM9" = "TM09"
+  = cùng khách (`src/lib/tm-vehicle-code.ts` `resolveTmVehicle`). Thu mua lưu ĐỘI 0, mã nguồn "m".
+- Thu mua CHỈ ghép phiếu Điều xe chứng nhận "Không" CÙNG dây chuyền (`pickTargetDispatchEntry`); chưa có ⇒ đề xuất tự tạo phiếu đó
+  (tắt đề xuất ⇒ lưu không gắn chuyến + warn `VEHICLE_NOT_FOUND`). Đội không bao giờ ghép phiếu "Không" (ngày chỉ có phiếu đó ⇒ chặn).
+- Chuyến đội BẮT BUỘC Phiên (EUDR): thiếu ⇒ đề xuất "bổ sung Phiên" (giữ Phiên đang có), tắt đề xuất ⇒ chặn.
+- GĐ5: "Import file" + f(x) ĐÃ GỠ khỏi trang (file `output-import.tsx`, `output-converter-view.tsx` còn trên đĩa, chưa xoá);
+  `?action=import` mở Đối soát. Đối soát đọc thêm mẫu cũ `sl_mau_xlsx` + SLRpt TongHop; file nhiều ngày ⇒ thanh chọn ngày, lưu
+  từng ngày (lưu xong tự sang ngày kế). Chặn: DRC ngoài 0–100, Mã nguồn gốc lạ (khác TM/T, không có trong `required_notes`).
+  `toNum` (output-parser) hiểu "34,5" và "12,000". Quyền Đối soát = `output.import` | admin.

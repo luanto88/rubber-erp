@@ -80,7 +80,7 @@ export interface ParsedOutputReport {
   success: boolean
   filename?: string
   detectedDate: string
-  format: "detail_xlsx" | "summary_xlsx" | "flat_xlsx" | "thu_mua_xlsx" | "pdf"
+  format: "detail_xlsx" | "summary_xlsx" | "flat_xlsx" | "sl_mau_xlsx" | "thu_mua_xlsx" | "pdf"
   rows: ParsedSlTruckRow[]
   teamSummaries?: TeamSummary[]
   companyTotalDry?: number
@@ -101,9 +101,17 @@ function parseDateFromText(text: string): string | null {
   return `${y}-${mth.padStart(2, "0")}-${d.padStart(2, "0")}`
 }
 
-function toNum(v: unknown): number {
+/** Số từ ô / chữ: "1,234.5" · "1.234,5" · "34,5" (phẩy thập phân) · "12,000" (phẩy hàng nghìn). */
+export function toNum(v: unknown): number {
   if (v === null || v === undefined || v === "") return 0
-  const n = parseFloat(String(v).replace(/,/g, ""))
+  if (typeof v === "number") return Number.isFinite(v) ? Math.round(v * 100) / 100 : 0
+  let s = String(v).trim().replace(/\s/g, "")
+  if (s.includes(",") && s.includes(".")) {
+    s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "")
+  } else if (s.includes(",")) {
+    s = /^-?\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g, "") : s.replace(",", ".")
+  }
+  const n = parseFloat(s)
   return isNaN(n) ? 0 : Math.round(n * 100) / 100
 }
 
@@ -464,6 +472,71 @@ function parseFlatXlsx(rows: unknown[][]): { detectedDate: string; results: Pars
   return { detectedDate, results }
 }
 
+/**
+ * Mẫu cũ "sl_mau" (18 cột A–R, 2 dòng tiêu đề): Ngày | Đội | Số xe (1A, 1A2…) | 5 bộ Tươi/DRC/Khô | [S] Ghi chú.
+ * Nhận diện theo DỮ LIỆU (tiêu đề mẫu này không cố định): ≥ 80% dòng có ngày ở A, đội 0–12 / "TM" / trống ở B, mã xe ở C.
+ */
+function parseSlMauXlsx(rows: unknown[][]): { detectedDate: string; results: ParsedSlTruckRow[] } {
+  const empty = { detectedDate: "", results: [] as ParsedSlTruckRow[] }
+  const data = rows.slice(2).filter((r) => String((r || [])[2] ?? "").trim())
+  if (data.length === 0) return empty
+  const xeRe = /^(\d+[A-Z]+\d?|TM\s*\d+.*|[A-Z]{1,3}\d{2,}.*|\d[A-Z]\d{3,4})$/i
+  const looks = data.filter((r) => {
+    const d = parseCellDate(r[0])
+    const b = String(r[1] ?? "").trim().toUpperCase()
+    const okDoi = b === "" || b === "TM" || (/^\d{1,2}$/.test(b) && Number(b) <= 12)
+    return Boolean(d) && okDoi && xeRe.test(String(r[2] ?? "").trim())
+  })
+  if (looks.length / data.length < 0.8) return empty
+
+  let detectedDate = ""
+  const results: ParsedSlTruckRow[] = []
+  rows.forEach((r, idx) => {
+    if (idx < 2) return
+    const row = r || []
+    const rawXe = String(row[2] ?? "").trim().toUpperCase()
+    if (!rawXe) return
+    const ngay = parseCellDate(row[0])
+    if (!ngay) return
+    if (!detectedDate) detectedDate = ngay
+    const b = String(row[1] ?? "").trim().toUpperCase()
+    const doi = b === "" || b === "TM" ? 0 : parseInt(b, 10)
+    if (!Number.isFinite(doi) || doi < 0 || doi > 12) return
+    const { base_xe, chuyen, chuyen_tu_ten } = parseVehicleCode(rawXe)
+    const triple = (i: number) => {
+      const t = toNum(row[i])
+      let d = toNum(row[i + 1])
+      const k0 = toNum(row[i + 2])
+      if (d > 100 && t > 0 && k0 > 0 && k0 <= t) d = Math.round((k0 / t) * 10000) / 100
+      const k = k0 || (t > 0 && d > 0 && d <= 100 ? Math.round(((t * d) / 100) * 100) / 100 : 0)
+      return [t, d, k] as const
+    }
+    const [mn_tuoi, mn_drc, mn_kho] = triple(3)
+    const [ct_tuoi, ct_drc, ct_kho] = triple(6)
+    const [dct_tuoi, dct_drc, dct_kho] = triple(9)
+    const [dkt_tuoi, dkt_drc, dkt_kho] = triple(12)
+    const [dt_tuoi, dt_drc, dt_kho] = triple(15)
+    let ghi_chu = String(row[18] ?? "").trim()
+    if (!ghi_chu && doi === 0) ghi_chu = "TM"
+    results.push({
+      row_index: idx + 1,
+      ngay, doi, raw_xe: rawXe, base_xe, chuyen, chuyen_tu_ten, ghi_chu,
+      mn_tuoi, mn_drc, mn_kho,
+      ct_tuoi, ct_drc, ct_kho,
+      dct_tuoi, dct_drc, dct_kho,
+      dkt_tuoi, dkt_drc, dkt_kho,
+      dt_tuoi, dt_drc, dt_kho,
+      tong_kho: Math.round((mn_kho + ct_kho + dct_kho + dkt_kho + dt_kho) * 100) / 100,
+    })
+  })
+  return { detectedDate, results }
+}
+
+/** Các ngày (ISO) có trong file, tăng dần — file nhiều ngày được đối soát lần lượt từng ngày. */
+export function reportDates(rows: Array<{ ngay: string }>): string[] {
+  return [...new Set(rows.map((r) => r.ngay).filter(Boolean))].sort()
+}
+
 /** Nhận diện và bóc tách workbook Excel */
 export function parseOutputExcel(buffer: Buffer): ParsedOutputReport {
   const wb = XLSX.read(buffer, { type: "buffer" })
@@ -513,6 +586,11 @@ export function parseOutputExcel(buffer: Buffer): ParsedOutputReport {
       detectedDate: flat.detectedDate,
       rows: flat.results,
     }
+  }
+
+  const mau = parseSlMauXlsx(rows)
+  if (mau.results.length > 0) {
+    return { success: true, format: "sl_mau_xlsx", detectedDate: mau.detectedDate, rows: mau.results }
   }
 
   const { detectedDate, results } = parseDetailXlsx(rows)
