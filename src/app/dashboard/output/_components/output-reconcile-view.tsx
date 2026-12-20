@@ -609,6 +609,7 @@ export function OutputReconcileView({
   const handleCommitAll = async () => {
     if (!canCommit || !activeDate) return
     setSavingToDb(true)
+    let dispatchChanged = false
     try {
       // 1. Đảm bảo ký hiệu "T" tồn tại trong danh mục required_notes nếu có dòng tách thêm
       const hasPhantom = reconcile.rows.some((r) => r.is_phantom)
@@ -642,6 +643,7 @@ export function OutputReconcileView({
             throw new Error(`Lỗi tạo phiếu Điều xe thu mua: ${insDxErr?.message || "không nhận được ID"}`)
           }
           createdEntryIdMap.set(item.entry.id, inserted.id)
+          dispatchChanged = true
           createdEntriesCount++
           totalPatchesApplied += item.patchCount
           continue
@@ -652,6 +654,7 @@ export function OutputReconcileView({
           .update({ rows: item.nextRows, updated_at: new Date().toISOString() })
           .eq("id", item.entry.id)
         if (dxErr) throw new Error(`Lỗi cập nhật Điều xe: ${dxErr.message}`)
+        dispatchChanged = true
         updatedEntriesCount++
         totalPatchesApplied += item.patchCount
       }
@@ -670,6 +673,8 @@ export function OutputReconcileView({
           : (pickTargetDispatchEntry(entriesForDate, detectRowLine(r), thuMua)?.id || null)
         const warnCodes: WarnCode[] = []
         if (!resolvedEntryId && entriesForDate.length === 0) warnCodes.push("NO_DISPATCH_DATE")
+        // Tắt đề xuất tự tạo phiếu thu mua ⇒ lần cân không gắn được chuyến Điều xe nào.
+        else if (!resolvedEntryId && rawEntryId && isVirtualThuMuaEntryId(rawEntryId)) warnCodes.push("VEHICLE_NOT_FOUND")
         return {
           factory_id: factoryId,
           ngay: activeDate,
@@ -756,6 +761,8 @@ export function OutputReconcileView({
     } catch (err) {
       console.error("Lỗi đồng bộ:", err)
       showToast(err instanceof Error ? err.message : "Lỗi đồng bộ Điều xe & Sản lượng", false)
+      // Điều xe đã ghi một phần (vd đã tạo phiếu thu mua "Không") ⇒ nạp lại để lần lưu sau không tạo trùng.
+      if (dispatchChanged) void loadDateContext()
     } finally {
       setSavingToDb(false)
     }

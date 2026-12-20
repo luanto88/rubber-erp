@@ -398,9 +398,11 @@ export function pickTargetDispatchEntry(
 ): DispatchEntryLite | null {
   if (entriesForDate.length === 0) return null
   const sameLine = entriesForDate.filter((e) => (e.day_chuyen || "Mủ tạp") === line)
+  // Thu mua: CHỈ phiếu "Không" cùng dây chuyền (không lấn sang phiếu Mủ nước / PEFC CS).
+  if (thuMua) return sameLine.find(isThuMuaDispatchEntry) || null
+  // Đội nông trường: không bao giờ ghép vào phiếu thu mua "Không".
   const pool = sameLine.length > 0 ? sameLine : entriesForDate
-  if (thuMua) return pool.find(isThuMuaDispatchEntry) || null
-  return pool.find((e) => !isThuMuaDispatchEntry(e)) || pool[0]
+  return pool.find((e) => !isThuMuaDispatchEntry(e)) || entriesForDate.find((e) => !isThuMuaDispatchEntry(e)) || null
 }
 
 interface InternalDispatchTrip {
@@ -771,7 +773,8 @@ export function reconcileOutputAndDispatch(params: {
         const effChuyen = ov.chuyen ?? matched.chuyen
         const effTaiXe = ov.tai_xe ?? matched.tai_xe
         const effDiem = ov.diem_gn ?? matched.diem_gn
-        const effPhien = ov.phien !== undefined ? normalizePhienList(ov.phien) : []
+        // Giữ Phiên đang có (nếu một phần hợp lệ), người dùng chỉ bổ sung phần thiếu.
+        const effPhien = ov.phien !== undefined ? normalizePhienList(ov.phien) : normalizePhienList(matched.phien)
         const effStopsDetail =
           ov.phien !== undefined || ov.diem_gn !== undefined ? null : matched.stops_detail
         const effLoTrinh = ov.diem_gn ? effDiem : matched.lo_trinh
@@ -786,7 +789,7 @@ export function reconcileOutputAndDispatch(params: {
         patches.push({
           id: patchId,
           kind: "update_trip",
-          target_entry_id: targetEntry?.id || matched.entryId,
+          target_entry_id: matched.entryId || targetEntry?.id || null, // sửa đúng phiếu đang chứa dòng
           line: r.line,
           target_row_uid: matched.rowUid || undefined,
           old_so_xe: matched.so_xe,
@@ -868,7 +871,7 @@ export function reconcileOutputAndDispatch(params: {
       const patch: DispatchPatchItem = {
         id: patchId,
         kind: "update_trip",
-        target_entry_id: targetEntry?.id || sameVehOtherTeam.entryId,
+        target_entry_id: sameVehOtherTeam.entryId || targetEntry?.id || null,
         line: r.line,
         target_row_uid: sameVehOtherTeam.rowUid || undefined,
         old_so_xe: sameVehOtherTeam.so_xe,
@@ -944,7 +947,7 @@ export function reconcileOutputAndDispatch(params: {
       const patch: DispatchPatchItem = {
         id: patchId,
         kind: "swap_vehicle",
-        target_entry_id: targetEntry?.id || swapCandidate.entryId,
+        target_entry_id: swapCandidate.entryId || targetEntry?.id || null,
         line: r.line,
         target_row_uid: swapCandidate.rowUid || undefined,
         old_so_xe: swapCandidate.so_xe,
@@ -1133,7 +1136,7 @@ export function reconcileOutputAndDispatch(params: {
         patches.push({
           id: patchId,
           kind: "add_phantom_trip",
-          target_entry_id: targetEntry?.id || sourceTrip.entryId,
+          target_entry_id: sourceTrip.rowUid ? sourceTrip.entryId : (targetEntry?.id || sourceTrip.entryId),
           line: ph.line,
           source_row_uid: sourceTrip.rowUid || undefined,
           so_xe: effXe,
@@ -1288,6 +1291,14 @@ export function reconcileOutputAndDispatch(params: {
       if (!(patch && patch.enabled)) {
         r.blockingErrors.push("Đội chưa có Phiên thu hoạch (bắt buộc cho EUDR)")
       }
+    }
+
+    if (patch?.kind === "add_real_trip" && !patch.target_entry_id) {
+      // Đội nông trường mà ngày chỉ có phiếu thu mua "Không" (hoặc không có phiếu cùng dây chuyền).
+      r.blockingErrors.push("Ngày chưa có phiếu Điều xe nông trường để thêm chuyến — lập phiếu Điều xe trước")
+    }
+    if (thuMua && patch?.create_new_entry && !patch.enabled) {
+      r.warnings.push('Đã tắt tự tạo phiếu thu mua "Không" — lần cân sẽ lưu không gắn chuyến Điều xe')
     }
 
     const needsManual = Boolean(patch?.needs_manual_route && patch.enabled)
