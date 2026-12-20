@@ -36,6 +36,7 @@ import { createRequiredNote } from "@/lib/required-notes"
 import { loadOutputDayApproval } from "@/lib/output-approval"
 import type { ApprovalStamp } from "@/lib/pdf-approval-stamp"
 import {
+  buildLoThuHoach,
   normalizeDeliveryPoints,
   resolveTripDoiNhos,
   type DiemGN,
@@ -48,12 +49,18 @@ import {
   type WarnCode,
 } from "./output-types"
 import {
+  PHIEN_OPTIONS,
+  THU_MUA_UNKNOWN,
   applyDispatchPatchesToRows,
   crossCheckCompanyVsTeam,
   detectRowLine,
   exportReconciledNmExcel,
+  formatTripPhien,
+  hasValidPhien,
   isThuMuaDispatchEntry,
   isThuMuaRow,
+  isVirtualThuMuaEntryId,
+  normalizePhienList,
   normalizeVehicleBase,
   parseDoiOrDoiNho,
   pickTargetDispatchEntry,
@@ -459,6 +466,7 @@ export function OutputReconcileView({
       defaultDriverByVehicle,
       existingProdKeys,
       overrides: patchOverrides,
+      knownVehicleCodes: vehicleOptions.map((v) => v.code),
     })
   }, [
     slRows,
@@ -468,6 +476,7 @@ export function OutputReconcileView({
     defaultDriverByVehicle,
     existingProdKeys,
     patchOverrides,
+    vehicleOptions,
   ])
 
   const addedValidationMap = useMemo(
@@ -488,7 +497,7 @@ export function OutputReconcileView({
     !isAdmin && approvedLockedEntries.length > 0 && hasEnabledPatches
   const dispatchEditBlockedByPerm = !canEditDispatch && hasEnabledPatches
   const dispatchBlockedByMissingEntry =
-    entriesForDate.length === 0 && slRows.length > 0
+    entriesForDate.length === 0 && slRows.some((r) => !isThuMuaRow(r))
 
   const updatePatchOverride = (patchId: string, upd: PatchOverride) => {
     setPatchOverrides((prev) => ({
@@ -512,9 +521,22 @@ export function OutputReconcileView({
     updatePatchOverride(patch.id, { diem_gn: next })
   }
 
-  // Preview Điều xe sau khi áp dụng patch
+  const togglePatchPhien = (patch: DispatchPatchItem, label: string) => {
+    const hasPerStop = Boolean(
+      patch.stops_detail?.some((s) => normalizePhienList(s.phien).length > 0),
+    )
+    if (hasPerStop) {
+      updatePatchOverride(patch.id, { phien: [label] })
+      return
+    }
+    const cur = normalizePhienList(patch.phien)
+    const next = cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]
+    updatePatchOverride(patch.id, { phien: next })
+  }
+
+  // Preview Điều xe sau khi áp dụng patch (gồm phiếu Thu mua "Không" tự tạo mới nếu chưa có)
   const previewDispatchEntries = useMemo(() => {
-    return entriesForDate.map((entry) => {
+    const existingPreviews = entriesForDate.map((entry) => {
       const entryPatches = reconcile.patches.filter(
         (p) => p.enabled && p.target_entry_id === entry.id,
       )
@@ -528,8 +550,38 @@ export function OutputReconcileView({
         entry,
         nextRows,
         patchCount: entryPatches.length,
+        isNewEntry: false,
       }
     })
+
+    const virtualGroups = new Map<string, DispatchPatchItem[]>()
+    for (const p of reconcile.patches) {
+      if (!p.enabled || !isVirtualThuMuaEntryId(p.target_entry_id)) continue
+      const key = p.target_entry_id!
+      const list = virtualGroups.get(key) ?? []
+      list.push(p)
+      virtualGroups.set(key, list)
+    }
+
+    const newPreviews = Array.from(virtualGroups.entries()).map(([virtualId, linePatches]) => {
+      const line = linePatches[0].line
+      const nextRows = applyDispatchPatchesToRows([], linePatches, deliveryPoints, activeDate)
+      return {
+        entry: {
+          id: virtualId,
+          ngay: activeDate,
+          day_chuyen: line,
+          chung_nhan: "Không",
+          trang_thai_duyet: "nhap",
+          rows: [],
+        } satisfies DispatchEntryLite,
+        nextRows,
+        patchCount: linePatches.length,
+        isNewEntry: true,
+      }
+    })
+
+    return [...existingPreviews, ...newPreviews]
   }, [entriesForDate, reconcile.patches, deliveryPoints, activeDate])
 
   // Filtered rows for Output preview
@@ -558,17 +610,42 @@ export function OutputReconcileView({
     if (!canCommit || !activeDate) return
     setSavingToDb(true)
     try {
-      // 1. Đảm bảo ký hiệu "T" tồn tại trong danh mục required_notes nếu có dòng khống
+      // 1. Đảm bảo ký hiệu "T" tồn tại trong danh mục required_notes nếu có dòng tách thêm
       const hasPhantom = reconcile.rows.some((r) => r.is_phantom)
       if (hasPhantom) {
-        await createRequiredNote(supabase, factoryId, "T", "Sản lượng khống tách theo QLCL")
+        await createRequiredNote(supabase, factoryId, "T", "Sản lượng tách thêm theo QLCL")
       }
 
-      // 2. Cập nhật các Phiếu Điều xe bị thay đổi (đổi xe / thêm chuyến thật / thêm chuyến T)
+      // 2. Tạo mới phiếu Thu mua "Không" (nếu chưa có) & cập nhật các Phiếu Điều xe bị thay đổi
       let updatedEntriesCount = 0
+      let createdEntriesCount = 0
       let totalPatchesApplied = 0
+      const createdEntryIdMap = new Map<string, string>()
+
       for (const item of previewDispatchEntries) {
         if (item.patchCount === 0) continue
+        if (item.isNewEntry) {
+          if (item.nextRows.length === 0) continue
+          const { data: inserted, error: insDxErr } = await supabase
+            .from("dispatch_entries")
+            .insert({
+              factory_id: factoryId,
+              ngay: activeDate,
+              chung_nhan: "Không",
+              day_chuyen: item.entry.day_chuyen || "Mủ tạp",
+              rows: item.nextRows,
+              created_by: currentUser?.id ?? null,
+            })
+            .select("id")
+            .single()
+          if (insDxErr || !inserted) {
+            throw new Error(`Lỗi tạo phiếu Điều xe thu mua: ${insDxErr?.message || "không nhận được ID"}`)
+          }
+          createdEntryIdMap.set(item.entry.id, inserted.id)
+          createdEntriesCount++
+          totalPatchesApplied += item.patchCount
+          continue
+        }
         if (JSON.stringify(item.nextRows) === JSON.stringify(item.entry.rows || [])) continue
         const { error: dxErr } = await supabase
           .from("dispatch_entries")
@@ -584,20 +661,23 @@ export function OutputReconcileView({
       const selectedRows = reconcile.rows.filter((r) => r.selected)
 
       const insertPayload = selectedRows.map((r) => {
-        const maNguon = r.doi === 0 || (r.ghi_chu || "").trim().toUpperCase() === "TM" ? "m" : "cs"
+        const thuMua = isThuMuaRow(r)
+        const maNguon = thuMua ? "m" : "cs"
         const ghiChu = r.is_phantom ? "T" : r.ghi_chu || (r.doi === 0 ? "TM" : null)
+        const rawEntryId = r.dispatch_entry_id
+        const resolvedEntryId = rawEntryId
+          ? (createdEntryIdMap.get(rawEntryId) ?? (isVirtualThuMuaEntryId(rawEntryId) ? null : rawEntryId))
+          : (pickTargetDispatchEntry(entriesForDate, detectRowLine(r), thuMua)?.id || null)
         const warnCodes: WarnCode[] = []
-        if (!r.dispatch_entry_id && entriesForDate.length === 0) warnCodes.push("NO_DISPATCH_DATE")
+        if (!resolvedEntryId && entriesForDate.length === 0) warnCodes.push("NO_DISPATCH_DATE")
         return {
           factory_id: factoryId,
           ngay: activeDate,
           doi: r.doi,
           so_xe: r.base_xe,
           chuyen: r.chuyen,
-          tai_xe: r.tai_xe || null,
-          dispatch_entry_id: r.dispatch_entry_id
-            || pickTargetDispatchEntry(entriesForDate, detectRowLine(r), isThuMuaRow(r))?.id
-            || null,
+          tai_xe: r.tai_xe || (thuMua ? THU_MUA_UNKNOWN : null),
+          dispatch_entry_id: resolvedEntryId,
           mn_tuoi: r.mn_tuoi, mn_drc: r.mn_drc, mn_kho: r.mn_kho,
           ct_tuoi: r.ct_tuoi, ct_drc: r.ct_drc, ct_kho: r.ct_kho,
           dct_tuoi: r.dct_tuoi, dct_drc: r.dct_drc, dct_kho: r.dct_kho,
@@ -664,9 +744,12 @@ export function OutputReconcileView({
       // 4. Ghi ngược khối lượng thực tế + khống từ production_records về Điều xe & đồng bộ ngăn lưu
       await writeBackToDispatch(factoryId, activeDate, supabase)
 
+      const dxMsgParts: string[] = []
+      if (createdEntriesCount > 0) dxMsgParts.push(`tạo mới ${createdEntriesCount} phiếu Thu mua`)
+      if (updatedEntriesCount > 0) dxMsgParts.push(`cập nhật ${updatedEntriesCount} phiếu Điều xe`)
       const msg =
-        updatedEntriesCount > 0
-          ? `Đã đồng bộ ${totalPatchesApplied} thay đổi Điều xe (${updatedEntriesCount} phiếu) & lưu ${selectedRows.length} bản ghi Sản lượng`
+        dxMsgParts.length > 0
+          ? `Đã ${dxMsgParts.join(" & ")} (${totalPatchesApplied} điều chỉnh) & lưu ${selectedRows.length} bản ghi Sản lượng`
           : `Đã lưu ${selectedRows.length} bản ghi Sản lượng & đồng bộ ngược Điều xe`
       showToast(msg, true)
       onSuccess(selectedRows.length, activeDate)
@@ -694,8 +777,8 @@ export function OutputReconcileView({
       <PageBackgroundMotif theme="forest" />
 
       <PageHeaderBanner
-        title="Đối soát Sản lượng · Tự chỉnh Điều xe · Tách khống (T)"
-        subtitle={`Công cụ thử nghiệm cho Admin${activeDate ? ` · Ngày ${formatDateDisplay(activeDate)}` : ""}`}
+        title="Đối soát Sản lượng · Tự chỉnh Điều xe · Tách thêm (T)"
+        subtitle={`Đối soát QLCL ↔ Điều xe${activeDate ? ` · Ngày ${formatDateDisplay(activeDate)}` : ""}`}
         theme="forest"
         icon={Sparkles}
         action={
@@ -873,7 +956,7 @@ export function OutputReconcileView({
 
           {thuMuaCheck && (
             <div className={`rounded-xl border p-2.5 text-[11px] space-y-0.5 ${
-              thuMuaCheck.matched && thuMuaCheck.dateOk && thuMuaCheck.hasKhongEntry
+              thuMuaCheck.matched && thuMuaCheck.dateOk
                 ? "bg-emerald-50 border-emerald-200 text-emerald-800"
                 : "bg-amber-50 border-amber-200 text-amber-800"
             }`}>
@@ -886,14 +969,14 @@ export function OutputReconcileView({
                 )}
               </p>
               {!thuMuaCheck.dateOk && <p>Ngày file Thu mua khác ngày file Chi tiết đội.</p>}
-              {!thuMuaCheck.hasKhongEntry && entriesForDate.length > 0 && (
-                <p>Ngày này chưa có phiếu Điều xe thu mua (chứng nhận &quot;Không&quot;) — lập phiếu thu mua ở Điều xe trước khi lưu.</p>
+              {!thuMuaCheck.hasKhongEntry && (
+                <p>Chưa có phiếu Điều xe thu mua (chứng nhận &quot;Không&quot;) — hệ thống sẽ tự tạo phiếu mới kèm các chuyến thu mua khi bấm Xác nhận.</p>
               )}
             </div>
           )}
         </div>
 
-        {/* Khối 1B: Số thêm vô (Sản lượng khống T) */}
+        {/* Khối 1B: Số thêm vô (Sản lượng tách thêm T) */}
         <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -902,7 +985,7 @@ export function OutputReconcileView({
               </div>
               <div>
                 <h2 className="text-sm font-extrabold text-slate-800">
-                  2. Bảng Số thêm vô (Tạo xe khống T)
+                  2. Bảng Số thêm vô (Tách thêm T)
                   {addedRows.length > 0 && (
                     <span className="ml-2 px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-100 text-amber-800">
                       {addedRows.length} dòng
@@ -910,7 +993,7 @@ export function OutputReconcileView({
                   )}
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Nếu ngày bình thường không có khống thì để trống bước này
+                  Nếu ngày bình thường không có số thêm thì để trống bước này
                 </p>
               </div>
             </div>
@@ -1255,16 +1338,16 @@ export function OutputReconcileView({
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">
                     {reconcile.phantomCount > 0
-                      ? `Chế độ Tách Khống (T): ${reconcile.realCount} dòng thật + ${reconcile.phantomCount} dòng khống (T)`
+                      ? `Chế độ Tách Thêm (T): ${reconcile.realCount} dòng chính + ${reconcile.phantomCount} dòng tách thêm (T)`
                       : reconcile.patches.length > 0
                         ? `Phát hiện ${reconcile.patches.length} điều chỉnh trên Phiếu Điều xe`
                         : "Khớp 100% với Phiếu Điều xe — Không cần sửa Điều xe"}
                   </h3>
                   <p className="text-xs text-slate-600">
-                    Tổng quy khô: Thật <b>{reconcile.totalRealDry.toLocaleString("vi-VN")}</b> kg
+                    Tổng quy khô: Chính <b>{reconcile.totalRealDry.toLocaleString("vi-VN")}</b> kg
                     {reconcile.phantomCount > 0 && (
                       <>
-                        {" "}+ Khống (T) <b className="text-amber-700">{reconcile.totalPhantomDry.toLocaleString("vi-VN")}</b> kg
+                        {" "}+ Tách thêm (T) <b className="text-amber-700">{reconcile.totalPhantomDry.toLocaleString("vi-VN")}</b> kg
                       </>
                     )}{" "}
                     = <b>{reconcile.totalCombinedDry.toLocaleString("vi-VN")}</b> kg (Khớp QLCL)
@@ -1291,13 +1374,33 @@ export function OutputReconcileView({
               )}
             </div>
 
+            {/* Cảnh báo chặn lưu khi chuyến đội thiếu Phiên thu hoạch (EUDR) */}
+            {reconcile.missingPhienCount > 0 && (
+              <div className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span className="font-bold">
+                  Còn {reconcile.missingPhienCount} chuyến đội chưa có Phiên thu hoạch (bắt buộc để gắn lô thu hoạch cho hồ sơ EUDR) — vui lòng chọn Phiên A/B/C/D trước khi lưu.
+                </span>
+              </div>
+            )}
+
             {/* Danh sách các đề xuất sửa/thêm trực tiếp trên Banner */}
             {reconcile.patches.length > 0 && (
               <div className="space-y-2">
                 {reconcile.patches.map((p) => {
+                  const isTmPatch = Boolean(p.is_thu_mua || p.doi === 0)
                   const teamPoints = deliveryPoints.filter((dp) => !p.doi || dp.doi === p.doi)
                   const selectablePoints = teamPoints.length > 0 ? teamPoints : deliveryPoints
-                  const doiNhoBadges = resolveTripDoiNhos(p.diem_gn, deliveryPoints)
+                  const doiNhoBadges = isTmPatch ? [] : resolveTripDoiNhos(p.diem_gn, deliveryPoints)
+                  const patchHasPhien = isTmPatch || hasValidPhien(p.phien, p.stops_detail, p.diem_gn)
+                  const hasPerStopPhien =
+                    !isTmPatch &&
+                    Boolean(p.stops_detail?.some((s) => normalizePhienList(s.phien).length > 0))
+                  const normPhien = isTmPatch ? [] : normalizePhienList(p.phien)
+                  const resolvedLots =
+                    !isTmPatch && p.diem_gn.length > 0
+                      ? buildLoThuHoach(p.diem_gn, p.phien, deliveryPoints, p.stops_detail)
+                      : []
                   return (
                     <div
                       key={p.id}
@@ -1324,22 +1427,30 @@ export function OutputReconcileView({
                                   ? "bg-amber-100 text-amber-800"
                                   : p.kind === "swap_vehicle"
                                     ? "bg-sky-100 text-sky-800"
-                                    : "bg-indigo-100 text-indigo-800"
+                                    : p.create_new_entry
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : isTmPatch
+                                        ? "bg-teal-100 text-teal-800"
+                                        : "bg-indigo-100 text-indigo-800"
                               }`}
                             >
                               {p.kind === "add_phantom_trip"
-                                ? "Thêm chuyến khống (T)"
+                                ? "Thêm chuyến tách thêm (T)"
                                 : p.kind === "swap_vehicle"
                                   ? "Đổi xe Điều xe"
                                   : p.kind === "update_trip"
                                     ? "Sửa Điểm GN / Đội"
-                                    : "Thêm chuyến thật"}
+                                    : p.create_new_entry
+                                      ? "Tạo phiếu Thu mua (Không)"
+                                      : isTmPatch
+                                        ? "Thêm chuyến Thu mua"
+                                        : "Thêm chuyến mới"}
                             </span>
                           </label>
                           <span className="font-semibold text-slate-700">{p.reason}</span>
                         </div>
                         <span className="text-[11px] font-bold text-slate-500">
-                          {p.line} · {p.so_km} km
+                          {p.line} · {isTmPatch ? "Chứng nhận: Không" : `${p.so_km} km`}
                         </span>
                       </div>
 
@@ -1388,9 +1499,11 @@ export function OutputReconcileView({
                             list={`drivers-${p.id}`}
                             value={p.tai_xe}
                             onChange={(e) => updatePatchOverride(p.id, { tai_xe: e.target.value })}
-                            placeholder="Chọn / nhập tài xế"
+                            placeholder={isTmPatch ? THU_MUA_UNKNOWN : "Chọn / nhập tài xế"}
                             className={`w-full px-2 py-1.5 rounded-lg border font-medium ${
-                              !p.tai_xe.trim() && p.enabled ? "border-rose-400 bg-rose-50" : "border-slate-200 bg-slate-50"
+                              !isTmPatch && !p.tai_xe.trim() && p.enabled
+                                ? "border-rose-400 bg-rose-50"
+                                : "border-slate-200 bg-slate-50"
                             }`}
                           />
                           <datalist id={`drivers-${p.id}`}>
@@ -1404,30 +1517,87 @@ export function OutputReconcileView({
                           <label className="block text-[10px] font-bold text-slate-400 uppercase mb-0.5">
                             Điểm giao nhận {doiNhoBadges.length > 0 ? `(Đội nhỏ: ${doiNhoBadges.join(", ")})` : ""}
                           </label>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span
-                              className={`px-2 py-1 rounded-lg border text-xs font-bold ${
-                                p.diem_gn.length === 0 && p.enabled
-                                  ? "border-rose-400 bg-rose-50 text-rose-700"
-                                  : "border-slate-200 bg-slate-50 text-slate-700"
-                              }`}
-                            >
-                              {p.diem_gn.length > 0 ? p.diem_gn.join(" → ") : "Chưa chọn điểm GN"}
+                          {isTmPatch ? (
+                            <span className="inline-block px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-600 text-xs font-semibold">
+                              {THU_MUA_UNKNOWN} (Thu mua)
                             </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEditingDiemPatchId((cur) => (cur === p.id ? null : p.id))
-                              }
-                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px]"
-                            >
-                              {editingDiemPatchId === p.id ? "Đóng" : "Chọn điểm GN"}
-                            </button>
-                          </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`px-2 py-1 rounded-lg border text-xs font-bold ${
+                                  p.diem_gn.length === 0 && p.enabled
+                                    ? "border-rose-400 bg-rose-50 text-rose-700"
+                                    : "border-slate-200 bg-slate-50 text-slate-700"
+                                }`}
+                              >
+                                {p.diem_gn.length > 0 ? p.diem_gn.join(" → ") : "Chưa chọn điểm GN"}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingDiemPatchId((cur) => (cur === p.id ? null : p.id))
+                                }
+                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px]"
+                              >
+                                {editingDiemPatchId === p.id ? "Đóng" : "Chọn điểm GN"}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
 
-                      {editingDiemPatchId === p.id && (
+                      {/* Chọn Phiên thu hoạch (bắt buộc cho EUDR đối với chuyến đội) */}
+                      {!isTmPatch && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase">
+                            Phiên thu hoạch (EUDR):
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {PHIEN_OPTIONS.map((opt) => {
+                              const active = !hasPerStopPhien && normPhien.includes(opt)
+                              return (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  onClick={() => togglePatchPhien(p, opt)}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                                    active
+                                      ? "bg-emerald-600 text-white border-emerald-600"
+                                      : !patchHasPhien && p.enabled
+                                        ? "bg-rose-50 text-rose-700 border-rose-300 hover:border-emerald-400"
+                                        : "bg-white text-slate-700 border-slate-200 hover:border-emerald-400"
+                                  }`}
+                                >
+                                  {opt}
+                                </button>
+                              )
+                            })}
+                          </div>
+                          {!patchHasPhien ? (
+                            <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-extrabold">
+                              Chưa chọn phiên (bắt buộc EUDR)
+                            </span>
+                          ) : resolvedLots.length > 0 ? (
+                            <span
+                              title={resolvedLots.join(", ")}
+                              className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold"
+                            >
+                              {resolvedLots.length} lô EUDR
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">
+                              0 lô EUDR (kiểm tra điểm GN)
+                            </span>
+                          )}
+                          {hasPerStopPhien && patchHasPhien && (
+                            <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-semibold">
+                              Theo từng điểm: {formatTripPhien(p.phien, p.stops_detail, p.diem_gn)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {!isTmPatch && editingDiemPatchId === p.id && (
                         <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap gap-1.5">
                           {selectablePoints.map((dp) => {
                             const active = p.diem_gn.includes(dp.ma_lo)
@@ -1497,6 +1667,7 @@ export function OutputReconcileView({
                   className="px-2.5 py-1.5 text-xs font-bold rounded-xl border border-slate-200 bg-slate-50"
                 >
                   <option value="ALL">Tất cả Đội</option>
+                  <option value="0">Thu mua</option>
                   {Array.from({ length: 12 }, (_, i) => i + 1).map((d) => (
                     <option key={d} value={String(d)}>
                       Đội {d}
@@ -1508,9 +1679,9 @@ export function OutputReconcileView({
                   onChange={(e) => setFilterPhantom(e.target.value as "ALL" | "REAL" | "PHANTOM")}
                   className="px-2.5 py-1.5 text-xs font-bold rounded-xl border border-slate-200 bg-slate-50"
                 >
-                  <option value="ALL">Thật + Khống (T)</option>
-                  <option value="REAL">Chỉ dòng thật</option>
-                  <option value="PHANTOM">Chỉ dòng khống (T)</option>
+                  <option value="ALL">Chính + Tách thêm (T)</option>
+                  <option value="REAL">Chỉ dòng chính</option>
+                  <option value="PHANTOM">Chỉ dòng tách thêm (T)</option>
                 </select>
               </div>
             )}
@@ -1555,7 +1726,8 @@ export function OutputReconcileView({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredOutputRows.map((r: ReconciledRow) => {
-                      const nmCode = r.chuyen <= 1 ? r.base_xe : `${r.base_xe}${r.chuyen}`
+                      const thuMua = isThuMuaRow(r)
+                      const nmCode = thuMua || r.chuyen <= 1 ? r.base_xe : `${r.base_xe}${r.chuyen}`
                       const drcDisplay = r.dct_drc || r.mn_drc || r.ct_drc || r.dkt_drc || 0
                       return (
                         <tr
@@ -1568,13 +1740,26 @@ export function OutputReconcileView({
                                 : "hover:bg-slate-50/70"
                           }
                         >
-                          <td className="px-3 py-2 font-bold text-slate-700">Đội {r.doi}</td>
+                          <td className="px-3 py-2 font-bold text-slate-700">
+                            {r.doi === 0 ? "Thu mua" : `Đội ${r.doi}`}
+                          </td>
                           <td className="px-3 py-2 font-extrabold text-slate-900">{nmCode}</td>
                           <td className="px-3 py-2 text-center font-bold text-slate-600">C{r.chuyen}</td>
                           <td className="px-3 py-2">
-                            <div className="font-semibold text-slate-800">{r.tai_xe || "—"}</div>
-                            {r.diem_gn.length > 0 && (
-                              <div className="text-[10px] text-slate-500">{r.diem_gn.join(" → ")}</div>
+                            <div className="font-semibold text-slate-800">
+                              {r.tai_xe || (thuMua ? THU_MUA_UNKNOWN : "—")}
+                            </div>
+                            {thuMua ? (
+                              <div className="text-[10px] text-slate-500">Điểm GN: {THU_MUA_UNKNOWN}</div>
+                            ) : (
+                              <div className="text-[10px] text-slate-500">
+                                {r.diem_gn.length > 0 ? r.diem_gn.join(" → ") : "Chưa có điểm GN"}
+                                {hasValidPhien(r.phien, r.stops_detail, r.diem_gn) ? (
+                                  <span> · {formatTripPhien(r.phien, r.stops_detail, r.diem_gn)}</span>
+                                ) : (
+                                  <span className="text-rose-600 font-bold"> · Chưa có phiên EUDR</span>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums font-semibold">
@@ -1609,6 +1794,14 @@ export function OutputReconcileView({
                               <span className="text-rose-700 font-bold">{r.blockingErrors[0]}</span>
                             ) : r.warnings.length > 0 ? (
                               <span className="text-amber-700 font-medium">{r.warnings[0]}</span>
+                            ) : r.status === "needs_input" ? (
+                              !thuMua && !hasValidPhien(r.phien, r.stops_detail, r.diem_gn) ? (
+                                <span className="text-rose-700 font-bold">Chưa chọn phiên EUDR</span>
+                              ) : (
+                                <span className="text-amber-700 font-bold">Cần bổ sung</span>
+                              )
+                            ) : r.status === "auto_patch" ? (
+                              <span className="text-sky-700 font-bold">Tự cập nhật ĐX</span>
                             ) : (
                               <span className="text-emerald-700 font-bold">Sẵn sàng</span>
                             )}
@@ -1630,14 +1823,23 @@ export function OutputReconcileView({
                   Chưa có Phiếu Điều xe nào cho ngày {formatDateDisplay(activeDate)}.
                 </div>
               ) : (
-                previewDispatchEntries.map(({ entry, nextRows, patchCount }) => (
+                previewDispatchEntries.map(({ entry, nextRows, patchCount, isNewEntry }) => {
+                  const isTmEntry = isThuMuaDispatchEntry(entry)
+                  return (
                   <div key={entry.id} className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-                    <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                      <div className="text-xs font-extrabold text-slate-800">
-                        Phiếu Điều xe · {entry.day_chuyen || "Mủ tạp"} · Ngày {formatDateDisplay(activeDate)}
+                    <div className={`px-4 py-3 border-b border-slate-200 flex items-center justify-between ${isNewEntry ? "bg-emerald-50/70" : "bg-slate-50"}`}>
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold text-slate-800">
+                        <span>
+                          Phiếu Điều xe · {entry.day_chuyen || "Mủ tạp"} · Chứng nhận: {entry.chung_nhan || "PEFC CS"} · Ngày {formatDateDisplay(activeDate)}
+                        </span>
+                        {isNewEntry && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
+                            Tạo phiếu mới
+                          </span>
+                        )}
                       </div>
                       <span className="text-[11px] font-bold text-sky-700">
-                        {nextRows.length} chuyến ({patchCount} thay đổi sẽ áp dụng)
+                        {nextRows.length} chuyến ({patchCount} {isNewEntry ? "chuyến mới" : "thay đổi sẽ áp dụng"})
                       </span>
                     </div>
                     <ResponsiveTableWrapper>
@@ -1661,6 +1863,10 @@ export function OutputReconcileView({
                             const isNew = String(row.uid || "").startsWith("rc_")
                             const diemGn = Array.isArray(row.diem_gn) ? row.diem_gn.map(String) : []
                             const phien = Array.isArray(row.phien) ? row.phien.map(String) : []
+                            const stopsDetail = Array.isArray(row.stops_detail)
+                              ? (row.stops_detail as Array<{ diem: string; phien: string[] }>)
+                              : null
+                            const loCount = Array.isArray(row.lo_thu_hoach) ? row.lo_thu_hoach.length : 0
                             const dois = Array.isArray(row.doi) ? row.doi.map(Number) : []
                             return (
                               <tr
@@ -1668,10 +1874,25 @@ export function OutputReconcileView({
                                 className={isT ? "bg-amber-50/70" : isNew ? "bg-sky-50/60" : ""}
                               >
                                 <td className="px-3 py-2 font-bold text-slate-700">
-                                  {dois.length > 0 ? `Đội ${dois.join(", ")}` : "—"}
+                                  {isTmEntry ? "Thu mua" : dois.length > 0 ? `Đội ${dois.join(", ")}` : "—"}
                                 </td>
-                                <td className="px-3 py-2 font-semibold">{diemGn.join(" → ") || "—"}</td>
-                                <td className="px-3 py-2 text-slate-600">{phien.join(", ") || "—"}</td>
+                                <td className="px-3 py-2 font-semibold">
+                                  {diemGn.length > 0 ? diemGn.join(" → ") : isTmEntry ? THU_MUA_UNKNOWN : "—"}
+                                </td>
+                                <td className="px-3 py-2 text-slate-600">
+                                  {isTmEntry ? (
+                                    <span className="text-slate-400">Không áp dụng</span>
+                                  ) : !hasValidPhien(phien, stopsDetail, diemGn) ? (
+                                    <span className="text-rose-600 font-bold">Chưa có phiên!</span>
+                                  ) : (
+                                    <span>
+                                      {formatTripPhien(phien, stopsDetail, diemGn)}
+                                      <span className="ml-1 text-[10px] text-emerald-700 font-semibold">
+                                        ({loCount} lô)
+                                      </span>
+                                    </span>
+                                  )}
+                                </td>
                                 <td className="px-3 py-2 font-extrabold text-slate-900">
                                   {String(row.so_xe || "")}
                                   {isNew && (
@@ -1681,7 +1902,9 @@ export function OutputReconcileView({
                                   )}
                                 </td>
                                 <td className="px-3 py-2 text-center font-bold">C{Number(row.chuyen || 1)}</td>
-                                <td className="px-3 py-2 text-slate-700">{String(row.tai_xe || "—")}</td>
+                                <td className="px-3 py-2 text-slate-700">
+                                  {String(row.tai_xe || (isTmEntry ? THU_MUA_UNKNOWN : "—"))}
+                                </td>
                                 <td className="px-3 py-2 text-right tabular-nums text-slate-600">
                                   {Number(row.so_km || 0)}
                                 </td>
@@ -1701,7 +1924,8 @@ export function OutputReconcileView({
                       </table>
                     </ResponsiveTableWrapper>
                   </div>
-                ))
+                  )
+                })
               )}
             </div>
           )}

@@ -906,7 +906,7 @@ export default function OutputPage() {
               <button
                 type="button"
                 onClick={() => setView("reconcile")}
-                title="Đối soát Sản lượng QLCL (chi tiết đội · thu mua · toàn công ty) ↔ Điều xe · Tách khống (T)"
+                title="Đối soát Sản lượng QLCL (chi tiết đội · thu mua · toàn công ty) ↔ Điều xe · Tách thêm (T)"
                 className="flex items-center justify-center gap-1.5 px-3 py-2 text-amber-100 border border-amber-300/60 bg-amber-400/20 hover:bg-amber-400/30 active:scale-95 rounded-xl transition-all shadow-xs text-xs font-extrabold"
               >
                 <Sparkles className="w-4 h-4" />
