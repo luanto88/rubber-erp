@@ -476,3 +476,15 @@ tạp. Xe/chuyến chỉ có ở 1 dây chuyền (dữ liệu cũ) ⇒ ghi đủ
 ## Mủ nước — Sản lượng là gốc (2026-12-14, chờ chạy migration 20261273)
 `production_records.mn_tu_ho` = số Mủ nước do hồ ghi. Nhập file / lưu tay (trình duyệt) ⇒ trigger đặt false (gốc) và gọi
 `syncProductionToLatex` cập nhật hồ. Hồ không bao giờ ghi đè số gốc. Chi tiết: rule 32 mục cuối.
+
+## Thu mua theo khách hàng + Đối soát 3 file QLCL (2026-12-20, chờ chạy script + test tay)
+Kế hoạch: `.claude/plans/san-luong-thu-mua-2026-12-20.md`.
+- Mã xe thu mua = `TM<nn>_<TÊN KHÁCH>` (TM01_CTY, TM09_RITHY, TM06_SUMLIM), loại "Thuê ngoài", biển + tài xế "Không xác định".
+  "TM9" / "TM09" / "TM 9 (3A-1106)" = cùng khách. Quy tắc thuần `src/lib/tm-vehicle-code.ts` (`resolveTmVehicle` dùng trong
+  `resolveVehicleTrip`); bản chép trong `scripts/merge-tm-vehicles.mjs` (gộp mã cũ + đổi dữ liệu mọi ngày + xoá mã cũ).
+- Phiếu Điều xe thu mua = chứng nhận "Không" (thu mua không có chứng nhận). `pickTargetDispatchEntry(entries, line, thuMua)`:
+  thu mua CHỈ ghép / vá vào phiếu "Không" (không có ⇒ chặn, không lấn phiếu PEFC CS); nhiều lần cân cùng khách ⇒ chuyến 1, 2… lần lượt.
+- Bộ đọc `output-parser.ts` nhận mẫu `thu_mua_xlsx` ("BÁO CÁO SẢN LƯỢNG THU MUA", dò cột theo tiêu đề); file Toàn công ty trả
+  `thuMuaSummary`. Đối soát có ô "Thu mua" + đối chiếu Σ file thu mua ↔ dòng Thu mua Toàn công ty.
+- Đối soát mở cho `output.import` (trước chỉ admin); vá Điều xe vẫn cần `dispatch.edit`. Thu mua lưu ĐỘI 0 (form tay cũng vậy).
+- Chưa làm (GĐ5): gỡ "Import file" + f(x) sau khi Đối soát test PASS.

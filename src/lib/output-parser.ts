@@ -3,6 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { loadPdfjs } from "@/lib/pdfjs-server"
+import { parseThuMuaVehicleName } from "@/lib/tm-vehicle-code"
 
 // Polyfill DOMMatrix cho Node.js runtime (Vercel Serverless Function thiếu Web API này)
 if (typeof globalThis.DOMMatrix === "undefined") {
@@ -54,6 +55,9 @@ export interface ParsedSlTruckRow {
   dt_drc: number
   dt_kho: number
   tong_kho: number
+  /** Báo cáo thu mua: biển số + tên khách trong ô "Tên xe" (chỉ hiển thị / ghi chú). */
+  bien_so?: string
+  khach_hang?: string
 }
 
 export interface TeamSummary {
@@ -76,11 +80,16 @@ export interface ParsedOutputReport {
   success: boolean
   filename?: string
   detectedDate: string
-  format: "detail_xlsx" | "summary_xlsx" | "flat_xlsx" | "pdf"
+  format: "detail_xlsx" | "summary_xlsx" | "flat_xlsx" | "thu_mua_xlsx" | "pdf"
   rows: ParsedSlTruckRow[]
   teamSummaries?: TeamSummary[]
   companyTotalDry?: number
   thuMuaDry?: number
+  /** File Toàn công ty: đủ tươi / khô từng loại của dòng "Thu mua" (doi = 0). */
+  thuMuaSummary?: TeamSummary
+  /** File Thu mua: lũy kế tháng ghi ở chân phiếu (tham khảo). */
+  thuMuaMonthTuoi?: number
+  thuMuaMonthKho?: number
   error?: string
 }
 
@@ -201,6 +210,7 @@ function parseSummaryXlsx(rows: unknown[][]): {
   teamSummaries: TeamSummary[]
   companyTotalDry: number
   thuMuaDry: number
+  thuMuaSummary?: TeamSummary
 } {
   let detectedDate = ""
   for (let i = 0; i < Math.min(10, rows.length); i++) {
@@ -215,6 +225,7 @@ function parseSummaryXlsx(rows: unknown[][]): {
   const teamSummaries: TeamSummary[] = []
   let companyTotalDry = 0
   let thuMuaDry = 0
+  let thuMuaSummary: TeamSummary | undefined
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i] || []
@@ -247,12 +258,136 @@ function parseSummaryXlsx(rows: unknown[][]): {
       })
     } else if (c0.includes("thu mua") || c1.toLowerCase().includes("thu mua")) {
       thuMuaDry = toNum(row[25])
+      thuMuaSummary = {
+        doi: 0,
+        ten_doi: "Thu mua",
+        mn_tuoi: toNum(row[2]), mn_kho: toNum(row[4]),
+        ct_tuoi: toNum(row[6]), ct_kho: toNum(row[9]),
+        dct_tuoi: toNum(row[11]), dct_kho: toNum(row[15]),
+        dkt_tuoi: toNum(row[16]), dkt_kho: toNum(row[18]),
+        dt_tuoi: toNum(row[20]), dt_kho: toNum(row[23]),
+        tong_kho: thuMuaDry,
+      }
     } else if (c0.includes("tổng cộng")) {
       companyTotalDry = toNum(row[25])
     }
   }
 
-  return { detectedDate, teamSummaries, companyTotalDry, thuMuaDry }
+  return { detectedDate, teamSummaries, companyTotalDry, thuMuaDry, thuMuaSummary }
+}
+
+type MaterialKey = "mn" | "ct" | "dct" | "dkt" | "dt"
+interface QlclColumns {
+  tuoi: Record<MaterialKey, number>
+  drc: Record<MaterialKey, number>
+  kho: Record<MaterialKey, number>
+  total: number
+}
+
+/**
+ * Dò cột theo HÀNG TIÊU ĐỀ của báo cáo QLCL (nhóm "Mủ nước / Mủ chén / …" + hàng con "Kg|Tươi · DRC · Q.Khô")
+ * thay cho chỉ số gán cứng — mẫu đội và mẫu thu mua lệch cột nhau. Không đủ cột ⇒ null.
+ */
+function detectQlclColumns(head: unknown[], sub: unknown[]): QlclColumns | null {
+  const low = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+  const groups: Array<{ key: MaterialKey | "total"; col: number }> = []
+  head.forEach((v, i) => {
+    const t = low(v)
+    if (!t) return
+    if (t.startsWith("tổng mủ quy khô")) groups.push({ key: "total", col: i })
+    else if (t.startsWith("mủ đông chén")) groups.push({ key: "dct", col: i })
+    else if (t.startsWith("mủ đông khối")) groups.push({ key: "dkt", col: i })
+    else if (t.startsWith("mủ nước")) groups.push({ key: "mn", col: i })
+    else if (t.startsWith("mủ chén")) groups.push({ key: "ct", col: i })
+    else if (t.startsWith("mủ dây")) groups.push({ key: "dt", col: i })
+  })
+  const mats = groups.filter((g) => g.key !== "total")
+  const total = groups.find((g) => g.key === "total")
+  if (mats.length < 5 || !total) return null
+  const cols: QlclColumns = {
+    tuoi: { mn: -1, ct: -1, dct: -1, dkt: -1, dt: -1 },
+    drc: { mn: -1, ct: -1, dct: -1, dkt: -1, dt: -1 },
+    kho: { mn: -1, ct: -1, dct: -1, dkt: -1, dt: -1 },
+    total: total.col,
+  }
+  const ordered = [...groups].sort((a, b) => a.col - b.col)
+  for (const g of mats) {
+    const key = g.key as MaterialKey
+    const next = ordered.find((o) => o.col > g.col)?.col ?? sub.length
+    for (let c = g.col; c < next; c++) {
+      const t = low(sub[c])
+      if (!t) continue
+      if ((t === "kg" || t.startsWith("tươi")) && cols.tuoi[key] < 0) cols.tuoi[key] = c
+      else if (t === "drc" && cols.drc[key] < 0) cols.drc[key] = c
+      else if (t.includes("khô") && cols.kho[key] < 0) cols.kho[key] = c
+    }
+    if (cols.tuoi[key] < 0 || cols.drc[key] < 0 || cols.kho[key] < 0) return null
+  }
+  return cols
+}
+
+function readTriple(row: unknown[], cols: QlclColumns, key: MaterialKey): [number, number, number] {
+  const t = toNum(row[cols.tuoi[key]])
+  const d = toNum(row[cols.drc[key]])
+  const k = toNum(row[cols.kho[key]]) || (t > 0 && d > 0 ? Math.round((t * d) / 100 * 100) / 100 : 0)
+  return [t, d, k]
+}
+
+/** Báo cáo THU MUA (QLCL-QT02-F05): Stt | Tên xe "TM 9 (3A-1106)\nOCNHA-RENG RITHY" | 5 loại mủ | Tổng. Đội 0, nguồn "m". */
+function parseThuMuaXlsx(rows: unknown[][]): {
+  detectedDate: string
+  rows: ParsedSlTruckRow[]
+  thuMuaMonthTuoi?: number
+  thuMuaMonthKho?: number
+} {
+  let detectedDate = ""
+  for (let i = 0; i < Math.min(12, rows.length); i++) {
+    const m = (rows[i] || []).join(" ").match(/ngày\s*(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/i)
+    if (m) { detectedDate = `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; break }
+  }
+  const results: ParsedSlTruckRow[] = []
+  let cols: QlclColumns | null = null
+  let monthTuoi: number | undefined
+  let monthKho: number | undefined
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i] || []
+    const c0 = String(row[0] ?? "").trim().toLowerCase()
+    if (c0 === "stt") { cols = detectQlclColumns(row, rows[i + 1] || []); i++; continue }
+    const joined = row.map((v) => String(v ?? "")).join(" ")
+    const mt = /kg tươi\s*=\s*([\d.,]+)/i.exec(joined)
+    if (mt) monthTuoi = toNum(mt[1].replace(/\./g, "").replace(",", "."))
+    const mk = /kg quy khô\s*=\s*([\d.,]+)/i.exec(joined)
+    if (mk) monthKho = toNum(mk[1].replace(/\./g, "").replace(",", "."))
+    if (!cols || !c0 || isNaN(Number(c0)) || !row[1]) continue
+    const rawXe = String(row[1]).trim()
+    const info = parseThuMuaVehicleName(rawXe)
+    const base = info.tmNo !== null ? `TM${String(info.tmNo).padStart(2, "0")}` : info.head.replace(/\s+/g, "").toUpperCase()
+    const [mn_tuoi, mn_drc, mn_kho] = readTriple(row, cols, "mn")
+    const [ct_tuoi, ct_drc, ct_kho] = readTriple(row, cols, "ct")
+    const [dct_tuoi, dct_drc, dct_kho] = readTriple(row, cols, "dct")
+    const [dkt_tuoi, dkt_drc, dkt_kho] = readTriple(row, cols, "dkt")
+    const [dt_tuoi, dt_drc, dt_kho] = readTriple(row, cols, "dt")
+    const calc = Math.round((mn_kho + ct_kho + dct_kho + dkt_kho + dt_kho) * 100) / 100
+    results.push({
+      row_index: i + 1,
+      ngay: detectedDate,
+      doi: 0,
+      raw_xe: rawXe.replace(/\s*\n\s*/g, " · "),
+      base_xe: base,
+      chuyen: 1,
+      chuyen_tu_ten: false,
+      ghi_chu: "TM",
+      mn_tuoi, mn_drc, mn_kho,
+      ct_tuoi, ct_drc, ct_kho,
+      dct_tuoi, dct_drc, dct_kho,
+      dkt_tuoi, dkt_drc, dkt_kho,
+      dt_tuoi, dt_drc, dt_kho,
+      tong_kho: toNum(row[cols.total]) || calc,
+      bien_so: info.plate || undefined,
+      khach_hang: info.supplier || undefined,
+    })
+  }
+  return { detectedDate, rows: results, thuMuaMonthTuoi: monthTuoi, thuMuaMonthKho: monthKho }
 }
 
 /** Chuyển Excel serial date hoặc chuỗi ngày sang YYYY-MM-DD */
@@ -337,6 +472,12 @@ export function parseOutputExcel(buffer: Buffer): ParsedOutputReport {
 
   const firstFewLines = rows.slice(0, 15).map((r) => (r || []).join(" ").toLowerCase()).join(" ")
 
+  if (firstFewLines.includes("báo cáo sản lượng thu mua")) {
+    // Báo cáo thu mua QLCL-QT02-F05 — kiểm TRƯỚC nhánh "tên xe" (cùng có cột Tên xe, khác vị trí cột).
+    const tm = parseThuMuaXlsx(rows)
+    return { success: true, format: "thu_mua_xlsx", ...tm }
+  }
+
   if (firstFewLines.includes("phiếu báo cáo sản lượng mủ") || firstFewLines.includes("tên xe")) {
     // File chi tiết từng đội và xe
     const { detectedDate, results } = parseDetailXlsx(rows)
@@ -350,7 +491,7 @@ export function parseOutputExcel(buffer: Buffer): ParsedOutputReport {
 
   if (firstFewLines.includes("báo cáo sản lượng mủ công ty") || firstFewLines.includes("lũy kế")) {
     // File tổng hợp công ty
-    const { detectedDate, teamSummaries, companyTotalDry, thuMuaDry } = parseSummaryXlsx(rows)
+    const { detectedDate, teamSummaries, companyTotalDry, thuMuaDry, thuMuaSummary } = parseSummaryXlsx(rows)
     return {
       success: true,
       format: "summary_xlsx",
@@ -359,6 +500,7 @@ export function parseOutputExcel(buffer: Buffer): ParsedOutputReport {
       teamSummaries,
       companyTotalDry,
       thuMuaDry,
+      thuMuaSummary,
     }
   }
 

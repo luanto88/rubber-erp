@@ -13,6 +13,7 @@ import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
 import { RequiredNoteSelect } from "@/app/dashboard/_components/required-note-select"
 import { DEFAULT_SUFFIXES, type SuffixOption } from "@/lib/suffixes"
+import { isTmVehicleCode } from "@/lib/tm-vehicle-code"
 
 interface OutputFormProps {
   record: ProductionRecord | null   // null = thêm mới
@@ -37,6 +38,8 @@ interface DispatchVehicle {
   tai_xe: string
   doi: number[]
   ghi_chu: string
+  /** Chuyến thuộc phiếu Điều xe thu mua (chứng nhận "Không"). */
+  thu_mua: boolean
 }
 
 export function OutputForm({ record, factoryId, initialDate, defaultLine = "Mủ tạp", onSave, onClose }: OutputFormProps) {
@@ -110,13 +113,14 @@ export function OutputForm({ record, factoryId, initialDate, defaultLine = "Mủ
       try {
         const dxData = await loadDispatchEntriesWithResolvedRows(supabase, {
           factoryId,
-          select: "id,ngay,rows",
+          select: "id,ngay,chung_nhan,rows",
           ascending: true,
         })
         const rows: DispatchVehicle[] = dxData
           .filter((entry) => normalizeDateInput(entry.ngay) === form.ngay)
           .flatMap((e) =>
           (e.rows ?? []).map((r) => {
+            const thuMuaEntry = String((e as { chung_nhan?: string | null }).chung_nhan ?? "").trim().toLowerCase() === "không"
             const row = r as {
               so_xe?: string
               chuyen?: number
@@ -130,6 +134,7 @@ export function OutputForm({ record, factoryId, initialDate, defaultLine = "Mủ
               tai_xe: row.tai_xe ?? "",
               doi: Array.isArray(row.doi) ? row.doi : [],
               ghi_chu: row.ghi_chu ?? "",
+              thu_mua: thuMuaEntry,
             }
           })
         )
@@ -173,7 +178,8 @@ export function OutputForm({ record, factoryId, initialDate, defaultLine = "Mủ
         }
         // Auto-fill Nguồn mủ & Đội:
         const noteUpper = (match.ghi_chu || "").toUpperCase()
-        if (noteUpper === "TM" || match.so_xe.toUpperCase().includes("3A1064")) {
+        // Thu mua: phiếu chứng nhận "Không", ký hiệu TM hoặc mã xe theo khách (TM09_RITHY…) — không còn ghi cứng biển số.
+        if (noteUpper === "TM" || match.thu_mua || isTmVehicleCode(match.so_xe)) {
           updates.ma_nguon = "m"
           updates.doi = ""
         } else if (noteUpper === "GCTBK" || noteUpper.includes("TAN BIEN")) {

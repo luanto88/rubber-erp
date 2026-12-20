@@ -1,5 +1,5 @@
 # Kế hoạch: Mã xe thu mua theo khách hàng + Sản lượng thu mua + Đối soát thay Nhập file / f(x)
-(2026-12-20, bản 2 — CHỜ DUYỆT, chưa code, chưa sửa dữ liệu)
+(2026-12-20, bản 3 — ĐÃ DUYỆT; GĐ1–4 ĐÃ CODE, chờ chạy script + test tay; GĐ5 chưa làm)
 
 ## 0. Quyết định người dùng đã chốt (20/12/2026)
 - Mã xe thu mua đặt theo KHÁCH HÀNG (đại lý), không theo biển số / tài xế — xe thuê ngoài. Quy tắc:
@@ -108,3 +108,14 @@
 - Q1: Đổi mã CHỈ từ 01/09/2026 hay TOÀN BỘ ngày (đề xuất toàn bộ, vì mã cũ sẽ bị xoá)?
 - Q2: Khi 2 dòng cũ cùng phiếu, cùng ngày gộp thành 1 mã (vd TM09_1106 ch1 + TM09_3031 ch1), cho đánh lại thành chuyến 1, 2?
 - Q3: Ai được vào Đối soát sau khi thay: người có `output.import` (đề xuất), hay vẫn chỉ admin?
+
+## 5. Người dùng chốt (bản 3, 20/12/2026) + trạng thái
+- Q1: đổi TOÀN BỘ ngày. Xe thuê ngoài không có lịch sử bảo trì; phiếu ĐX / SL đã gửi ký người dùng đã trả lại; Mủ nước chỉ là dữ liệu test.
+- Q2: đánh lại chuyến 1, 2… theo thứ tự. Thu mua KHÔNG có chứng nhận (phiếu "Không"); chỉ nông trường đội 1–12 có PEFC CS.
+- Q3: Đối soát mở cho `output.import`. "TM9" / "TM09" trong file = cùng 1 mã (sai sót nhập liệu).
+- Đã code: `scripts/merge-tm-vehicles.mjs` (GĐ1, + tài xế "Không xác định", + đội thu mua NULL → 0); `src/lib/tm-vehicle-code.ts`;
+  Cài đặt → Xe: loại "Thuê ngoài" gợi ý / kiểm mã TM (GĐ2); form Sản lượng bỏ ghi cứng 3A1064, thu mua lưu đội 0;
+  bộ đọc mẫu thu mua + thuMuaSummary (GĐ3); Đối soát ô Thu mua, ghép phiếu "Không", bỏ dự phòng phiếu đầu tiên (GĐ4).
+- Kiểm bằng code thật: file thu mua 2 dòng / 69.780 tươi / 33.850,62 khô = dòng Thu mua Toàn công ty; đối soát CS + "Không" 2 chuyến
+  ⇒ TM09_RITHY ch1, ch2 vào phiếu "Không"; chỉ có phiếu CS ⇒ chặn (cần lập phiếu thu mua).
+- Còn: f(x) (converter) ghép thu mua chưa theo phiếu "Không" — sẽ bỏ ở GĐ5.

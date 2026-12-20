@@ -242,6 +242,7 @@ export function OutputConverterView({
       if (!row.chuyen_tu_ten) {
         const r = resolveVehicleTrip(row.base_xe, vehiclesOfDay)
         if (r.split) row = { ...row, base_xe: r.base_xe, chuyen: r.chuyen, chuyen_tu_ten: true }
+        else if (r.base_xe !== row.base_xe && vehiclesOfDay.has(r.base_xe)) row = { ...row, base_xe: r.base_xe }
       }
       const vKey = row.base_xe
       const candidateTrips = tripsByVeh.get(vKey) || []

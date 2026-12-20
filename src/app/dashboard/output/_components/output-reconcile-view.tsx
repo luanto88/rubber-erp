@@ -50,9 +50,13 @@ import {
 import {
   applyDispatchPatchesToRows,
   crossCheckCompanyVsTeam,
+  detectRowLine,
   exportReconciledNmExcel,
+  isThuMuaDispatchEntry,
+  isThuMuaRow,
   normalizeVehicleBase,
   parseDoiOrDoiNho,
+  pickTargetDispatchEntry,
   reconcileOutputAndDispatch,
   type AddedWeightRow,
   type DispatchEntryLite,
@@ -88,6 +92,7 @@ export function OutputReconcileView({
   // Step 1: Uploaded files & added weights
   const [slDoiReport, setSlDoiReport] = useState<ParsedOutputReport | null>(null)
   const [slCtyReport, setSlCtyReport] = useState<ParsedOutputReport | null>(null)
+  const [slThuMuaReport, setSlThuMuaReport] = useState<ParsedOutputReport | null>(null)
   const [parsingReports, setParsingReports] = useState(false)
 
   const [addedRows, setAddedRows] = useState<AddedWeightRow[]>([])
@@ -119,9 +124,33 @@ export function OutputReconcileView({
   const addedExcelInputRef = useRef<HTMLInputElement>(null)
 
   const activeDate = useMemo(() => {
-    const raw = slDoiReport?.detectedDate || slCtyReport?.detectedDate || ""
+    const raw = slDoiReport?.detectedDate || slThuMuaReport?.detectedDate || slCtyReport?.detectedDate || ""
     return raw ? normalizeDateInput(raw) : ""
-  }, [slDoiReport, slCtyReport])
+  }, [slDoiReport, slThuMuaReport, slCtyReport])
+
+  // Dòng sản lượng đưa vào đối soát = file Chi tiết đội + file Thu mua (đội 0, ghép phiếu Điều xe chứng nhận "Không").
+  const slRows = useMemo(
+    () => [...(slDoiReport?.rows || []), ...(slThuMuaReport?.rows || [])],
+    [slDoiReport, slThuMuaReport],
+  )
+  const hasQlclRows = !!slDoiReport || !!slThuMuaReport
+
+  // Đối chiếu file Thu mua ↔ dòng "Thu mua" của file Toàn công ty.
+  const thuMuaCheck = useMemo(() => {
+    if (!slThuMuaReport) return null
+    const fileTuoi = Math.round(slThuMuaReport.rows.reduce((s, r) =>
+      s + (r.mn_tuoi || 0) + (r.ct_tuoi || 0) + (r.dct_tuoi || 0) + (r.dkt_tuoi || 0) + (r.dt_tuoi || 0), 0) * 100) / 100
+    const fileKho = Math.round(slThuMuaReport.rows.reduce((s, r) => s + (r.tong_kho || 0), 0) * 100) / 100
+    const cty = slCtyReport?.thuMuaSummary
+    const ctyTuoi = cty ? Math.round(((cty.mn_tuoi || 0) + (cty.ct_tuoi || 0) + (cty.dct_tuoi || 0) + (cty.dkt_tuoi || 0) + (cty.dt_tuoi || 0)) * 100) / 100 : null
+    const ctyKho = cty ? cty.tong_kho : slCtyReport ? (slCtyReport.thuMuaDry || 0) : null
+    const dateOk = !slDoiReport || normalizeDateInput(slDoiReport.detectedDate) === normalizeDateInput(slThuMuaReport.detectedDate)
+    return {
+      fileTuoi, fileKho, ctyTuoi, ctyKho, dateOk,
+      matched: ctyKho === null || (Math.abs(fileKho - ctyKho) < 0.05 && (ctyTuoi === null || Math.abs(fileTuoi - ctyTuoi) < 0.05)),
+      hasKhongEntry: entriesForDate.some((e) => isThuMuaDispatchEntry(e)),
+    }
+  }, [slThuMuaReport, slCtyReport, slDoiReport, entriesForDate])
 
   // Load master data (delivery points, vehicles, drivers) once per factory
   useEffect(() => {
@@ -200,7 +229,7 @@ export function OutputReconcileView({
         fetchAllPaginated<DispatchEntryLite>((from, to) =>
           supabase
             .from("dispatch_entries")
-            .select("id, ngay, day_chuyen, trang_thai_duyet, rows")
+            .select("id, ngay, day_chuyen, chung_nhan, trang_thai_duyet, rows")
             .eq("factory_id", factoryId)
             .order("id")
             .range(from, to),
@@ -268,6 +297,7 @@ export function OutputReconcileView({
 
       let loadedDoi = 0
       let loadedCty = 0
+      let loadedTm = 0
 
       for (const file of files) {
         const fd = new FormData()
@@ -284,6 +314,10 @@ export function OutputReconcileView({
         if (data.format === "summary_xlsx") {
           setSlCtyReport(data)
           loadedCty++
+        } else if (data.format === "thu_mua_xlsx") {
+          setSlThuMuaReport(data)
+          setPatchOverrides({})
+          loadedTm++
         } else {
           setSlDoiReport(data)
           setPatchOverrides({})
@@ -294,6 +328,7 @@ export function OutputReconcileView({
       const parts: string[] = []
       if (loadedDoi > 0) parts.push("file Chi tiết xe/đội")
       if (loadedCty > 0) parts.push("file Tổng hợp công ty")
+      if (loadedTm > 0) parts.push("file Thu mua")
       showToast(`Đã nạp thành công ${parts.join(" & ")}`, true)
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Lỗi đọc file báo cáo", false)
@@ -417,7 +452,7 @@ export function OutputReconcileView({
   // Core reconcile computation
   const reconcile = useMemo(() => {
     return reconcileOutputAndDispatch({
-      slDoiRows: slDoiReport?.rows || [],
+      slDoiRows: slRows,
       addedRows,
       entriesForDate,
       deliveryPoints,
@@ -426,7 +461,7 @@ export function OutputReconcileView({
       overrides: patchOverrides,
     })
   }, [
-    slDoiReport,
+    slRows,
     addedRows,
     entriesForDate,
     deliveryPoints,
@@ -453,7 +488,7 @@ export function OutputReconcileView({
     !isAdmin && approvedLockedEntries.length > 0 && hasEnabledPatches
   const dispatchEditBlockedByPerm = !canEditDispatch && hasEnabledPatches
   const dispatchBlockedByMissingEntry =
-    entriesForDate.length === 0 && (slDoiReport?.rows?.length || 0) > 0
+    entriesForDate.length === 0 && slRows.length > 0
 
   const updatePatchOverride = (patchId: string, upd: PatchOverride) => {
     setPatchOverrides((prev) => ({
@@ -481,7 +516,7 @@ export function OutputReconcileView({
   const previewDispatchEntries = useMemo(() => {
     return entriesForDate.map((entry) => {
       const entryPatches = reconcile.patches.filter(
-        (p) => p.enabled && (p.target_entry_id === entry.id || (!p.target_entry_id && entriesForDate[0]?.id === entry.id)),
+        (p) => p.enabled && p.target_entry_id === entry.id,
       )
       const nextRows = applyDispatchPatchesToRows(
         entry.rows || [],
@@ -560,7 +595,9 @@ export function OutputReconcileView({
           so_xe: r.base_xe,
           chuyen: r.chuyen,
           tai_xe: r.tai_xe || null,
-          dispatch_entry_id: r.dispatch_entry_id || entriesForDate[0]?.id || null,
+          dispatch_entry_id: r.dispatch_entry_id
+            || pickTargetDispatchEntry(entriesForDate, detectRowLine(r), isThuMuaRow(r))?.id
+            || null,
           mn_tuoi: r.mn_tuoi, mn_drc: r.mn_drc, mn_kho: r.mn_kho,
           ct_tuoi: r.ct_tuoi, ct_drc: r.ct_drc, ct_kho: r.ct_kho,
           dct_tuoi: r.dct_tuoi, dct_drc: r.dct_drc, dct_kho: r.dct_kho,
@@ -687,7 +724,7 @@ export function OutputReconcileView({
               className="flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-bold text-brand shadow-sm transition-all hover:bg-white/90"
             >
               <Upload className="h-4 w-4" />
-              <span>{slDoiReport ? "Nạp lại file QLCL" : "Chọn file QLCL"}</span>
+              <span>{hasQlclRows ? "Nạp lại file QLCL" : "Chọn file QLCL"}</span>
             </button>
           </>
         }
@@ -738,7 +775,7 @@ export function OutputReconcileView({
               </div>
               <div>
                 <h2 className="text-sm font-extrabold text-slate-800">1. Báo cáo Sản lượng QLCL</h2>
-                <p className="text-[11px] text-slate-500">Chọn 1 hoặc cả 2 file cùng lúc (tự phân loại)</p>
+                <p className="text-[11px] text-slate-500">Chọn 1 hoặc nhiều file cùng lúc (tự phân loại: Chi tiết đội · Thu mua · Toàn công ty)</p>
               </div>
             </div>
             {parsingReports && <RefreshCw className="w-4 h-4 text-emerald-600 animate-spin" />}
@@ -755,19 +792,19 @@ export function OutputReconcileView({
           >
             <p className="text-xs font-bold text-emerald-800">
               Kéo thả hoặc nhấn để chọn <code className="bg-white px-1 rounded">SLRpt_SanLuongNgay*.xlsx</code> &amp;{" "}
-              <code className="bg-white px-1 rounded">SLRpt_SLToanCongTy*.xlsx</code>
+              <code className="bg-white px-1 rounded">SLRpt_SLToanCongTy*.xlsx</code> &amp; báo cáo Thu mua
             </p>
-            <p className="text-[11px] text-slate-500 mt-1">Hỗ trợ chọn cùng lúc cả 2 file Excel hoặc file PDF</p>
+            <p className="text-[11px] text-slate-500 mt-1">Hỗ trợ chọn cùng lúc nhiều file Excel hoặc file PDF</p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
             <div
               className={`rounded-xl border p-2.5 ${
                 slDoiReport ? "bg-emerald-50/70 border-emerald-200" : "bg-slate-50 border-slate-200"
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-700">Chi tiết đội/xe (Bắt buộc)</span>
+                <span className="font-bold text-slate-700">Chi tiết đội/xe</span>
                 {slDoiReport ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 ) : (
@@ -806,7 +843,54 @@ export function OutputReconcileView({
                   : "SLRpt_SLToanCongTy"}
               </p>
             </div>
+
+            <div
+              className={`rounded-xl border p-2.5 ${
+                slThuMuaReport ? "bg-emerald-50/70 border-emerald-200" : "bg-slate-50 border-slate-200"
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-700">Thu mua</span>
+                {slThuMuaReport ? (
+                  <button
+                    type="button"
+                    onClick={() => { setSlThuMuaReport(null); setPatchOverrides({}) }}
+                    className="text-[10px] font-bold text-slate-500 hover:text-red-600"
+                  >
+                    Bỏ
+                  </button>
+                ) : (
+                  <span className="text-[10px] font-medium text-slate-400">Nếu có</span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                {slThuMuaReport
+                  ? `${slThuMuaReport.filename} (${slThuMuaReport.rows.length} lần cân · ${formatDateDisplay(slThuMuaReport.detectedDate)})`
+                  : "Báo cáo sản lượng thu mua"}
+              </p>
+            </div>
           </div>
+
+          {thuMuaCheck && (
+            <div className={`rounded-xl border p-2.5 text-[11px] space-y-0.5 ${
+              thuMuaCheck.matched && thuMuaCheck.dateOk && thuMuaCheck.hasKhongEntry
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : "bg-amber-50 border-amber-200 text-amber-800"
+            }`}>
+              <p className="font-bold">
+                Thu mua: {thuMuaCheck.fileTuoi.toLocaleString("vi-VN")} kg tươi · {thuMuaCheck.fileKho.toLocaleString("vi-VN")} kg khô
+                {thuMuaCheck.ctyKho !== null && (
+                  thuMuaCheck.matched
+                    ? " — khớp dòng Thu mua của file Toàn công ty"
+                    : ` — LỆCH file Toàn công ty (${(thuMuaCheck.ctyTuoi ?? 0).toLocaleString("vi-VN")} tươi · ${thuMuaCheck.ctyKho.toLocaleString("vi-VN")} khô)`
+                )}
+              </p>
+              {!thuMuaCheck.dateOk && <p>Ngày file Thu mua khác ngày file Chi tiết đội.</p>}
+              {!thuMuaCheck.hasKhongEntry && entriesForDate.length > 0 && (
+                <p>Ngày này chưa có phiếu Điều xe thu mua (chứng nhận &quot;Không&quot;) — lập phiếu thu mua ở Điều xe trước khi lưu.</p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Khối 1B: Số thêm vô (Sản lượng khống T) */}
@@ -1028,7 +1112,7 @@ export function OutputReconcileView({
       </div>
 
       {/* ── BƯỚC 2: CÁC BANNER ĐỐI SOÁT & SỬA TRỰC TIẾP ─────────────────────── */}
-      {slDoiReport && (
+      {hasQlclRows && (
         <div className="space-y-3">
           {/* Banner khóa duyệt */}
           {dayApproval && (

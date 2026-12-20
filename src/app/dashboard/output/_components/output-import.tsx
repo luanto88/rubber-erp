@@ -289,9 +289,9 @@ export function matchRows(
     if (row.chuyen_tu_file === false) {
       // Mẫu SLRpt: chỉ coi số đuôi là chuyến khi Điều xe xác nhận đúng xe đó.
       const tripFromCode = r.split && !!day?.has(r.base_xe)
-      return tripFromCode
-        ? { ...row, base_xe: r.base_xe, chuyen: r.chuyen, chuyen_tu_file: true, xe_tach_chuyen: true }
-        : row
+      if (tripFromCode) return { ...row, base_xe: r.base_xe, chuyen: r.chuyen, chuyen_tu_file: true, xe_tach_chuyen: true }
+      // Mã thu mua ghi khác cách (TM9 ↔ TM09_RITHY) ⇒ dùng mã trong Điều xe, chuyến vẫn ghép theo thứ tự.
+      return !r.split && r.base_xe !== row.base_xe && !!day?.has(r.base_xe) ? { ...row, base_xe: r.base_xe } : row
     }
     return { ...row, base_xe: r.base_xe, chuyen: r.chuyen, xe_tach_chuyen: r.split }
   })

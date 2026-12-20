@@ -65,6 +65,7 @@ import { ATTENDANCE_PERMISSION_LABELS } from "@/lib/attendance/types"
 import { resolveMyLeaderDepartmentId } from "@/lib/kpi-department-leaders"
 import { doiOfDoiNho } from "@/lib/dispatch-master"
 import { isFuelCategory } from "@/lib/inventory-fuel"
+import { isThueNgoaiType, isValidTmCode, suggestTmVehicleCode } from "@/lib/tm-vehicle-code"
 import {
   DEFAULT_PERMISSION_CODES,
   ROLE_DEFAULTS,
@@ -2039,6 +2040,11 @@ export default function SettingsPage() {
     if (!factoryId) return
     if (!dispatchVehicleForm.code.trim()) { setConfigError("Mã xe không được để trống"); return }
     if (!dispatchVehicleForm.name.trim()) { setConfigError("Tên xe không được để trống"); return }
+    // Xe thu mua thuê ngoài: mã theo KHÁCH HÀNG "TM<nn>_<TÊN>" (không theo biển số / tài xế) — chỉ kiểm khi tạo mới.
+    if (!configEditId && isThueNgoaiType(dispatchVehicleForm.vehicle_type) && !isValidTmCode(dispatchVehicleForm.code.trim().toUpperCase())) {
+      setConfigError("Xe thu mua thuê ngoài: mã phải theo mẫu TM<số 2 chữ số>_<TÊN KHÁCH HÀNG>, vd TM09_RITHY (bấm \"Gợi ý mã\")")
+      return
+    }
     if (!dispatchVehicleForm.primary_driver_id) { setConfigError("Vui lòng chọn tài xế chính"); return }
     if (!dispatchVehicleForm.effective_from) { setConfigError("Ngày hiệu lực không được để trống"); return }
     // Đổi tài xế chính: ngày hiệu lực mới phải SAU ngày bắt đầu của tài xế hiện tại (dòng cũ được đóng
@@ -6862,7 +6868,21 @@ export default function SettingsPage() {
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-xs font-bold text-slate-600 block mb-1.5">Mã xe *</label>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-xs font-bold text-slate-600">Mã xe *</label>
+                        {!configEditId && isThueNgoaiType(dispatchVehicleForm.vehicle_type) && (
+                          <button
+                            type="button"
+                            onClick={() => setDispatchVehicleForm((p) => ({
+                              ...p,
+                              code: suggestTmVehicleCode(p.name.replace(/^thu mua\s+/i, ""), dispatchVehicles.map((v) => v.code)),
+                            }))}
+                            className="text-[10px] font-bold text-emerald-600 hover:text-emerald-700"
+                          >
+                            Gợi ý mã
+                          </button>
+                        )}
+                      </div>
                       <input value={dispatchVehicleForm.code} onChange={(e) => setDispatchVehicleForm((p) => ({ ...p, code: e.target.value.toUpperCase() }))} disabled={!!configEditId} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500 disabled:bg-slate-50" />
                     </div>
                     <div>
@@ -6877,7 +6897,16 @@ export default function SettingsPage() {
                     </div>
                     <div>
                       <label className="text-xs font-bold text-slate-600 block mb-1.5">Loại xe</label>
-                      <input value={dispatchVehicleForm.vehicle_type} onChange={(e) => setDispatchVehicleForm((p) => ({ ...p, vehicle_type: e.target.value }))} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500" />
+                      <input value={dispatchVehicleForm.vehicle_type} onChange={(e) => setDispatchVehicleForm((p) => ({ ...p, vehicle_type: e.target.value }))} list="dispatch-vehicle-type-options" className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500" />
+                      <datalist id="dispatch-vehicle-type-options">
+                        {[...new Set(["Thuê ngoài", ...dispatchVehicles.map((v) => v.vehicle_type || "").filter(Boolean)])].map((t) => <option key={t} value={t} />)}
+                      </datalist>
+                      {isThueNgoaiType(dispatchVehicleForm.vehicle_type) && (
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Xe thu mua thuê ngoài: mã theo khách hàng <b>TM&lt;nn&gt;_&lt;TÊN&gt;</b>, Tên xe &quot;Thu mua &lt;khách hàng&gt;&quot;,
+                          biển số + tài xế chính &quot;Không xác định&quot;.
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

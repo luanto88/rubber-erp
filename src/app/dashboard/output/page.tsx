@@ -246,6 +246,8 @@ export default function OutputPage() {
   const canEdit = hasPermission(currentUser, "output.edit")
   const canDelete = hasPermission(currentUser, "output.delete")
   const canImport = hasPermission(currentUser, "output.import")
+  // Đối soát (QLCL ↔ Điều xe): mở cho người nhập file sản lượng (người dùng chốt 20/12/2026). Vá Điều xe vẫn cần dispatch.edit.
+  const canReconcile = isAdmin || canImport
   // Converter ghi thẳng vào production_records ⇒ ngoài quyền hỗ trợ kỹ thuật còn cần quyền ghi.
   const canUseConverter = isAdmin || (hasPermission(currentUser, "output.tech_support") && (canImport || canCreate))
 
@@ -644,7 +646,7 @@ export default function OutputPage() {
     } else if (action === "import") {
       if (isAdmin || canImport) setShowImport(true)
       else if (canUseConverter) setView("converter")
-    } else if (action === "reconcile" && isAdmin) {
+    } else if (action === "reconcile" && canReconcile) {
       setView("reconcile")
     } else if (action === "create" && (isAdmin || canCreate)) {
       setEditRecord(null)
@@ -652,7 +654,7 @@ export default function OutputPage() {
       setShowForm(true)
     }
     if (day || add || action) window.history.replaceState(null, "", window.location.pathname)
-  }, [factoryId, currentUser, loading, filterFrom, filterTo, isAdmin, canCreate, canImport, canUseConverter])
+  }, [factoryId, currentUser, loading, filterFrom, filterTo, isAdmin, canCreate, canImport, canUseConverter, canReconcile])
 
   const handleSave = async (form: OutputFormState) => {
     if (!factoryId) return
@@ -667,9 +669,10 @@ export default function OutputPage() {
 
     setSaveError(null)
     const isInternal = form.ma_nguon === "cs"
+    // Thu mua lưu ĐỘI 0 (thống nhất với nhập file / đối soát — đội NULL làm khoá chống trùng không chặn được).
     const parsedDoi = isInternal
       ? (typeof form.doi === "number" ? form.doi : parseInt(String(form.doi)) || 1)
-      : null
+      : form.ma_nguon === "m" ? 0 : null
 
     const payload: Record<string, unknown> = {
       factory_id: factoryId,
@@ -825,7 +828,7 @@ export default function OutputPage() {
     }
   }
 
-  if (view === "reconcile" && factoryId && isAdmin) {
+  if (view === "reconcile" && factoryId && canReconcile) {
     return (
       <>
       {converterToast && (
@@ -899,11 +902,11 @@ export default function OutputPage() {
                 <FxToExcelIcon className="w-9 h-5 text-white" />
               </button>
             )}
-            {isAdmin && (
+            {canReconcile && (
               <button
                 type="button"
                 onClick={() => setView("reconcile")}
-                title="Đối soát Sản lượng · Tự chỉnh Điều xe · Tách khống (T) — Thử nghiệm Admin"
+                title="Đối soát Sản lượng QLCL (chi tiết đội · thu mua · toàn công ty) ↔ Điều xe · Tách khống (T)"
                 className="flex items-center justify-center gap-1.5 px-3 py-2 text-amber-100 border border-amber-300/60 bg-amber-400/20 hover:bg-amber-400/30 active:scale-95 rounded-xl transition-all shadow-xs text-xs font-extrabold"
               >
                 <Sparkles className="w-4 h-4" />

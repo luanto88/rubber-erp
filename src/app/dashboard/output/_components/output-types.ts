@@ -1,6 +1,7 @@
 import { buildDispatchTripRef, getKLFromTrip, loadDispatchTripsByUids } from "@/lib/storage-detail"
 import { formatDateDisplay, getFactoryTodayISO, normalizeDateInput } from "@/lib/date-utils"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
+import { resolveTmVehicle } from "@/lib/tm-vehicle-code"
 
 export type WarnCode =
   | "NO_DISPATCH_DATE"
@@ -156,6 +157,13 @@ export function resolveVehicleTrip(
 ): { base_xe: string; chuyen: number; split: boolean; fromSuffix: boolean } {
   const s = raw.trim().toUpperCase().replace(/^0+(\d)/, "$1")
   if (vehiclesOfDay?.has(s)) return { base_xe: s, chuyen: 1, split: false, fromSuffix: false }
+  // Xe thu mua: "TM9", "TM09", "TM 9 (3A-1106)" = cùng khách ⇒ mã theo khách trong Điều xe (TM09_RITHY).
+  if (vehiclesOfDay) {
+    const tm = resolveTmVehicle(raw, vehiclesOfDay)
+    if (tm) return tm.chuyen
+      ? { base_xe: tm.code, chuyen: tm.chuyen, split: true, fromSuffix: true }
+      : { base_xe: tm.code, chuyen: 1, split: false, fromSuffix: false }
+  }
   const m = s.match(/^(.+?)([1-9])$/)
   if (m && vehiclesOfDay?.has(m[1])) {
     return { base_xe: m[1], chuyen: parseInt(m[2]), split: true, fromSuffix: true }

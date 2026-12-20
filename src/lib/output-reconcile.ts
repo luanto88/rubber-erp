@@ -71,8 +71,19 @@ export interface DispatchEntryLite {
   id: string
   ngay: string
   day_chuyen?: string | null
+  chung_nhan?: string | null
   trang_thai_duyet?: string | null
   rows: Record<string, unknown>[]
+}
+
+/** Phiếu Điều xe thu mua = chứng nhận "Không" (thu mua không có chứng nhận; chỉ nông trường đội 1-12 có PEFC CS). */
+export function isThuMuaDispatchEntry(e: Pick<DispatchEntryLite, "chung_nhan">): boolean {
+  return String(e.chung_nhan ?? "").trim().toLowerCase() === "không"
+}
+
+/** Dòng sản lượng thu mua: đội 0 hoặc ghi chú "TM". */
+export function isThuMuaRow(r: { doi?: number | null; ghi_chu?: string | null }): boolean {
+  return r.doi === 0 || String(r.ghi_chu ?? "").trim().toUpperCase() === "TM"
 }
 
 export interface ReconciledRow extends ParsedSlTruckRow {
@@ -299,14 +310,21 @@ export function detectRowLine(
   return hasMn && !hasTap ? "Mủ nước" : "Mủ tạp"
 }
 
+/**
+ * Phiếu Điều xe đích cho 1 dòng sản lượng: cùng dây chuyền, và
+ *  - thu mua ⇒ CHỈ phiếu chứng nhận "Không" (không có ⇒ null: không bao giờ ghép / vá vào phiếu PEFC CS);
+ *  - nông trường ⇒ ưu tiên phiếu khác "Không".
+ */
 export function pickTargetDispatchEntry(
   entriesForDate: DispatchEntryLite[],
   line: ReconcileLine,
+  thuMua = false,
 ): DispatchEntryLite | null {
   if (entriesForDate.length === 0) return null
-  if (entriesForDate.length === 1) return entriesForDate[0]
-  const exact = entriesForDate.find((e) => (e.day_chuyen || "Mủ tạp") === line)
-  return exact || entriesForDate[0]
+  const sameLine = entriesForDate.filter((e) => (e.day_chuyen || "Mủ tạp") === line)
+  const pool = sameLine.length > 0 ? sameLine : entriesForDate
+  if (thuMua) return pool.find(isThuMuaDispatchEntry) || null
+  return pool.find((e) => !isThuMuaDispatchEntry(e)) || pool[0]
 }
 
 interface InternalDispatchTrip {
@@ -425,6 +443,9 @@ export function reconcileOutputAndDispatch(params: {
           chuyen: resolved.chuyen,
           chuyen_tu_ten: true,
         }
+      } else if (vehiclesOfDay.has(resolved.base_xe)) {
+        // Mã thu mua ghi khác cách (TM9 ↔ TM09_RITHY) — resolveVehicleTrip đã đổi về mã trong Điều xe.
+        row.base_xe = resolved.base_xe
       } else {
         row.base_xe = normalizeVehicleBase(row.base_xe || row.raw_xe)
       }
@@ -628,16 +649,23 @@ export function reconcileOutputAndDispatch(params: {
 
   // Pass 1: exact match (chuyen_tu_ten hoặc cùng xe + cùng đội)
   for (const r of workingReal) {
-    const targetEntry = pickTargetDispatchEntry(entriesForDate, r.line)
-    const candidates = virtualTrips.filter(
-      (t) =>
-        (!targetEntry || t.entryId === targetEntry.id) &&
-        !matchedDispatchRowUids.has(t.rowUid || "") &&
-        t.so_xe === r.base_xe,
-    )
+    const thuMua = isThuMuaRow(r)
+    const targetEntry = pickTargetDispatchEntry(entriesForDate, r.line, thuMua)
+    const candidates = virtualTrips
+      .filter(
+        (t) =>
+          // Thu mua chỉ ghép trong phiếu chứng nhận "Không"; chưa có phiếu đó ⇒ không ghép (không lấn phiếu PEFC CS).
+          (thuMua ? !!targetEntry && t.entryId === targetEntry.id : !targetEntry || t.entryId === targetEntry.id) &&
+          !matchedDispatchRowUids.has(t.rowUid || "") &&
+          t.so_xe === r.base_xe,
+      )
+      .sort((a, b) => a.chuyen - b.chuyen)
 
     let matched: VirtualTripState | undefined
-    if (r.chuyen_tu_ten) {
+    if (thuMua && !r.chuyen_tu_ten) {
+      // Nhiều lần cân của cùng khách trong ngày ⇒ ghép lần lượt chuyến 1, 2… còn trống của phiếu thu mua.
+      matched = candidates[0]
+    } else if (r.chuyen_tu_ten) {
       matched = candidates.find((t) => t.chuyen === r.chuyen && (t.dois.length === 0 || t.dois.includes(r.doi)))
       if (!matched) matched = candidates.find((t) => t.chuyen === r.chuyen)
     } else {
@@ -660,12 +688,15 @@ export function reconcileOutputAndDispatch(params: {
 
   // Pass 2: Phát hiện Đổi xe cùng Đội (e.g. dx_bf có 12B Đội 12, SL_doi là 2A Đội 12) hoặc lệch Đội hoặc thiếu chuyến
   for (const r of unmatchedRealRows) {
-    const targetEntry = pickTargetDispatchEntry(entriesForDate, r.line)
+    const thuMua = isThuMuaRow(r)
+    const targetEntry = pickTargetDispatchEntry(entriesForDate, r.line, thuMua)
+    const inScope = (entryId: string | null) =>
+      thuMua ? !!targetEntry && entryId === targetEntry.id : !targetEntry || entryId === targetEntry.id
 
     // 2a. Có xe trong điều xe nhưng lệch đội (DOI_MISMATCH)
     const sameVehOtherTeam = virtualTrips.find(
       (t) =>
-        (!targetEntry || t.entryId === targetEntry.id) &&
+        inScope(t.entryId) &&
         !matchedDispatchRowUids.has(t.rowUid || "") &&
         t.so_xe === r.base_xe &&
         (!r.chuyen_tu_ten || t.chuyen === r.chuyen),
@@ -723,7 +754,7 @@ export function reconcileOutputAndDispatch(params: {
     }
 
     // 2b. Đổi xe cùng Đội: tìm dòng điều xe chưa ghép thuộc đúng Đội r.doi mà xe cũ đó không xuất hiện trong SL_doi của Đội r.doi
-    const swapCandidate = virtualTrips.find((t) => {
+    const swapCandidate = thuMua ? undefined : virtualTrips.find((t) => {
       if (targetEntry && t.entryId !== targetEntry.id) return false
       if (matchedDispatchRowUids.has(t.rowUid || "")) return false
       if (!t.dois.includes(r.doi)) return false
@@ -786,21 +817,25 @@ export function reconcileOutputAndDispatch(params: {
     const patchId = `patch_add_real_${r.uid}`
     const ov = overrides[patchId] || {}
     const effXe = normalizeVehicleBase(ov.so_xe ?? r.base_xe)
-    const existingForXe = virtualTrips.filter((t) => t.so_xe === effXe)
+    const existingForXe = virtualTrips.filter((t) => t.so_xe === effXe && (!thuMua || inScope(t.entryId)))
     const maxReal = existingForXe.reduce((m, t) => Math.max(m, t.chuyen), 0)
     const effChuyen = ov.chuyen ?? (r.chuyen_tu_ten ? r.chuyen : maxReal + 1)
 
     // Gợi ý điểm giao nhận mặc định theo Đội nếu điểm chỉ có ít điểm hoặc lấy điểm đầu thuộc Đội đó
-    const teamTemplate = virtualTrips.find((t) => t.dois.includes(r.doi))
+    // Thu mua: lấy lộ trình / tài xế của chuyến khác cùng khách, không có thì chuyến bất kỳ của phiếu thu mua.
+    const teamTemplate = thuMua
+      ? virtualTrips.find((t) => t.so_xe === effXe && inScope(t.entryId)) || virtualTrips.find((t) => inScope(t.entryId))
+      : virtualTrips.find((t) => t.dois.includes(r.doi))
     const teamPoints = deliveryPoints.filter((p) => p.doi === r.doi)
     const defaultDiem =
       ov.diem_gn ??
       (teamTemplate?.diem_gn.length ? teamTemplate.diem_gn : teamPoints.length === 1 ? [teamPoints[0].ma_lo] : [])
-    const effTaiXe = ov.tai_xe ?? (defaultDriverByVehicle.get(effXe) || "")
+    const effTaiXe = ov.tai_xe ?? (defaultDriverByVehicle.get(effXe) || (thuMua ? teamTemplate?.tai_xe || "" : ""))
     const effPhien = teamTemplate?.phien.length ? teamTemplate.phien : ["A"]
     const effKm = defaultDiem.length > 0 ? calcManhattanKm(defaultDiem, deliveryPoints) : 0
     const enabled = ov.enabled ?? true
-    const needsManual = defaultDiem.length === 0 || !effTaiXe.trim()
+    const noThuMuaEntry = thuMua && !targetEntry
+    const needsManual = noThuMuaEntry || (thuMua ? false : defaultDiem.length === 0 || !effTaiXe.trim())
 
     const patch: DispatchPatchItem = {
       id: patchId,
@@ -818,7 +853,11 @@ export function reconcileOutputAndDispatch(params: {
       so_km: effKm,
       ghi_chu: "",
       needs_manual_route: needsManual,
-      reason: `Xe ${effXe} (Đội ${r.doi}) có sản lượng nhưng chưa có chuyến ${effChuyen} trên Điều xe`,
+      reason: noThuMuaEntry
+        ? `Thu mua ${effXe}: ngày này chưa có phiếu Điều xe thu mua (chứng nhận "Không") — lập phiếu ở Điều xe trước`
+        : thuMua
+          ? `Thu mua ${effXe} có lần cân nhưng phiếu thu mua chưa có chuyến ${effChuyen}`
+          : `Xe ${effXe} (Đội ${r.doi}) có sản lượng nhưng chưa có chuyến ${effChuyen} trên Điều xe`,
       enabled,
       linked_output_uid: r.uid,
     }
