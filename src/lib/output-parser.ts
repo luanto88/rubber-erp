@@ -58,6 +58,8 @@ export interface ParsedSlTruckRow {
   /** Báo cáo thu mua: biển số + tên khách trong ô "Tên xe" (chỉ hiển thị / ghi chú). */
   bien_so?: string
   khach_hang?: string
+  /** DRC trong file > 100 nhưng có cột Khô ⇒ đã tự tính lại DRC = Khô / Tươi (vd "DRC 150 → 50"). */
+  drc_tu_sua?: string[]
 }
 
 export interface TeamSummary {
@@ -405,6 +407,12 @@ function parseCellDate(v: unknown): string {
     const d = new Date(utcDays * 86400 * 1000)
     if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10)
   }
+  if (v instanceof Date && !isNaN(v.getTime())) {
+    return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}`
+  }
+  // Ô ngày dạng chữ ISO "2026-12-19" (hoặc "2026-12-19 00:00:00") — chỉ áp cho Ô ngày, không cho đoạn văn bản.
+  const iso = String(v ?? "").trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T].*)?$/)
+  if (iso) return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`
   return parseDateFromText(String(v ?? "")) || ""
 }
 
@@ -433,11 +441,12 @@ function parseFlatXlsx(rows: unknown[][]): { detectedDate: string; results: Pars
     if (doi < 0 || doi > 12) continue
 
     const { base_xe, chuyen, chuyen_tu_ten } = parseVehicleCode(rawXe)
+    const drcFix: string[] = []
     const triple = (idx: number) => {
       const t = toNum(row[idx])
       let d = toNum(row[idx + 1])
       const k0 = toNum(row[idx + 2])
-      if (d > 100 && t > 0 && k0 > 0 && k0 <= t) d = Math.round((k0 / t) * 10000) / 100
+      if (d > 100 && t > 0 && k0 > 0 && k0 <= t) { const fixed = Math.round((k0 / t) * 10000) / 100; drcFix.push(`DRC ${d} → ${fixed}`); d = fixed }
       const k = k0 || (t > 0 && d > 0 ? Math.round(((t * d) / 100) * 100) / 100 : 0)
       return [t, d, k] as const
     }
@@ -466,6 +475,7 @@ function parseFlatXlsx(rows: unknown[][]): { detectedDate: string; results: Pars
       dkt_tuoi, dkt_drc, dkt_kho,
       dt_tuoi, dt_drc, dt_kho,
       tong_kho: toNum(row[19]) || calcTotal,
+      ...(drcFix.length > 0 ? { drc_tu_sua: drcFix } : {}),
     })
   }
 
@@ -503,11 +513,12 @@ function parseSlMauXlsx(rows: unknown[][]): { detectedDate: string; results: Par
     const doi = b === "" || b === "TM" ? 0 : parseInt(b, 10)
     if (!Number.isFinite(doi) || doi < 0 || doi > 12) return
     const { base_xe, chuyen, chuyen_tu_ten } = parseVehicleCode(rawXe)
+    const drcFix: string[] = []
     const triple = (i: number) => {
       const t = toNum(row[i])
       let d = toNum(row[i + 1])
       const k0 = toNum(row[i + 2])
-      if (d > 100 && t > 0 && k0 > 0 && k0 <= t) d = Math.round((k0 / t) * 10000) / 100
+      if (d > 100 && t > 0 && k0 > 0 && k0 <= t) { const fixed = Math.round((k0 / t) * 10000) / 100; drcFix.push(`DRC ${d} → ${fixed}`); d = fixed }
       const k = k0 || (t > 0 && d > 0 && d <= 100 ? Math.round(((t * d) / 100) * 100) / 100 : 0)
       return [t, d, k] as const
     }
@@ -527,6 +538,7 @@ function parseSlMauXlsx(rows: unknown[][]): { detectedDate: string; results: Par
       dkt_tuoi, dkt_drc, dkt_kho,
       dt_tuoi, dt_drc, dt_kho,
       tong_kho: Math.round((mn_kho + ct_kho + dct_kho + dkt_kho + dt_kho) * 100) / 100,
+      ...(drcFix.length > 0 ? { drc_tu_sua: drcFix } : {}),
     })
   })
   return { detectedDate, results }

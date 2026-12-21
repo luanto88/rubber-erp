@@ -159,7 +159,7 @@ export function OutputReconcileView({
   // Dòng sản lượng đưa vào đối soát = file Chi tiết đội + file Thu mua (đội 0, ghép phiếu Điều xe chứng nhận "Không") CỦA NGÀY ĐANG CHỌN.
   const slRows = useMemo(() => allSlRows.filter((r) => r.ngay === activeDate), [allSlRows, activeDate])
   const slDoiDayReport = useMemo(
-    () => (slDoiReport ? { ...slDoiReport, rows: slDoiReport.rows.filter((r) => (normalizeDateInput(r.ngay) || r.ngay) === activeDate) } : null),
+    () => (slDoiReport ? { ...slDoiReport, detectedDate: activeDate, rows: slDoiReport.rows.filter((r) => (normalizeDateInput(r.ngay) || r.ngay) === activeDate) } : null),
     [slDoiReport, activeDate],
   )
   const slThuMuaDayRows = useMemo(
@@ -358,6 +358,9 @@ export function OutputReconcileView({
         const data: ParsedOutputReport = await res.json()
         if (!res.ok || !data.success) {
           throw new Error(data.error || `Không thể đọc file ${file.name}`)
+        }
+        if (data.format !== "summary_xlsx" && data.rows.length === 0) {
+          throw new Error(`File ${file.name}: không đọc được dòng sản lượng nào (sai mẫu hoặc ô ngày không hợp lệ)`)
         }
         if (data.format === "summary_xlsx") {
           setSlCtyReport(data)

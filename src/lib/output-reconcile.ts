@@ -339,6 +339,11 @@ export function crossCheckCompanyVsTeam(
   for (const t of slCty.teamSummaries || []) {
     teamMap.set(t.doi, { ctyDry: t.tong_kho || 0, ctyDctTuoi: t.dct_tuoi || 0 })
   }
+  // Đội 0 (Thu mua) nằm ở dòng "Thu mua" riêng của file Toàn công ty, không trong teamSummaries.
+  if (doiAgg.has(0) && !teamMap.has(0)) {
+    const tm = slCty.thuMuaSummary
+    teamMap.set(0, { ctyDry: tm ? tm.tong_kho || 0 : slCty.thuMuaDry || 0, ctyDctTuoi: tm?.dct_tuoi || 0 })
+  }
 
   const allDois = [...new Set([...teamMap.keys(), ...doiAgg.keys()])].sort((a, b) => a - b)
   const teamDiffs: TeamCrossDiff[] = allDois.map((doi) => {
@@ -358,7 +363,7 @@ export function crossCheckCompanyVsTeam(
 
   const ctyDate = slCty.detectedDate || ""
   const doiDate = slDoi?.detectedDate || ""
-  const dateMismatch = Boolean(ctyDate && doiDate && ctyDate !== doiDate)
+  const dateMismatch = Boolean(ctyDate && doiDate && (normalizeDateInput(ctyDate) || ctyDate) !== (normalizeDateInput(doiDate) || doiDate))
   const allMatched = !dateMismatch && teamDiffs.every((t) => t.matched)
 
   return {
@@ -738,6 +743,12 @@ export function reconcileOutputAndDispatch(params: {
     slDoiVehiclesByTeam.set(r.doi, s)
   }
 
+  // Phiếu thu mua "Không" (kể cả phiếu ảo sẽ tự tạo): dòng ĐỘI không bao giờ ghép vào đây, kể cả khi trùng mã xe.
+  const khongEntryIds = new Set(entriesForDate.filter(isThuMuaDispatchEntry).map((e) => e.id))
+  const isKhongEntry = (entryId: string | null) => !!entryId && (khongEntryIds.has(entryId) || isVirtualThuMuaEntryId(entryId))
+  const doiScope = (entryId: string | null, targetEntry: DispatchEntryLite | null) =>
+    targetEntry ? entryId === targetEntry.id : !isKhongEntry(entryId)
+
   // Pass 1: exact match (chuyen_tu_ten hoặc cùng xe + cùng đội)
   for (const r of workingReal) {
     const thuMua = isThuMuaRow(r)
@@ -746,7 +757,7 @@ export function reconcileOutputAndDispatch(params: {
       .filter(
         (t) =>
           // Thu mua chỉ ghép trong phiếu chứng nhận "Không"; chưa có phiếu đó ⇒ không ghép (không lấn phiếu PEFC CS).
-          (thuMua ? !!targetEntry && t.entryId === targetEntry.id : !targetEntry || t.entryId === targetEntry.id) &&
+          (thuMua ? !!targetEntry && t.entryId === targetEntry.id : doiScope(t.entryId, targetEntry)) &&
           !matchedDispatchRowUids.has(t.rowUid || "") &&
           t.so_xe === r.base_xe,
       )
@@ -779,8 +790,10 @@ export function reconcileOutputAndDispatch(params: {
         const effDiem = ov.diem_gn ?? matched.diem_gn
         // Giữ Phiên đang có (nếu một phần hợp lệ), người dùng chỉ bổ sung phần thiếu.
         const effPhien = ov.phien !== undefined ? normalizePhienList(ov.phien) : normalizePhienList(matched.phien)
+        // Mục Phiên-theo-điểm RỖNG (vd 14B C1 19/12: H11 phien []) che mất Phiên chung của chuyến ⇒ bỏ các mục rỗng.
+        const cleanedStops = (matched.stops_detail || []).filter((st) => normalizePhienList(st.phien).length > 0)
         const effStopsDetail =
-          ov.phien !== undefined || ov.diem_gn !== undefined ? null : matched.stops_detail
+          ov.phien !== undefined || ov.diem_gn !== undefined ? null : cleanedStops.length > 0 ? cleanedStops : null
         const effLoTrinh = ov.diem_gn ? effDiem : matched.lo_trinh
         const effKm = ov.diem_gn ? calcManhattanKm(effDiem, deliveryPoints) : matched.so_km
         const enabled = ov.enabled ?? true
@@ -808,7 +821,9 @@ export function reconcileOutputAndDispatch(params: {
           so_km: effKm,
           ghi_chu: "",
           needs_manual_route: needsManual,
-          reason: `Đội ${r.doi} (${effXe} C${effChuyen}) trên Điều xe chưa có Phiên thu hoạch (bắt buộc cho hồ sơ EUDR)`,
+          reason: needsManual
+            ? `Đội ${r.doi} (${effXe} C${effChuyen}) trên Điều xe chưa có Phiên thu hoạch (bắt buộc cho hồ sơ EUDR)`
+            : `Đội ${r.doi} (${effXe} C${effChuyen}): bỏ Phiên theo điểm bị rỗng — dùng ${effPhien.join(", ")} cho mọi điểm`,
           enabled,
           linked_output_uid: r.uid,
         })
@@ -841,7 +856,7 @@ export function reconcileOutputAndDispatch(params: {
     const thuMua = isThuMuaRow(r)
     const targetEntry = pickTargetDispatchEntry(entriesForDate, r.line, thuMua)
     const inScope = (entryId: string | null) =>
-      thuMua ? !!targetEntry && entryId === targetEntry.id : !targetEntry || entryId === targetEntry.id
+      thuMua ? !!targetEntry && entryId === targetEntry.id : doiScope(entryId, targetEntry)
 
     // 2a. Có xe trong điều xe nhưng lệch đội (DOI_MISMATCH)
     const sameVehOtherTeam = virtualTrips.find(
@@ -920,7 +935,7 @@ export function reconcileOutputAndDispatch(params: {
 
     // 2b. Đổi xe cùng Đội: tìm dòng điều xe chưa ghép thuộc đúng Đội r.doi mà xe cũ đó không xuất hiện trong SL_doi của Đội r.doi
     const swapCandidate = thuMua ? undefined : virtualTrips.find((t) => {
-      if (targetEntry && t.entryId !== targetEntry.id) return false
+      if (!doiScope(t.entryId, targetEntry)) return false
       if (matchedDispatchRowUids.has(t.rowUid || "")) return false
       if (!t.dois.includes(r.doi)) return false
       const teamSet = slDoiVehiclesByTeam.get(r.doi)
@@ -999,7 +1014,7 @@ export function reconcileOutputAndDispatch(params: {
     const noThuMuaEntry = thuMua && !targetEntry
     const effectiveTargetId = targetEntry?.id || (thuMua ? virtualThuMuaEntryId(r.line) : null)
     const existingForXe = virtualTrips.filter(
-      (t) => t.so_xe === effXe && (!thuMua || t.entryId === effectiveTargetId),
+      (t) => t.so_xe === effXe && (thuMua ? t.entryId === effectiveTargetId : !isKhongEntry(t.entryId)),
     )
     const maxReal = existingForXe.reduce((m, t) => Math.max(m, t.chuyen), 0)
     const effChuyen = ov.chuyen ?? (r.chuyen_tu_ten ? r.chuyen : maxReal + 1)
@@ -1094,7 +1109,7 @@ export function reconcileOutputAndDispatch(params: {
 
     // Tìm chuyến thật liên quan của xe đó trong ngày để sao chép lộ trình/tài xế/km
     const tripsOfVehicle = virtualTrips
-      .filter((t) => t.so_xe === effXe)
+      .filter((t) => t.so_xe === effXe && !isKhongEntry(t.entryId))
       .sort((a, b) => b.chuyen - a.chuyen)
 
     // Ưu tiên chuyến khớp đội nhỏ (nếu có), sau đó khớp đội lớn, sau đó chuyến gần nhất trong ngày
@@ -1288,6 +1303,9 @@ export function reconcileOutputAndDispatch(params: {
       [["Mủ nước", r.mn_tuoi, r.mn_drc], ["Mủ chén", r.ct_tuoi, r.ct_drc], ["Mủ đông chén", r.dct_tuoi, r.dct_drc],
         ["Mủ đông khối", r.dkt_tuoi, r.dkt_drc], ["Mủ dây", r.dt_tuoi, r.dt_drc]] as Array<[string, number, number]>
     ).filter(([, t, d]) => t > 0 && (d < 0 || d > 100))
+    if (r.drc_tu_sua?.length) {
+      r.warnings.push(`File ghi DRC > 100 nhưng có cột Khô — đã tính lại theo Khô / Tươi (${r.drc_tu_sua.join(", ")}). Kiểm lại số Khô.`)
+    }
     if (badDrc.length > 0) {
       r.blockingErrors.push(`DRC ngoài 0–100: ${badDrc.map(([n, , d]) => `${n} ${d}`).join(", ")}`)
     }

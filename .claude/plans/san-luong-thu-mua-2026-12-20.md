@@ -15,6 +15,11 @@
 - GĐ5: Đối soát đọc `sl_mau` + SLRpt TongHop, file nhiều ngày ⇒ thanh chọn ngày, lưu từng ngày; chặn DRC ngoài 0–100 + Mã nguồn
   gốc lạ; `toNum` hiểu "34,5". Gỡ nút "Import file" + f(x), `?action=import` → Đối soát, tab "Hướng dẫn" viết lại.
 
+- Sửa sau test GĐ5 (2026-12-21): đối chiếu Toàn công ty theo đúng ngày đang chọn (hết lệch ngày giả ngày thứ 2); Đội 0 so với dòng
+  "Thu mua" của file Toàn công ty; ô ngày chữ ISO "2026-12-19" đọc được, file đọc ra 0 dòng ⇒ báo lỗi; Phiên theo điểm rỗng (14B C1
+  19/12) ⇒ tự bỏ mục rỗng, dùng Phiên chung; dòng đội không lọt phiếu "Không" khi trùng mã xe; DRC > 100 có cột Khô ⇒ tự tính lại +
+  cảnh báo vàng (không chặn).
+
 ## Test tay GĐ5
 1. Sản lượng: banner chỉ còn "Đối soát + T" và "Thêm mới"; tab "Hướng dẫn" mô tả Đối soát; menu nhanh "Đối soát file" mở Đối soát.
 2. Nạp file sl_mau 2–3 ngày ⇒ thanh chọn ngày (số dòng mỗi ngày); ngày 1 ghép Điều xe đúng; Lưu ⇒ tự sang ngày 2 (ngày 1 có dấu tích).
