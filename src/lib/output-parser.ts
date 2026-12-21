@@ -167,7 +167,8 @@ function parseDetailXlsx(rows: unknown[][]): { detectedDate: string; results: Pa
 
       if (c0 && !isNaN(Number(c0)) && row[1]) {
         const rawXe = String(row[1]).trim()
-        const { base_xe, chuyen, chuyen_tu_ten } = parseVehicleCode(rawXe)
+        const { base_xe, chuyen, chuyen_tu_ten } =
+          (currentDoi === 0 ? normalizeDecoratedThuMuaXe(rawXe) : null) ?? parseVehicleCode(rawXe)
 
         const mn_tuoi = toNum(row[3])
         const mn_drc = toNum(row[4])
@@ -416,6 +417,17 @@ function parseCellDate(v: unknown): string {
   return parseDateFromText(String(v ?? "")) || ""
 }
 
+/**
+ * Mã xe thu mua "trang trí" (có biển / tên khách: "TM6 (2B-2895) · SUM LIM", "TM 9\nRITHY") ⇒ "TM06", chuyến 1 — như báo cáo
+ * thu mua. Mã trơn ("TM6", "TM12", "TM09_RITHY") giữ đường cũ (TM12 = TM1 chuyến 2 được Đối soát tra theo Điều xe).
+ */
+function normalizeDecoratedThuMuaXe(rawXe: string): { base_xe: string; chuyen: number; chuyen_tu_ten: boolean } | null {
+  if (!/[(\n·]|\s/.test(rawXe.trim())) return null
+  const info = parseThuMuaVehicleName(rawXe)
+  if (info.tmNo === null) return null
+  return { base_xe: `TM${String(info.tmNo).padStart(2, "0")}`, chuyen: 1, chuyen_tu_ten: false }
+}
+
 /** Bóc tách mẫu SLRpt_SanLuongNgayAll / SLRpt_SanLuongNgay_TongHop: STT | Đội | Số xe | Ngày | 5 bộ Tươi/DRC/Khô | Tổng | Ghi chú */
 function parseFlatXlsx(rows: unknown[][]): { detectedDate: string; results: ParsedSlTruckRow[] } {
   const head = (rows[0] ?? []).map((v) => String(v ?? "").trim().toLowerCase())
@@ -440,7 +452,8 @@ function parseFlatXlsx(rows: unknown[][]): { detectedDate: string; results: Pars
     const doi = doiMatch ? parseInt(doiMatch[1], 10) : 0
     if (doi < 0 || doi > 12) continue
 
-    const { base_xe, chuyen, chuyen_tu_ten } = parseVehicleCode(rawXe)
+    const { base_xe, chuyen, chuyen_tu_ten } =
+      (doi === 0 ? normalizeDecoratedThuMuaXe(rawXe) : null) ?? parseVehicleCode(rawXe)
     const drcFix: string[] = []
     const triple = (idx: number) => {
       const t = toNum(row[idx])
@@ -512,7 +525,8 @@ function parseSlMauXlsx(rows: unknown[][]): { detectedDate: string; results: Par
     const b = String(row[1] ?? "").trim().toUpperCase()
     const doi = b === "" || b === "TM" ? 0 : parseInt(b, 10)
     if (!Number.isFinite(doi) || doi < 0 || doi > 12) return
-    const { base_xe, chuyen, chuyen_tu_ten } = parseVehicleCode(rawXe)
+    const { base_xe, chuyen, chuyen_tu_ten } =
+      (doi === 0 ? normalizeDecoratedThuMuaXe(rawXe) : null) ?? parseVehicleCode(rawXe)
     const drcFix: string[] = []
     const triple = (i: number) => {
       const t = toNum(row[i])

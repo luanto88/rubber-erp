@@ -477,14 +477,17 @@ tạp. Xe/chuyến chỉ có ở 1 dây chuyền (dữ liệu cũ) ⇒ ghi đủ
 `production_records.mn_tu_ho` = số Mủ nước do hồ ghi. Nhập file / lưu tay (trình duyệt) ⇒ trigger đặt false (gốc) và gọi
 `syncProductionToLatex` cập nhật hồ. Hồ không bao giờ ghi đè số gốc. Chi tiết: rule 32 mục cuối.
 
-## Thu mua theo khách hàng + Đối soát là lối nhập DUY NHẤT (2026-12-20, script gộp mã ĐÃ --apply, chờ test tay GĐ5)
+## Thu mua theo khách hàng + Đối soát là lối nhập DUY NHẤT (2026-12-20 → 21, test giao diện PASS, GĐ5 ĐÃ CHỐT)
 Kế hoạch + bàn giao: `.claude/plans/san-luong-thu-mua-2026-12-20.md`.
 - Mã xe thu mua = `TM<nn>_<TÊN KHÁCH>` (TM01_CTY, TM09_RITHY, TM06_SUMLIM), "Thuê ngoài", tài xế "Không xác định"; "TM9" = "TM09"
   = cùng khách (`src/lib/tm-vehicle-code.ts` `resolveTmVehicle`). Thu mua lưu ĐỘI 0, mã nguồn "m".
 - Thu mua CHỈ ghép phiếu Điều xe chứng nhận "Không" CÙNG dây chuyền (`pickTargetDispatchEntry`); chưa có ⇒ đề xuất tự tạo phiếu đó
   (tắt đề xuất ⇒ lưu không gắn chuyến + warn `VEHICLE_NOT_FOUND`). Đội không bao giờ ghép phiếu "Không" (ngày chỉ có phiếu đó ⇒ chặn).
 - Chuyến đội BẮT BUỘC Phiên (EUDR): thiếu ⇒ đề xuất "bổ sung Phiên" (giữ Phiên đang có), tắt đề xuất ⇒ chặn.
-- GĐ5: "Import file" + f(x) ĐÃ GỠ khỏi trang (file `output-import.tsx`, `output-converter-view.tsx` còn trên đĩa, chưa xoá);
+- GĐ5: "Import file" + f(x) ĐÃ GỠ, 2 file `output-import.tsx`, `output-converter-view.tsx` ĐÃ XOÁ (2026-12-21) — các mục
+  "Import file Excel", "Converter", `matchRows` ở trên chỉ còn là lịch sử;
   `?action=import` mở Đối soát. Đối soát đọc thêm mẫu cũ `sl_mau_xlsx` + SLRpt TongHop; file nhiều ngày ⇒ thanh chọn ngày, lưu
   từng ngày (lưu xong tự sang ngày kế). Chặn: DRC ngoài 0–100, Mã nguồn gốc lạ (khác TM/T, không có trong `required_notes`).
   `toNum` (output-parser) hiểu "34,5" và "12,000". Quyền Đối soát = `output.import` | admin.
+- Mã thu mua "trang trí" ("TM6 (2B-2895) · SUM LIM", "TM 9\nRITHY") ở file chi tiết đội / TongHop / sl_mau với đội 0 ⇒ "TM06" chuyến 1
+  (`normalizeDecoratedThuMuaXe`), Đối soát đổi tiếp sang TM06_SUMLIM. Mã trơn ("TM12") giữ đường tra theo Điều xe.

@@ -33,7 +33,8 @@ export function isTmVehicleCode(raw: string): boolean {
  * ⇒ { tmNo: 9, plate: "3A1106", supplier: "OCNHA-RENG RITHY" }.
  */
 export function parseThuMuaVehicleName(raw: string): { tmNo: number | null; plate: string; supplier: string; head: string } {
-  const text = String(raw ?? "").replace(/\r/g, "")
+  // Dòng thứ 2 (tên khách) có thể nối bằng xuống dòng hoặc "·" (ô đã gộp 1 dòng: "TM6 (2B-2895) · SUM LIM").
+  const text = String(raw ?? "").replace(/\r/g, "").replace(/\s*·\s*/g, "\n")
   const [first = "", ...rest] = text.split("\n").map((s) => s.trim()).filter(Boolean)
   const plateMatch = /\(([^)]*)\)/.exec(first)
   const head = first.replace(/\([^)]*\)/g, "").trim()

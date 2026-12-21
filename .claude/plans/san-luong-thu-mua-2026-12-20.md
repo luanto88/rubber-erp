@@ -1,4 +1,4 @@
-# Thu mua theo khách hàng + Đối soát thay Nhập file / f(x) (2026-12-20 — GĐ1–5 ĐÃ CODE)
+# Thu mua theo khách hàng + Đối soát thay Nhập file / f(x) (2026-12-20 → 21 — GĐ1–5 ĐÃ CHỐT, test giao diện PASS)
 
 ## Quyết định đã chốt
 - Mã xe thu mua `TM<nn>_<TÊN KHÁCH>`, "Thuê ngoài", biển + tài xế "Không xác định"; TM9 = TM09 = cùng khách.
@@ -28,6 +28,7 @@
 5. Lưu thu mua 19/12 (TM06_SUMLIM) ⇒ ghép phiếu "Không" (có hoặc tự tạo), không lấn phiếu CS.
 6. Ngày chỉ có phiếu "Không" mà file có sản lượng đội ⇒ chặn "Ngày chưa có phiếu Điều xe nông trường".
 
-## Còn lại
-- Sau khi test PASS: hỏi người dùng có xoá file `output-import.tsx`, `output-converter-view.tsx` (không còn trang nào dùng) không.
-- "TM12" khi Điều xe ngày đó không có TM1: giữ quy tắc cũ (xe TM12).
+## Chốt (2026-12-21)
+- Người dùng test giao diện PASS toàn bộ (lưu file nhiều ngày, 14B C1 19/12, DRC 150 / "34,5", cảnh báo tự tính DRC, mã nguồn gốc lạ).
+- Đã xoá `output-import.tsx`, `output-converter-view.tsx`. Mã thu mua "TM6 (2B-2895) · SUM LIM" đội 0 ⇒ TM06.
+- Còn: "TM12" khi Điều xe ngày đó không có TM1 vẫn đọc là xe TM12 (giữ quy tắc cũ).
