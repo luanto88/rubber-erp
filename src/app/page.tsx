@@ -17,6 +17,7 @@ import {
 } from "@/lib/homepage-i18n";
 import { LangSwitcher } from "@/app/_components/lang-switcher";
 import { ImageLightbox, type LightboxItem } from "@/app/_components/image-lightbox";
+import { ProductionFlowAnimation } from "@/app/_components/production-flow-animation";
 
 // ─── Scroll Reveal ────────────────────────────────────────────────────────────
 function useScrollReveal() {
@@ -376,42 +377,59 @@ export default function LandingPage() {
 
       {/* ── HERO ── */}
       <section className="pt-20 px-4 md:px-6">
-        <div className="max-w-7xl mx-auto">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:min-h-[75vh]">
-            <div
-              onClick={() => openLightboxById("factory")}
-              className="lg:col-span-2 relative h-[360px] sm:h-[420px] lg:h-auto rounded-3xl overflow-hidden group cursor-zoom-in"
-              title={s.lightbox.clickToZoom[lang]}
-            >
-              <Image src="/images/nha_may.png" alt="Nhà máy chế biến cao su Phước Hòa Kampong Thom" fill className="object-cover group-hover:scale-105 transition-transform duration-700" priority />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
-              <div className="absolute top-4 right-4 z-10 hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/40 text-white text-xs font-semibold backdrop-blur-md opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none">
-                <Maximize2 size={13} />
-                <span>{s.lightbox.clickToZoom[lang]}</span>
-              </div>
-              <div className="absolute inset-x-0 bottom-0 p-6 sm:p-8 md:p-12">
-                <div className="sr" style={{ animationDelay: "0.1s" }}>
-                  <p className="text-emerald-300 text-xs sm:text-sm font-semibold tracking-widest uppercase mb-2 sm:mb-3">{s.hero.eyebrow[lang]}</p>
-                  <h1 className="text-2xl sm:text-3xl md:text-5xl lg:text-6xl font-black text-white leading-tight mb-2 sm:mb-4">
-                    {s.hero.titleLine1[lang]}<br />{s.hero.titleLine2[lang]}
-                  </h1>
-                  <p className="text-white/80 text-sm sm:text-base md:text-lg max-w-xl">{s.hero.subtitle[lang]}</p>
-                </div>
+        <div className="max-w-7xl mx-auto space-y-4">
+          {/* Banner 1: Ảnh nhà máy toàn chiều rộng */}
+          <div
+            onClick={() => openLightboxById("factory")}
+            className="relative h-[300px] sm:h-[380px] lg:h-[450px] w-full rounded-3xl overflow-hidden group cursor-zoom-in shadow-md"
+            title={s.lightbox.clickToZoom[lang]}
+          >
+            <Image src="/images/nha_may.png" alt="Nhà máy chế biến cao su Phước Hòa Kampong Thom" fill className="object-cover group-hover:scale-105 transition-transform duration-700" priority />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
+            <div className="absolute top-4 right-4 z-10 hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/40 text-white text-xs font-semibold backdrop-blur-md opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none">
+              <Maximize2 size={13} />
+              <span>{s.lightbox.clickToZoom[lang]}</span>
+            </div>
+            <div className="absolute inset-x-0 bottom-0 p-6 sm:p-8 md:p-12">
+              <div className="sr" style={{ animationDelay: "0.1s" }}>
+                <p className="text-emerald-300 text-xs sm:text-sm font-semibold tracking-widest uppercase mb-2 sm:mb-3">{s.hero.eyebrow[lang]}</p>
+                <h1 className="text-2xl sm:text-4xl md:text-5xl lg:text-6xl font-black text-white leading-tight mb-2 sm:mb-4">
+                  {s.hero.titleLine1[lang]}<br />{s.hero.titleLine2[lang]}
+                </h1>
+                <p className="text-white/85 text-sm sm:text-base md:text-lg max-w-2xl">{s.hero.subtitle[lang]}</p>
               </div>
             </div>
-            <Link href="/login" className="relative rounded-3xl overflow-hidden flex flex-col justify-between p-6 sm:p-8 md:p-10 min-h-[300px] lg:min-h-0 group cursor-pointer transition-transform duration-300 hover:-translate-y-0.5" style={{ backgroundColor: "#fbbf24" }}>
-              <div className="sr">
-                <div className="w-14 h-14 bg-black/10 rounded-2xl flex items-center justify-center mb-5 sm:mb-6"><span className="text-3xl">🏭</span></div>
-                <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 leading-tight mb-3 sm:mb-4">{s.hero.ctaTitle[lang]}</h2>
-                <p className="text-slate-700/80 text-sm sm:text-base mb-6 sm:mb-8">{s.hero.ctaDesc[lang]}</p>
+          </div>
+
+          {/* Banner 2: Khung ngang màu vàng mở rộng toàn chiều rộng — không icon nhà máy, chỉ giữ text + quy trình 9 tab */}
+          <div
+            className="relative w-full rounded-3xl overflow-hidden flex flex-col gap-4 p-4 sm:p-6 lg:p-7 shadow-md"
+            style={{ backgroundColor: "#fbbf24" }}
+          >
+            <div className="sr flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <h2 className="text-xl sm:text-2xl lg:text-3xl font-black text-slate-900 leading-tight">
+                  {s.hero.ctaTitle[lang]}
+                </h2>
+                <p className="mt-1 text-xs sm:text-sm font-semibold text-slate-900/75">
+                  {s.hero.ctaDesc[lang]}
+                </p>
               </div>
-              <div className="flex items-center gap-3">
-                <span className="w-11 h-11 sm:w-12 sm:h-12 bg-black rounded-full flex items-center justify-center shrink-0 group-hover:scale-110 group-hover:bg-slate-800 transition-all duration-300">
-                  <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M17 8l4 4m0 0l-4 4m4-4H3" /></svg>
+
+              <Link
+                href="/login"
+                className="group inline-flex shrink-0 items-center justify-center gap-3 self-start sm:self-auto rounded-2xl bg-slate-900 px-5 py-3 text-white shadow-md transition-all hover:bg-slate-800 hover:-translate-y-0.5 active:scale-[0.99]"
+              >
+                <span className="text-sm font-extrabold whitespace-nowrap">{s.hero.ctaButton[lang]}</span>
+                <span className="w-8 h-8 bg-amber-400 text-slate-900 rounded-full flex items-center justify-center shrink-0 group-hover:translate-x-0.5 transition-transform duration-200">
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M17 8l4 4m0 0l-4 4m4-4H3" />
+                  </svg>
                 </span>
-                <span className="text-sm font-bold text-slate-900">{s.hero.ctaButton[lang]}</span>
-              </div>
-            </Link>
+              </Link>
+            </div>
+
+            <ProductionFlowAnimation lang={lang} />
           </div>
         </div>
       </section>

@@ -1,16 +1,16 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import { useRouter } from "next/navigation"
-import { ArrowRight, FileOutput, FilePlus2, FileText, Package, QrCode, ShoppingCart, Tag, Truck, X } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { ChevronDown, ChevronUp, QrCode, Search, X } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { hasPermission } from "@/lib/auth"
 import { downloadStorageBulkQrPdf } from "@/lib/storage-pdf"
+import { CustomizableModuleGrid } from "../customizable-module-grid"
 import { WidgetCard, type WidgetProps } from "./widget-shared"
 
 type NganOption = { id: string; ma_ngan: string; ten_ngan: string }
 
-function QuickQrPrint({ factoryId, canUse }: { factoryId: string | null; canUse: boolean }) {
+function QuickQrPrintPill({ factoryId, canUse }: { factoryId: string | null; canUse: boolean }) {
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [ngans, setNgans] = useState<NganOption[]>([])
@@ -64,32 +64,30 @@ function QuickQrPrint({ factoryId, canUse }: { factoryId: string | null; canUse:
   return (
     <div className="relative" ref={boxRef}>
       <button
+        type="button"
         onClick={toggleOpen}
-        className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-50 transition-all group text-left"
+        className="inline-flex items-center gap-1 rounded-lg border border-cyan-200/90 bg-cyan-50 px-2 py-1 text-[10.5px] font-bold text-cyan-700 transition-all hover:border-cyan-600 hover:bg-cyan-600 hover:text-white active:scale-[0.98]"
       >
-        <div className="w-8 h-8 rounded-lg bg-cyan-100 flex items-center justify-center flex-shrink-0">
-          <QrCode size={15} className="text-cyan-600" />
-        </div>
-        <span className="text-sm font-semibold text-slate-700 flex-1">In QR ngăn nhanh</span>
-        <ArrowRight size={14} className="text-slate-300 group-hover:text-slate-500 group-hover:translate-x-0.5 transition-all" />
+        <QrCode size={11} strokeWidth={2.5} />
+        <span>In QR ngăn</span>
       </button>
 
       {open && (
-        <div className="absolute z-30 left-0 right-0 sm:right-auto sm:w-80 mt-1 bg-white rounded-xl border border-slate-200 shadow-2xl p-3">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-slate-500">Chọn ngăn cần in QR</span>
-            <button onClick={() => setOpen(false)} className="text-slate-400 hover:text-slate-600">
+        <div className="fixed inset-x-4 bottom-4 z-50 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-full sm:left-0 sm:mb-2 sm:w-72">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-600">Chọn ngăn cần in QR</span>
+            <button type="button" onClick={() => setOpen(false)} className="text-slate-400 hover:text-slate-600">
               <X size={14} />
             </button>
           </div>
           {loading ? (
-            <p className="text-xs text-slate-400 py-3 text-center">Đang tải...</p>
+            <p className="py-3 text-center text-xs text-slate-400">Đang tải...</p>
           ) : ngans.length === 0 ? (
-            <p className="text-xs text-slate-400 py-3 text-center">Không có ngăn đang hoạt động.</p>
+            <p className="py-3 text-center text-xs text-slate-400">Không có ngăn đang hoạt động.</p>
           ) : (
-            <div className="max-h-56 overflow-y-auto space-y-1 mb-2">
+            <div className="mb-2 max-h-52 space-y-1 overflow-y-auto">
               {ngans.map((n) => (
-                <label key={n.id} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-sm">
+                <label key={n.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-slate-50">
                   <input
                     type="checkbox"
                     checked={selected.has(n.id)}
@@ -100,17 +98,18 @@ function QuickQrPrint({ factoryId, canUse }: { factoryId: string | null; canUse:
                       setSelected(next)
                     }}
                   />
-                  <span className="font-semibold text-slate-700">{n.ma_ngan}</span>
-                  <span className="text-slate-400 truncate">{n.ten_ngan}</span>
+                  <span className="font-bold text-slate-700">{n.ma_ngan}</span>
+                  <span className="truncate text-slate-400">{n.ten_ngan}</span>
                 </label>
               ))}
             </div>
           )}
-          {error && <p className="text-xs text-red-600 mb-2">{error}</p>}
+          {error && <p className="mb-2 text-xs text-red-600">{error}</p>}
           <button
+            type="button"
             onClick={handlePrint}
             disabled={selected.size === 0 || printing}
-            className="w-full px-3 py-2 bg-cyan-600 hover:bg-cyan-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-sm font-bold rounded-lg transition-all"
+            className="w-full rounded-xl bg-cyan-600 px-3 py-2 text-xs font-bold text-white transition-all hover:bg-cyan-700 disabled:bg-slate-200 disabled:text-slate-400"
           >
             {printing ? "Đang tạo PDF..." : `In QR (${selected.size} ngăn)`}
           </button>
@@ -121,69 +120,71 @@ function QuickQrPrint({ factoryId, canUse }: { factoryId: string | null; canUse:
 }
 
 export function QuickActionsPanel({ factoryId, user }: WidgetProps) {
-  const router = useRouter()
+  const [search, setSearch] = useState("")
+  const [collapsed, setCollapsed] = useState(false)
 
-  const actions = [
-    { label: "Tạo lô thành phẩm", path: "/dashboard/product", icon: Package, color: "emerald", permission: "product.create" },
-    { label: "Tạo đơn xuất hàng", path: "/dashboard/export", icon: FileOutput, color: "blue", permission: "export.create" },
-    { label: "Tạo tài liệu ISO", path: "/dashboard/iso/documents/new", icon: FileText, color: "violet", permission: "iso.create" },
-    { label: "Soạn thảo văn bản mới", path: "/dashboard/documents/new", icon: FilePlus2, color: "sky", permission: "documents.create" },
-    { label: "Bảng phân xe", path: "/dashboard/dispatch", icon: Truck, color: "amber", permission: "dispatch.view" },
-  ].filter((a) => !a.permission || hasPermission(user, a.permission))
+  const canStorageQr = hasPermission(user, "storage.view")
+  const customQuickActions = useMemo(() => {
+    if (!canStorageQr) return undefined
+    return {
+      "/dashboard/storage": <QuickQrPrintPill factoryId={factoryId} canUse={canStorageQr} />,
+    }
+  }, [factoryId, canStorageQr])
 
-  const canPrintLabel = hasPermission(user, "product.predict_view")
-
-  const canPurchase = hasPermission(user, "purchase.create")
+  const highlightPaths = useMemo(
+    () => (hasPermission(user, "purchase.create") ? ["/dashboard/purchase"] : undefined),
+    [user],
+  )
 
   return (
-    <WidgetCard title="Thao tác nhanh" className="h-full">
-      <div className="space-y-1">
-        {canPurchase && (
-          // Thẻ đầu tiên, có vòng sáng nhấp nháy để dễ thấy. Dừng nhấp nháy khi người dùng
-          // bật "giảm chuyển động" (motion-reduce) hoặc khi rê chuột vào.
-          <button
-            onClick={() => router.push("/dashboard/purchase/new")}
-            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 transition-all group text-left"
-          >
-            <span className="relative flex w-8 h-8 flex-shrink-0">
-              <span className="absolute inset-0 rounded-lg bg-teal-400 opacity-60 animate-ping group-hover:hidden motion-reduce:hidden" />
-              <span className="relative w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center">
-                <ShoppingCart size={15} className="text-white" />
-              </span>
-            </span>
-            <span className="text-sm font-bold text-teal-800 flex-1">Đề nghị mua vật tư</span>
-            <ArrowRight size={14} className="text-teal-400 group-hover:text-teal-600 group-hover:translate-x-0.5 transition-all" />
-          </button>
-        )}
-        {actions.map((action) => (
-          <button
-            key={action.label}
-            onClick={() => router.push(action.path)}
-            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-50 transition-all group text-left"
-          >
-            <div className={`w-8 h-8 rounded-lg bg-${action.color}-100 flex items-center justify-center flex-shrink-0`}>
-              <action.icon size={15} className={`text-${action.color}-600`} />
+    <WidgetCard
+      title="Thao tác nhanh"
+      subtitle="Nhấn giữ thẻ 2 giây để co giãn kích thước & kéo thả vị trí (lưu riêng Desktop / Mobile)"
+      action={
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          {!collapsed && (
+            <div className="relative flex-1 sm:w-56">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Tìm nhanh phân hệ..."
+                className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-7 text-xs font-semibold text-slate-700 outline-none transition-colors focus:border-emerald-500 focus:bg-white"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Xóa tìm kiếm"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X size={13} />
+                </button>
+              )}
             </div>
-            <span className="text-sm font-semibold text-slate-700 flex-1">{action.label}</span>
-            <ArrowRight size={14} className="text-slate-300 group-hover:text-slate-500 group-hover:translate-x-0.5 transition-all" />
-          </button>
-        ))}
-
-        <QuickQrPrint factoryId={factoryId} canUse={hasPermission(user, "storage.view")} />
-
-        {canPrintLabel && (
+          )}
           <button
-            onClick={() => router.push("/dashboard/product/predict")}
-            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-50 transition-all group text-left"
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-50"
+            aria-expanded={!collapsed}
           >
-            <div className="w-8 h-8 rounded-lg bg-orange-100 flex items-center justify-center flex-shrink-0">
-              <Tag size={15} className="text-orange-600" />
-            </div>
-            <span className="text-sm font-semibold text-slate-700 flex-1">In nhãn lô nhanh</span>
-            <ArrowRight size={14} className="text-slate-300 group-hover:text-slate-500 group-hover:translate-x-0.5 transition-all" />
+            {collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+            <span className="hidden sm:inline">{collapsed ? "Mở rộng" : "Thu gọn"}</span>
           </button>
-        )}
-      </div>
+        </div>
+      }
+    >
+      {!collapsed && (
+        <CustomizableModuleGrid
+          user={user}
+          storageScope="dashboard_quick"
+          search={search}
+          customQuickActions={customQuickActions}
+          highlightPaths={highlightPaths}
+        />
+      )}
     </WidgetCard>
   )
 }

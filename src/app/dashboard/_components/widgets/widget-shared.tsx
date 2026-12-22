@@ -6,7 +6,14 @@
 import type { ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { supabase } from "@/lib/supabase"
-import { buildMonthlyQualityReport, SAN_PHAM_GROUP, TIEU_CHUAN_OPTIONS } from "@/lib/quality-stats"
+import {
+  buildMonthlyQualityReport,
+  fetchAllQcResults,
+  resolveEffectiveQcResults,
+  SAN_PHAM_GROUP,
+  TIEU_CHUAN_OPTIONS,
+  type QcResultRow,
+} from "@/lib/quality-stats"
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { formatKg } from "@/lib/chart-theme"
 import { makeNguonResolver, nguonShortCode, suffixOfMaLo, type LotSuffixRow } from "@/lib/lot-source"
@@ -477,4 +484,151 @@ export function getCurrentMonthQualityReport(factoryId: string) {
       chiTieuList: [],
     }),
   )
+}
+
+export type FinishedGoodsTxRow = {
+  ngay_nhap: string | null
+  ca: string | null
+  so_kg: number | null
+  lots:
+    | { suffix: string | null; ma_lo: string | null; loai_csr: string | null }
+    | { suffix: string | null; ma_lo: string | null; loai_csr: string | null }[]
+    | null
+}
+
+/** Giao dịch thành phẩm từ đầu năm tới hôm nay (dùng chung cho KPI strip & FinishedGoodsWidget). */
+export function getYearFinishedGoodsTxRows(factoryId: string): Promise<FinishedGoodsTxRow[]> {
+  const { yearStart, today } = getCurrentRanges()
+  return cachedQuery(`tp-tx-nam:${factoryId}:${yearStart}:${today}`, () =>
+    fetchAllPaged<FinishedGoodsTxRow>(
+      "lot_transactions",
+      "ngay_nhap,ca,so_kg,lots!inner(factory_id,suffix,ma_lo,loai_csr)",
+      (q) => q.eq("lots.factory_id", factoryId).gte("ngay_nhap", yearStart).lte("ngay_nhap", today),
+    ),
+  )
+}
+
+export type ExportOrderLiteRow = {
+  id: string
+  customer_id: string | null
+  ngay: string | null
+  tong_banh: number | null
+  loai_banh: number | null
+  chung_loai: string | null
+  trang_thai: string | null
+}
+
+export type ExportCustomerLiteRow = {
+  id: string
+  ma_kh: string | null
+  ten_kh_en: string | null
+}
+
+export type RecentExportOrdersBundle = {
+  orders: ExportOrderLiteRow[]
+  customers: ExportCustomerLiteRow[]
+}
+
+/** Đơn xuất hàng 12 tháng gần nhất + danh sách khách hàng (dùng chung cho KPI strip & ExportWidget). */
+export function getRecentExportOrdersWithCustomers(factoryId: string): Promise<RecentExportOrdersBundle> {
+  const { today } = getCurrentRanges()
+  const now = new Date()
+  const from12mo = new Date(now.getFullYear(), now.getMonth() - 11, 1).toISOString().slice(0, 10)
+  return cachedQuery(`export-12m:${factoryId}:${from12mo}:${today}`, async () => {
+    const [orders, customersRaw] = await Promise.all([
+      fetchAllPaged<ExportOrderLiteRow>(
+        "export_orders",
+        "id,customer_id,ngay,tong_banh,loai_banh,chung_loai,trang_thai",
+        (q) => q.eq("factory_id", factoryId).gte("ngay", from12mo).lte("ngay", today),
+      ),
+      supabase.from("customers").select("id,ma_kh,ten_kh_en").eq("factory_id", factoryId),
+    ])
+    return {
+      orders,
+      customers: ((customersRaw.data || []) as ExportCustomerLiteRow[]),
+    }
+  })
+}
+
+export type TaggedQcResultRow = QcResultRow & { origin: OriginGroup }
+
+export type CurrentMonthQualitySummary = {
+  overallRate: number | null
+  byOrigin: { origin: OriginGroup; rate: number; kg: number }[]
+  byCsr: { csr: string; rate: number; kg: number }[]
+  taggedQcRows: TaggedQcResultRow[]
+}
+
+/** Tổng hợp tỷ lệ đạt hạng tháng này theo NT/TM/GC và theo chủng loại CSR (dùng chung cho KPI strip & QualityWidget). */
+export function getCurrentMonthQualitySummary(factoryId: string): Promise<CurrentMonthQualitySummary> {
+  const { monthStart, today } = getCurrentRanges()
+  return cachedQuery(`cl-summary-v1:${factoryId}:${monthStart}:${today}`, async () => {
+    const [report, rawQcRows, suffixes, stockSummary] = await Promise.all([
+      getCurrentMonthQualityReport(factoryId),
+      fetchAllQcResults(factoryId, monthStart, today),
+      getFactorySuffixes(factoryId),
+      getFinishedGoodsStockSummary(factoryId).catch(() => null),
+    ])
+
+    const resolveNguon = makeNguonResolver(suffixes)
+    const lotKgById = new Map<string, number>()
+    const lotKgByMa = new Map<string, number>()
+    for (const l of stockSummary?.lots || []) {
+      const kg = Number(l.tong_kg || 0)
+      if (l.id) lotKgById.set(l.id, kg)
+      if (l.ma_lo) lotKgByMa.set(l.ma_lo.trim().toLowerCase(), kg)
+    }
+
+    const effective = resolveEffectiveQcResults(rawQcRows)
+    const taggedQcRows: TaggedQcResultRow[] = effective.map((r) => ({
+      ...r,
+      origin: originFromNguonLabel(resolveNguon(suffixOfMaLo(r.ma_lo))),
+    }))
+
+    const originBuckets = new Map<OriginGroup, { pass: number; total: number }>()
+    const csrBuckets = new Map<string, { pass: number; total: number }>()
+
+    for (const r of taggedQcRows) {
+      const w =
+        (r.lot_id && lotKgById.get(r.lot_id)) ||
+        (r.ma_lo && lotKgByMa.get(r.ma_lo.trim().toLowerCase())) ||
+        1
+      if (w <= 0) continue
+      const isPass = r.trang_thai === "dat"
+
+      const ob = originBuckets.get(r.origin) || { pass: 0, total: 0 }
+      ob.total += w
+      if (isPass) ob.pass += w
+      originBuckets.set(r.origin, ob)
+
+      const rawCsr = (r.loai_csr || "").trim().toUpperCase()
+      const csr = rawCsr ? (/^(CSR|SVR)/i.test(rawCsr) ? rawCsr : `CSR${rawCsr}`) : ""
+      if (csr) {
+        const cb = csrBuckets.get(csr) || { pass: 0, total: 0 }
+        cb.total += w
+        if (isPass) cb.pass += w
+        csrBuckets.set(csr, cb)
+      }
+    }
+
+    const byOrigin = ORIGIN_GROUPS.filter((o) => {
+      const b = originBuckets.get(o)
+      return !!b && b.total > 0
+    }).map((o) => {
+      const b = originBuckets.get(o)!
+      return { origin: o, rate: +((b.pass / b.total) * 100).toFixed(1), kg: b.total }
+    })
+
+    const byCsr = Array.from(csrBuckets.entries())
+      .filter(([, b]) => b.total > 0)
+      .map(([csr, b]) => ({ csr, rate: +((b.pass / b.total) * 100).toFixed(1), kg: b.total }))
+      .sort((a, b) => b.kg - a.kg)
+
+    return {
+      overallRate: report.tyLeDatToanNhaMay.thang,
+      byOrigin,
+      byCsr,
+      taggedQcRows,
+    }
+  })
 }

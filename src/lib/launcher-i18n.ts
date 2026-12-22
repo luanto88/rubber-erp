@@ -71,7 +71,8 @@ export const LAUNCHER_UI = {
     dragHandleTitle: "Kéo để đổi vị trí thẻ",
     moveLeftTitle: "Chuyển lên trước",
     moveRightTitle: "Chuyển ra sau",
-    resizeHandleTitle: "Kéo để đổi kích thước icon / độ rộng thẻ",
+    resizeHandleTitle: "Kéo để co giãn thẻ & chữ",
+    editModeHint: "Nhấn kéo thẻ để đổi vị trí · Kéo góc dưới phải hoặc bấm +/- để co giãn thẻ & chữ",
   },
   km: {
     backToLauncher: "ជ្រើសរើសផ្នែក",
@@ -105,7 +106,8 @@ export const LAUNCHER_UI = {
     dragHandleTitle: "អូសដើម្បីប្តូរទីតាំងកាត",
     moveLeftTitle: "រំកិលទៅមុខ",
     moveRightTitle: "រំកិលទៅក្រោយ",
-    resizeHandleTitle: "អូសដើម្បីប្តូរទំហំរូបតំណាង / ទទឹងកាត",
+    resizeHandleTitle: "អូសដើម្បីពង្រីក/បង្រួមកាត និងអក្សរ",
+    editModeHint: "អូសកាតដើម្បីប្តូរទីតាំង · អូសជ្រុងខាងស្តាំក្រោម ឬចុច +/- ដើម្បីកែទំហំ",
   },
 } as const
 

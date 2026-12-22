@@ -1,50 +1,42 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { Package } from "lucide-react"
 import {
-  BarChart,
-  Bar,
+  AreaChart,
+  Area,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
   Legend,
 } from "recharts"
 import { hasPermission } from "@/lib/auth"
 import { normalizeLotStatus } from "@/app/dashboard/product/shared"
 import { makeNguonResolver, suffixOfMaLo } from "@/lib/lot-source"
-import { CHART_PALETTE, STATUS_COLORS, ChartTooltip, formatKg } from "@/lib/chart-theme"
+import { STATUS_COLORS, ChartTooltip, formatKg } from "@/lib/chart-theme"
 import {
   WidgetCard,
   WidgetLoading,
   WidgetEmpty,
   getCurrentRanges,
-  fetchAllPaged,
   getFactorySuffixes,
   getFinishedGoodsStockSummary,
+  getYearFinishedGoodsTxRows,
   emptyOriginBreakdown,
   addOriginValue,
   originFromNguonLabel,
   OriginBreakdownPills,
+  ORIGIN_GROUPS,
   ORIGIN_STYLE,
   type DashboardLotRow,
   type OriginBreakdown,
   type OriginGroup,
   type WidgetProps,
 } from "./widget-shared"
-
-type TxRow = {
-  ngay_nhap: string | null
-  ca: string | null
-  so_kg: number | null
-  lots: { suffix: string | null; ma_lo: string | null } | { suffix: string | null; ma_lo: string | null }[] | null
-}
+import { AnimatedNumber } from "./animated-number"
 
 const CA_LABELS: Record<string, string> = { A: "Ca A", B: "Ca B", C: "Ca C" }
 
@@ -54,17 +46,19 @@ function formatCsrTitle(raw: string) {
   return /^(CSR|SVR)/i.test(v) ? v : `CSR${v}`
 }
 
+type TaggedLot = DashboardLotRow & { origin: OriginGroup }
+type TaggedStockRow = { key: string; loai_csr: string; nguon: OriginGroup; loai_banh: number; boc: string; tong_kg: number }
+type CaOriginEntry = { ca: string; kg: number; origin: OriginGroup }
+
 export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
   const canView = hasPermission(user, "product.view")
   const [loading, setLoading] = useState(true)
-  const [csrData, setCsrData] = useState<{ name: string; lots: number; banh: number }[]>([])
-  const [statusData, setStatusData] = useState<{ name: string; value: number }[]>([])
-  const [tonKhoBreakdown, setTonKhoBreakdown] = useState<
-    { key: string; loai_csr: string; nguon: OriginGroup; loai_banh: number; boc: string; tong_kg: number }[]
-  >([])
-  const [recentLots, setRecentLots] = useState<DashboardLotRow[]>([])
+  const [pickedOrigin, setPickedOrigin] = useState<"ALL" | OriginGroup>("ALL")
+
+  const [allStockRows, setAllStockRows] = useState<TaggedStockRow[]>([])
+  const [allLots, setAllLots] = useState<TaggedLot[]>([])
   const [dailyChart, setDailyChart] = useState<{ ngay: string; NT: number; TM: number; GC: number }[]>([])
-  const [caStats, setCaStats] = useState<{ ca: string; kg: number }[]>([])
+  const [caEntries, setCaEntries] = useState<CaOriginEntry[]>([])
   const [thangKg, setThangKg] = useState<OriginBreakdown>(emptyOriginBreakdown())
   const [namKg, setNamKg] = useState<OriginBreakdown>(emptyOriginBreakdown())
 
@@ -76,50 +70,29 @@ export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
     let alive = true
     ;(async () => {
       try {
-        const { monthStart, yearStart, today } = getCurrentRanges()
-
+        const { monthStart } = getCurrentRanges()
         const [summary, txRows, suffixes] = await Promise.all([
           getFinishedGoodsStockSummary(factoryId),
-          fetchAllPaged<TxRow>("lot_transactions", "ngay_nhap,ca,so_kg,lots!inner(factory_id,suffix,ma_lo)", (q) =>
-            q.eq("lots.factory_id", factoryId).gte("ngay_nhap", yearStart).lte("ngay_nhap", today),
-          ),
+          getYearFinishedGoodsTxRows(factoryId),
           getFactorySuffixes(factoryId),
         ])
-
         if (!alive) return
-        const lots = summary.lots
+
         const resolveNguon = makeNguonResolver(suffixes)
 
-        // CSR bar + trạng thái pie
-        const csrMap: Record<string, { lots: number; banh: number }> = {}
-        const statusMap: Record<string, number> = {}
-        for (const lot of lots) {
-          const csr = lot.loai_csr || "Khác"
-          if (!csrMap[csr]) csrMap[csr] = { lots: 0, banh: 0 }
-          csrMap[csr].lots++
-          csrMap[csr].banh += lot.tong_banh || 0
-          const st = normalizeLotStatus(lot.trang_thai)
-          statusMap[st] = (statusMap[st] || 0) + 1
-        }
-        setCsrData(Object.entries(csrMap).map(([name, v]) => ({ name, ...v })).sort((a, b) => b.lots - a.lots))
-        setStatusData(Object.entries(statusMap).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value))
-
-        // Tồn kho thực tế theo CSR × Nguồn × Bành × Bọc (đã trừ đơn xuất ngày ≤ hôm nay gồm cả Chờ phê duyệt)
-        setTonKhoBreakdown(summary.breakdownRows.slice(0, 8))
-
-        // Lô gần đây
-        setRecentLots(
-          [...lots]
-            .filter((l) => l.ngay_sx)
-            .sort((a, b) => (b.ngay_sx || "").localeCompare(a.ngay_sx || ""))
-            .slice(0, 5),
+        setAllStockRows(summary.breakdownRows)
+        setAllLots(
+          summary.lots.map((l) => ({
+            ...l,
+            origin: originFromNguonLabel(resolveNguon((l.suffix || suffixOfMaLo(l.ma_lo) || "").trim())),
+          })),
         )
 
-        // Biểu đồ theo ngày trong tháng + thống kê theo ca + lũy kế tách NT / TM / GC
         const byDay: Record<string, { NT: number; TM: number; GC: number }> = {}
-        const byCa: Record<string, number> = {}
+        const byCaOrigin = new Map<string, CaOriginEntry>()
         const tAcc = emptyOriginBreakdown()
         const nAcc = emptyOriginBreakdown()
+
         for (const tx of txRows) {
           const kg = Number(tx.so_kg || 0)
           if (kg <= 0) continue
@@ -132,26 +105,26 @@ export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
             if (!byDay[tx.ngay_nhap]) byDay[tx.ngay_nhap] = { NT: 0, TM: 0, GC: 0 }
             byDay[tx.ngay_nhap][origin] += kg
             const ca = tx.ca || "?"
-            byCa[ca] = (byCa[ca] || 0) + kg
+            const key = `${ca}|${origin}`
+            const cur = byCaOrigin.get(key) || { ca, origin, kg: 0 }
+            cur.kg += kg
+            byCaOrigin.set(key, cur)
           }
         }
+
         setThangKg(tAcc)
         setNamKg(nAcc)
         setDailyChart(
           Object.entries(byDay)
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([ngay, v]) => ({
-              ngay: ngay.slice(8, 10),
+              ngay: `${ngay.slice(8, 10)}/${ngay.slice(5, 7)}`,
               NT: Math.round(v.NT),
               TM: Math.round(v.TM),
               GC: Math.round(v.GC),
             })),
         )
-        setCaStats(
-          Object.entries(byCa)
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([ca, kg]) => ({ ca, kg })),
-        )
+        setCaEntries(Array.from(byCaOrigin.values()))
       } finally {
         if (alive) setLoading(false)
       }
@@ -161,115 +134,174 @@ export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
     }
   }, [factoryId, canView])
 
-  if (!canView) return null
+  const availableOrigins = useMemo(() => {
+    return ORIGIN_GROUPS.filter(
+      (o) =>
+        (o === "NT" && namKg.nt > 0) ||
+        (o === "TM" && namKg.tm > 0) ||
+        (o === "GC" && namKg.gc > 0) ||
+        allStockRows.some((r) => r.nguon === o),
+    )
+  }, [namKg, allStockRows])
 
-  const renderPieLabel = ({ name, percent }: { name?: string; percent?: number }) => {
-    if (!percent || percent < 0.03) return null
-    return `${name} (${(percent * 100).toFixed(0)}%)`
+  const effectiveOrigin: "ALL" | OriginGroup =
+    pickedOrigin === "ALL" || availableOrigins.includes(pickedOrigin) ? pickedOrigin : "ALL"
+
+  const pickVal = (b: OriginBreakdown) => {
+    if (effectiveOrigin === "NT") return b.nt
+    if (effectiveOrigin === "TM") return b.tm
+    if (effectiveOrigin === "GC") return b.gc
+    return b.total
   }
+
+  const caStats = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const e of caEntries) {
+      if (effectiveOrigin !== "ALL" && e.origin !== effectiveOrigin) continue
+      map.set(e.ca, (map.get(e.ca) || 0) + e.kg)
+    }
+    return Array.from(map.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([ca, kg]) => ({ ca, kg }))
+  }, [caEntries, effectiveOrigin])
+
+  const tonKhoBreakdown = useMemo(() => {
+    const list = effectiveOrigin === "ALL" ? allStockRows : allStockRows.filter((r) => r.nguon === effectiveOrigin)
+    return list.slice(0, 8)
+  }, [allStockRows, effectiveOrigin])
+
+  const recentLots = useMemo(() => {
+    const list = effectiveOrigin === "ALL" ? allLots : allLots.filter((l) => l.origin === effectiveOrigin)
+    return [...list]
+      .filter((l) => l.ngay_sx)
+      .sort((a, b) => (b.ngay_sx || "").localeCompare(a.ngay_sx || ""))
+      .slice(0, 5)
+  }, [allLots, effectiveOrigin])
+
+  const chartOrigins = useMemo(() => {
+    const base = effectiveOrigin === "ALL" ? ORIGIN_GROUPS : [effectiveOrigin]
+    return base.filter((k) => dailyChart.some((d) => d[k] > 0))
+  }, [dailyChart, effectiveOrigin])
+
+  if (!canView) return null
 
   return (
     <WidgetCard
       title="Thành phẩm"
-      subtitle="Tồn kho theo chủng loại & sản lượng theo ngày/ca"
+      subtitle="Sản lượng theo ngày/ca, tồn kho theo quy cách & lô gần đây"
       action={
-        <Link href="/dashboard/product" className="text-xs font-semibold text-emerald-600 hover:text-emerald-700">
-          Xem tất cả →
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {availableOrigins.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[11px] font-semibold text-slate-400 mr-0.5">Nguồn gốc:</span>
+              <button
+                type="button"
+                onClick={() => setPickedOrigin("ALL")}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                  effectiveOrigin === "ALL"
+                    ? "bg-slate-800 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                Tất cả
+              </button>
+              {availableOrigins.map((origin) => (
+                <button
+                  key={origin}
+                  type="button"
+                  onClick={() => setPickedOrigin(origin)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    effectiveOrigin === origin
+                      ? `${ORIGIN_STYLE[origin].chipActive} border-transparent`
+                      : `${ORIGIN_STYLE[origin].badge} hover:opacity-80`
+                  }`}
+                >
+                  {origin}
+                </button>
+              ))}
+            </div>
+          )}
+          <Link href="/dashboard/product" className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 whitespace-nowrap">
+            Xem tất cả →
+          </Link>
+        </div>
       }
     >
       {loading ? (
         <WidgetLoading />
       ) : (
         <div className="space-y-5">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div className="lg:col-span-2 h-64">
-              {csrData.length === 0 ? (
-                <WidgetEmpty />
-              ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={csrData} barGap={4}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fontSize: 11, fontWeight: 600, fill: "#64748b" }} axisLine={false} tickLine={false} />
-                    <YAxis yAxisId="left" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={40} />
-                    <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={50} />
-                    <Tooltip content={<ChartTooltip />} />
-                    <Bar yAxisId="left" dataKey="lots" name="Số lô" fill={CHART_PALETTE[0]} radius={[6, 6, 0, 0]} maxBarSize={40} />
-                    <Bar yAxisId="right" dataKey="banh" name="Tổng bành" fill={CHART_PALETTE[1]} radius={[6, 6, 0, 0]} maxBarSize={40} />
-                  </BarChart>
-                </ResponsiveContainer>
-              )}
-            </div>
-            <div className="h-64">
-              {statusData.length === 0 ? (
-                <WidgetEmpty />
-              ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie data={statusData} cx="50%" cy="45%" innerRadius={48} outerRadius={78} paddingAngle={3} dataKey="value" label={renderPieLabel} labelLine={{ stroke: "#cbd5e1", strokeWidth: 1 }}>
-                      {statusData.map((d, i) => (
-                        <Cell key={i} fill={STATUS_COLORS[d.name] || CHART_PALETTE[i % CHART_PALETTE.length]} stroke="white" strokeWidth={2} />
-                      ))}
-                    </Pie>
-                    <Tooltip content={<ChartTooltip />} />
-                    <Legend verticalAlign="bottom" height={30} iconType="circle" iconSize={8} formatter={(v: string) => <span className="text-xs font-semibold text-slate-600">{v}</span>} />
-                  </PieChart>
-                </ResponsiveContainer>
-              )}
-            </div>
-          </div>
-
+          {/* KPIs */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-emerald-50 rounded-xl p-3">
-              <div className="text-xs font-semibold text-emerald-600 mb-1">Sản lượng tháng này</div>
-              <div className="text-lg font-extrabold text-emerald-800">{formatKg(thangKg.total)}</div>
-              <OriginBreakdownPills data={thangKg} />
+              <div className="text-xs font-semibold text-emerald-600 mb-1">
+                Sản lượng tháng này {effectiveOrigin !== "ALL" ? `· ${effectiveOrigin}` : ""}
+              </div>
+              <div className="text-lg font-extrabold text-emerald-800">
+                <AnimatedNumber value={pickVal(thangKg)} format={formatKg} />
+              </div>
+              {effectiveOrigin === "ALL" && <OriginBreakdownPills data={thangKg} />}
             </div>
             <div className="bg-blue-50 rounded-xl p-3">
-              <div className="text-xs font-semibold text-blue-600 mb-1">Lũy kế năm</div>
-              <div className="text-lg font-extrabold text-blue-800">{formatKg(namKg.total)}</div>
-              <OriginBreakdownPills data={namKg} />
+              <div className="text-xs font-semibold text-blue-600 mb-1">
+                Lũy kế năm {effectiveOrigin !== "ALL" ? `· ${effectiveOrigin}` : ""}
+              </div>
+              <div className="text-lg font-extrabold text-blue-800">
+                <AnimatedNumber value={pickVal(namKg)} format={formatKg} />
+              </div>
+              {effectiveOrigin === "ALL" && <OriginBreakdownPills data={namKg} />}
             </div>
             {caStats.map((c) => (
               <div key={c.ca} className="bg-slate-50 rounded-xl p-3">
                 <div className="text-xs font-semibold text-slate-500 mb-1">{CA_LABELS[c.ca] || `Ca ${c.ca}`} (tháng)</div>
-                <div className="text-lg font-extrabold text-slate-700">{formatKg(c.kg)}</div>
+                <div className="text-lg font-extrabold text-slate-700">
+                  <AnimatedNumber value={c.kg} format={formatKg} />
+                </div>
               </div>
             ))}
           </div>
 
+          {/* Smooth AreaChart sản lượng thành phẩm theo ngày trong tháng */}
           <div>
-            <h3 className="text-sm font-bold text-slate-600 mb-2">Sản lượng theo ngày trong tháng</h3>
-            <div className="h-48">
-              {dailyChart.length === 0 ? (
-                <WidgetEmpty />
+            <h3 className="text-sm font-bold text-slate-600 mb-2">
+              Sản lượng thành phẩm theo ngày trong tháng
+              {effectiveOrigin !== "ALL" ? ` · ${effectiveOrigin}` : ""}
+            </h3>
+            <div className="h-60">
+              {dailyChart.length === 0 || chartOrigins.length === 0 ? (
+                <WidgetEmpty label={effectiveOrigin === "ALL" ? "Chưa có dữ liệu" : `Chưa có dữ liệu ${effectiveOrigin}`} />
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={dailyChart}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                  <AreaChart data={dailyChart} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
+                    <defs>
+                      {ORIGIN_GROUPS.map((origin) => (
+                        <linearGradient key={origin} id={`fgGrad_${origin}`} x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor={ORIGIN_STYLE[origin].color} stopOpacity={0.3} />
+                          <stop offset="100%" stopColor={ORIGIN_STYLE[origin].color} stopOpacity={0.02} />
+                        </linearGradient>
+                      ))}
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" strokeOpacity={0.7} vertical={false} />
                     <XAxis dataKey="ngay" tick={{ fontSize: 10, fill: "#64748b" }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={44} />
+                    <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={48} />
                     <Tooltip content={<ChartTooltip />} />
-                    {(() => {
-                      const origins = (["NT", "TM", "GC"] as const).filter((k) => dailyChart.some((d) => d[k] > 0))
-                      return (
-                        <>
-                          {origins.length > 1 && <Legend wrapperStyle={{ fontSize: 11 }} />}
-                          {origins.map((origin, idx) => (
-                            <Bar
-                              key={origin}
-                              dataKey={origin}
-                              stackId="fg"
-                              name={`${origin} (kg)`}
-                              fill={ORIGIN_STYLE[origin].color}
-                              radius={idx === origins.length - 1 ? [6, 6, 0, 0] : [0, 0, 0, 0]}
-                              maxBarSize={24}
-                            />
-                          ))}
-                        </>
-                      )
-                    })()}
-                  </BarChart>
+                    {chartOrigins.length > 1 && <Legend wrapperStyle={{ fontSize: 11 }} iconType="circle" iconSize={8} />}
+                    {chartOrigins.map((origin) => (
+                      <Area
+                        key={origin}
+                        type="monotone"
+                        dataKey={origin}
+                        name={`${origin} (kg)`}
+                        stroke={ORIGIN_STYLE[origin].color}
+                        strokeWidth={2.5}
+                        fill={`url(#fgGrad_${origin})`}
+                        dot={{ r: 3, fill: "#fff", stroke: ORIGIN_STYLE[origin].color, strokeWidth: 2 }}
+                        activeDot={{ r: 5, stroke: "#fff", strokeWidth: 2 }}
+                        animationDuration={900}
+                        animationEasing="ease-out"
+                      />
+                    ))}
+                  </AreaChart>
                 </ResponsiveContainer>
               )}
             </div>
@@ -305,7 +337,7 @@ export function FinishedGoodsWidget({ factoryId, user }: WidgetProps) {
               ) : (
                 <div className="space-y-1.5">
                   {recentLots.map((lot, i) => (
-                    <div key={i} className="flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-slate-50 transition-colors">
+                    <div key={lot.id || i} className="flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-slate-50 transition-colors">
                       <div className="w-8 h-8 bg-emerald-50 rounded-lg flex items-center justify-center flex-shrink-0">
                         <Package size={14} className="text-emerald-600" />
                       </div>

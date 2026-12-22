@@ -322,6 +322,179 @@ body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
   animation: launcherLivePulse 2.4s ease-in-out infinite;
 }
 
+@keyframes widgetJiggle {
+  0%, 100% { transform: rotate(-0.35deg); }
+  50% { transform: rotate(0.35deg); }
+}
+.widget-jiggle {
+  animation: widgetJiggle 0.42s ease-in-out infinite;
+}
+
+/* ─── Homepage Production Flow SVG Animation ─── */
+@keyframes pfFadeIn {
+  from { opacity: 0; transform: translateY(4px) scale(0.992); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.pf-fade-in {
+  animation: pfFadeIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pfSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.pf-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pfSpin 2.2s linear infinite;
+}
+.pf-spin-rev {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pfSpin 2.2s linear infinite reverse;
+}
+
+@keyframes pfConveyor {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -24; }
+}
+.pf-conveyor {
+  animation: pfConveyor 1.1s linear infinite;
+}
+
+@keyframes pfDriveRight {
+  0% { transform: translateX(-18px); }
+  50% { transform: translateX(8px); }
+  100% { transform: translateX(-18px); }
+}
+.pf-drive {
+  animation: pfDriveRight 3.2s ease-in-out infinite;
+}
+
+@keyframes pfRipple {
+  0% { transform: translateX(-4px); opacity: 0.45; }
+  50% { transform: translateX(4px); opacity: 0.9; }
+  100% { transform: translateX(-4px); opacity: 0.45; }
+}
+.pf-ripple {
+  animation: pfRipple 1.6s ease-in-out infinite;
+}
+
+@keyframes pfPing {
+  0% { transform: scale(0.8); opacity: 0.85; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+.pf-ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pfPing 1.8s ease-out infinite;
+}
+
+@keyframes pfHeat {
+  0% { transform: translateY(4px); opacity: 0; }
+  45% { opacity: 0.85; }
+  100% { transform: translateY(-14px); opacity: 0; }
+}
+.pf-heat {
+  animation: pfHeat 1.5s ease-in-out infinite;
+}
+
+@keyframes pfPress {
+  0%, 100% { transform: translateY(0); }
+  40%, 60% { transform: translateY(18px); }
+}
+.pf-press {
+  animation: pfPress 2s ease-in-out infinite;
+}
+
+@keyframes pfScanBeam {
+  0%, 100% { transform: translateY(0); opacity: 0.85; }
+  50% { transform: translateY(62px); opacity: 1; }
+}
+.pf-scan-beam {
+  animation: pfScanBeam 1.9s ease-in-out infinite;
+}
+
+@keyframes pfScanX {
+  0%, 100% { transform: translateX(0); opacity: 0.4; }
+  50% { transform: translateX(26px); opacity: 0.95; }
+}
+.pf-scan-x {
+  animation: pfScanX 1.6s ease-in-out infinite;
+}
+
+@keyframes pfTipBed {
+  0%, 28%, 100% { transform: rotate(0deg); }
+  55%, 78% { transform: rotate(-28deg); }
+}
+.pf-tip-bed {
+  transform-box: fill-box;
+  transform-origin: left bottom;
+  animation: pfTipBed 3.6s ease-in-out infinite;
+}
+
+@keyframes pfBucketDump {
+  0%, 20%, 100% { transform: translateX(0px) rotate(0deg); }
+  45% { transform: translateX(18px) rotate(-14deg); }
+  65%, 78% { transform: translateX(22px) rotate(26deg); }
+}
+.pf-bucket-dump {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: pfBucketDump 3.4s ease-in-out infinite;
+}
+
+@keyframes pfForkliftLift {
+  0%, 20%, 100% { transform: translateY(0px); }
+  50%, 78% { transform: translateY(-48px); }
+}
+.pf-forklift-lift {
+  animation: pfForkliftLift 3.8s ease-in-out infinite;
+}
+
+@keyframes pfKnifeCut {
+  0%, 15%, 100% { transform: translateY(0px); }
+  45%, 72% { transform: translateY(42px); }
+}
+.pf-knife-cut {
+  animation: pfKnifeCut 2.4s ease-in-out infinite;
+}
+
+@keyframes pfTrolleyPush {
+  0%, 100% { transform: translateX(-8px); }
+  50%, 72% { transform: translateX(22px); }
+}
+.pf-trolley-push {
+  animation: pfTrolleyPush 3.4s ease-in-out infinite;
+}
+
+@keyframes pfTurntable {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(18deg); }
+}
+.pf-turntable {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pfTurntable 3s ease-in-out infinite;
+}
+
+@keyframes pfLoaderDrive {
+  0%, 100% { transform: translateX(0px); }
+  40%, 72% { transform: translateX(20px); }
+}
+.pf-loader-drive {
+  animation: pfLoaderDrive 3.4s ease-in-out infinite;
+}
+
+@keyframes pfPourDrop {
+  0% { transform: translateY(-4px); opacity: 0; }
+  35% { opacity: 1; }
+  100% { transform: translateY(20px); opacity: 0; }
+}
+.pf-pour-drop {
+  animation: pfPourDrop 1.2s ease-in infinite;
+}
+
 .font-khmer-ui {
   font-family: "Noto Sans Khmer", "Plus Jakarta Sans", "Inter", sans-serif;
 }
@@ -331,7 +504,27 @@ body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
   .doc-pulse-ring,
   .launcher-hero-in,
   .launcher-card-in,
-  .launcher-live-dot {
+  .launcher-live-dot,
+  .widget-jiggle,
+  .pf-fade-in,
+  .pf-spin,
+  .pf-spin-rev,
+  .pf-conveyor,
+  .pf-drive,
+  .pf-ripple,
+  .pf-ping,
+  .pf-heat,
+  .pf-press,
+  .pf-scan-beam,
+  .pf-scan-x,
+  .pf-tip-bed,
+  .pf-bucket-dump,
+  .pf-forklift-lift,
+  .pf-knife-cut,
+  .pf-trolley-push,
+  .pf-turntable,
+  .pf-loader-drive,
+  .pf-pour-drop {
     animation: none;
   }
   .launcher-card-sheen::after {

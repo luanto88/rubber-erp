@@ -55,8 +55,11 @@ import {
   Loader2,
   Clock,
   ScanLine,
+  BarChart3,
+  Leaf,
 } from "lucide-react";
 import { OrderQrDownload } from "./_components/order-qr-download";
+import { ExportStatsTab } from "./_components/export-stats-tab";
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner";
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif";
 import { FilterBar } from "@/app/dashboard/_components/filter-bar";
@@ -182,6 +185,8 @@ type ExportOrder = {
   yeu_cau_chi_tieu: ChiTieuReq[];
   // Chấm công GĐ3: người trực xuất hàng (nhóm nhân sự code 'xuat_hang'), in dòng "Trực xuất hàng" F01/F02.
   nguoi_xuat_hang_ids?: string[] | null;
+  // Đánh dấu đơn hàng thuộc diện EUDR (Có/Không)
+  is_eudr?: boolean | null;
   files: { name: string; url: string; path?: string; size?: number }[];
   trang_thai?: string | null;
   created_by?: string | null;
@@ -324,8 +329,23 @@ const emptyForm = (prefix: "CSR" | "SVR" = "CSR") => ({
   assignments: [] as Assignment[],
   yeu_cau_chi_tieu: [] as ChiTieuReq[],
   nguoi_xuat_hang_ids: [] as string[],
+  is_eudr: false,
 });
 type ExportForm = ReturnType<typeof emptyForm>;
+
+function isDefaultEudrCustomer(customer?: { ma_kh?: string | null; ten_kh_en?: string | null } | null): boolean {
+  if (!customer) return false;
+  const code = (customer.ma_kh || "").toUpperCase();
+  const name = (customer.ten_kh_en || "").toUpperCase();
+  return (
+    code.includes("KUMHO") ||
+    name.includes("KUMHO") ||
+    code.includes("PHR") ||
+    name.includes("PHUOC HOA") ||
+    code.includes("NBS") ||
+    name.includes("NEWBUSTAR")
+  );
+}
 type PendingRetestAttach = {
   lotId: string;
   maLo: string;
@@ -534,9 +554,12 @@ export default function ExportPage() {
   const [filterLoai, setFilterLoai] = useState("");
   const [filterFrom, setFilterFrom] = useState("");
   const [filterTo, setFilterTo] = useState("");
+  const [filterEudr, setFilterEudr] = useState<"" | "yes" | "no">("");
 
   // Views
   const [view, setView] = useState<"list" | "add">("list");
+  const [listMode, setListMode] = useState<"orders" | "stats">("orders");
+  const [statsRefreshKey, setStatsRefreshKey] = useState(0);
   const [form, setForm] = useState<ExportForm>(emptyForm());
   // Thành viên nhóm Xuất hàng + người đã chọn trên đơn đang sửa (kể cả đã rời nhóm).
   const exportStaffOptions = useMemo(() => {
@@ -867,7 +890,11 @@ export default function ExportPage() {
 
     try {
       const snapshot = JSON.parse(raw) as ExportDraftSnapshot;
-      setForm({ ...snapshot.form, nguoi_xuat_hang_ids: snapshot.form.nguoi_xuat_hang_ids || [] });
+      setForm({
+        ...snapshot.form,
+        nguoi_xuat_hang_ids: snapshot.form.nguoi_xuat_hang_ids || [],
+        is_eudr: snapshot.form.is_eudr === true,
+      });
       setEditId(snapshot.editId);
       setView("add");
       setKienScanEntries([]);
@@ -1198,6 +1225,7 @@ export default function ExportPage() {
       assignments: editAssignments,
       yeu_cau_chi_tieu: order.yeu_cau_chi_tieu || [],
       nguoi_xuat_hang_ids: order.nguoi_xuat_hang_ids || [],
+      is_eudr: order.is_eudr === true,
     });
     // Nếu loai_pallet của đơn cũ không có trong base list thì thêm vào palletExtra
     if (order.loai_pallet && !palletTypes.includes(order.loai_pallet)) {
@@ -2228,6 +2256,7 @@ export default function ExportPage() {
         assignments: form.assignments,
         yeu_cau_chi_tieu: form.yeu_cau_chi_tieu,
         nguoi_xuat_hang_ids: form.nguoi_xuat_hang_ids,
+        is_eudr: form.is_eudr === true,
         tong_banh: totalBanh,
       };
       const newLotIds = [...new Set(form.assignments.map((a) => a.lot_id))];
@@ -2251,7 +2280,12 @@ export default function ExportPage() {
           })
           .eq("id", editId);
         if (error) {
-          showToast(error.message, "error");
+          showToast(
+            /is_eudr|column/i.test(error.message || "")
+              ? "Cần chạy migration 20261279_export_orders_is_eudr.sql trước khi lưu trường Hàng EUDR."
+              : error.message,
+            "error",
+          );
           return;
         }
         const { data: latestOrders, error: snapshotError } = await supabase
@@ -2281,7 +2315,12 @@ export default function ExportPage() {
           .select("id")
           .single();
         if (error) {
-          showToast(error.message, "error");
+          showToast(
+            /is_eudr|column/i.test(error.message || "")
+              ? "Cần chạy migration 20261279_export_orders_is_eudr.sql trước khi lưu trường Hàng EUDR."
+              : error.message,
+            "error",
+          );
           return;
         }
         const { data: latestOrders, error: snapshotError } = await supabase
@@ -2305,6 +2344,7 @@ export default function ExportPage() {
       void loadData(factoryId);
       void loadLots(factoryId);
       void loadQcResults(factoryId);
+      setStatsRefreshKey((k) => k + 1);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : "Lỗi không xác định",
@@ -2463,11 +2503,17 @@ export default function ExportPage() {
   const filtered = useMemo(() => {
     const byStatus =
       statusTab === "all" ? orders : orders.filter((o) => getExportOrderStatus(o) === statusTab);
-    if (!search.trim()) return byStatus;
+    const byEudr =
+      filterEudr === ""
+        ? byStatus
+        : filterEudr === "yes"
+          ? byStatus.filter((o) => o.is_eudr === true)
+          : byStatus.filter((o) => o.is_eudr !== true);
+    if (!search.trim()) return byEudr;
     const query = search.trim().toLowerCase();
     const normQuery = normalizeLotCode(query);
 
-    return byStatus.filter((o) => {
+    return byEudr.filter((o) => {
       if (o.ma_don?.toLowerCase().includes(query)) return true;
       if (
         o.customers?.ten_kh_en?.toLowerCase().includes(query) ||
@@ -2498,7 +2544,7 @@ export default function ExportPage() {
       if (hasVehicle) return true;
       return false;
     });
-  }, [orders, search, statusTab]);
+  }, [orders, search, statusTab, filterEudr]);
 
   // -- Quét QR biên bản xuất hàng -------------------------------------------
   // QR in trên biên bản = `${origin}/dashboard/eudr?order=${ma_don}`.
@@ -2604,6 +2650,21 @@ export default function ExportPage() {
           }
         />
 
+        <SegmentedTabs
+          items={[
+            { key: "orders", label: "Danh sách đơn", icon: FileOutput, count: stats.total },
+            { key: "stats", label: "Thống kê", icon: BarChart3 },
+          ]}
+          value={listMode}
+          onChange={setListMode}
+          className="mb-4"
+          ariaLabel="Chọn chế độ xem Xuất hàng"
+        />
+
+        {listMode === "stats" ? (
+          factoryId ? <ExportStatsTab factoryId={factoryId} refreshKey={statsRefreshKey} /> : null
+        ) : (
+        <>
         <StatGrid cols={4} className="mb-4">
           <StatCard icon={FileOutput} label="Tổng đơn xuất" value={stats.total.toLocaleString("vi-VN")} loading={loading} />
           <StatCard
@@ -2633,7 +2694,7 @@ export default function ExportPage() {
 
         <FilterBar
           layout="grid"
-          activeCount={[search, filterLoai, filterFrom, filterTo].filter(Boolean).length}
+          activeCount={[search, filterLoai, filterFrom, filterTo, filterEudr].filter(Boolean).length}
         >
           <div className="flex h-10 w-full items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 focus-within:border-mod-600 sm:col-span-2 lg:col-span-4 xl:col-span-2">
             <Search size={15} className="shrink-0 text-slate-400" />
@@ -2686,8 +2747,18 @@ export default function ExportPage() {
             title="Đến ngày"
             className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-mod-600"
           />
+          <select
+            value={filterEudr}
+            onChange={(e) => setFilterEudr(e.target.value as "" | "yes" | "no")}
+            title="Hàng EUDR"
+            className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-emerald-600"
+          >
+            <option value="">Tất cả EUDR</option>
+            <option value="yes">Có EUDR</option>
+            <option value="no">Không EUDR</option>
+          </select>
           {(() => {
-            const hasFilter = !!(search || filterLoai || filterFrom || filterTo);
+            const hasFilter = !!(search || filterLoai || filterFrom || filterTo || filterEudr);
             return (
             <button
               type="button"
@@ -2697,6 +2768,7 @@ export default function ExportPage() {
                 setFilterLoai("");
                 setFilterFrom("");
                 setFilterTo("");
+                setFilterEudr("");
               }}
               className="flex h-10 w-full items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-600 hover:border-red-300 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:text-slate-600"
             >
@@ -2794,6 +2866,12 @@ export default function ExportPage() {
                               <span className="font-semibold">{order.xuat_nap ? "Có" : "Không"}</span>
                             </div>
                           )}
+                          <div className="flex gap-2">
+                            <span className="w-24 text-slate-400">Hàng EUDR:</span>
+                            <span className={`font-bold ${order.is_eudr ? "text-emerald-700" : "text-slate-600"}`}>
+                              {order.is_eudr ? "Có" : "Không"}
+                            </span>
+                          </div>
                         </div>
                         {(order.yeu_cau_chi_tieu || []).length > 0 && (
                           <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
@@ -3033,9 +3111,16 @@ export default function ExportPage() {
                       </td>
                       <td>
                         <div className="flex flex-col gap-1">
-                          <span className="w-fit rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700">
-                            {order.chung_loai}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="w-fit rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700">
+                              {order.chung_loai}
+                            </span>
+                            {order.is_eudr && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                                <Leaf size={10} /> EUDR
+                              </span>
+                            )}
+                          </div>
                           <StatusBadge domain="export" status={orderStatus} size="xs" />
                         </div>
                       </td>
@@ -3051,6 +3136,8 @@ export default function ExportPage() {
             </tbody>
           </table>
         </ResponsiveTableWrapper>
+        </>
+        )}
 
         {/* Delete confirm */}
         {delConfirm && (
@@ -3375,9 +3462,15 @@ export default function ExportPage() {
                 <div className="flex gap-2">
                   <select
                     value={form.customer_id}
-                    onChange={(e) =>
-                      setForm((p) => ({ ...p, customer_id: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      const cid = e.target.value;
+                      const picked = customers.find((c) => c.id === cid);
+                      setForm((p) => ({
+                        ...p,
+                        customer_id: cid,
+                        is_eudr: !editId && picked ? isDefaultEudrCustomer(picked) : p.is_eudr,
+                      }));
+                    }}
                     className="flex-1 min-w-0 px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500"
                   >
                     <option value="">-- Chọn khách hàng --</option>
@@ -3616,6 +3709,40 @@ export default function ExportPage() {
                     <option key={b}>{b}</option>
                   ))}
                 </select>
+              </div>
+
+              {/* Hàng EUDR (Có / Không) */}
+              <div>
+                <label className="text-xs font-bold text-slate-600 block mb-1.5">
+                  Hàng EUDR
+                </label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, is_eudr: true }))}
+                    className={`flex flex-1 items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-sm font-bold border-2 transition-all ${
+                      form.is_eudr
+                        ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+                        : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"
+                    }`}
+                  >
+                    <Leaf size={14} /> Có (EUDR)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, is_eudr: false }))}
+                    className={`flex flex-1 items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-sm font-bold border-2 transition-all ${
+                      !form.is_eudr
+                        ? "border-slate-600 bg-slate-100 text-slate-800"
+                        : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"
+                    }`}
+                  >
+                    Không
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Mặc định bật “Có” khi chọn khách Kumho, PHR hoặc NBS (có thể thay đổi thủ công).
+                </p>
               </div>
             </div>
           </div>

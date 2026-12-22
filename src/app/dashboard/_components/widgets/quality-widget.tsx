@@ -6,35 +6,30 @@ import { FlaskConical } from "lucide-react"
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts"
 import { hasPermission } from "@/lib/auth"
 import {
-  fetchAllQcResults,
-  resolveEffectiveQcResults,
   SAN_PHAM_GROUP,
   CHI_TIEU_META,
   toNums,
   mean,
   type ChiTieuKey,
-  type QcResultRow,
 } from "@/lib/quality-stats"
-import { makeNguonResolver, suffixOfMaLo } from "@/lib/lot-source"
 import { CHART_PALETTE, ChartTooltip, formatPercent } from "@/lib/chart-theme"
 import {
   WidgetCard,
   WidgetLoading,
   WidgetEmpty,
-  getCurrentRanges,
   getCurrentMonthQualityReport,
-  getFactorySuffixes,
-  originFromNguonLabel,
+  getCurrentMonthQualitySummary,
   ORIGIN_GROUPS,
   ORIGIN_STYLE,
   type OriginGroup,
+  type TaggedQcResultRow,
   type WidgetProps,
 } from "./widget-shared"
 import { AnimatedNumber, GrowBar } from "./animated-number"
 
 type ProductAchievement = { sanPham: string; tyLe: number; tyLeMucTieu: number | null; kl: number }
 type TrendSeriesMeta = { key: string; label: string }
-type TaggedQcRow = QcResultRow & { origin: OriginGroup }
+type TaggedQcRow = TaggedQcResultRow
 
 export function QualityWidget({ factoryId, user }: WidgetProps) {
   const canView = hasPermission(user, "quality.view")
@@ -52,22 +47,14 @@ export function QualityWidget({ factoryId, user }: WidgetProps) {
     let alive = true
     ;(async () => {
       try {
-        const { monthStart, today } = getCurrentRanges()
-
-        const [report, rawQcRows, suffixes] = await Promise.all([
+        const [report, summary] = await Promise.all([
           getCurrentMonthQualityReport(factoryId),
-          fetchAllQcResults(factoryId, monthStart, today),
-          getFactorySuffixes(factoryId),
+          getCurrentMonthQualitySummary(factoryId),
         ])
         if (!alive) return
-        const resolveNguon = makeNguonResolver(suffixes)
-        const qcRows = resolveEffectiveQcResults(rawQcRows).map((r) => ({
-          ...r,
-          origin: originFromNguonLabel(resolveNguon(suffixOfMaLo(r.ma_lo))),
-        }))
 
         setTyLeToanNhaMay(report.tyLeDatToanNhaMay.thang)
-        setTaggedQcRows(qcRows)
+        setTaggedQcRows(summary.taggedQcRows)
 
         const tccsRow = report.rows.find((r) => r.chiTieu === "tccs_tong")
         const achv: ProductAchievement[] = []

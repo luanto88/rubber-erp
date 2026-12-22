@@ -571,3 +571,254 @@ export const PROCESS_STEPS_I18N: { num: number; icon: string; name: LStr; desc: 
     },
   },
 ]
+
+export type ProductionAnimScene = {
+  id: string
+  step: string
+  durationMs: number
+  title: LStr
+  caption: LStr
+}
+
+export const PRODUCTION_ANIM_SCENES: ProductionAnimScene[] = [
+  {
+    id: "dispatch",
+    step: "01",
+    durationMs: 6800,
+    title: {
+      vi: "Điều xe NMCB",
+      en: "NMCB Dispatch",
+      km: "បញ្ជូនឡាន NMCB",
+    },
+    caption: {
+      vi: "Xe được điều từ nhà máy chế biến trước 1 ngày",
+      en: "Truck dispatched from the processing factory 1 day in advance",
+      km: "រថយន្តត្រូវបានបញ្ជូនពីរោងចក្រកែច្នៃមុន ១ ថ្ងៃ",
+    },
+  },
+  {
+    id: "intake",
+    step: "02",
+    durationMs: 7600,
+    title: {
+      vi: "Tiếp nhận & Cân xe",
+      en: "Pickup & Weighing",
+      km: "ទទួលជ័រ & ថ្លឹងឡាន",
+    },
+    caption: {
+      vi: "Xe vận chuyển đi đến đúng điểm giao nhận được chỉ định nhận nguyên liệu sau đó di chuyển về nhà máy",
+      en: "Transport truck arrives at the assigned pickup point to load raw rubber and returns to the factory",
+      km: "រថយន្តដឹកជញ្ជូនទៅដល់ចំណុចទទួលដែលបានកំណត់ ដើម្បីផ្ទុកវត្ថុធាតុដើម ហើយត្រឡប់មករោងចក្រវិញ",
+    },
+  },
+  {
+    id: "shred1",
+    step: "03",
+    durationMs: 7200,
+    title: {
+      vi: "Xé 1 & Lưu kho ủ",
+      en: "1st Shred & Storage",
+      km: "កាត់ទី១ & ឃ្លាំងផ្ទុក",
+    },
+    caption: {
+      vi: "Xe xúc đổ vào hồ R1 → Máy xé X1 → Hồ R2 → Vận chuyển bằng xe nội bộ đổ vào ngăn lưu ủ theo quy trình",
+      en: "Loader dumps into Wash Pit R1 → Shredder X1 → Wash Pit R2 → Internal transport tips shredded rubber into process-aging storage bay",
+      km: "រថយន្តចាក់អាង R1 → ម៉ាស៊ីនកាត់ X1 → អាង R2 → ដឹកជញ្ជូនដោយរថយន្តផ្ទៃក្នុងចាក់រក្សាទុកតាមដំណើរការ",
+    },
+  },
+  {
+    id: "shred2",
+    step: "04",
+    durationMs: 6600,
+    title: {
+      vi: "Xé rửa lần 2",
+      en: "2nd Wash & Shred",
+      km: "លាង & កាត់ទី២",
+    },
+    caption: {
+      vi: "Xe xúc lấy mủ từ ngăn lưu ủ theo quy trình đổ vào hồ R3 → Máy xé X2 → Máng inox ngắn dẫn thẳng xuống hồ trộn rửa 4 (R4)",
+      en: "Loader scoops rubber from process-aging bay into Wash Pit R3 → Shredder X2 → Short stainless chute straight into Mixing Wash Tank 4 (R4)",
+      km: "រថយន្តលើកពីបន្ទប់រក្សាទុកតាមដំណើរការចាក់អាង R3 → ម៉ាស៊ីនកាត់ X2 → ទរដែកអ៊ីណុកខ្លីចូលអាង R4",
+    },
+  },
+  {
+    id: "coarse",
+    step: "05",
+    durationMs: 6800,
+    title: {
+      vi: "Cán thô & Băm thô",
+      en: "Coarse Mill & Crumb",
+      km: "កិនគ្រើម & កិនដុំ",
+    },
+    caption: {
+      vi: "Cốm vụn hồ R4 qua MC-3T1 tạo tờ mủ mỏng → MC-1 → MC-2 → Băm thô tạo nhiều cốm vụn vào hồ nước → Bơm lên SR-1 tách nước",
+      en: "R4 crumbs pass through 3-roll mill MC-3T1 into a thin sheet → MC-1 → MC-2 → Coarse crumbler produces abundant crumbs into sump → Pump to SR-1",
+      km: "គ្រាប់កៅស៊ូ R4 ឆ្លង MC-3T1 ជាសន្លឹកស្តើង → MC-1 → MC-2 → កិនគ្រើមចូលអាងទឹក → បូមឡើង SR-1",
+    },
+  },
+  {
+    id: "fine",
+    step: "06",
+    durationMs: 6800,
+    title: {
+      vi: "Cán tinh & Thùng sấy",
+      en: "Fine Mill & Boxes",
+      km: "កិនម្សៅ & ធុងសម្ងួត",
+    },
+    caption: {
+      vi: "Cốm vụn vào MC-3T2 tạo tờ mỏng tinh → MC-3, MC-4, MC-5 → Băm tinh thành cốm nhỏ vào hồ nước → SR-2 đổ thẳng vào thùng sấy inox",
+      en: "Crumbs enter MC-3T2 into a fine sheet → MC-3, MC-4, MC-5 → Fine crumbler into sump → SR-2 pours directly into stainless drying box",
+      km: "ចូល MC-3T2 → MC-3, MC-4, MC-5 → កិនម្សៅចូលអាងទឹក → SR-2 ចាក់ចូលធុងសម្ងួតអ៊ីណុកផ្ទាល់",
+    },
+  },
+  {
+    id: "drying",
+    step: "07",
+    durationMs: 7400,
+    title: {
+      vi: "Lò sấy & Ép bành 150T",
+      en: "Oven & 150T Press",
+      km: "ឡសម្ងួត & ចុច 150T",
+    },
+    caption: {
+      vi: "Đẩy thùng mủ vào lò sấy - Ra lò đặt lên bàn xoay để nguội - Cân ép bằng máy ép 150 tấn",
+      en: "Push drying boxes into the oven - Unload onto rotary table to cool - Weigh and press with 150-ton hydraulic press",
+      km: "រុញធុងកៅស៊ូចូលឡសម្ងួត - ដាក់លើតុបង្វិលឱ្យត្រជាក់ - ថ្លឹងនិងចុចដោយម៉ាស៊ីន ១៥០តោន",
+    },
+  },
+  {
+    id: "qcpack",
+    step: "08",
+    durationMs: 6800,
+    title: {
+      vi: "Dò KL, Cắt KT & Vô kiện",
+      en: "Detect, Cut QC & Pack",
+      km: "រកលោហៈ កាត់KT & ដាក់ប៉ាឡែត",
+    },
+    caption: {
+      vi: "Dò kim loại 100% → Cắt kiểm tra 10% → Bao gói → Vô kiện",
+      en: "100% Metal Detection → 10% Cut Check → Wrapping → Pallet Packing",
+      km: "រកលោហៈ 100% → កាត់ត្រួតពិនិត្យ 10% → វេចខ្ចប់ → ដាក់ប៉ាឡែត",
+    },
+  },
+  {
+    id: "pallet",
+    step: "09",
+    durationMs: 6600,
+    title: {
+      vi: "Dán QR & Xếp kho TP",
+      en: "QR Label & Warehouse",
+      km: "បិទ QR & ឃ្លាំងផលិតផល",
+    },
+    caption: {
+      vi: "Xếp đầy kiện theo quy định - Dán nhãn vòng đời kiện - Xe nâng vào kho thành phẩm",
+      en: "Fill pallets to specification - Apply pallet lifecycle QR label - Forklift into finished goods warehouse",
+      km: "រៀបពេញប៉ាឡែតតាមកំណត់ - បិទស្លាក QR វដ្តជីវិត - រថយន្តលើកចូលឃ្លាំងផលិតផល",
+    },
+  },
+  {
+    id: "export",
+    step: "10",
+    durationMs: 6800,
+    title: {
+      vi: "Xuất hàng Container",
+      en: "Container Export",
+      km: "នាំចេញកុងតឺន័រ",
+    },
+    caption: {
+      vi: "Khi có đơn hàng xe nâng lấy hàng từ kho thành phẩm ra khu vực xuất hàng - Công nhân xếp hàng lên xe container",
+      en: "On export order, forklift moves pallets from finished goods warehouse to loading yard - Workers load bales into container",
+      km: "ពេលមានការបញ្ជាទិញ រថយន្តលើកយកទំនិញពីឃ្លាំងទៅទីលាននាំចេញ - កម្មកររៀបចូលកុងតឺន័រ",
+    },
+  },
+  {
+    id: "eudr",
+    step: "11",
+    durationMs: 8600,
+    title: {
+      vi: "Truy xuất EUDR",
+      en: "EUDR Traceability",
+      km: "តាមដានប្រភព EUDR",
+    },
+    caption: {
+      vi: "Mỗi đơn hàng EUDR có QR truy xuất khách hàng có thể quét và kiểm tra ngay trên hệ thống của Công ty và download các bằng chứng nếu cần.",
+      en: "Each EUDR order includes a traceability QR code so customers can scan, verify directly on the Company system, and download compliance evidence as needed.",
+      km: "រាល់ការបញ្ជាទិញ EUDR មាន QR តាមដានប្រភព អតិថិជនអាចស្កេនពិនិត្យផ្ទាល់លើប្រព័ន្ធក្រុមហ៊ុន និងទាញយកភស្តុតាងបាន។",
+    },
+  },
+]
+
+export const PRODUCTION_ANIM_UI = {
+  badge: {
+    vi: "Dây chuyền trực quan",
+    en: "Live Process Flow",
+    km: "ដំណើរការផលិតផ្ទាល់",
+  },
+  branchCupLump: {
+    vi: "Mủ tạp · CSR10",
+    en: "Cup Lump · CSR10",
+    km: "ជ័រកក · CSR10",
+  },
+  branchLatex: {
+    vi: "Nhánh mủ nước · CSRL/3L-CSRCV50/60",
+    en: "Field Latex · CSRL/3L-CSRCV50/60",
+    km: "ទឹកកៅស៊ូ · CSRL/3L-CSRCV50/60",
+  },
+  play: { vi: "Phát", en: "Play", km: "ចាក់" },
+  pause: { vi: "Tạm dừng", en: "Pause", km: "ផ្អាក" },
+  expand: { vi: "Phóng to", en: "Expand", km: "ពង្រីក" },
+  close: { vi: "Đóng", en: "Close", km: "បិទ" },
+  qrBtn: { vi: "Mẫu QR EUDR", en: "EUDR QR Demo", km: "គំរូ QR EUDR" },
+  tapQrHint: {
+    vi: "Bấm vào thẻ QR để xem hồ sơ truy xuất mẫu",
+    en: "Click QR card to inspect sample traceability record",
+    km: "ចុចលើកាត QR ដើម្បីមើលកំណត់ត្រាគំរូ",
+  },
+  modalTitle: {
+    vi: "Hồ sơ Truy xuất Nguồn gốc EUDR (Mẫu tham khảo)",
+    en: "EUDR Traceability Dossier (Reference Sample)",
+    km: "ឯកសារតាមដានប្រភព EUDR (គំរូយោង)",
+  },
+  modalSubtitle: {
+    vi: "Số lô tham khảo minh họa khả năng truy xuất từ kiện thành phẩm về từng lô rừng",
+    en: "Reference lot codes illustrating full pallet-to-forest-plot traceability",
+    km: "លេខឡូត៍យោងបង្ហាញការតាមដានពីកញ្ចប់ផលិតផលទៅដីឡូត៍ព្រៃ",
+  },
+  sampleCupLump: {
+    vi: "Mủ tạp · 1086CS/26",
+    en: "Cup Lump · 1086CS/26",
+    km: "ជ័រកក · 1086CS/26",
+  },
+  sampleLatex: {
+    vi: "Mủ nước · 2045CS/26",
+    en: "Field Latex · 2045CS/26",
+    km: "ទឹកកៅស៊ូ · 2045CS/26",
+  },
+  eudrVerified: {
+    vi: "100% Tuân thủ EUDR · Không gây mất rừng",
+    en: "100% EUDR Compliant · Deforestation-Free",
+    km: "អនុលោម EUDR 100% · គ្មានការកាប់បំផ្លាញព្រៃ",
+  },
+  cutoffNote: {
+    vi: "Xác minh ảnh vệ tinh: không mất rừng sau ngày 31/12/2020",
+    en: "Satellite verified: zero deforestation after 31 Dec 2020",
+    km: "ផ្ទៀងផ្ទាត់ផ្កាយរណប៖ គ្មានការកាប់ព្រៃក្រោយ 31/12/2020",
+  },
+  openErpLookup: {
+    vi: "Tra cứu lô thực tế trong ERP",
+    en: "Open Real Lot Lookup in ERP",
+    km: "ស្វែងរកឡូត៍ពិតក្នុង ERP",
+  },
+  traceChainTitle: {
+    vi: "Chuỗi hành trình truy xuất",
+    en: "Traceability Chain",
+    km: "ខ្សែសង្វាក់តាមដាន",
+  },
+  labelLot: { vi: "Số lô tham khảo", en: "Reference Lot", km: "លេខឡូត៍យោង" },
+  labelGrade: { vi: "Chủng loại", en: "Grade", km: "ប្រភេទ" },
+  labelSpec: { vi: "Quy cách kiện", en: "Pallet Spec", km: "លក្ខណៈប៉ាឡែត" },
+  labelPlot: { vi: "Lô rừng / Đội", en: "Forest Plot / Team", km: "ឡូត៍ព្រៃ / ក្រុម" },
+  labelArea: { vi: "Diện tích lô", en: "Plot Area", km: "ផ្ទៃដីឡូត៍" },
+  labelGps: { vi: "Tọa độ GPS", en: "GPS Coordinates", km: "កូអរដោនេ GPS" },
+  labelLab: { vi: "Kiểm nghiệm", en: "Lab Result", km: "លទ្ធផលពិសោធន៍" },
+} as const

@@ -1,7 +1,6 @@
 "use client"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Map, Plus } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { useScrollReveal } from "@/lib/useScrollReveal"
 import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
@@ -60,47 +59,64 @@ export default function DashboardPage() {
   }
 
   const widgetProps = { factoryId, user: currentUser }
+  const canMap = hasPermission(currentUser, "map.view")
+  const canCreatePolygon = hasPermission(currentUser, "settings.manage_config")
+  const mapActionCount = (canMap ? 1 : 0) + (canCreatePolygon ? 1 : 0)
 
   return (
     <div className="space-y-6">
       {/* ── Header ─────────────────────────────────────────────────────── */}
-      <div ref={revealRef} className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between scroll-reveal">
+      <div ref={revealRef} className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between scroll-reveal">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-800">Dashboard</h1>
-          <p className="text-sm text-slate-500 mt-1">{factoryName || "—"}</p>
+          <h1 className="text-2xl font-extrabold tracking-tight text-slate-800">Dashboard</h1>
+          <p className="text-sm font-medium text-slate-500 mt-0.5">{factoryName || "—"}</p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {hasPermission(currentUser, "map.view") && (
-            <button
-              onClick={() => router.push("/dashboard/map")}
-              className="flex items-center gap-2 px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold rounded-xl text-sm transition-all"
-            >
-              <Map size={16} /> Bản đồ lô
-            </button>
-          )}
-          {hasPermission(currentUser, "settings.manage_config") && (
-            <button
-              onClick={() => router.push("/dashboard/settings?tab=cau_hinh_nha_may&sub=lo_vuon&action=add")}
-              className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm shadow-md transition-all"
-            >
-              <Plus size={16} /> Tạo Polygon mới
-            </button>
-          )}
-        </div>
+
+        {mapActionCount > 0 && (
+          <div
+            className={`grid gap-2.5 w-full sm:w-auto ${
+              mapActionCount === 2 ? "grid-cols-2 sm:min-w-[380px]" : "grid-cols-1 sm:min-w-[200px]"
+            }`}
+          >
+            {canMap && (
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard/map")}
+                className="flex items-center justify-center gap-2 rounded-2xl border border-emerald-700/25 bg-transparent px-3.5 py-2.5 text-sm font-bold text-[#1c3a32] transition-all hover:border-emerald-700/45 hover:bg-emerald-500/[0.07] active:scale-[0.98]"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/icons/map-land.gif" alt="" className="h-6 w-6 shrink-0 object-contain" />
+                <span className="truncate">Bản đồ lô</span>
+              </button>
+            )}
+            {canCreatePolygon && (
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard/settings?tab=cau_hinh_nha_may&sub=lo_vuon&action=add")}
+                className="flex items-center justify-center gap-2 rounded-2xl border border-emerald-700/25 bg-transparent px-3.5 py-2.5 text-sm font-bold text-[#1c3a32] transition-all hover:border-emerald-700/45 hover:bg-emerald-500/[0.07] active:scale-[0.98]"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/icons/polygon-land.gif" alt="" className="h-6 w-6 shrink-0 object-contain" />
+                <span className="truncate">Tạo Polygon mới</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* ── Tổng quan ──────────────────────────────────────────────────── */}
+      {/* ── Tổng quan (6 thẻ KPI theo mẫu mới, đã bỏ thẻ Việc cần làm) ── */}
       <div ref={revealRef} className="scroll-reveal">
         <OverviewKpiStrip {...widgetProps} />
       </div>
 
-      <div ref={revealRef} className="grid grid-cols-1 lg:grid-cols-4 gap-4 scroll-reveal items-stretch">
-        <div className="lg:col-span-1 h-full">
-          <QuickActionsPanel {...widgetProps} />
-        </div>
-        <div className="lg:col-span-3 h-full">
-          <ProcessDryingWidget {...widgetProps} />
-        </div>
+      {/* ── Thao tác nhanh (full-width dạng thẻ lớn cá nhân hóa kiểu widget Android) ── */}
+      <div ref={revealRef} className="scroll-reveal">
+        <QuickActionsPanel {...widgetProps} />
+      </div>
+
+      {/* ── Chế độ sấy & đo nhanh chỉ tiêu ─────────────────────────────── */}
+      <div ref={revealRef} className="scroll-reveal">
+        <ProcessDryingWidget {...widgetProps} />
       </div>
 
       {/* ── Sản xuất ───────────────────────────────────────────────────── */}

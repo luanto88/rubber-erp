@@ -545,7 +545,7 @@ function LoginPageContent() {
           chiếu), người dùng đã duyệt chọn Variant C (ảnh phủ 100% chiều cao banner, chỉ có lớp
           scrim chéo tối góc trên-trái để giữ chữ dễ đọc, không dùng mask-fade dọc như bản trước
           — vì mask-fade khiến ảnh quá mờ, khó nhận ra là cây cao su ở kích thước banner nhỏ). ══ */}
-      <div className="relative flex shrink-0 flex-col justify-between overflow-hidden bg-gradient-to-br from-brand to-brand-deep px-8 py-8 text-white sm:px-12 sm:py-10 lg:hidden">
+      <div className="relative flex shrink-0 flex-col items-center justify-between overflow-hidden bg-gradient-to-br from-brand to-brand-deep px-5 py-7 text-center text-white sm:px-8 sm:py-9 lg:hidden">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
@@ -561,20 +561,25 @@ function LoginPageContent() {
             fill
             sizes="100vw"
             className="object-cover"
-            style={{ objectPosition: "60% 45%" }}
+            style={{ objectPosition: "50% 45%" }}
           />
           <div
             className="absolute inset-0"
             style={{
               backgroundImage:
-                "linear-gradient(160deg, rgba(28,58,50,.92) 0%, rgba(28,58,50,.6) 30%, rgba(20,46,39,.35) 55%, rgba(15,36,30,.55) 100%)",
+                "linear-gradient(180deg, rgba(28,58,50,.86) 0%, rgba(28,58,50,.58) 48%, rgba(15,36,30,.72) 100%)",
             }}
           />
         </div>
 
-        <div className="relative z-10">
-          <div className="mb-6 flex items-center">
-            <div className="inline-flex items-center justify-center rounded-2xl bg-white px-3.5 py-2 shadow-md">
+        {/* Language toggle pinned top-right on mobile */}
+        <div className="relative z-20 flex w-full justify-end mb-2">
+          <CustomerPortalLangToggle lang={lang} onChange={changeLang} />
+        </div>
+
+        <div className="relative z-10 flex flex-col items-center text-center">
+          <div className="mb-4 flex items-center justify-center">
+            <div className="inline-flex items-center justify-center rounded-2xl bg-white px-4 py-2 shadow-md">
               <Image
                 src="/logo-phk-2.png?v=20261215"
                 alt="VRG Rubber - Phước Hòa Kampong Thom"
@@ -586,12 +591,12 @@ function LoginPageContent() {
             </div>
           </div>
           <h1 className="text-2xl font-extrabold leading-snug sm:text-3xl">{t("factorySubtitle")}</h1>
-          <p className="mt-3 text-sm font-medium uppercase tracking-[0.18em] text-emerald-100/80">
+          <p className="mt-2 text-xs font-medium uppercase tracking-[0.18em] text-emerald-100/85 sm:text-sm">
             {t("systemSubtitle")}
           </p>
         </div>
 
-        <p className="relative z-10 mt-8 text-xs text-emerald-100/60">v2.0 · NMCB Phước Hòa KPT © 2026</p>
+        <p className="relative z-10 mt-5 text-center text-xs text-emerald-100/65">v2.0 · NMCB Phước Hòa KPT © 2026</p>
       </div>
 
       {/* ══ Desktop (lg+): thiết kế mới — ảnh cạo mủ thật (r1.jpg) lấn dần sang phải rồi mờ
@@ -680,13 +685,13 @@ function LoginPageContent() {
       </div>
 
       {/* ── Cột phải: form đăng nhập / đăng ký — toàn bộ logic/state giữ nguyên ── */}
-      <div className="relative flex flex-1 items-center justify-center px-4 py-10 sm:px-8 lg:absolute lg:inset-0 lg:flex lg:pl-[38%]">
-      <div className="relative w-full max-w-md">
-        <div className="mb-3 flex justify-end">
+      <div className="relative flex flex-1 items-center justify-center px-2.5 py-10 pt-12 sm:px-6 sm:py-12 lg:absolute lg:inset-0 lg:flex lg:px-8 lg:pl-[38%]">
+      <div className="relative w-full max-w-lg">
+        <div className="mb-3 hidden justify-end lg:flex">
           <CustomerPortalLangToggle lang={lang} onChange={changeLang} />
         </div>
 
-        <div className="relative rounded-3xl border border-slate-200 bg-white p-8 pt-14 shadow-xl">
+        <div className="relative rounded-3xl border border-slate-200 bg-white px-5 py-6 pt-12 shadow-xl sm:px-8 sm:py-8 sm:pt-14">
           {/* Avatar tròn nổi lên mép trên card */}
           <div
             className="absolute -top-8 left-1/2 flex h-16 w-16 -translate-x-1/2 items-center justify-center rounded-full border-4 border-white shadow-lg"

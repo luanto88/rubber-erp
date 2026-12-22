@@ -6,7 +6,7 @@ import dynamic from "next/dynamic"
 import { createPortal } from "react-dom"
 import * as XLSX from "xlsx"
 import { supabase } from "@/lib/supabase"
-import QualityAnalyticsPage from "@/app/dashboard/quality-analytics/page"
+import { QualityAnalyticsView } from "@/app/dashboard/quality-analytics/quality-analytics-view"
 import { getActiveFactoryId, hasPermission, type SessionUser } from "@/lib/auth"
 import { formatDateDisplay, getDateParts, normalizeDateInput } from "@/lib/date-utils"
 import { normalizeLotStatus } from "@/app/dashboard/product/shared"
@@ -2950,7 +2950,7 @@ export default function QualityPage() {
           )}
 
           {mainTab === "thong_ke" && (
-            <QualityAnalyticsPage embedded factoryId={factoryId} />
+            <QualityAnalyticsView embedded factoryId={factoryId} />
           )}
         </div>
       )}

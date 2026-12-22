@@ -52,6 +52,7 @@ type ExportOrderRow = {
   tong_banh: number
   yeu_cau_chi_tieu: ChiTieuReq[] | null
   nguoi_xuat_hang_ids?: string[] | null
+  is_eudr?: boolean | null
   trang_thai: string | null
   approved_at?: string | null
   approved_by_name?: string | null
@@ -390,6 +391,7 @@ export default function ExportOrderDetailPage() {
                 <MetaRow label="Số hóa đơn" value={order.so_hoa_don || "—"} />
                 <MetaRow label="Số hợp đồng" value={order.so_hop_dong || "—"} />
                 <MetaRow label="Chủng loại" value={order.chung_loai || "—"} />
+                <MetaRow label="Hàng EUDR" value={order.is_eudr ? "Có (EUDR)" : "Không"} />
                 <MetaRow label="Loại bành" value={order.loai_banh ? `${order.loai_banh} kg` : "—"} />
                 <MetaRow label="Loại bọc" value={order.loai_boc || "—"} />
                 <MetaRow label="Pallet" value={order.loai_pallet || "—"} />
