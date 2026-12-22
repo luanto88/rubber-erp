@@ -1303,7 +1303,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </header>
         {myDevicesOpen && <MyDevicesModal userId={user.id} onClose={() => setMyDevicesOpen(false)} />}
         <main className="flex-1 overflow-y-auto">
-          <div className={hideSidebar ? "p-4 sm:p-6" : "p-6"}>{children}</div>
+          <div className={hideSidebar ? "p-2 sm:p-6" : "p-2 md:p-6"}>{children}</div>
         </main>
         {canUserUseErpAiAssistant(user) && !(pathname || "").includes("/print") && <DocAiAssistant user={user} />}
       </div>

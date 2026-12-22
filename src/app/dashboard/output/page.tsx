@@ -13,7 +13,6 @@ import {
   CalendarDays,
   Droplet,
   FileText,
-  Layers,
   Pencil,
   Plus,
   Search,
@@ -26,6 +25,7 @@ import {
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
 import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme"
+import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs"
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
 import { StatCard, StatGrid } from "@/app/dashboard/_components/doc-ui/stat-card"
 import { RowAction } from "@/app/dashboard/_components/doc-ui/row-action"
@@ -45,10 +45,8 @@ import {
   writeBackToDispatch,
   type WarnCode,
 } from "./_components/output-types"
-import { OutputImport } from "./_components/output-import"
 import { OutputImportGuide } from "./_components/output-import-guide"
 import { OutputForm } from "./_components/output-form"
-import { OutputConverterView, FxToExcelIcon } from "./_components/output-converter-view"
 import { OutputReconcileView } from "./_components/output-reconcile-view"
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select"
 import { loadRequiredNotes } from "@/lib/required-notes"
@@ -192,7 +190,6 @@ export default function OutputPage() {
   const [view, setView] = useState<"list" | "converter" | "reconcile">("list")
   const [lineTab, setLineTab] = useState<OutputLineTab>("Mủ tạp")
   const [tab, setTab] = useState<"list" | "stats" | "import">("list")
-  const [showImport, setShowImport] = useState(false)
   const [showForm, setShowForm] = useState(false)
   const [editRecord, setEditRecord] = useState<ProductionRecord | null>(null)
   const [formInitialDate, setFormInitialDate] = useState<string | null>(null)
@@ -246,8 +243,8 @@ export default function OutputPage() {
   const canEdit = hasPermission(currentUser, "output.edit")
   const canDelete = hasPermission(currentUser, "output.delete")
   const canImport = hasPermission(currentUser, "output.import")
-  // Converter ghi thẳng vào production_records ⇒ ngoài quyền hỗ trợ kỹ thuật còn cần quyền ghi.
-  const canUseConverter = isAdmin || (hasPermission(currentUser, "output.tech_support") && (canImport || canCreate))
+  // Đối soát (QLCL ↔ Điều xe): mở cho người nhập file sản lượng (người dùng chốt 20/12/2026). Vá Điều xe vẫn cần dispatch.edit.
+  const canReconcile = isAdmin || canImport
 
   // Phân trang (PostgREST cắt im lặng ở 1000 dòng); ngày rỗng = không giới hạn phía đó.
   const fetchRecords = useCallback((fid: string) =>
@@ -641,10 +638,8 @@ export default function OutputPage() {
       setEditRecord(null)
       setFormInitialDate(add)
       setShowForm(true)
-    } else if (action === "import") {
-      if (isAdmin || canImport) setShowImport(true)
-      else if (canUseConverter) setView("converter")
-    } else if (action === "reconcile" && isAdmin) {
+    } else if ((action === "reconcile" || action === "import") && canReconcile) {
+      // "Nhập file" và f(x) đã gộp vào Đối soát (2026-12-20) — link cũ ?action=import mở Đối soát.
       setView("reconcile")
     } else if (action === "create" && (isAdmin || canCreate)) {
       setEditRecord(null)
@@ -652,7 +647,7 @@ export default function OutputPage() {
       setShowForm(true)
     }
     if (day || add || action) window.history.replaceState(null, "", window.location.pathname)
-  }, [factoryId, currentUser, loading, filterFrom, filterTo, isAdmin, canCreate, canImport, canUseConverter])
+  }, [factoryId, currentUser, loading, filterFrom, filterTo, isAdmin, canCreate, canReconcile])
 
   const handleSave = async (form: OutputFormState) => {
     if (!factoryId) return
@@ -667,9 +662,10 @@ export default function OutputPage() {
 
     setSaveError(null)
     const isInternal = form.ma_nguon === "cs"
+    // Thu mua lưu ĐỘI 0 (thống nhất với nhập file / đối soát — đội NULL làm khoá chống trùng không chặn được).
     const parsedDoi = isInternal
       ? (typeof form.doi === "number" ? form.doi : parseInt(String(form.doi)) || 1)
-      : null
+      : form.ma_nguon === "m" ? 0 : null
 
     const payload: Record<string, unknown> = {
       factory_id: factoryId,
@@ -825,7 +821,7 @@ export default function OutputPage() {
     }
   }
 
-  if (view === "reconcile" && factoryId && isAdmin) {
+  if (view === "reconcile" && factoryId && canReconcile) {
     return (
       <>
       {converterToast && (
@@ -847,30 +843,8 @@ export default function OutputPage() {
     )
   }
 
-  if (view === "converter" && factoryId && canUseConverter) {
-    return (
-      <>
-      {converterToast && (
-        <div className={`fixed top-4 left-1/2 z-[120] max-w-xl -translate-x-1/2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-2xl ${converterToast.ok ? "bg-emerald-600" : "bg-red-600"}`}>
-          {converterToast.msg}
-        </div>
-      )}
-      <OutputConverterView
-        currentUser={currentUser}
-        factoryId={factoryId}
-        showToast={showConverterToast}
-        onBack={() => setView("list")}
-        onSuccess={() => {
-          setView("list")
-          if (factoryId) void loadRecords(factoryId)
-        }}
-      />
-      </>
-    )
-  }
-
   return (
-    <div className={`p-4 sm:p-6 space-y-4 ${moduleThemeClass("forest")}`}>
+    <div className={`p-0 md:p-6 space-y-4 ${moduleThemeClass("forest")}`}>
       <PageBackgroundMotif theme="forest"/>
       {kpiPrompt && (
         <KpiLinkPrompt
@@ -889,34 +863,15 @@ export default function OutputPage() {
         icon={Droplet}
         action={
           <>
-            {canUseConverter && (
-              <button
-                type="button"
-                onClick={() => setView("converter")}
-                title="Hỗ trợ kỹ thuật: Bóc tách Báo cáo Trạm cân & Đối soát Điều xe"
-                className="flex items-center justify-center px-3 py-2 text-white border border-white/40 bg-white/15 hover:bg-white/25 active:scale-95 rounded-xl transition-all shadow-xs"
-              >
-                <FxToExcelIcon className="w-9 h-5 text-white" />
-              </button>
-            )}
-            {isAdmin && (
+            {canReconcile && (
               <button
                 type="button"
                 onClick={() => setView("reconcile")}
-                title="Đối soát Sản lượng · Tự chỉnh Điều xe · Tách khống (T) — Thử nghiệm Admin"
+                title="Đối soát Sản lượng QLCL (chi tiết đội · thu mua · toàn công ty) ↔ Điều xe · Tách thêm (T)"
                 className="flex items-center justify-center gap-1.5 px-3 py-2 text-amber-100 border border-amber-300/60 bg-amber-400/20 hover:bg-amber-400/30 active:scale-95 rounded-xl transition-all shadow-xs text-xs font-extrabold"
               >
                 <Sparkles className="w-4 h-4" />
                 <span>Đối soát + T</span>
-              </button>
-            )}
-            {(isAdmin || canImport) && (
-              <button
-                onClick={() => setShowImport(true)}
-                className="flex items-center justify-center gap-2 rounded-xl border border-white/40 bg-white/15 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-all hover:bg-white/25"
-              >
-                <Upload size={15} />
-                Import file
               </button>
             )}
             {(isAdmin || canCreate) && (
@@ -932,56 +887,23 @@ export default function OutputPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Chọn dây chuyền nguyên liệu"
-          className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs"
-        >
-          {(["Mủ tạp", "Mủ nước"] as const).map((line) => {
-            const active = lineTab === line
-            const count = line === "Mủ nước" ? latexRecordCount : cupLumpRecordCount
-            const Icon = line === "Mủ nước" ? Droplet : Layers
-            return (
-              <button
-                key={line}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => handleLineTabChange(line)}
-                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition-all ${
-                  active
-                    ? line === "Mủ nước"
-                      ? "bg-teal-600 text-white shadow-sm"
-                      : "bg-emerald-600 text-white shadow-sm"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                <Icon size={15} />
-                <span>{line}</span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${
-                    active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500"
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-
-        <SegmentedTabs
-          ariaLabel="Chọn chế độ xem sản lượng"
-          value={tab}
-          onChange={setTab}
-          items={[
-            { key: "list", label: "Danh sách", icon: Calendar },
-            { key: "stats", label: "Thống kê", icon: BarChart3 },
-            { key: "import", label: "Hướng dẫn Import", icon: Upload },
-          ]}
-        />
-      </div>
+      <LineTabs
+        value={lineTab}
+        onChange={handleLineTabChange}
+        counts={{ "Mủ tạp": cupLumpRecordCount, "Mủ nước": latexRecordCount }}
+        trailing={
+          <SegmentedTabs
+            ariaLabel="Chọn chế độ xem sản lượng"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { key: "list", label: "Danh sách", icon: Calendar },
+              { key: "stats", label: "Thống kê", icon: BarChart3 },
+              { key: "import", label: "Hướng dẫn", icon: Upload },
+            ]}
+          />
+        }
+      />
 
       <FilterBar
         className="mb-5"
@@ -1549,22 +1471,8 @@ export default function OutputPage() {
 
       {tab === "import" && (
         <OutputImportGuide
-          canImport={isAdmin || canImport}
-          canUseConverter={canUseConverter}
-          onStartImport={() => setShowImport(true)}
-          onOpenConverter={() => setView("converter")}
-        />
-      )}
-
-      {showImport && factoryId && (
-        <OutputImport
-          factoryId={factoryId}
-          dispatches={dispatches}
-          deliveryPoints={deliveryPoints}
-          supabase={supabase}
-          currentUser={currentUser}
-          onImported={() => { void loadRecords(factoryId) }}
-          onClose={() => setShowImport(false)}
+          canReconcile={canReconcile}
+          onOpenReconcile={() => setView("reconcile")}
         />
       )}
 

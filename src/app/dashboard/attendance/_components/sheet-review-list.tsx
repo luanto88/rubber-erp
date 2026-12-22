@@ -4,8 +4,8 @@
 // phiếu CA (Ca A/B/C) với trạng thái + số có mặt / vắng / người thay. Con mắt ⇒ chi tiết phiếu (duyệt / trả về từng ca).
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ClipboardList, Clock3, CheckCircle2, Droplets, Layers, Undo2 } from "lucide-react"
-import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
+import { ClipboardList, Clock3, CheckCircle2, Undo2 } from "lucide-react"
+import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs"
 import { supabase } from "@/lib/supabase"
 import { getErrorMessage } from "@/lib/error-message"
 import { getFactoryTodayISO } from "@/lib/date-utils"
@@ -237,15 +237,14 @@ export function SheetReviewList({ factoryId }: { factoryId: string }) {
 
   return (
     <div className="space-y-4">
-      <SegmentedTabs
-        ariaLabel="Chọn dây chuyền phiếu điểm danh"
-        value={dayChuyen}
+      <LineTabs
+        className=""
+        value={dayChuyen === "Mủ nước" ? "Mủ nước" : "Mủ tạp"}
         onChange={setDayChuyen}
-        items={ATTENDANCE_DAY_CHUYEN.map((d) => ({
-          key: d as string,
-          label: `${d} (${sheets.filter((s) => s.day_chuyen === d).length})`,
-          icon: d === "Mủ nước" ? Droplets : Layers,
-        }))}
+        counts={{
+          "Mủ tạp": sheets.filter((s) => s.day_chuyen === "Mủ tạp").length,
+          "Mủ nước": sheets.filter((s) => s.day_chuyen === "Mủ nước").length,
+        }}
       />
       <StatGrid cols={4}>
         <StatCard icon={ClipboardList} label="Phiếu trong kỳ" value={lineSheets.length} loading={loading} />

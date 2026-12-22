@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react"
 import { Forklift, X } from "lucide-react"
 import { supabase } from "@/lib/supabase"
+import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
 import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme"
@@ -288,7 +289,7 @@ export default function WarehousePage() {
   }
 
   return (
-    <div className={`p-4 h-full flex flex-col ${moduleThemeClass("orange")}`}>
+    <div className={`h-full flex flex-col ${moduleThemeClass("orange")}`}>
       <PageBackgroundMotif theme="orange"/>
       {/* Toast */}
       {toast && (
@@ -305,23 +306,12 @@ export default function WarehousePage() {
         subtitle="Quản lý vị trí kiện trong kho theo sơ đồ thực tế"
         theme="orange"
         icon={Forklift}
-        action={
-          <div className="flex gap-1">
-            {(["kho1", "kho2"] as WarehouseCode[]).map(wh => (
-              <button
-                key={wh}
-                onClick={() => { setActiveWarehouse(wh); setDragWarning(null) }}
-                className={`px-4 py-2 text-sm font-bold rounded-xl transition-all ${
-                  activeWarehouse === wh
-                    ? "bg-white text-orange-800 shadow-sm"
-                    : "border border-white/40 bg-white/15 text-white hover:bg-white/25"
-                }`}
-              >
-                {WAREHOUSE_LABELS[wh]}
-              </button>
-            ))}
-          </div>
-        }
+      />
+
+      <LineTabs
+        value={activeWarehouse === "kho2" ? "Mủ nước" : "Mủ tạp"}
+        onChange={(line) => { setActiveWarehouse(line === "Mủ nước" ? "kho2" : "kho1"); setDragWarning(null) }}
+        labels={{ "Mủ tạp": "Kho 1 · Mủ tạp", "Mủ nước": "Kho 2 · Mủ nước" }}
       />
 
       {/* KPI */}

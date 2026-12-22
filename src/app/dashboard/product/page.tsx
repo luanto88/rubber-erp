@@ -129,9 +129,8 @@ import {
   Loader2,
   ScanLine,
   ShieldCheck,
-  Droplets,
 } from "lucide-react";
-import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs";
+import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs";
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner";
 import { QrScanButton, QrScanPortal } from "@/app/dashboard/_components/qr-scan-portal";
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge";
@@ -5411,21 +5410,14 @@ export default function ProductPage() {
         </div>
       )}
 
-      <div className="mb-4">
-        <SegmentedTabs
-          ariaLabel="Chọn dây chuyền thành phẩm"
-          value={filterDC === DAY_CHUYEN_NUOC ? DAY_CHUYEN_NUOC : DAY_CHUYEN_TAP}
-          onChange={(k) => {
-            setFilterDC(k);
-            setFilterLoai("");
-            setFilterBoc("");
-          }}
-          items={[
-            { key: DAY_CHUYEN_TAP, label: DAY_CHUYEN_TAP, icon: Layers },
-            { key: DAY_CHUYEN_NUOC, label: DAY_CHUYEN_NUOC, icon: Droplets },
-          ]}
-        />
-      </div>
+      <LineTabs
+        value={filterDC === DAY_CHUYEN_NUOC ? "Mủ nước" : "Mủ tạp"}
+        onChange={(k) => {
+          setFilterDC(k === "Mủ nước" ? DAY_CHUYEN_NUOC : DAY_CHUYEN_TAP);
+          setFilterLoai("");
+          setFilterBoc("");
+        }}
+      />
 
       <StatGrid cols={5} className="mb-6">
         <StatCard icon={Package} label="Tổng lô" value={stats.total} />

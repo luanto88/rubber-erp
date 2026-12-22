@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { Activity, Beaker, CheckCircle2, ClipboardCheck, Clock, Droplets, Factory, FileText, FlaskConical, Lock, Plus, RefreshCw, Search, Truck } from "lucide-react"
 import { PageHeaderBanner } from "@/app/dashboard/_components/page-header-banner"
@@ -61,6 +61,8 @@ const fieldCls = "h-10 w-full rounded-xl border border-slate-200 bg-white px-3 t
 const STATUS_OPTIONS = [STORAGE_STATUS_RECEIVING, STORAGE_STATUS_CLOSED, STORAGE_STATUS_IN_PRODUCTION, STORAGE_STATUS_PRODUCED]
 
 type Props = {
+  /** Bộ chọn dây chuyền Mủ tạp | Mủ nước (đặt ngay dưới banner). */
+  lineTabs?: ReactNode
   factoryId: string
   currentUser: SessionUser | null
   /** Số chuyến Mủ nước chưa vào hồ (tái dùng unassignedSummary của trang) */
@@ -69,7 +71,7 @@ type Props = {
   chungNhanOptions?: string[]
 }
 
-export function LatexStorageView({ factoryId, currentUser, unassignedTotal, chungNhanOptions }: Props) {
+export function LatexStorageView({ lineTabs, factoryId, currentUser, unassignedTotal, chungNhanOptions }: Props) {
   const isAdmin = currentUser?.role === "admin"
   const canCreate = hasPermission(currentUser, "storage.create")
   const canEdit = canCreate || hasPermission(currentUser, "storage.edit")
@@ -315,6 +317,8 @@ export function LatexStorageView({ factoryId, currentUser, unassignedTotal, chun
           </button>
         ) : undefined}
       />
+
+      {lineTabs}
 
       <SegmentedTabs className="mb-4" value={tab} onChange={setTab} items={tabItems} />
 
