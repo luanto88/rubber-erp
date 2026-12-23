@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Lò sấy Mủ tạp</title>
+<style>
+  :root { --green:#16a34a; --green-bg:#dcfce7; --red:#dc2626; --red-bg:#fee2e2; --amber:#ea580c; --amber-bg:#ffedd5;
+    --violet:#7c3aed; --violet-bg:#ede9fe; --ink:#0f172a; --mute:#64748b; --line:#e2e8f0; --bg:#f1f5f9; --oven:#111827; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--bg); color:var(--ink); overflow-x:hidden;
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Khmer","Khmer OS",sans-serif; }
+  button { font:inherit; color:inherit; border:0; background:none; cursor:pointer; padding:0; }
+  .wrap { max-width:560px; margin:0 auto; padding:10px 10px 96px; }
+  .num { font-variant-numeric:tabular-nums; }
+
+  /* Thanh trên: 1 dòng */
+  .top { display:flex; align-items:center; gap:6px; margin-bottom:10px; }
+  .pill { display:inline-flex; align-items:center; gap:4px; height:34px; padding:0 10px; border-radius:999px;
+    background:#fff; border:1px solid var(--line); font-weight:700; font-size:14px; white-space:nowrap; }
+  .pill.fire { background:var(--amber-bg); border-color:#fdba74; color:#9a3412; }
+  .top .sp { flex:1; }
+  .clock { font-weight:800; font-size:16px; }
+  .ib { width:34px; height:34px; border-radius:10px; background:#fff; border:1px solid var(--line); font-size:14px; font-weight:700; }
+
+  /* Lò */
+  .oven { background:var(--oven); border-radius:18px; padding:10px; color:#e5e7eb; }
+  .ohead { display:flex; align-items:center; gap:10px; margin-bottom:8px; font-weight:800; }
+  .ohead .nx { color:#4ade80; }
+  .ohead .cd { color:#fbbf24; font-size:15px; }
+  .prog { flex:1; height:6px; border-radius:3px; background:#374151; overflow:hidden; }
+  .prog i { display:block; height:100%; background:#4ade80; }
+  .chamber { display:flex; align-items:stretch; background:#1f2937; border-radius:14px; overflow:hidden; }
+  .end { flex:0 0 26px; display:flex; align-items:center; justify-content:center; font-size:20px; font-weight:900; }
+  .end.out { color:#4ade80; border-right:3px solid #16a34a; }
+  .end.in  { color:#60a5fa; border-left:3px solid #3b82f6; }
+  .inside { flex:1; min-width:0; }
+  .zones { display:flex; gap:6px; padding:6px 8px 0; }
+  .zone { flex:1; display:flex; justify-content:center; }
+  .zone b { border:1.5px solid #ea580c; color:#fb923c; border-radius:8px; padding:2px 8px; font-size:13px; }
+  .track { display:flex; gap:6px; overflow-x:auto; padding:8px; scroll-snap-type:x mandatory; scrollbar-width:none; }
+  .track::-webkit-scrollbar { display:none; }
+  .car { flex:0 0 78px; scroll-snap-align:start; display:flex; flex-direction:column; align-items:stretch; gap:3px; }
+  .car .tag { text-align:center; font-size:12px; font-weight:800; color:#9ca3af; }
+  .car .bin { position:relative; height:58px; border:2px solid #6b7280; border-top:0; border-radius:0 0 8px 8px;
+    background:linear-gradient(#92400e,#78350f); display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .car .bin b { font-size:22px; font-weight:900; color:#fff; line-height:1; }
+  .car .bin small { font-size:10px; color:#fde68a; font-weight:700; margin-top:2px; max-width:72px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .car .wh { height:8px; display:flex; justify-content:space-around; }
+  .car .wh i { width:8px; height:8px; border-radius:50%; background:#9ca3af; }
+  .car.first .bin { border-color:#4ade80; box-shadow:0 0 0 2px #14532d; }
+  .car.first .tag { color:#4ade80; }
+  .car.over .bin { background:linear-gradient(#ea580c,#c2410c); }
+  .car .flag { position:absolute; top:3px; left:4px; width:8px; height:8px; border-radius:50%; background:#ef4444; }
+  .car .cut { position:absolute; top:1px; right:4px; font-size:11px; color:#fde68a; }
+  .stopped .bin { filter:grayscale(.6); }
+  .tray { display:flex; gap:6px; overflow-x:auto; padding:8px 0 0; }
+  .tray .chip { flex:0 0 auto; }
+
+  /* Chip thùng */
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { height:36px; padding:0 10px; border-radius:10px; background:#f1f5f9; border:1.5px solid var(--line);
+    font-weight:800; font-size:14px; }
+  .chip.over { background:var(--amber-bg); border-color:#fdba74; color:#9a3412; }
+  .chip.out { background:#fff; color:var(--mute); }
+  .chip.need { background:var(--amber-bg); border-color:var(--amber); }
+  .tray .chip { background:#374151; border-color:#4b5563; color:#f9fafb; }
+  .tray .chip.need { background:#78350f; border-color:#f59e0b; }
+
+  /* Kiện */
+  .qh { display:flex; align-items:center; justify-content:space-between; margin:14px 2px 8px; font-weight:800; }
+  .qh span { color:var(--mute); font-size:14px; }
+  .kien { background:#fff; border:1.5px solid var(--line); border-radius:16px; padding:10px; margin-bottom:8px; }
+  .kien.red { border-color:var(--red); background:#fffafa; }
+  .kien.sent { opacity:.6; }
+  .krow { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .kcode { font-size:18px; font-weight:900; }
+  .kb { font-size:13px; font-weight:800; background:#f1f5f9; border-radius:999px; padding:2px 8px; }
+  .kt { margin-left:auto; color:var(--mute); font-weight:700; font-size:14px; }
+  .bdg { font-size:12px; font-weight:900; padding:2px 8px; border-radius:999px; }
+  .bdg.red { background:var(--red); color:#fff; } .bdg.ok { background:var(--green-bg); color:var(--green); }
+  .bdg.vio { background:var(--violet-bg); color:var(--violet); }
+  .mag { width:48px; height:40px; border-radius:12px; border:2px dashed #94a3b8; font-size:18px; flex:0 0 auto; }
+  .mag.ok { border:2px solid var(--green); background:var(--green-bg); color:var(--green); font-weight:900; }
+  .empty-q { text-align:center; color:var(--mute); padding:20px 0; font-size:28px; }
+
+  /* Thanh nút dưới cùng */
+  .dock { position:fixed; left:0; right:0; bottom:0; z-index:30; background:#fff; border-top:1px solid var(--line);
+    padding:10px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .dock .in { position:relative; max-width:560px; margin:0 auto; display:flex; gap:8px; }
+  .main { flex:1; height:58px; border-radius:16px; color:#fff; font-size:19px; font-weight:900; }
+  .main.go { background:var(--green); } .main.stop { background:var(--red); }
+  .main.check { background:var(--red); box-shadow:0 0 0 4px var(--red-bg); }
+  .scan { flex:0 0 96px; height:58px; border-radius:16px; border:2px solid var(--ink); font-size:16px; font-weight:900; }
+  .scan[disabled] { opacity:.35; }
+  .stopinfo { position:absolute; left:50%; transform:translateX(-50%); top:-44px; background:var(--red); color:#fff;
+    font-weight:800; font-size:14px; padding:5px 12px; border-radius:999px; white-space:nowrap; }
+
+  /* Tấm đáy */
+  .scrim { position:fixed; inset:0; background:rgba(15,23,42,.5); display:none; z-index:40; }
+  .scrim.on { display:block; }
+  .sheet { position:fixed; left:0; right:0; bottom:0; z-index:50; background:#fff; border-radius:20px 20px 0 0;
+    padding:14px 16px calc(16px + env(safe-area-inset-bottom)); max-width:560px; margin:0 auto;
+    transform:translateY(105%); transition:transform .16s ease; max-height:92vh; overflow-y:auto; }
+  .sheet.on { transform:none; }
+  .sh { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; font-size:19px; font-weight:900; }
+  .x { width:38px; height:38px; border-radius:10px; background:#f1f5f9; font-size:18px; }
+  .stepper { display:flex; align-items:center; justify-content:center; gap:16px; margin:8px 0 12px; }
+  .st { width:66px; height:66px; border-radius:18px; background:#f1f5f9; font-size:32px; font-weight:900; user-select:none; touch-action:manipulation; }
+  .val { min-width:110px; text-align:center; font-size:44px; font-weight:900; }
+  .val.amber { color:var(--amber); } .val.mid { font-size:30px; min-width:120px; }
+  .facts { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px; }
+  .fact { background:#f8fafc; border-radius:12px; padding:8px 10px; font-weight:800; font-size:16px; }
+  .fact span { display:block; font-size:12px; color:var(--mute); font-weight:700; }
+  .opts { display:flex; gap:8px; flex-wrap:wrap; }
+  .opt { flex:1 1 45%; height:62px; border-radius:14px; border:2px solid var(--line); font-weight:800; font-size:15px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
+  .opt .ic { font-size:22px; } .opt.sel { border-color:var(--ink); background:#f1f5f9; }
+  .act { width:100%; height:56px; border-radius:14px; font-size:17px; font-weight:900; margin-top:10px; color:#fff; background:var(--ink); }
+  .act.red { background:var(--red); } .act.green { background:var(--green); } .act.ghost { background:#f1f5f9; color:var(--ink); }
+  .act[disabled] { opacity:.35; }
+  .sec { font-weight:900; margin:12px 0 4px; }
+  .g { display:flex; align-items:center; gap:10px; border:2px solid var(--line); border-radius:14px; padding:10px; margin-bottom:8px; }
+  .g.ok { border-color:var(--green); background:var(--green-bg); } .g.bad { border-color:var(--red); background:var(--red-bg); }
+  .g .ic { font-size:28px; width:36px; text-align:center; } .g .t { flex:1; min-width:0; font-weight:800; }
+  .tick { width:54px; height:46px; border-radius:12px; background:#fff; border:2px solid var(--green); color:var(--green); font-size:22px; font-weight:900; flex:0 0 auto; }
+  .cross { width:40px; height:40px; border-radius:10px; background:#fff; border:1.5px solid var(--line); color:var(--red); font-weight:900; flex:0 0 auto; }
+  .mini { display:flex; gap:6px; margin-top:6px; align-items:center; flex-wrap:wrap; }
+  .mini input { width:62px; height:40px; border:1.5px solid var(--line); border-radius:10px; text-align:center; font-size:16px; font-weight:800; }
+  .mini button { min-width:36px; height:40px; border-radius:10px; background:#f1f5f9; font-weight:900; font-size:18px; padding:0 8px; }
+  .times { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .times label { background:#f8fafc; border-radius:12px; padding:8px 10px; font-size:12px; font-weight:800; color:var(--mute); }
+  .times input { display:block; width:100%; border:0; background:none; font-size:24px; font-weight:900; color:var(--ink); padding:2px 0; }
+  .times input:disabled { opacity:.35; }
+  .times .big { grid-column:1 / -1; background:var(--green-bg); color:var(--green); }
+  .times .big b { display:block; font-size:28px; }
+  .toggle { display:flex; align-items:center; justify-content:center; gap:8px; height:46px; border-radius:12px; border:2px solid var(--line); font-weight:800; margin-top:8px; width:100%; }
+  .toggle.on { border-color:var(--amber); background:var(--amber-bg); }
+  table.f05 { width:100%; border-collapse:collapse; font-size:11px; }
+  table.f05 th, table.f05 td { border:1px solid var(--line); padding:3px; text-align:center; white-space:nowrap; }
+  table.f05 th { background:#f1f5f9; }
+  .toast { position:fixed; left:50%; top:12px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:10px 14px;
+    border-radius:12px; font-weight:800; z-index:60; display:none; max-width:92vw; }
+  .toast.on { display:block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <span class="pill" id="ca">Ca A</span>
+    <span class="pill fire num" id="mode"></span>
+    <span class="sp"></span>
+    <span class="clock num" id="clock"></span>
+    <button class="ib" id="lang">KM</button>
+    <button class="ib" id="gear">⚙</button>
+  </div>
+
+  <section class="oven" id="oven">
+    <div class="ohead"><span class="nx" id="nx"></span><span class="cd num" id="cd"></span><div class="prog"><i id="pg"></i></div></div>
+    <div class="chamber">
+      <div class="end out">←</div>
+      <div class="inside">
+        <div class="zones"><div class="zone"><b id="t2"></b></div><div class="zone"><b id="t1"></b></div></div>
+        <div class="track" id="track"></div>
+      </div>
+      <div class="end in">←</div>
+    </div>
+    <div class="tray" id="tray"></div>
+  </section>
+
+  <div class="qh"><span>📦</span><span id="qc" class="num"></span></div>
+  <div id="queue"></div>
+</div>
+
+<div class="dock"><div class="in" id="dock"></div></div>
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* Lò sấy Mủ tạp — bản mẫu. Thùng #k (đếm từ đầu ca) ra lò lúc t0 + k × thời gian sấy + các đoạn ngưng.
+   #01–#30 do ca trước phả. Kiện chia FIFO lên thùng từ #01; kiện xong khi thùng cuối ra lò.
+   Chữ Khmer máy dịch — cần người bản ngữ duyệt. */
+const CFG = { soThung:30, banhMacDinh:14, banhChuan:15, banhMax:18, maxCho:8, chuKy:4, loaiBanh:35, soHoc:28,
+  canDungSai:0.10, say:9.5, t1:115, t2:112 };
+const T = {
+  vi:{ run:"▶ CHẠY", stop:"⏸ DỪNG", resume:"▶ CHẠY TIẾP", check:"🔴 KIỂM TRA", scan:"📷 QUÉT", out:"Ra", box:"Thùng",
+    in_at:"Vào lò", out_at:"Ra lò", kg:"KL/vỉ", caPha:"Ca phả", caTruoc:"Ca trước", cut:"✂ Cắt kiểm tra", ok:"Đạt",
+    loi:"Bành lỗi", reweigh:"⚖ Cân lại", save:"Lưu", stopHere:"⏸ Lò ngưng từ thùng này", lock:"🔒 Trước kiện đỏ đã kiểm",
+    rMay:"Hư máy", rDien:"Mất điện", rNL:"Chờ NL", rKhac:"Khác", confirmStop:"⏸ DỪNG LÒ", metal:"Máy dò", scale:"Cân",
+    dry:"Chế độ sấy", mc:"MC2 · MC5 · Cốm", done:"✓ XONG", retime:"Giờ mới", red:"ĐỎ",
+    vh:"Vận hành", t0:"Chạy", hot:"🔥 Lò nóng sẵn", good:"Tốt", mid:"Đạt", bad:"Kém", paused:"Ngưng {d}′",
+    back:"Lùi ngưng về #{n}", f05:"📄 F05", handover:"Giao ca", reset:"Làm lại" },
+  km:{ run:"▶ ដំណើរការ", stop:"⏸ ឈប់", resume:"▶ បន្ត", check:"🔴 ពិនិត្យ", scan:"📷 ស្កេន", out:"ចេញ", box:"ធុង",
+    in_at:"ចូលឡ", out_at:"ចេញឡ", kg:"ទម្ងន់/ថាស", caPha:"វេនរៀប", caTruoc:"វេនមុន", cut:"✂ កាត់ពិនិត្យ", ok:"ឆ្លង",
+    loi:"ដុំខូច", reweigh:"⚖ ថ្លឹងឡើងវិញ", save:"រក្សាទុក", stopHere:"⏸ ឡឈប់ពីធុងនេះ", lock:"🔒 មុនឡាំងក្រហមដែលបានពិនិត្យ",
+    rMay:"ម៉ាស៊ីនខូច", rDien:"ដាច់ភ្លើង", rNL:"រង់ចាំវត្ថុធាតុ", rKhac:"ផ្សេងៗ", confirmStop:"⏸ ឈប់ឡ", metal:"ម៉ាស៊ីនរកដែក",
+    scale:"ជញ្ជីង", dry:"របៀបសម្ងួត", mc:"MC2 · MC5 · គ្រាប់", done:"✓ រួចរាល់", retime:"ម៉ោងថ្មី", red:"ក្រហម",
+    vh:"បើកឡ", t0:"ដំណើរការ", hot:"🔥 ឡក្តៅស្រាប់", good:"ល្អ", mid:"ឆ្លង", bad:"ខ្សោយ", paused:"ឈប់ {d}′",
+    back:"ថយការឈប់ទៅ #{n}", f05:"📄 F05", handover:"ប្តូរវេន", reset:"ចាប់ផ្តើមម្តងទៀត" } };
+let lang = localStorage.getItem("dryer_lang") || "vi";
+const t = (k, v = {}) => (T[lang][k] ?? T.vi[k] ?? k).replace(/\{(\w+)\}/g, (_, x) => v[x] ?? "");
+
+/* Đồng hồ mô phỏng */
+let speed = 60, simNow = Date.now(), lastReal = performance.now();
+const tick = () => { const r = performance.now(); simNow += (r - lastReal) * speed; lastReal = r; };
+const MIN = 60000;
+const p2 = (n) => String(n).padStart(2, "0");
+const hm = (ms) => { const d = new Date(ms); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+const dur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${p2(s % 60)}`; };
+const no = (i) => "#" + p2(i);
+
+/* Trạng thái */
+const S = { t0:null, vh:null, dry:CFG.say * MIN, stops:[], cap:{}, cut:{}, kiens:[], lot:2299, k:0, ca:"A" };
+const capOf = (i) => S.cap[i] ?? CFG.banhMacDinh;
+const stopped = () => S.stops.some((s) => s.to == null);
+function exitAt(i) {
+  if (S.t0 == null) return Infinity;
+  let at = S.t0 + i * S.dry;
+  for (const s of [...S.stops].sort((a, b) => a.from - b.from)) if (s.from <= at) at += (s.to ?? simNow) - s.from;
+  return at;
+}
+function exited() { let n = 0; while (n < 9999 && exitAt(n + 1) <= simNow) n++; return n; }
+function allocate() {
+  const res = []; let box = 1, left = capOf(1);
+  for (const k of S.kiens) {
+    let need = k.banh; const sl = [];
+    while (need > 0) { if (left === 0) { box++; left = capOf(box); } const x = Math.min(need, left); sl.push({ box, banh:x }); need -= x; left -= x; }
+    res.push(sl);
+  }
+  return res;
+}
+function reds() {
+  let c = 0;
+  return S.kiens.map((k, i) => { if (i === 0 || k.forced) { c = 0; return true; } c++; if (c === CFG.chuKy) { c = 0; return true; } return false; });
+}
+const lastBox = (sl) => sl[sl.length - 1].box;
+function stateOf(i, A, R, ex) {
+  const k = S.kiens[i], lb = lastBox(A[i]);
+  if (k.sentAt) return "sent";
+  if (lb > ex) return "wait";
+  if (R[i] && !k.gate) return "gate";
+  if (!k.mag) return "mag";
+  return "ready";
+}
+const isCut = (i) => i % 10 === 5;
+const lastGateBox = (A) => S.kiens.reduce((m, k, i) => (k.gate ? Math.max(m, lastBox(A[i])) : m), 0);
+
+/* Vẽ */
+const $ = (id) => document.getElementById(id);
+function render() {
+  tick();
+  const ex = exited(), A = allocate(), R = reds();
+  S.kiens.forEach((k, i) => { if (stateOf(i, A, R, ex) === "ready") { k.sentAt = simNow; k.sentExit = exitAt(lastBox(A[i])); } });
+  const boxKien = {}; A.forEach((sl, i) => sl.forEach((s) => { (boxKien[s.box] ??= []).push(S.kiens[i].code); }));
+  const redBox = new Set(); A.forEach((sl, i) => { if (R[i] && !S.kiens[i].gate) redBox.add(lastBox(sl)); });
+
+  $("ca").textContent = "Ca " + S.ca;
+  $("mode").textContent = `🔥 ${CFG.t1}°/${CFG.t2}° · ${String(CFG.say).replace(".", ",")}′`;
+  $("clock").textContent = hm(simNow);
+  $("lang").textContent = lang === "vi" ? "KM" : "VI";
+  $("t1").textContent = `T1 ${CFG.t1}°`; $("t2").textContent = `T2 ${CFG.t2}°`;
+
+  const next = ex + 1;
+  if (S.t0 == null) { $("nx").textContent = `${t("out")} ${no(1)}`; $("cd").textContent = ""; $("pg").style.width = "0"; }
+  else {
+    const left = exitAt(next) - simNow;
+    $("nx").textContent = `${t("out")} ${no(next)}`;
+    $("cd").textContent = stopped() ? "⏸" : `${dur(left)} · ${hm(exitAt(next))}`;
+    $("pg").style.width = Math.max(0, Math.min(100, (1 - left / S.dry) * 100)) + "%";
+  }
+  $("oven").classList.toggle("stopped", stopped());
+
+  const tr = $("track"), keep = tr.scrollLeft; tr.innerHTML = "";
+  for (let j = 0; j < CFG.soThung; j++) {
+    const i = next + j, b = capOf(i), ks = boxKien[i] || [];
+    const el = document.createElement("button");
+    el.className = "car" + (j === 0 && S.t0 != null ? " first" : "") + (b > CFG.banhChuan ? " over" : "") + "";
+    el.innerHTML = `<span class="tag">${no(i)}</span><span class="bin">${redBox.has(i) ? '<i class="flag"></i>' : ""}${isCut(i) ? '<span class="cut">✂</span>' : ""}
+      <b class="num">${b}</b><small>${ks.join("·")}</small></span><span class="wh"><i></i><i></i></span>`;
+    el.onclick = () => openBox(i);
+    tr.appendChild(el);
+  }
+  tr.scrollLeft = keep;
+  // Khay: thùng đã ra chưa có kiện + thùng ✂ chưa kiểm
+  const tray = $("tray"); tray.innerHTML = "";
+  for (let i = 1; i <= ex; i++) {
+    const free = !boxKien[i], need = isCut(i) && !S.cut[i];
+    if (!free && !need) continue;
+    const c = document.createElement("button");
+    c.className = "chip num" + (need ? " need" : "");
+    c.textContent = `📤 ${no(i)}:${capOf(i)}${need ? " ✂" : ""}`;
+    c.onclick = () => openBox(i);
+    tray.appendChild(c);
+  }
+  tray.style.display = tray.children.length ? "flex" : "none";
+
+  // Kiện — 1 cột, chạm chip #xx:yyb để sửa số bành thùng
+  const pending = S.kiens.filter((k) => !k.sentAt).length;
+  $("qc").textContent = `${pending}/${CFG.maxCho}`;
+  const q = $("queue"); q.innerHTML = "";
+  if (!S.kiens.length) q.innerHTML = `<div class="empty-q">📷</div>`;
+  S.kiens.map((k, i) => ({ k, i })).reverse().slice(0, 16).forEach(({ k, i }) => {
+    const st = stateOf(i, A, R, ex), red = R[i] && !k.gate && !k.sentAt;
+    const el = document.createElement("div");
+    el.className = "kien" + (red ? " red" : "") + (st === "sent" ? " sent" : "");
+    const badge = st === "sent" ? (k.retimed ? `<span class="bdg vio">✓ ${t("retime")}</span>` : `<span class="bdg ok">✓</span>`)
+      : red ? `<span class="bdg red">${t("red")}</span>` : "";
+    const lb = lastBox(A[i]);
+    el.innerHTML = `<div class="krow"><span class="kcode">${k.code.slice(0, 4)}·${k.code.slice(4)}</span><span class="kb num">${k.banh}b</span>${badge}
+        <span class="kt num">${S.t0 == null ? "" : hm(exitAt(lb))}</span></div>
+      <div class="krow" style="margin:0"><div class="chips" style="flex:1;min-width:0"></div><button class="mag ${k.mag ? "ok" : ""}">${k.mag ? "✓" : "🧲"}</button></div>`;
+    const ch = el.querySelector(".chips");
+    A[i].forEach((s) => {
+      const c = document.createElement("button");
+      c.className = "chip num" + (capOf(s.box) > CFG.banhChuan ? " over" : "") + (s.box <= ex ? " out" : "") + (s.box <= ex && isCut(s.box) && !S.cut[s.box] ? " need" : "");
+      c.textContent = `${no(s.box)}:${s.banh}b`;
+      c.onclick = () => openBox(s.box);
+      ch.appendChild(c);
+    });
+    el.querySelector(".mag").onclick = () => { if (!k.sentAt) { k.mag = !k.mag; render(); } };
+    q.appendChild(el);
+  });
+
+  // Nút dưới
+  const d = $("dock"); d.innerHTML = "";
+  const gi = S.kiens.findIndex((k, i) => stateOf(i, A, R, ex) === "gate");
+  const main = document.createElement("button"); main.className = "main";
+  if (S.t0 == null) { main.classList.add("go"); main.textContent = t("run"); main.onclick = openStart; }
+  else if (gi >= 0) { main.classList.add("check"); main.textContent = `${t("check")} ${S.kiens[gi].code}`; main.onclick = () => openGate(gi); }
+  else if (stopped()) {
+    main.classList.add("go"); main.textContent = t("resume"); main.onclick = resume;
+    const st = S.stops.find((s) => s.to == null);
+    const info = document.createElement("span"); info.className = "stopinfo num"; info.textContent = `⏸ ${hm(st.from)} · ${dur(simNow - st.from)}`;
+    d.appendChild(info);
+  } else { main.classList.add("stop"); main.textContent = t("stop"); main.onclick = () => openStop(null); }
+  d.appendChild(main);
+  const sc = document.createElement("button"); sc.className = "scan"; sc.textContent = t("scan");
+  sc.disabled = pending >= CFG.maxCho; sc.onclick = scan; d.appendChild(sc);
+}
+
+/* Thao tác */
+function scan() {
+  S.kiens.push({ code:`${S.lot}${"ABCD"[S.k]}`, banh:36, mag:false, forced:false, gate:null, sentAt:null });
+  if (++S.k === 4) { S.k = 0; S.lot++; }
+  render();
+}
+function resume() {
+  const st = S.stops.find((s) => s.to == null); st.to = simNow;
+  const A = allocate(), ex = exited();
+  const idx = S.kiens.findIndex((k, i) => !k.sentAt && lastBox(A[i]) > ex);
+  if (idx >= 0) S.kiens[idx].forced = true;   // kiện kế tiếp sau CHẠY TIẾP = kiện đỏ
+  S.kiens.forEach((k, i) => { if (k.sentAt) { const e = exitAt(lastBox(A[i])); if (e !== k.sentExit) { k.sentExit = e; k.retimed = true; } } });
+  toast(t("paused", { d: Math.round((st.to - st.from) / MIN) }));
+  render();
+}
+
+/* Tấm đáy */
+const sheetOn = () => $("sheet").classList.contains("on");
+function openSheet(title, html) {
+  $("sheet").innerHTML = `<div class="sh"><span>${title}</span><button class="x" data-x>✕</button></div>${html}`;
+  $("sheet").classList.add("on"); $("scrim").classList.add("on");
+  $("sheet").querySelector("[data-x]").onclick = closeSheet;
+}
+function closeSheet() { $("sheet").classList.remove("on"); $("scrim").classList.remove("on"); render(); }
+$("scrim").onclick = closeSheet;
+function toast(m) { const e = $("toast"); e.textContent = m; e.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove("on"), 2200); }
+function hold(btn, fn) {   // giữ nhấn = tăng nhanh
+  let a, b; const end = () => { clearTimeout(a); clearInterval(b); };
+  btn.addEventListener("pointerdown", (e) => { e.preventDefault(); fn(); a = setTimeout(() => { b = setInterval(fn, 70); }, 380); });
+  ["pointerup", "pointerleave", "pointercancel"].forEach((v) => btn.addEventListener(v, end));
+}
+
+/* Thùng: sửa số bành / cắt-cân / ngưng lùi */
+function openBox(i) {
+  const ex = exited(), out = i <= ex, A = allocate();
+  const pha = i <= CFG.soThung ? t("caTruoc") : "Ca " + S.ca;
+  const canBack = out && S.t0 != null && !stopped() && i > lastGateBox(A);
+  const cut = S.cut[i] ? { ...S.cut[i] } : { ok:null, loi:1, kg:CFG.loaiBanh };
+  let cap = capOf(i);
+  const ks = []; A.forEach((sl, k) => sl.forEach((s) => { if (s.box === i) ks.push(`${S.kiens[k].code}:${s.banh}b`); }));
+  const overCss = "background:#ffedd5;color:#9a3412";
+  const draw = () => {
+    openSheet(`${t("box")} ${no(i)}`, `
+      ${out ? "" : `<div class="stepper"><button class="st" id="m">−</button><span class="val num ${cap > CFG.banhChuan ? "amber" : ""}" id="v">${cap}</span><button class="st" id="p">+</button></div>`}
+      <div class="facts">
+        <div class="fact num"><span>${t("kg")}</span><b id="kg">${(cap * CFG.loaiBanh / CFG.soHoc).toFixed(1)}</b> kg</div>
+        <div class="fact" id="phaBox" style="${cap > CFG.banhChuan ? overCss : ""}"><span>${t("caPha")}</span>${pha}</div>
+        <div class="fact num"><span>${t("in_at")}</span>${S.t0 == null ? "—" : hm(exitAt(i) - CFG.soThung * S.dry)}</div>
+        <div class="fact num"><span>${t("out_at")}</span>${S.t0 == null ? "—" : hm(exitAt(i))}</div>
+      </div>
+      ${ks.length ? `<div class="chips" style="margin-top:4px">${ks.map((x) => `<span class="chip num">${x}</span>`).join("")}</div>` : ""}
+      ${out && isCut(i) ? `
+        <div class="sec">${t("cut")}</div>
+        <div class="opts"><button class="opt ${cut.ok === true ? "sel" : ""}" id="cO"><span class="ic">✓</span>${t("ok")}</button>
+          <button class="opt ${cut.ok === false ? "sel" : ""}" id="cB"><span class="ic">✗</span>${t("loi")}</button></div>
+        ${cut.ok === false ? `<div class="stepper"><button class="st" id="lm">−</button><span class="val num" id="lv">${cut.loi}</span><button class="st" id="lp">+</button></div>` : ""}
+        <div class="sec">${t("reweigh")}</div>
+        <div class="stepper"><button class="st" id="km">−</button><span class="val mid num" id="kv">${cut.kg.toFixed(2)}</span><button class="st" id="kp">+</button></div>
+        <button class="act green" id="cS" ${cut.ok == null ? "disabled" : ""}>${t("save")}</button>` : ""}
+      ${canBack ? `<button class="act red" id="back">${t("stopHere")}</button>`
+        : out && S.t0 != null && !stopped() ? `<button class="act ghost" disabled>${t("lock")}</button>` : ""}`);
+    if (!out) {
+      const upd = () => { S.cap[i] = cap; $("v").textContent = cap; $("v").classList.toggle("amber", cap > CFG.banhChuan);
+        $("kg").textContent = (cap * CFG.loaiBanh / CFG.soHoc).toFixed(1); $("phaBox").style.cssText = cap > CFG.banhChuan ? overCss : ""; };
+      hold($("m"), () => { cap = Math.max(1, cap - 1); upd(); });
+      hold($("p"), () => { cap = Math.min(CFG.banhMax, cap + 1); upd(); });
+    }
+    if (out && isCut(i)) {
+      $("cO").onclick = () => { cut.ok = true; draw(); };
+      $("cB").onclick = () => { cut.ok = false; draw(); };
+      if ($("lm")) { hold($("lm"), () => { cut.loi = Math.max(1, cut.loi - 1); $("lv").textContent = cut.loi; });
+        hold($("lp"), () => { cut.loi = Math.min(capOf(i), cut.loi + 1); $("lv").textContent = cut.loi; }); }
+      const kv = () => { $("kv").textContent = cut.kg.toFixed(2); $("kv").classList.toggle("amber", Math.abs(cut.kg - CFG.loaiBanh) > CFG.canDungSai); };
+      kv();
+      hold($("km"), () => { cut.kg = Math.round((cut.kg - 0.02) * 100) / 100; kv(); });
+      hold($("kp"), () => { cut.kg = Math.round((cut.kg + 0.02) * 100) / 100; kv(); });
+      $("cS").onclick = () => { S.cut[i] = cut; closeSheet(); };
+    }
+    if (canBack) $("back").onclick = () => openStop(i);
+  };
+  draw();
+}
+
+/* Dừng (atBox = null) hoặc ngưng lùi về thùng atBox (quên bấm dừng) */
+function openStop(atBox) {
+  let r = null;
+  const R = [["rMay", "🔧"], ["rDien", "⚡"], ["rNL", "📦"], ["rKhac", "•••"]];
+  const draw = () => {
+    openSheet(atBox ? `⏸ ${no(atBox)}` : "⏸", `
+      <div class="opts">${R.map(([k, ic]) => `<button class="opt ${r === k ? "sel" : ""}" data-r="${k}"><span class="ic">${ic}</span>${t(k)}</button>`).join("")}</div>
+      <button class="act red" id="ok" ${r ? "" : "disabled"}>${t("confirmStop")}</button>`);
+    $("sheet").querySelectorAll("[data-r]").forEach((b) => (b.onclick = () => { r = b.dataset.r; draw(); }));
+    $("ok").onclick = () => {
+      const from = atBox ? exitAt(atBox) - 1000 : simNow;   // thùng đó trở đi quay lại lò
+      S.stops.push({ from, to:null, reason:r, atBox, late:!!atBox, pressedAt:simNow });
+      if (atBox) toast(t("back", { n: p2(atBox) }));
+      closeSheet();
+    };
+  };
+  draw();
+}
+
+/* Kiện đỏ: máy dò · cân · chế độ sấy · MC2/MC5/cốm */
+function openGate(idx) {
+  const k = S.kiens[idx], prev = [...S.kiens].reverse().find((x) => x.gate)?.gate;
+  const g = { metal:null, scale:null, dry:null, mc:null, kg:CFG.loaiBanh, mc2:prev?.mc2 ?? 2.0, mc5:prev?.mc5 ?? 5.0, com:prev?.com ?? "good" };
+  const row = (key, ic, title, extra = "") => `<div class="g ${g[key] === true ? "ok" : g[key] === false ? "bad" : ""}">
+      <span class="ic">${ic}</span><div class="t">${title}${extra}</div>
+      <button class="cross" data-b="${key}">✗</button><button class="tick" data-o="${key}">✓</button></div>`;
+  const sync = () => { const a = $("mc2"), b = $("mc5"); if (a) g.mc2 = parseFloat(a.value.replace(",", ".")) || g.mc2; if (b) g.mc5 = parseFloat(b.value.replace(",", ".")) || g.mc5; };
+  const draw = () => {
+    const ready = ["metal", "scale", "dry", "mc"].every((x) => g[x] != null);
+    openSheet(`🔴 ${k.code}`, `
+      ${row("metal", "🧲", t("metal"))}
+      ${row("scale", "⚖️", t("scale"), `<div class="mini"><button id="sm">−</button><input id="sv" class="num" readonly value="${g.kg.toFixed(2)}"/><button id="sp">+</button></div>`)}
+      ${row("dry", "🌡️", t("dry"), `<div class="num" style="font-weight:700;color:#64748b">T1 ${CFG.t1}° · T2 ${CFG.t2}° · ${String(CFG.say).replace(".", ",")}′</div>`)}
+      ${row("mc", "📏", t("mc"), `<div class="mini"><input id="mc2" inputmode="decimal" value="${g.mc2}"/><input id="mc5" inputmode="decimal" value="${g.mc5}"/><button id="com">${t(g.com)}</button></div>`)}
+      <button class="act green" id="dn" ${ready ? "" : "disabled"}>${t("done")}</button>`);
+    $("sheet").querySelectorAll("[data-o]").forEach((b) => (b.onclick = () => { sync(); g[b.dataset.o] = true; draw(); }));
+    $("sheet").querySelectorAll("[data-b]").forEach((b) => (b.onclick = () => { sync(); g[b.dataset.b] = false; draw(); }));
+    const sv = () => { $("sv").value = g.kg.toFixed(2); $("sv").style.background = Math.abs(g.kg - CFG.loaiBanh) > CFG.canDungSai ? "#ffedd5" : ""; };
+    sv();
+    hold($("sm"), () => { g.kg = Math.round((g.kg - 0.02) * 100) / 100; sv(); });
+    hold($("sp"), () => { g.kg = Math.round((g.kg + 0.02) * 100) / 100; sv(); });
+    $("com").onclick = () => { sync(); g.com = { good:"mid", mid:"bad", bad:"good" }[g.com]; draw(); };
+    $("dn").onclick = () => { sync(); k.gate = { ...g, at:simNow }; closeSheet(); };
+  };
+  draw();
+}
+
+/* Bắt đầu: giờ vận hành · giờ chạy · giờ ra #01 */
+function openStart() {
+  const parse = (v) => { const [h, m] = v.split(":").map(Number); const d = new Date(simNow); d.setHours(h, m, 0, 0); return d.getTime(); };
+  let t0 = simNow, vh = simNow - 60 * MIN, hot = false;
+  const draw = () => {
+    openSheet("▶", `
+      <div class="times">
+        <label>${t("vh")}<input type="time" id="vh" value="${hm(vh)}" ${hot ? "disabled" : ""}/></label>
+        <label>${t("t0")}<input type="time" id="t0" value="${hm(t0)}"/></label>
+        <label class="big">${t("out")} #01<b class="num" id="o1">${hm(t0 + S.dry)}</b></label>
+      </div>
+      <button class="toggle ${hot ? "on" : ""}" id="hot">${t("hot")}</button>
+      <button class="act green" id="go">${t("run")}</button>`);
+    $("t0").onchange = (e) => { t0 = parse(e.target.value); $("o1").textContent = hm(t0 + S.dry); };
+    $("vh").onchange = (e) => { vh = parse(e.target.value); };
+    $("hot").onclick = () => { hot = !hot; draw(); };
+    $("go").onclick = () => { S.t0 = t0; S.vh = hot ? null : vh; closeSheet(); };
+  };
+  draw();
+}
+
+/* ⚙ chỉ bản mẫu */
+function openGear() {
+  openSheet("⚙", `
+    <div class="opts">${[1, 60, 300].map((s) => `<button class="opt ${speed === s ? "sel" : ""}" data-s="${s}">×${s}</button>`).join("")}</div>
+    <button class="act ghost" id="f05">${t("f05")}</button>
+    <button class="act ghost" id="ca">${t("handover")} → Ca ${S.ca === "A" ? "B" : "A"}</button>
+    <button class="act ghost" id="rs">${t("reset")}</button>`);
+  $("sheet").querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { speed = Number(b.dataset.s); openGear(); }));
+  $("f05").onclick = openF05;
+  $("ca").onclick = () => { S.ca = S.ca === "A" ? "B" : "A"; closeSheet(); };
+  $("rs").onclick = () => location.reload();
+}
+function openF05() {
+  const ex = exited(), A = allocate(), rows = [];
+  for (let i = 1; i <= ex; i++) {
+    const lots = []; A.forEach((sl, k) => sl.forEach((s) => { if (s.box === i) lots.push(S.kiens[k].code); }));
+    const c = S.cut[i], st = S.stops.find((s) => s.from >= exitAt(i - 1) && s.from < exitAt(i));
+    rows.push(`<tr><td>${p2(i)}</td><td>${hm(exitAt(i) - CFG.soThung * S.dry)}</td><td>${hm(exitAt(i))}</td>
+      <td>${(capOf(i) * CFG.loaiBanh / CFG.soHoc).toFixed(1)}</td><td>${capOf(i)}</td><td>${c ? c.kg.toFixed(2) : ""}</td>
+      <td>${c ? (c.ok ? "Đạt" : c.loi + " lỗi") : ""}</td><td>${lots.join(", ")}</td><td>${st ? "⏸ " + t(st.reason) : ""}</td></tr>`);
+  }
+  openSheet("F05", `<div style="overflow-x:auto"><table class="f05"><tr><th>Thùng</th><th>Vào</th><th>Ra</th><th>KL/vỉ</th><th>Bành</th><th>Cân lại</th><th>Cắt</th><th>Lô TP</th><th>Ghi chú</th></tr>
+    ${rows.join("") || `<tr><td colspan="9">—</td></tr>`}</table></div>`);
+}
+
+$("lang").onclick = () => { lang = lang === "vi" ? "km" : "vi"; localStorage.setItem("dryer_lang", lang); render(); };
+$("gear").onclick = openGear;
+window.__sim = { S, scan, render, resume, exitAt, exited, openBox, openStop, openGate, openStart,
+  get now() { return simNow; }, set now(v) { simNow = v; }, set speed(v) { speed = v; } };
+render();
+setInterval(() => { if (sheetOn()) tick(); else render(); }, 500);
+</script>
+</body>
+</html>

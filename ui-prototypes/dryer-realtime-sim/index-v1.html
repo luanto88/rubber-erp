@@ -1,0 +1,2324 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lò sấy Mủ tạp — Realtime Đợt 3</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=JetBrains+Mono:wght@600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --green: #009B72;
+      --green-d: #007E5C;
+      --green-bg: #E8F7EF;
+      --navy: #142B45;
+      --bg: #EDF2F7;
+      --card: #FFFFFF;
+      --border: #CBD5E1;
+      --border-soft: #E2E8F0;
+      --text: #142B45;
+      --muted: #64748B;
+      --red: #DC2626;
+      --red-bg: #FEF2F2;
+      --amber: #D97706;
+      --amber-bg: #FFFBEB;
+      --violet: #7C3AED;
+      --violet-bg: #F5F3FF;
+      --blue: #2563EB;
+      --blue-bg: #EFF6FF;
+
+      /* U-frame horizontal trolley geometry (matches user sketch ~2.7:1) */
+      --trolley-w: 176px;
+      --trolley-gap: 2px;
+      --u-wall-h: 64px;
+      --u-wall-t: 5px;
+      --u-base-t: 5px;
+      --wheel-sz: 16px;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+
+    /* ===== SLIM SIM BAR ===== */
+    .sim-bar {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      background: #0F172A;
+      color: #F1F5F9;
+      padding: 6px 12px;
+      border-bottom: 1px solid rgba(255,255,255,.1);
+    }
+    .sim-inner {
+      max-width: 1520px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 10px;
+    }
+    .sim-grp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .sim-tag {
+      font-size: 10.5px;
+      font-weight: 800;
+      color: #6EE7B7;
+      background: rgba(16,185,129,.18);
+      border: 1px solid rgba(16,185,129,.45);
+      padding: 3px 8px;
+      border-radius: 999px;
+      letter-spacing: .04em;
+    }
+    .seg {
+      display: inline-flex;
+      background: rgba(255,255,255,.08);
+      border: 1px solid rgba(255,255,255,.14);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: #CBD5E1;
+      font: 700 11px 'Inter', sans-serif;
+      padding: 3px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .seg button.active { background: #FFF; color: #0F172A; }
+    .sbtn {
+      border: 1px solid rgba(255,255,255,.22);
+      background: rgba(255,255,255,.1);
+      color: #FFF;
+      font: 700 11px 'Inter', sans-serif;
+      padding: 4px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .sbtn:hover { background: rgba(255,255,255,.18); }
+    .sbtn.teal { background: var(--green); border-color: #10B981; }
+    .sbtn.amber { background: #B45309; border-color: #F59E0B; }
+
+    /* ===== LAYOUT ===== */
+    .wrap {
+      max-width: 1520px;
+      margin: 0 auto;
+      padding: 12px 12px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 2px 8px rgba(15,23,42,.05);
+    }
+
+    /* ===== BANNERS ===== */
+    .banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      padding: 9px 13px;
+      border-radius: 12px;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .banner.ro { background: var(--blue-bg); border: 1px solid #93C5FD; color: #1E3A8A; }
+    .banner.adm { background: var(--violet-bg); border: 1px solid #C4B5FD; color: #4C1D95; }
+    .banner.stop {
+      background: #FFF1F2;
+      border: 2px solid var(--red);
+      color: #991B1B;
+      animation: stopPulse 1.5s ease-in-out infinite;
+    }
+    @keyframes stopPulse {
+      0%,100% { box-shadow: 0 0 0 0 rgba(220,38,38,.28); }
+      50% { box-shadow: 0 0 0 6px rgba(220,38,38,.05); }
+    }
+    .stop-equip-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      padding-top: 7px;
+      border-top: 1px dashed rgba(220,38,38,.35);
+      font-size: 12px;
+    }
+    .stop-equip-bar select, .stop-equip-bar input {
+      border: 1px solid #FCA5A5;
+      background: #FFFFFF;
+      color: #7F1D1D;
+      border-radius: 7px;
+      padding: 4px 8px;
+      font: 600 12px 'Inter', sans-serif;
+    }
+
+    /* ===== COMPACT HEADER HUD ===== */
+    .hud {
+      padding: 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+    }
+    .hud-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 11px; }
+    .hud-title {
+      font-size: 15.5px; font-weight: 800;
+      display: flex; align-items: center; gap: 7px;
+    }
+    .status-dot { width: 9px; height: 9px; border-radius: 50%; background: #64748B; display: inline-block; }
+    .status-dot.running { background: #10B981; box-shadow: 0 0 8px #10B981; animation: blink 1s infinite; }
+    .status-dot.paused { background: #DC2626; box-shadow: 0 0 8px #DC2626; animation: blink .7s infinite; }
+    @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+
+    .led-clock {
+      background: #0F172A; color: #34D399; font-size: 14.5px; font-weight: 800;
+      padding: 4px 10px; border-radius: 8px; letter-spacing: .06em; border: 1px solid #334155;
+    }
+    .hud-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 11.5px; font-weight: 700; padding: 4px 9px; border-radius: 8px;
+      background: #F1F5F9; border: 1px solid var(--border-soft); color: var(--text); white-space: nowrap;
+    }
+    .hud-chip.fire { background: #FFF7ED; border-color: #FDBA74; color: #9A3412; }
+    .hud-chip.ok { background: var(--green-bg); border-color: #86EFAC; color: #065F46; }
+    .hud-chip.stop { background: var(--red-bg); border-color: #FCA5A5; color: #991B1B; }
+    .hud-right { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+
+    /* ===== BUTTONS ===== */
+    .btn {
+      border: 1px solid var(--border); background: #FFF; color: var(--text);
+      font: 700 12.5px 'Inter', sans-serif; padding: 7px 12px; border-radius: 9px;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+      gap: 5px; white-space: nowrap; transition: background .12s, transform .1s;
+    }
+    .btn:hover:not(:disabled) { background: #F8FAFC; }
+    .btn:active:not(:disabled) { transform: scale(.97); }
+    .btn:disabled { opacity: .42; cursor: not-allowed; }
+    .btn.primary { background: var(--green); border-color: var(--green); color: #FFF; }
+    .btn.primary:hover:not(:disabled) { background: var(--green-d); }
+    .btn.danger { background: var(--red); border-color: var(--red); color: #FFF; }
+    .btn.warn { background: var(--amber); border-color: var(--amber); color: #FFF; }
+    .btn.navy { background: var(--navy); border-color: var(--navy); color: #FFF; }
+    .btn.sm { font-size: 11.5px; padding: 5px 9px; border-radius: 8px; }
+    .btn.xs { font-size: 11px; padding: 2px 6px; border-radius: 6px; }
+
+    /* =====================================================================
+       INDUSTRIAL TUNNEL DRYER
+       Direction: EXIT (LEFT) <--- CHAMBER 2 <--- CHAMBER 1 <--- FEED (RIGHT)
+       ===================================================================== */
+    .dryer-card {
+      overflow: hidden;
+      background: #0F172A;
+      border: 2px solid #334155;
+      border-radius: 16px;
+      box-shadow: 0 10px 26px rgba(15,23,42,.22);
+    }
+    .dryer-topbar {
+      background: #0F172A; color: #E2E8F0;
+      padding: 8px 14px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      border-bottom: 1px solid #334155;
+    }
+    .next-pill { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 700; flex-wrap: wrap; }
+    .next-bar { width: 140px; height: 8px; border-radius: 999px; background: #1E293B; border: 1px solid #475569; overflow: hidden; }
+    .next-bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #10B981, #34D399); }
+    .next-bar-fill.paused { background: linear-gradient(90deg, #F59E0B, #EF4444); }
+    .view-toggle {
+      display: inline-flex; background: #1E293B; border: 1px solid #475569;
+      border-radius: 8px; padding: 2px; gap: 2px;
+    }
+    .view-toggle button {
+      border: 0; background: transparent; color: #CBD5E1;
+      font: 700 11px 'Inter', sans-serif; padding: 3px 9px; border-radius: 6px; cursor: pointer;
+    }
+    .view-toggle button.active { background: #10B981; color: #052E16; }
+
+    .dryer-stage {
+      padding: 26px 12px 14px;
+      background: linear-gradient(180deg, #1E293B 0%, #0F172A 100%);
+      position: relative;
+    }
+    .chimney-row {
+      position: absolute; top: 0; left: 100px; right: 100px;
+      display: flex; justify-content: space-around; pointer-events: none;
+    }
+    .chimney {
+      width: 48px; height: 26px;
+      background: linear-gradient(90deg, #475569, #64748B, #334155);
+      border: 2px solid #1E293B; border-bottom: 0; border-radius: 6px 6px 0 0; position: relative;
+    }
+    .chimney::before {
+      content: ""; position: absolute; top: -6px; left: -6px; right: -6px; height: 7px;
+      background: #64748B; border-radius: 4px; border: 1px solid #1E293B;
+    }
+    .steam {
+      position: absolute; top: -18px; left: 50%; width: 16px; height: 16px; border-radius: 50%;
+      background: rgba(226,232,240,.52); filter: blur(4px); transform: translateX(-50%); opacity: 0;
+    }
+    .dryer-card.running .steam { animation: steamRise 2.2s ease-out infinite; }
+    .dryer-card.running .steam.s2 { animation-delay: .8s; }
+    .dryer-card.running .steam.s3 { animation-delay: 1.5s; }
+    @keyframes steamRise {
+      0% { transform: translate(-50%, 4px) scale(.6); opacity: .75; }
+      100% { transform: translate(-75%, -34px) scale(2.1); opacity: 0; }
+    }
+
+    .tunnel-frame {
+      display: grid;
+      grid-template-columns: 74px 1fr 74px;
+      align-items: stretch;
+      border: 3px solid #475569;
+      border-radius: 12px;
+      background: #1A2332;
+      overflow: hidden;
+      position: relative;
+      box-shadow: inset 0 10px 26px rgba(0,0,0,.42);
+    }
+
+    .tunnel-door {
+      background: repeating-linear-gradient(0deg, #334155, #334155 10px, #273449 10px, #273449 20px);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 5px; padding: 8px 4px; z-index: 8; position: relative; text-align: center;
+    }
+    .tunnel-door.exit { border-right: 4px solid #10B981; box-shadow: 8px 0 18px rgba(0,0,0,.45); }
+    .tunnel-door.feed { border-left: 4px solid #60A5FA; box-shadow: -8px 0 18px rgba(0,0,0,.45); }
+    .door-label { font-size: 10.5px; font-weight: 800; letter-spacing: .04em; color: #F8FAFC; line-height: 1.25; }
+    .door-arrow { font-size: 20px; font-weight: 900; color: #34D399; }
+    .tunnel-door.feed .door-arrow { color: #93C5FD; }
+    .dryer-card.running .door-arrow { animation: arrowLeft 1s ease-in-out infinite; }
+    .dryer-card.paused .door-arrow { color: #F87171; animation: none; }
+    @keyframes arrowLeft { 0%,100% { transform: translateX(3px); opacity: .7; } 50% { transform: translateX(-4px); opacity: 1; } }
+    .door-lamp { width: 13px; height: 13px; border-radius: 50%; background: #475569; border: 2px solid #0F172A; }
+    .dryer-card.running .tunnel-door.exit .door-lamp { background: #22C55E; box-shadow: 0 0 10px #22C55E; }
+    .dryer-card.paused .door-lamp { background: #EF4444; box-shadow: 0 0 12px #EF4444; animation: blink .7s infinite; }
+
+    /* Bright clean industrial tunnel interior so U-frame trolleys stand out crisply */
+    .tunnel-interior {
+      position: relative;
+      overflow-x: auto;
+      overflow-y: hidden;
+      background:
+        linear-gradient(90deg,
+          rgba(234,88,12,.16) 0%,
+          rgba(217,119,6,.12) 48%,
+          rgba(249,115,22,.12) 52%,
+          rgba(251,191,36,.08) 100%),
+        linear-gradient(180deg, #1E293B 0%, #243044 58%, #1C2536 100%);
+    }
+    .dryer-card.paused .tunnel-interior {
+      background:
+        linear-gradient(90deg, rgba(220,38,38,.22), rgba(127,29,29,.2)),
+        linear-gradient(180deg, #211D27 0%, #2A2330 60%, #1B1822 100%);
+    }
+
+    .burner-strip {
+      position: sticky; left: 0;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
+      padding: 6px 10px 5px;
+      background: rgba(15,23,42,.78);
+      border-bottom: 1px solid rgba(255,255,255,.1);
+      z-index: 6; min-width: 100%;
+    }
+    .burner-box {
+      display: flex; align-items: center; justify-content: center; gap: 7px;
+      font-size: 10.5px; font-weight: 800; color: #FED7AA; letter-spacing: .04em;
+    }
+    .led-temp {
+      background: #090D16; color: #FB923C; border: 1px solid #EA580C;
+      border-radius: 5px; padding: 1px 7px; font-size: 11.5px;
+      box-shadow: 0 0 8px rgba(251,146,60,.25);
+    }
+    .dryer-card.paused .led-temp { color: #F87171; border-color: #DC2626; }
+
+    .track-viewport {
+      position: relative;
+      padding: 46px 6px 18px;
+      overflow: hidden;
+      min-width: 100%;
+    }
+    .flow-arrows {
+      position: absolute; top: 8px; left: 0; right: 0;
+      text-align: center; font-size: 11px; font-weight: 800;
+      letter-spacing: 18px; color: rgba(253,186,116,.34);
+      white-space: nowrap; pointer-events: none;
+    }
+
+    /* Continuous train track */
+    .trolley-track {
+      display: flex;
+      align-items: flex-end;
+      gap: var(--trolley-gap);
+      will-change: transform;
+      position: relative;
+      z-index: 3;
+    }
+
+    /* Steel floor & rail under the wheels */
+    .steel-rail {
+      position: relative;
+      height: 11px;
+      margin-top: -5px;
+      background: linear-gradient(180deg, #CBD5E1 0%, #64748B 36%, #334155 100%);
+      border-top: 2px solid #E2E8F0;
+      border-bottom: 2px solid #0F172A;
+      z-index: 2;
+    }
+    .steel-rail::after {
+      content: "";
+      position: absolute; inset: 3px 0 auto 0; height: 2px;
+      background: repeating-linear-gradient(90deg, rgba(255,255,255,.35) 0 14px, transparent 14px 28px);
+    }
+    .dryer-card.running .steel-rail::after { animation: railLeft .9s linear infinite; }
+    @keyframes railLeft { from { background-position: 28px 0; } to { background-position: 0 0; } }
+
+    /* =====================================================================
+       U-FRAME HORIZONTAL DRYER TROLLEY (matches user drawing)
+       Two tall vertical steel walls, thin solid bottom deck, open top,
+       2 side-by-side crumb rubber blocks inside (~72% wall height),
+       2 dark circular steel wheels tucked under deck near the ends.
+       ===================================================================== */
+    .trolley {
+      flex: 0 0 var(--trolley-w);
+      width: var(--trolley-w);
+      position: relative;
+      cursor: pointer;
+      user-select: none;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      padding-bottom: calc(var(--wheel-sz) * 0.52);
+      transition: filter .12s;
+    }
+    .trolley:hover { filter: brightness(1.08); }
+
+    /* Info pill floating neatly above the open-top trolley */
+    .trolley-meta {
+      position: absolute;
+      top: -32px;
+      left: 2px;
+      right: 2px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      pointer-events: none;
+      z-index: 5;
+    }
+    .meta-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      font-size: 10px;
+      font-weight: 800;
+      color: #F8FAFC;
+      background: rgba(15,23,42,.88);
+      border: 1px solid #475569;
+      padding: 1px 6px;
+      border-radius: 5px;
+      white-space: nowrap;
+      box-shadow: 0 2px 5px rgba(0,0,0,.35);
+    }
+    .trolley.is-exiting .meta-top-row { border-color: #10B981; background: rgba(6,78,59,.95); color: #A7F3D0; }
+    .trolley.has-red .meta-top-row { border-color: #EF4444; background: #DC2626; color: #FFFFFF; animation: blink .85s infinite; }
+    .cap-mini { font-size: 9.5px; padding: 0 3px; border-radius: 3px; background: rgba(255,255,255,.14); }
+    .cap-mini.up { background: #0D9488; color: #FFF; }
+    .cap-mini.over { background: #EA580C; color: #FFF; }
+    .cap-mini.down { background: #D97706; color: #FFF; }
+    .trolley.has-over .meta-top-row { border-color: #F97316; }
+    .trolley.has-over .u-frame { box-shadow: 0 0 0 2px rgba(249,115,22,.8), 0 4px 10px rgba(249,115,22,.28); }
+    .meta-time {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #CBD5E1;
+      text-shadow: 0 1px 2px #000;
+      line-height: 1;
+    }
+
+    /* Steel U-Frame chassis */
+    .u-frame {
+      position: relative;
+      height: var(--u-wall-h);
+      display: flex;
+      align-items: flex-end;
+      padding: 0 var(--u-wall-t) var(--u-base-t) var(--u-wall-t);
+      /* Left wall + Bottom deck + Right wall (Open Top!) */
+      background:
+        linear-gradient(90deg, #CBD5E1 0%, #94A3B8 100%) left top / var(--u-wall-t) 100% no-repeat,
+        linear-gradient(90deg, #94A3B8 0%, #CBD5E1 100%) right top / var(--u-wall-t) 100% no-repeat,
+        linear-gradient(180deg, #CBD5E1 0%, #64748B 100%) left bottom / 100% var(--u-base-t) no-repeat;
+      box-shadow:
+        inset 1px 0 0 #334155,
+        inset -1px 0 0 #334155,
+        0 3px 6px rgba(0,0,0,.45);
+      border-bottom: 1.5px solid #0F172A;
+      border-left: 1px solid #1E293B;
+      border-right: 1px solid #1E293B;
+      transition: transform .12s;
+    }
+    .trolley.has-red .u-frame {
+      box-shadow:
+        0 0 0 2px rgba(239,68,68,.8),
+        0 4px 12px rgba(220,38,38,.4);
+    }
+    .trolley.is-exiting .u-frame {
+      box-shadow:
+        0 0 0 2px rgba(16,185,129,.75),
+        0 4px 12px rgba(16,185,129,.25);
+    }
+
+    /* Two side-by-side crumb rubber bays inside U-frame (~72% wall height) */
+    .bays {
+      width: 100%;
+      height: 72%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      position: relative;
+    }
+    .bay {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 4px;
+      position: relative;
+      overflow: hidden;
+    }
+    .bay:first-child { border-right: 1.5px solid rgba(15,23,42,.55); }
+
+    .bay.filled {
+      /* Rich crumb rubber texture + progressive brown/caramel tone from JS */
+      background-color: var(--crumb-color, #8B6F61);
+      background-image:
+        radial-gradient(rgba(255,255,255,.16) 1px, transparent 1.2px),
+        radial-gradient(rgba(0,0,0,.22) 1px, transparent 1.2px),
+        linear-gradient(180deg, rgba(255,255,255,.12) 0%, rgba(0,0,0,.12) 100%);
+      background-size: 8px 8px, 11px 11px, 100% 100%;
+      background-position: 0 0, 4px 5px, 0 0;
+      border-top: 1.5px solid rgba(255,255,255,.28);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.2), inset 0 -2px 3px rgba(0,0,0,.22);
+    }
+    .bay.filled.ex {
+      background-color: #7C3AED;
+      background-image: linear-gradient(180deg, #8B5CF6 0%, #6D28D9 100%);
+    }
+    .bay.filled.end-ok {
+      box-shadow: inset 0 3px 0 #10B981, inset 0 -2px 3px rgba(0,0,0,.22);
+    }
+    .bay.filled.end-red {
+      box-shadow: inset 0 3px 0 #EF4444, inset 0 -2px 3px rgba(0,0,0,.22);
+    }
+    .bay.empty {
+      background: rgba(15,23,42,.42);
+      border-top: 1px dashed rgba(148,163,184,.35);
+    }
+
+    .bay-lbl {
+      font-size: 10px;
+      font-weight: 800;
+      color: #FFFFFF;
+      text-shadow: 0 1px 3px rgba(0,0,0,.85);
+      background: rgba(15,23,42,.52);
+      padding: 1px 4px;
+      border-radius: 3px;
+      line-height: 1.15;
+      white-space: nowrap;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .bay-lbl.empty-txt {
+      color: #64748B; background: transparent; text-shadow: none; font-size: 9px; font-weight: 700;
+    }
+    /* When single slice fills both bays, render a crisp centered label across the seam */
+    .bays-single-lbl {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .qc-dots-inline {
+      position: absolute;
+      top: 3px;
+      right: 7px;
+      display: flex;
+      gap: 2px;
+      z-index: 4;
+    }
+    .qc-dots-inline i { width: 5px; height: 5px; border-radius: 50%; background: #22C55E; box-shadow: 0 0 2px #000; }
+    .qc-dots-inline i.w { background: #F59E0B; }
+
+    /* Two dark circular steel wheels tucked under deck near the ends (matching sketch) */
+    .u-wheel {
+      position: absolute;
+      bottom: 0;
+      width: var(--wheel-sz);
+      height: var(--wheel-sz);
+      border-radius: 50%;
+      background: radial-gradient(circle, #94A3B8 0 20%, #475569 21% 74%, #1E293B 75% 100%);
+      border: 1.8px solid #0F172A;
+      box-shadow: 0 2px 3px rgba(0,0,0,.6);
+      z-index: 5;
+    }
+    .u-wheel.l { left: 10%; }
+    .u-wheel.r { right: 10%; }
+    .u-wheel::before {
+      content: ""; position: absolute; left: 50%; top: 50%;
+      width: 2px; height: 70%; background: rgba(15,23,42,.85);
+      transform: translate(-50%, -50%);
+    }
+    .u-wheel::after {
+      content: ""; position: absolute; left: 50%; top: 50%;
+      width: 70%; height: 2px; background: rgba(15,23,42,.85);
+      transform: translate(-50%, -50%);
+    }
+
+    /* Overview mode: all 30 U-frame trolleys visible side-by-side */
+    .dryer-card.overview {
+      --trolley-w: 44px;
+      --trolley-gap: 1px;
+      --u-wall-h: 34px;
+      --u-wall-t: 2px;
+      --u-base-t: 2px;
+      --wheel-sz: 8px;
+    }
+    .dryer-card.overview .track-viewport { padding: 30px 4px 12px; }
+    .dryer-card.overview .trolley-meta { top: -20px; left: 0; right: 0; }
+    .dryer-card.overview .meta-top-row { font-size: 7.5px; padding: 0 2px; border-radius: 3px; }
+    .dryer-card.overview .cap-mini,
+    .dryer-card.overview .meta-time,
+    .dryer-card.overview .bay-lbl,
+    .dryer-card.overview .bays-single-lbl,
+    .dryer-card.overview .qc-dots-inline { display: none; }
+    .dryer-card.overview .bay:first-child { border-right-width: 1px; }
+    .dryer-card.overview .u-wheel { border-width: 1px; }
+    .dryer-card.overview .u-wheel::before, .dryer-card.overview .u-wheel::after { display: none; }
+
+    .mini-legend {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 6px 14px; padding: 7px 14px;
+      background: #0F172A; color: #94A3B8; font-size: 11px; font-weight: 600;
+      border-top: 1px solid #334155;
+    }
+    .mini-legend .lg { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .mini-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; margin-right: 4px; vertical-align: middle; }
+
+    /* ===== ALWAYS-VISIBLE EXIT UNASSIGNED TRAY (BELOW EXIT DOOR) ===== */
+    .exit-dock {
+      border: 1.5px dashed #94A3B8;
+      background: #F8FAFC;
+      border-radius: 12px;
+      padding: 9px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      font-size: 12.5px;
+    }
+    .exit-dock.has-items {
+      border-style: solid;
+      border-color: #F59E0B;
+      background: var(--amber-bg);
+    }
+    .exit-dock.crit {
+      border-style: solid;
+      border-color: var(--red);
+      background: var(--red-bg);
+    }
+    .exit-dock-left {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .exit-dock-items { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .mini-u-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: #FFFFFF; border: 1.5px solid #F59E0B; border-radius: 9px;
+      padding: 4px 8px; font-size: 11.5px; font-weight: 700;
+    }
+    .mini-u-icon {
+      display: inline-block; width: 22px; height: 10px;
+      border-left: 2px solid #475569; border-right: 2px solid #475569; border-bottom: 2px solid #475569;
+      background: transparent; position: relative; border-radius: 0 0 1px 1px;
+    }
+    .mini-u-icon::before, .mini-u-icon::after {
+      content: ""; position: absolute; bottom: -4px; width: 5px; height: 5px; border-radius: 50%; background: #334155;
+    }
+    .mini-u-icon::before { left: 1px; }
+    .mini-u-icon::after { right: 1px; }
+
+    /* ===== RED QC GATE ===== */
+    .qc-gate {
+      border: 2px solid var(--red); background: #FFF8F8;
+      border-radius: 14px; padding: 12px 14px;
+      box-shadow: 0 6px 20px rgba(220,38,38,.12);
+    }
+    .qc-gate-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .qc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-bottom: 10px; }
+    .qc-item { background: #FFF; border: 1px solid #FECACA; border-radius: 10px; padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; }
+    .qc-item label { display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+    .qc-item input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--green); flex-shrink: 0; }
+    .qc-actual { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+    .qc-actual label { font-size: 10px; color: var(--muted); flex-direction: column; gap: 2px; }
+    .qc-actual input { width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 3px 5px; font: 700 11.5px 'JetBrains Mono', monospace; }
+
+    /* ===== PENDING TRAY (<=8) ===== */
+    .panel-head {
+      padding: 10px 14px; border-bottom: 1px solid var(--border-soft);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .panel-head h2 { margin: 0; font-size: 14px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
+    .badge { font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; background: #E2E8F0; color: var(--navy); }
+    .badge.full { background: var(--red-bg); color: var(--red); }
+    .badge.red { background: #FEE2E2; color: #991B1B; }
+    .badge.green { background: var(--green-bg); color: #065F46; }
+    .badge.blue { background: var(--blue-bg); color: var(--blue); }
+    .badge.amber { background: var(--amber-bg); color: #92400E; }
+    .badge.violet { background: var(--violet-bg); color: var(--violet); }
+
+    .pending-grid { padding: 10px 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(226px, 1fr)); gap: 8px; }
+    .kcard { border: 1.5px solid var(--border); background: #FFF; border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
+    .kcard:hover { border-color: #64748B; }
+    .kcard.red { border-color: var(--red); background: #FFF8F8; }
+    .kcard.wait { border-color: var(--red); background: #FEE2E2; }
+    .kcard.locked { background: #F8FAFC; border-color: #94A3B8; }
+    .k-slices { display: flex; flex-wrap: wrap; gap: 3px; font-size: 10.5px; }
+    .k-sl-chip { background: #F1F5F9; border: 1px solid #CBD5E1; border-radius: 5px; padding: 1px 5px; font-weight: 700; color: var(--navy); }
+    .k-sl-chip.over { background: #FFF7ED; border-color: #FB923C; color: #9A3412; }
+    .k-sl-chip.exited { background: #DCFCE7; border-color: #86EFAC; color: #166534; }
+    .over-alert {
+      background: #FFF7ED; border: 1px solid #FB923C; color: #9A3412;
+      border-radius: 9px; padding: 7px 10px; font-size: 11.5px; font-weight: 700; line-height: 1.35;
+    }
+    .krow { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
+    .kcode { font-size: 13px; font-weight: 800; color: var(--navy); }
+    .ksub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
+    .kact { display: flex; justify-content: space-between; align-items: center; gap: 4px; border-top: 1px dashed var(--border-soft); padding-top: 4px; }
+
+    /* ===== TABS & TABLES ===== */
+    .tabs { display: flex; border-bottom: 1px solid var(--border-soft); padding: 0 10px; overflow-x: auto; gap: 4px; }
+    .tab-btn {
+      border: 0; background: transparent; color: var(--muted);
+      font: 700 12.5px 'Inter', sans-serif; padding: 10px 12px; cursor: pointer;
+      border-bottom: 2.5px solid transparent; white-space: nowrap; display: inline-flex; gap: 6px; align-items: center;
+    }
+    .tab-btn.active { color: var(--green); border-bottom-color: var(--green); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th { text-align: left; padding: 8px 12px; font-size: 10.5px; font-weight: 800; text-transform: uppercase; color: var(--muted); background: #F8FAFC; border-bottom: 1px solid var(--border); }
+    td { padding: 8px 12px; border-bottom: 1px solid var(--border-soft); }
+    .empty-msg { padding: 20px; text-align: center; color: var(--muted); font-size: 12.5px; }
+
+    /* ===== MODALS ===== */
+    .mb {
+      position: fixed; inset: 0; background: rgba(15,23,42,.58); z-index: 90;
+      display: none; align-items: center; justify-content: center; padding: 12px;
+    }
+    .mb.open { display: flex; }
+    .modal {
+      background: #FFF; border-radius: 15px; width: 100%; max-width: 490px;
+      max-height: 92vh; overflow-y: auto; border: 1px solid var(--border);
+      box-shadow: 0 24px 48px rgba(15,23,42,.3);
+    }
+    .mhead { padding: 12px 15px; border-bottom: 1px solid var(--border-soft); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .mhead h3 { margin: 0; font-size: 15px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
+    .mbody { padding: 13px 15px; display: flex; flex-direction: column; gap: 10px; }
+    .mfoot { padding: 10px 15px; border-top: 1px solid var(--border-soft); display: flex; justify-content: flex-end; gap: 7px; flex-wrap: wrap; }
+    .mx { border: 0; background: #F1F5F9; width: 28px; height: 28px; border-radius: 8px; font-size: 18px; cursor: pointer; font-weight: 700; }
+    .fgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .field label { display: block; font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 3px; }
+    .field input, .field select, .field textarea {
+      width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px;
+      font: 600 12.5px 'Inter', sans-serif;
+    }
+    .summary-strip {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      background: #F0FDF9; border: 1px solid #A7E3CA; border-radius: 10px; padding: 9px;
+      text-align: center;
+    }
+    .summary-strip .k { font-size: 10px; font-weight: 700; color: #065F46; text-transform: uppercase; }
+    .summary-strip .v { font-size: 14px; font-weight: 800; color: #0F172A; margin-top: 2px; }
+    .confirm-box {
+      display: flex; align-items: flex-start; gap: 8px;
+      background: var(--amber-bg); border: 1px solid #FCD34D; border-radius: 10px; padding: 9px 11px;
+      font-size: 12.5px; font-weight: 700; color: #78350F; cursor: pointer;
+    }
+    .confirm-box input { width: 17px; height: 17px; accent-color: var(--green); margin-top: 1px; flex-shrink: 0; }
+    .stepper {
+      display: flex; align-items: center; justify-content: space-between;
+      background: #F8FAFC; border: 1px solid var(--border); border-radius: 10px; padding: 8px 11px;
+    }
+    .chk-list {
+      display: flex; flex-direction: column; gap: 5px;
+      background: #F8FAFC; border: 1px solid var(--border-soft); border-radius: 9px; padding: 8px 10px;
+    }
+    .chk-list label { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .chk-list input { width: 15px; height: 15px; accent-color: var(--green); }
+    .fail-panel {
+      background: var(--amber-bg); border: 1px solid #FDE68A; border-radius: 10px; padding: 9px 11px;
+      display: flex; flex-direction: column; gap: 7px;
+    }
+
+    /* ===== TOAST ===== */
+    .toasts { position: fixed; bottom: 14px; right: 14px; z-index: 120; display: flex; flex-direction: column; gap: 6px; max-width: 340px; }
+    .toast {
+      background: #0F172A; color: #FFF; padding: 9px 12px; border-radius: 10px;
+      font-size: 12px; font-weight: 700; border-left: 4px solid var(--green);
+      box-shadow: 0 8px 20px rgba(0,0,0,.22);
+    }
+    .toast.err { border-left-color: var(--red); }
+    .toast.warn { border-left-color: var(--amber); }
+
+    @media (max-width: 640px) {
+      .tunnel-frame { grid-template-columns: 50px 1fr 50px; }
+      .door-label { font-size: 9px; }
+      .door-arrow { font-size: 15px; }
+      :root { --trolley-w: 148px; --u-wall-h: 56px; --wheel-sz: 14px; }
+      .pending-grid { grid-template-columns: 1fr 1fr; }
+      .summary-strip { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- SLIM SIMULATOR BAR -->
+  <div class="sim-bar">
+    <div class="sim-inner">
+      <div class="sim-grp">
+        <span class="sim-tag">● MÔ PHỎNG</span>
+        <div class="seg" id="speedSeg">
+          <button data-speed="1">1x</button>
+          <button data-speed="60" class="active">60x</button>
+          <button data-speed="300">300x</button>
+        </div>
+        <button class="sbtn teal" id="btnFF">⏭ +1 thùng</button>
+        <button class="sbtn" id="btnTestEmpty" title="Đẩy thử 1 thùng trống ra cửa để xem khay Chờ gán kiện">🧪 Test thùng trống</button>
+        <button class="sbtn amber" id="btnParams">⚙ Chế độ sấy</button>
+      </div>
+      <div class="sim-grp">
+        <div class="seg" id="roleSeg">
+          <button data-role="operator" class="active">Trực ca</button>
+          <button data-role="viewer">Chỉ xem</button>
+          <button data-role="admin">Admin</button>
+        </div>
+        <button class="sbtn" id="btnReset">↺</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div id="bannerHost"></div>
+
+    <!-- COMPACT HEADER -->
+    <section class="card hud">
+      <div class="hud-left">
+        <div class="hud-title">
+          <span class="status-dot" id="statusDot"></span>
+          <span>LÒ SẤY MỦ TẠP</span>
+          <span class="badge mono" id="shiftBadge">Ca 1</span>
+        </div>
+        <span class="led-clock mono" id="clockLed">--:--:--</span>
+        <span class="hud-chip fire mono" id="paramChip">🔥 115° / 112° · 9.5p/thùng</span>
+        <span class="hud-chip mono" id="timePairChip">VH — · TĐ —</span>
+        <span class="hud-chip" id="opChip">👤 Nguyễn Văn An</span>
+      </div>
+      <div class="hud-right" id="hudActions"></div>
+    </section>
+
+    <!-- TUNNEL DRYER REALTIME -->
+    <section class="dryer-card" id="dryerCard">
+      <div class="dryer-topbar">
+        <div class="next-pill" id="nextPill"></div>
+        <div class="view-toggle" id="viewSeg">
+          <button data-view="closeup" class="active">Cận cảnh</button>
+          <button data-view="overview">Toàn lò 30 thùng</button>
+        </div>
+      </div>
+
+      <div class="dryer-stage">
+        <div class="chimney-row">
+          <div class="chimney"><span class="steam"></span><span class="steam s2"></span><span class="steam s3"></span></div>
+          <div class="chimney"><span class="steam"></span><span class="steam s2"></span><span class="steam s3"></span></div>
+        </div>
+
+        <div class="tunnel-frame">
+          <!-- LEFT: EXIT DOOR -->
+          <div class="tunnel-door exit">
+            <div class="door-lamp"></div>
+            <div class="door-arrow">←</div>
+            <div class="door-label">CỬA<br>RA LÒ</div>
+          </div>
+
+          <!-- INTERIOR -->
+          <div class="tunnel-interior" id="tunnelScroll">
+            <div class="burner-strip">
+              <div class="burner-box">BUỒNG ĐỐT 2 (RA) <span class="led-temp mono" id="ledT2">112°C</span></div>
+              <div class="burner-box">BUỒNG ĐỐT 1 (VÀO) <span class="led-temp mono" id="ledT1">115°C</span></div>
+            </div>
+
+            <div class="track-viewport" id="trackViewport">
+              <div class="flow-arrows">← ← ← ← ← ← ← ← ← ← ← ← ← ←</div>
+              <div class="trolley-track" id="trolleyTrack"></div>
+              <div class="steel-rail"></div>
+            </div>
+          </div>
+
+          <!-- RIGHT: FEED DOOR -->
+          <div class="tunnel-door feed">
+            <div class="door-lamp"></div>
+            <div class="door-arrow">←</div>
+            <div class="door-label">ĐẦU<br>NẠP</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mini-legend">
+        <div class="lg">
+          <span><i style="background:#B5977B"></i>Mới vào</span>
+          <span><i style="background:#94735D"></i>Đang sấy</span>
+          <span><i style="background:#7A5C4E"></i>Sắp ra</span>
+          <span><i style="background:#F97316"></i>&gt;15b (Ca phả)</span>
+          <span><i style="background:#DC2626"></i>Kiện Đỏ</span>
+          <span><i style="background:#7C3AED"></i>Ngoại lệ</span>
+          <span><i style="background:#1E293B;border:1px dashed #64748B"></i>Trống</span>
+        </div>
+        <span>Tuần tự <strong>#01→#30</strong> · Để lại <strong>30 thùng</strong> cho ca sau · Max <strong>18b</strong></span>
+      </div>
+    </section>
+
+    <!-- ALWAYS-VISIBLE: EXITED UNASSIGNED BOXES (aligned below Exit Door) -->
+    <div id="unassignedHost"></div>
+
+    <!-- RED QC GATE -->
+    <div id="qcGateHost"></div>
+
+    <!-- PENDING DRAFTS (<= 8) -->
+    <section class="card">
+      <div class="panel-head">
+        <h2>📦 Hàng chờ kiện <span class="badge mono" id="pendBadge">4 / 8</span> <span class="badge blue" style="font-weight:700">Gán tuần tự nhỏ → lớn</span></h2>
+        <button class="btn sm primary" id="btnScan">+ Quét</button>
+      </div>
+      <div class="pending-grid" id="pendingGrid"></div>
+    </section>
+
+    <!-- COMPACT F05, LOGS & SKILL EVALUATION (>15b) -->
+    <section class="card">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="f05">F05 Ra lò <span class="badge mono" id="f05Cnt">0</span></button>
+        <button class="tab-btn" data-tab="skill">🏆 Tay nghề Phả (&gt;15b) <span class="badge mono" id="skillCnt">0</span></button>
+        <button class="tab-btn" data-tab="events">Nhật ký <span class="badge mono" id="evCnt">0</span></button>
+      </div>
+      <div id="tabBody"></div>
+    </section>
+  </div>
+
+  <!-- MODAL: BOX INSPECTOR -->
+  <div class="mb" id="modalBox">
+    <div class="modal">
+      <div class="mhead">
+        <h3>🛠 Thùng <span class="mono" id="mbNum">#02</span> <span class="badge blue mono" id="mbTime"></span></h3>
+        <button class="mx" data-close="modalBox">&times;</button>
+      </div>
+      <div class="mbody" id="mbBody"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: KIEN BOX ALLOCATION EDITOR -->
+  <div class="mb" id="modalKien">
+    <div class="modal">
+      <div class="mhead">
+        <h3>📦 Phân bổ thùng: <span id="mkTitle">2299 A</span></h3>
+        <button class="mx" data-close="modalKien">&times;</button>
+      </div>
+      <div class="mbody" id="mkBody"></div>
+      <div class="mfoot">
+        <button class="btn primary" data-close="modalKien">Xong</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: START AUTO (now() default, all editable + required confirm) -->
+  <div class="mb" id="modalStart">
+    <div class="modal">
+      <div class="mhead">
+        <h3>▶ Chạy tự động — Xác nhận mốc giờ</h3>
+        <button class="mx" data-close="modalStart">&times;</button>
+      </div>
+      <div class="mbody">
+        <div class="fgrid">
+          <div class="field">
+            <label>Giờ chạy tự động t0 (mặc định now())</label>
+            <input type="time" id="inpTd">
+          </div>
+          <div class="field">
+            <label>Giờ ra lò #01 (= now() + t sấy)</label>
+            <input type="text" id="inpOutFirst" class="mono" readonly style="background:#F0FDF9;color:#065F46;border-color:#A7E3CA;font-weight:800">
+          </div>
+        </div>
+
+        <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:700;cursor:pointer;background:#F8FAFC;padding:8px 10px;border-radius:9px;border:1px solid var(--border-soft)">
+          <input type="checkbox" id="chkHot" style="width:16px;height:16px;accent-color:var(--green)">
+          Lò đang nóng từ ca trước (Ca 2 / Ca 3)
+        </label>
+
+        <div class="field" id="vhField">
+          <label>Giờ vận hành / đốt lò (gợi ý now() − 60 phút, sửa được)</label>
+          <input type="time" id="inpVh">
+        </div>
+
+        <div class="summary-strip mono">
+          <div><div class="k">Vận hành lò</div><div class="v" id="sumVh">—</div></div>
+          <div><div class="k">Chạy tự động (t0)</div><div class="v" id="sumTd">—</div></div>
+          <div><div class="k">Ra lò Thùng #01</div><div class="v" id="sumOut1" style="color:var(--green)">—</div></div>
+        </div>
+
+        <label class="confirm-box">
+          <input type="checkbox" id="chkConfirmStart">
+          <span>Tôi đã kiểm tra chính xác các mốc giờ trên và xác nhận bắt đầu chạy lò tự động.</span>
+        </label>
+      </div>
+      <div class="mfoot">
+        <button class="btn" data-close="modalStart">Hủy</button>
+        <button class="btn primary" id="btnDoStart" disabled>✓ Xác nhận &amp; Lưu chạy tự động</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: STOP (with optional Equipment filter by Line & Equipment) -->
+  <div class="mb" id="modalStop">
+    <div class="modal">
+      <div class="mhead">
+        <h3>⏸ Ngưng lò (STOP)</h3>
+        <button class="mx" data-close="modalStop">&times;</button>
+      </div>
+      <div class="mbody">
+        <div class="hud-chip stop mono" id="stopPreview">Tại #01 · --:--:--</div>
+        <div class="field">
+          <label>Lý do ngưng lò</label>
+          <select id="selStop">
+            <option>Hư máy / sự cố cơ điện</option>
+            <option>Mất điện</option>
+            <option>Chờ nguyên liệu</option>
+            <option>Lỗi chất lượng nhiều bành</option>
+            <option>Đổi chủng loại / vệ sinh</option>
+            <option>Khác</option>
+          </select>
+        </div>
+
+        <div style="background:#FFF8F8;border:1px solid #FECACA;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px">
+          <div style="font-size:11.5px;font-weight:800;color:#991B1B">🛠 Thiết bị hư hỏng (không bắt buộc)</div>
+          <div class="fgrid">
+            <div class="field">
+              <label>Lọc theo dây chuyền</label>
+              <select id="selStopLine"></select>
+            </div>
+            <div class="field">
+              <label>Tìm nhanh tên thiết bị</label>
+              <input type="text" id="inpStopEqSearch" placeholder="VD: đầu đốt, cán, xích...">
+            </div>
+          </div>
+          <div class="field">
+            <label>Chọn thiết bị</label>
+            <select id="selStopEquip"></select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Ghi chú</label>
+          <input type="text" id="inpStopNote" placeholder="Mô tả sự cố (tùy chọn)...">
+        </div>
+      </div>
+      <div class="mfoot">
+        <button class="btn" data-close="modalStop">Hủy</button>
+        <button class="btn danger" id="btnDoStop">⏸ Xác nhận STOP</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PROCESS PARAMS -->
+  <div class="mb" id="modalParams">
+    <div class="modal">
+      <div class="mhead">
+        <h3>⚙ Chế độ sấy (Kiểm soát quá trình)</h3>
+        <button class="mx" data-close="modalParams">&times;</button>
+      </div>
+      <div class="mbody">
+        <div class="fgrid">
+          <div class="field"><label>Đầu 1 (°C)</label><input type="number" id="inpT1"></div>
+          <div class="field"><label>Đầu 2 (°C)</label><input type="number" id="inpT2"></div>
+          <div class="field"><label>T.gian sấy (phút/thùng)</label><input type="number" step="0.1" min="1" id="inpDry"></div>
+          <div class="field"><label>Công suất (t/h)</label><input type="number" step="0.1" min="0.1" id="inpCap"></div>
+        </div>
+      </div>
+      <div class="mfoot">
+        <button class="btn" data-close="modalParams">Hủy</button>
+        <button class="btn primary" id="btnDoParams">Áp dụng ngay</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: SCAN -->
+  <div class="mb" id="modalScan">
+    <div class="modal">
+      <div class="mhead">
+        <h3>+ Quét kiện mới</h3>
+        <button class="mx" data-close="modalScan">&times;</button>
+      </div>
+      <div class="mbody">
+        <div class="fgrid">
+          <div class="field"><label>Mã lô</label><input type="text" id="inpLo"></div>
+          <div class="field"><label>Kiện</label><select id="selKien"><option>A</option><option>B</option><option>C</option><option>D</option></select></div>
+          <div class="field"><label>Số bành</label><input type="number" min="1" max="36" id="inpBanh" value="36"></div>
+          <div class="field"><label>Ghi chú</label><input type="text" id="inpNote" placeholder="Tùy chọn"></div>
+        </div>
+      </div>
+      <div class="mfoot">
+        <button class="btn" data-close="modalScan">Hủy</button>
+        <button class="btn primary" id="btnDoScan">+ Thêm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: HANDOVER -->
+  <div class="mb" id="modalHandover">
+    <div class="modal">
+      <div class="mhead">
+        <h3>🔄 Giao ca</h3>
+        <button class="mx" data-close="modalHandover">&times;</button>
+      </div>
+      <div class="mbody" id="hoBody"></div>
+      <div class="mfoot">
+        <button class="btn" data-close="modalHandover">Hủy</button>
+        <button class="btn navy" id="btnDoHo">Chốt &amp; Mở ca mới (#01)</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toastHost"></div>
+
+  <script>
+  (() => {
+    "use strict";
+
+    const DRYER_CFG = {
+      name: "Lò sấy Mủ tạp",
+      boxCount: 30,
+      defaultBanh: 14,
+      normalMaxBanh: 15,
+      maxBanh: 18,
+      maxPending: 8,
+      qcCycle: 4,
+      lotSuffix: "cs/26",
+      params: { t1: 115, t2: 112, dryMin: 9.5, capacity: 3.1 }
+    };
+
+    // Each shift leaves `boxCount` (30) boxes in the oven for the next shift.
+    // Boxes #01..#30 exiting during current shift were spread ("phả") by the PREVIOUS shift.
+    // Boxes #31+ were spread by the CURRENT shift.
+    function getCaPha(boxNo, shiftNo, boxCount = DRYER_CFG.boxCount) {
+      if (boxNo <= boxCount) {
+        if (shiftNo <= 1) return { label: "Ca 3 (hôm qua)", isPrev: true };
+        return { label: `Ca ${shiftNo - 1} (ca trước)`, isPrev: true };
+      }
+      return { label: `Ca ${shiftNo} (hiện tại)`, isPrev: false };
+    }
+
+    // Mock equipment catalog mirroring maintenance assets filtered by line
+    const EQUIP_LINES = ["Tất cả", "Mủ tạp", "Mủ nước", "Dùng chung - Cơ điện"];
+    const EQUIPMENT_LIST = [
+      { id: "MT-01", line: "Mủ tạp", name: "Máy xé thô" },
+      { id: "MT-02", line: "Mủ tạp", name: "Máy cán 1–3" },
+      { id: "MT-03", line: "Mủ tạp", name: "Máy cán 4–7" },
+      { id: "MT-04", line: "Mủ tạp", name: "Máy băm tinh" },
+      { id: "MT-05", line: "Mủ tạp", name: "Băng tải cấp liệu lò" },
+      { id: "MT-06", line: "Mủ tạp", name: "Lò sấy Mủ tạp (thân lò)" },
+      { id: "MT-07", line: "Mủ tạp", name: "Đầu đốt buồng 1" },
+      { id: "MT-08", line: "Mủ tạp", name: "Đầu đốt buồng 2" },
+      { id: "MT-09", line: "Mủ tạp", name: "Xích kéo / ty đẩy thùng lò sấy" },
+      { id: "MT-10", line: "Mủ tạp", name: "Máy ép bành Mủ tạp" },
+      { id: "MT-11", line: "Mủ tạp", name: "Máy dò kim loại Mủ tạp" },
+      { id: "MT-12", line: "Mủ tạp", name: "Cân điện tử đóng kiện" },
+      { id: "MN-01", line: "Mủ nước", name: "Máy cán kéo Mủ nước" },
+      { id: "MN-02", line: "Mủ nước", name: "Lò sấy Mủ nước" },
+      { id: "MN-03", line: "Mủ nước", name: "Máy ép bành Mủ nước" },
+      { id: "CD-01", line: "Dùng chung - Cơ điện", name: "Trạm cấp điện / tủ MSB" },
+      { id: "CD-02", line: "Dùng chung - Cơ điện", name: "Máy nén khí trung tâm" },
+      { id: "CD-03", line: "Dùng chung - Cơ điện", name: "Trạm bơm cấp nước" }
+    ];
+
+    const LETTERS = ["A", "B", "C", "D"];
+    const pad2 = n => String(n).padStart(2, "0");
+    const padBox = n => `#${pad2(n)}`;
+    const shortLo = s => String(s || "").replace(/cs\/26$/i, "");
+    const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+
+    function nowMs() { return Date.now(); }
+    function fmtT(ms, sec = false) {
+      if (ms == null || Number.isNaN(ms)) return "—";
+      const d = new Date(ms);
+      return sec ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}` : `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+    function fmtDur(ms) {
+      const s = Math.max(0, Math.floor(ms / 1000));
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+      return h > 0 ? `${pad2(h)}:${pad2(m)}:${pad2(r)}` : `${pad2(m)}:${pad2(r)}`;
+    }
+    function parseHHMM(hhmm, refMs) {
+      const [h, m] = String(hhmm || "00:00").split(":").map(Number);
+      const d = new Date(refMs);
+      d.setHours(Number.isFinite(h) ? h : 0, Number.isFinite(m) ? m : 0, 0, 0);
+      return d.getTime();
+    }
+    function getEquipById(id) {
+      return EQUIPMENT_LIST.find(e => e.id === id) || null;
+    }
+
+    // Crumb rubber tone: right/feed (light tan) -> mid (warm caramel) -> left/exit (rich brown matching sketch #856B5E)
+    function crumbColor(idxFromExit, boxCount) {
+      const t = Math.max(0, Math.min(1, idxFromExit / Math.max(1, boxCount - 1)));
+      const r = Math.round(126 + (192 - 126) * t);
+      const g = Math.round(96 + (158 - 96) * t);
+      const b = Math.round(82 + (125 - 82) * t);
+      return `rgb(${r},${g},${b})`;
+    }
+    function trigText(t) {
+      return t === "shift_start" ? "Đầu ca" : t === "lot_cycle" ? "Chu kỳ 4 kiện" : t === "after_stop" ? "Sau Stop" : "Định kỳ";
+    }
+
+    // ===== STATE =====
+    let state;
+    let role = "operator";
+    let speed = 60;
+    let viewMode = "closeup";
+    let activeTab = "f05";
+    let openBoxNo = null;
+    let openKienId = null;
+    let lastPerf = performance.now();
+    let startModalVhTouched = false;
+    let startModalRefMs = nowMs();
+
+    function initState() {
+      const cfg = JSON.parse(JSON.stringify(DRYER_CFG));
+      const t0 = nowMs();
+      const s = {
+        cfg,
+        shiftNo: 1,
+        operatorName: "Nguyễn Văn An",
+        opIsSelf: true,
+        status: "idle", // idle | running | paused
+        simNowMs: t0,
+        vanHanhMs: null,
+        alreadyHot: false,
+        tuDongMs: null,
+        pausedAtMs: null,
+        totalPausedMs: 0,
+        lastStopBox: null,
+        lastStopReason: "",
+        lastStopLine: "Mủ tạp",
+        lastStopEquipId: "",
+        lastStopNote: "",
+        currentBoxNo: 1,
+        currentBoxStartMs: t0,
+        currentBoxDurationMs: cfg.params.dryMin * 60000,
+        currentBoxTargetOutMs: t0 + cfg.params.dryMin * 60000,
+        nextSeq: 5,
+        nextLot: 2300,
+        nextLetIdx: 0,
+        boxes: {},
+        pending: [
+          { id: "d1", maLo: "2299cs/26", kien: "A", soBanh: 29, note: "Đã có 7b", afterStopForced: false },
+          { id: "d2", maLo: "2299cs/26", kien: "B", soBanh: 36, note: "", afterStopForced: false },
+          { id: "d3", maLo: "2299cs/26", kien: "C", soBanh: 36, note: "", afterStopForced: false },
+          { id: "d4", maLo: "2299cs/26", kien: "D", soBanh: 36, note: "", afterStopForced: false }
+        ],
+        sent: [],
+        unassignedExited: [],
+        events: [],
+        qcForm: { metalOk: false, scaleOk: false, dryingOk: false, t1: cfg.params.t1, t2: cfg.params.t2, time: cfg.params.dryMin }
+      };
+      recompute(s);
+      return s;
+    }
+
+    function ensureBox(s, bn) {
+      if (!s.boxes[bn]) {
+        s.boxes[bn] = {
+          boxNo: bn,
+          capacity: s.cfg.defaultBanh,
+          exited: false,
+          actualOutMs: null,
+          exceptionSlices: [],
+          slices: [],
+          qc: { metalOk: true, cutOk: true, weightOk: true, failCount: 0, failNote: "" }
+        };
+      }
+      return s.boxes[bn];
+    }
+
+    const canEdit = () => role === "admin" || (role === "operator" && state.opIsSelf);
+
+    function toast(msg, kind = "ok") {
+      const host = document.getElementById("toastHost");
+      const el = document.createElement("div");
+      el.className = `toast ${kind === "err" ? "err" : kind === "warn" ? "warn" : ""}`;
+      el.textContent = msg;
+      host.appendChild(el);
+      setTimeout(() => el.remove(), 3000);
+    }
+
+    function expOut(s, bn) {
+      const bx = s.boxes[bn];
+      if (bx && bx.exited && bx.actualOutMs != null) return bx.actualOutMs;
+      if (s.status === "idle") return nowMs() + bn * s.cfg.params.dryMin * 60000;
+      const pShift = s.status === "paused" && s.pausedAtMs != null ? s.simNowMs - s.pausedAtMs : 0;
+      if (bn < s.currentBoxNo) return s.currentBoxTargetOutMs + pShift;
+      return s.currentBoxTargetOutMs + (bn - s.currentBoxNo) * s.cfg.params.dryMin * 60000 + pShift;
+    }
+
+    function recomputeQc(s) {
+      let since = 0;
+      const seq = [
+        ...s.sent.filter(x => !x.isEx).map(x => ({ kind: "s", o: x })),
+        ...s.pending.map(x => ({ kind: "p", o: x }))
+      ];
+      seq.forEach((it, idx) => {
+        const o = it.o;
+        if (it.kind === "s") { since = o.qcRequired ? 0 : since + 1; return; }
+        if (o.waitingQc) { o.qcRequired = true; o.cyclePos = 0; since = 0; return; }
+        if (idx === 0) {
+          o.qcRequired = true; o.qcTrigger = "shift_start"; o.cyclePos = 0; since = 0;
+        } else if (o.afterStopForced) {
+          o.qcRequired = true; o.qcTrigger = "after_stop"; o.cyclePos = 0; since = 0;
+        } else {
+          since++;
+          if (since >= s.cfg.qcCycle) {
+            o.qcRequired = true; o.qcTrigger = "lot_cycle"; o.cyclePos = s.cfg.qcCycle; since = 0;
+          } else {
+            o.qcRequired = false; o.qcTrigger = null; o.cyclePos = since;
+          }
+        }
+      });
+    }
+
+    function recompute(s) {
+      recomputeQc(s);
+      const maxB = s.currentBoxNo + s.cfg.boxCount + 12;
+      for (let b = 1; b <= maxB; b++) {
+        const bx = ensureBox(s, b);
+        if (!bx.exited) bx.slices = [];
+      }
+      const active = s.pending.filter(d => !d.waitingQc);
+      active.forEach(d => { d.rem = d.soBanh; d.tu = null; d.den = null; d.outMs = null; d.slicePlan = []; d.hasExitedSlice = false; });
+
+      for (let b = 1; b < s.currentBoxNo; b++) {
+        const bx = s.boxes[b];
+        if (!bx) continue;
+        for (const sl of bx.slices) {
+          if (sl.isEx) continue;
+          const d = active.find(x => x.id === sl.draftId);
+          if (d) {
+            d.rem = Math.max(0, d.rem - sl.banh);
+            d.tu = d.tu == null ? b : Math.min(d.tu, b);
+            d.den = d.den == null ? b : Math.max(d.den, b);
+            d.hasExitedSlice = true;
+            d.slicePlan.push({ boxNo: b, banh: sl.banh, cap: bx.capacity, exited: true, isOver: bx.capacity > s.cfg.normalMaxBanh });
+          }
+        }
+      }
+
+      const avail = {};
+      for (let b = s.currentBoxNo; b <= maxB; b++) {
+        const bx = ensureBox(s, b);
+        const exSum = bx.exceptionSlices.reduce((a, e) => a + e.banh, 0);
+        avail[b] = Math.max(0, bx.capacity - exSum);
+      }
+
+      let cur = s.currentBoxNo;
+      for (const d of active) {
+        while (d.rem > 0 && cur <= maxB) {
+          if (avail[cur] <= 0) { cur++; continue; }
+          const bxCur = ensureBox(s, cur);
+          const take = Math.min(d.rem, avail[cur]);
+          bxCur.slices.push({
+            draftId: d.id, maLo: d.maLo, kien: d.kien, banh: take,
+            isEx: false, isEnd: (d.rem - take === 0), qcRed: d.qcRequired
+          });
+          d.rem -= take;
+          avail[cur] -= take;
+          d.tu = d.tu == null ? cur : Math.min(d.tu, cur);
+          d.den = d.den == null ? cur : Math.max(d.den, cur);
+          d.slicePlan.push({ boxNo: cur, banh: take, cap: bxCur.capacity, exited: false, isOver: bxCur.capacity > s.cfg.normalMaxBanh });
+          if (d.rem === 0) d.outMs = expOut(s, cur);
+          if (avail[cur] <= 0) cur++;
+        }
+      }
+
+      for (let b = s.currentBoxNo; b <= maxB; b++) {
+        const bx = ensureBox(s, b);
+        for (const ex of bx.exceptionSlices) {
+          bx.slices.push({ draftId: ex.id, maLo: ex.maLo, kien: "NL", banh: ex.banh, isEx: true, isEnd: true, qcRed: false });
+        }
+      }
+      s.pending.forEach(d => { if (d.waitingQc) d.outMs = d.waitExitMs; });
+    }
+
+    function commitDraft(s, d, quetMs, qcInfo) {
+      const fails = [];
+      for (let b = d.tu || 0; b <= (d.den || 0); b++) {
+        const bx = s.boxes[b];
+        if (bx && bx.qc.failCount > 0) fails.push(`${padBox(b)}:${bx.qc.failCount}b`);
+      }
+      s.sent.unshift({
+        id: "h_" + d.id, maLo: d.maLo, kien: d.kien, soBanh: d.soBanh,
+        tu: d.tu, den: d.den, quetMs, isEx: false,
+        qcRequired: d.qcRequired, qcTrigger: d.qcTrigger, qcInfo, failText: fails.join(", ")
+      });
+      s.pending = s.pending.filter(x => x.id !== d.id);
+    }
+
+    function exitFrontBox(s) {
+      const bn = s.currentBoxNo;
+      const bx = ensureBox(s, bn);
+      const outMs = s.currentBoxTargetOutMs;
+      bx.exited = true;
+      bx.actualOutMs = outMs;
+
+      const mains = bx.slices.filter(x => !x.isEx);
+      const exs = bx.slices.filter(x => x.isEx);
+
+      exs.forEach(ex => {
+        s.sent.unshift({
+          id: "hx_" + ex.draftId, maLo: ex.maLo, kien: "NL", soBanh: ex.banh,
+          tu: bn, den: bn, quetMs: outMs, isEx: true, qcRequired: false, failText: `Ngoại lệ ${padBox(bn)}`
+        });
+      });
+
+      if (!mains.length && !exs.length) {
+        s.unassignedExited.push({ boxNo: bn, actualOutMs: outMs });
+        if (s.unassignedExited.length >= 3) toast(`🚨 ${s.unassignedExited.length} thùng trống đã ra lò chưa gán!`, "err");
+      }
+
+      mains.forEach(sl => {
+        if (!sl.isEnd) return;
+        const d = s.pending.find(x => x.id === sl.draftId);
+        if (!d) return;
+        if (d.qcRequired && !d.waitingQc) {
+          d.waitingQc = true;
+          d.waitExitMs = outMs;
+          s.qcForm = { metalOk: false, scaleOk: false, dryingOk: false, t1: s.cfg.params.t1, t2: s.cfg.params.t2, time: s.cfg.params.dryMin };
+          s.events.unshift({ ms: outMs, type: "qc", txt: `Kiện ĐỎ ${shortLo(d.maLo)}-${d.kien} dừng cổng (${trigText(d.qcTrigger)})` });
+          toast(`🔴 Kiện ĐỎ ${shortLo(d.maLo)}-${d.kien} chờ kiểm tra TB`, "err");
+        } else if (!d.waitingQc) {
+          commitDraft(s, d, outMs, null);
+          s.events.unshift({ ms: outMs, type: "send", txt: `Tự gửi ${shortLo(d.maLo)}-${d.kien} (${d.soBanh}b) · ${padBox(bn)}` });
+          toast(`✓ Gửi ${shortLo(d.maLo)}-${d.kien} (${fmtT(outMs)})`);
+        }
+      });
+
+      const prev = s.currentBoxTargetOutMs;
+      s.currentBoxNo += 1;
+      s.currentBoxStartMs = prev;
+      s.currentBoxDurationMs = s.cfg.params.dryMin * 60000;
+      s.currentBoxTargetOutMs = prev + s.currentBoxDurationMs;
+      recompute(s);
+    }
+
+    // ===== 60FPS MOTION LOOP =====
+    function getBoxStepPx() {
+      const card = document.getElementById("dryerCard");
+      const st = getComputedStyle(card);
+      return (parseFloat(st.getPropertyValue("--trolley-w")) || 176) + (parseFloat(st.getPropertyValue("--trolley-gap")) || 2);
+    }
+
+    function applyMotionFrame() {
+      const track = document.getElementById("trolleyTrack");
+      if (!track) return;
+      let progress = 0;
+      if (state.status === "running") {
+        progress = Math.max(0, Math.min(1, (state.simNowMs - state.currentBoxStartMs) / Math.max(1, state.currentBoxDurationMs)));
+      } else if (state.status === "paused" && state.pausedAtMs != null) {
+        progress = Math.max(0, Math.min(1, (state.pausedAtMs - state.currentBoxStartMs) / Math.max(1, state.currentBoxDurationMs)));
+      }
+      track.style.transform = `translate3d(${(-progress * getBoxStepPx()).toFixed(2)}px, 0, 0)`;
+
+      const deg = (-progress * 360).toFixed(1);
+      const wheels = track.querySelectorAll(".u-wheel");
+      for (let i = 0; i < wheels.length; i++) wheels[i].style.transform = `rotate(${deg}deg)`;
+
+      const clk = document.getElementById("clockLed");
+      if (clk) clk.textContent = fmtT(state.status === "idle" ? nowMs() : state.simNowMs, true);
+      const fill = document.getElementById("nextFill");
+      if (fill) fill.style.width = `${(progress * 100).toFixed(1)}%`;
+      const cd = document.getElementById("nextCd");
+      if (cd) {
+        cd.textContent = state.status === "running" ? fmtDur(state.currentBoxTargetOutMs - state.simNowMs)
+          : state.status === "paused" ? "DỪNG" : `${state.cfg.params.dryMin}:00`;
+      }
+      const sd = document.getElementById("stopDurLive");
+      if (sd && state.status === "paused" && state.pausedAtMs != null) {
+        sd.textContent = fmtDur(state.simNowMs - state.pausedAtMs);
+      }
+    }
+
+    function loop() {
+      const now = performance.now();
+      const dt = Math.min(200, now - lastPerf);
+      lastPerf = now;
+      if (state.status === "running" || state.status === "paused") {
+        state.simNowMs += dt * speed;
+        if (state.status === "running") {
+          let exitedAny = false, guard = 0;
+          while (state.simNowMs >= state.currentBoxTargetOutMs && guard < 8) {
+            exitFrontBox(state);
+            exitedAny = true; guard++;
+          }
+          if (exitedAny) renderAll();
+        }
+      } else {
+        state.simNowMs = nowMs();
+      }
+      applyMotionFrame();
+      requestAnimationFrame(loop);
+    }
+
+    // ===== RENDERING =====
+    function renderAll() {
+      recompute(state);
+      renderToolbar();
+      renderBanners();
+      renderHud();
+      renderDryer();
+      renderUnassigned();
+      renderQcGate();
+      renderPending();
+      renderTabs();
+      applyMotionFrame();
+    }
+
+    function renderToolbar() {
+      document.querySelectorAll("#speedSeg button").forEach(b => b.classList.toggle("active", Number(b.dataset.speed) === speed));
+      document.querySelectorAll("#roleSeg button").forEach(b => b.classList.toggle("active", b.dataset.role === role));
+    }
+
+    function equipOptionsHtml(lineFilter, selectedId, search = "") {
+      const q = search.trim().toLowerCase();
+      const list = EQUIPMENT_LIST.filter(e => {
+        if (lineFilter && lineFilter !== "Tất cả" && e.line !== lineFilter) return false;
+        if (q && !(`${e.id} ${e.name} ${e.line}`).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      return `<option value="">-- Không chọn thiết bị --</option>` + list.map(e =>
+        `<option value="${e.id}" ${e.id === selectedId ? "selected" : ""}>[${e.line}] ${e.id} — ${esc(e.name)}</option>`
+      ).join("");
+    }
+
+    function renderBanners() {
+      const host = document.getElementById("bannerHost");
+      const out = [];
+      if (role === "viewer") {
+        out.push(`<div class="banner ro"><span>👁 Chỉ xem — Quyền điều khiển: ${esc(state.operatorName)}</span><span class="badge blue">Read-Only</span></div>`);
+      } else if (role === "admin" && !state.opIsSelf) {
+        out.push(`<div class="banner adm"><span>🛡 Admin</span><button class="btn sm navy" onclick="window.__takeOver()">Tiếp quản</button></div>`);
+      }
+      if (state.status === "paused") {
+        const eq = getEquipById(state.lastStopEquipId);
+        const ed = canEdit();
+        out.push(`
+          <div class="banner stop">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span>⏸ NGƯNG LÒ ${padBox(state.lastStopBox || state.currentBoxNo)} · ${esc(state.lastStopReason)} · <span class="mono" id="stopDurLive">${fmtDur(state.simNowMs - state.pausedAtMs)}</span></span>
+              ${eq ? `<span class="badge red">🛠 ${esc(eq.id)} — ${esc(eq.name)} (${esc(eq.line)})</span>` : `<span class="badge amber">Chưa chọn TB hư</span>`}
+            </div>
+            <button class="btn sm primary" ${!ed ? "disabled" : ""} onclick="window.__play()">▶ PLAY</button>
+            <div class="stop-equip-bar">
+              <span>Thiết bị hư (tùy chọn):</span>
+              <select ${!ed ? "disabled" : ""} onchange="window.__bannerStopLine(this.value)">
+                ${EQUIP_LINES.map(l => `<option value="${l}" ${l === state.lastStopLine ? "selected" : ""}>${l}</option>`).join("")}
+              </select>
+              <select ${!ed ? "disabled" : ""} onchange="window.__bannerStopEquip(this.value)">
+                ${equipOptionsHtml(state.lastStopLine, state.lastStopEquipId)}
+              </select>
+            </div>
+          </div>
+        `);
+      }
+      host.innerHTML = out.join("");
+    }
+
+    window.__bannerStopLine = line => {
+      state.lastStopLine = line;
+      const curEq = getEquipById(state.lastStopEquipId);
+      if (curEq && line !== "Tất cả" && curEq.line !== line) state.lastStopEquipId = "";
+      renderBanners();
+    };
+    window.__bannerStopEquip = eqId => {
+      state.lastStopEquipId = eqId;
+      const eq = getEquipById(eqId);
+      if (eq) {
+        state.events.unshift({ ms: state.simNowMs, type: "stop", txt: `Gắn thiết bị hư: [${eq.line}] ${eq.id} — ${eq.name}` });
+        toast(`Đã gắn thiết bị: ${eq.name}`, "warn");
+      }
+      renderBanners();
+      renderTabs();
+    };
+
+    function renderHud() {
+      const p = state.cfg.params;
+      document.getElementById("shiftBadge").textContent = `Ca ${state.shiftNo}`;
+      document.getElementById("statusDot").className = `status-dot ${state.status}`;
+      document.getElementById("paramChip").textContent = `🔥 ${p.t1}° / ${p.t2}° · ${p.dryMin}p/thùng`;
+      const vh = state.alreadyHot ? "Nóng sẵn" : (state.vanHanhMs != null ? fmtT(state.vanHanhMs) : "—");
+      const td = state.tuDongMs != null ? fmtT(state.tuDongMs) : "—";
+      document.getElementById("timePairChip").textContent = `VH ${vh} · TĐ ${td}`;
+      document.getElementById("opChip").textContent = `👤 ${state.operatorName}`;
+
+      const ed = canEdit();
+      const btns = [];
+      if (state.status === "idle") btns.push(`<button class="btn primary" ${!ed ? "disabled" : ""} onclick="window.__openStart()">▶ Chạy tự động</button>`);
+      else if (state.status === "running") btns.push(`<button class="btn danger" ${!ed ? "disabled" : ""} onclick="window.__openStop()">⏸ STOP</button>`);
+      else if (state.status === "paused") btns.push(`<button class="btn primary" ${!ed ? "disabled" : ""} onclick="window.__play()">▶ PLAY</button>`);
+      if (ed && role === "operator") btns.push(`<button class="btn" onclick="window.__passOp()" title="Bàn giao máy">⇄</button>`);
+      btns.push(`<button class="btn navy" ${!ed ? "disabled" : ""} onclick="window.__openHo()">Giao ca</button>`);
+      document.getElementById("hudActions").innerHTML = btns.join("");
+    }
+
+    function renderDryer() {
+      const cfg = state.cfg;
+      const card = document.getElementById("dryerCard");
+      card.className = `dryer-card ${state.status === "running" ? "running" : state.status === "paused" ? "paused" : ""} ${viewMode === "overview" ? "overview" : ""}`;
+      document.querySelectorAll("#viewSeg button").forEach(b => b.classList.toggle("active", b.dataset.view === viewMode));
+
+      document.getElementById("ledT1").textContent = `${cfg.params.t1}°C`;
+      document.getElementById("ledT2").textContent = `${cfg.params.t2}°C`;
+
+      const cur = ensureBox(state, state.currentBoxNo);
+      const curLbl = cur.slices.length ? cur.slices.map(s => `${shortLo(s.maLo)}${s.kien}:${s.banh}b`).join("+") : "Trống";
+      document.getElementById("nextPill").innerHTML = `
+        <span>Ra tiếp: <strong class="mono" style="color:#34D399">${padBox(state.currentBoxNo)}</strong> (${esc(curLbl)})</span>
+        <div class="next-bar"><div class="next-bar-fill ${state.status === "paused" ? "paused" : ""}" id="nextFill"></div></div>
+        <span class="mono" id="nextCd" style="color:#FDE68A">--:--</span>
+        <span class="mono" style="color:#94A3B8">(${fmtT(expOut(state, state.currentBoxNo))})</span>
+      `;
+
+      // Render 30 + 1 U-frame horizontal trolleys LEFT -> RIGHT: EXIT (#currentBoxNo) ... FEED
+      const track = document.getElementById("trolleyTrack");
+      const count = cfg.boxCount + 1;
+      const items = [];
+      for (let i = 0; i < count; i++) {
+        const bn = state.currentBoxNo + i;
+        const bx = ensureBox(state, bn);
+        const tot = bx.slices.reduce((a, s) => a + s.banh, 0);
+        const color = crumbColor(i, cfg.boxCount);
+        const isExit = i === 0;
+        const hasRed = bx.slices.some(s => s.isEnd && s.qcRed && !s.isEx);
+        const hasOver = bx.capacity > cfg.normalMaxBanh;
+        const hasFail = bx.qc.failCount > 0;
+        const capCls = hasOver ? "over" : (bx.capacity > cfg.defaultBanh ? "up" : bx.capacity < cfg.defaultBanh ? "down" : "");
+        const tCls = ["trolley", tot > 0 ? "assigned" : "empty", isExit ? "is-exiting" : "", hasRed ? "has-red" : "", (!hasRed && hasOver) ? "has-over" : ""].filter(Boolean).join(" ");
+
+        // Build 2 horizontal bays inside the U-frame
+        let baysHtml = "";
+        if (bx.slices.length === 0) {
+          baysHtml = `
+            <div class="bay empty"></div>
+            <div class="bay empty"><span class="bay-lbl empty-txt" style="position:absolute;left:-20px">Trống</span></div>
+          `;
+        } else if (bx.slices.length === 1) {
+          const sl = bx.slices[0];
+          const bCls = `filled ${sl.isEx ? "ex" : (sl.isEnd && sl.qcRed ? "end-red" : (sl.isEnd ? "end-ok" : ""))}`;
+          const txt = sl.isEx ? `NL ${shortLo(sl.maLo)} · ${sl.banh}b` : `${shortLo(sl.maLo)}-${sl.kien} · ${sl.banh}b`;
+          baysHtml = `
+            <div class="bay ${bCls}" style="--crumb-color:${color}"></div>
+            <div class="bay ${bCls}" style="--crumb-color:${color}"></div>
+            <div class="bays-single-lbl"><span class="bay-lbl mono">${esc(txt)}</span></div>
+          `;
+        } else {
+          const s0 = bx.slices[0];
+          const s1 = bx.slices[1];
+          const c0 = `filled ${s0.isEx ? "ex" : (s0.isEnd && s0.qcRed ? "end-red" : (s0.isEnd ? "end-ok" : ""))}`;
+          const c1 = `filled ${s1.isEx ? "ex" : (s1.isEnd && s1.qcRed ? "end-red" : (s1.isEnd ? "end-ok" : ""))}`;
+          const t0 = s0.isEx ? `NL ${s0.banh}b` : `${shortLo(s0.maLo)}${s0.kien}·${s0.banh}`;
+          const t1 = s1.isEx ? `NL ${s1.banh}b` : `${shortLo(s1.maLo)}${s1.kien}·${s1.banh}`;
+          baysHtml = `
+            <div class="bay ${c0}" style="--crumb-color:${color}"><span class="bay-lbl mono">${esc(t0)}</span></div>
+            <div class="bay ${c1}" style="--crumb-color:${color}"><span class="bay-lbl mono">${esc(t1)}</span></div>
+          `;
+        }
+
+        items.push(`
+          <div class="${tCls}" data-box="${bn}" title="${padBox(bn)} · ${tot}/${bx.capacity}b · Ra ${fmtT(expOut(state, bn))}">
+            <div class="trolley-meta">
+              <div class="meta-top-row mono">
+                <span>${hasRed ? "KT TB · " : ""}${padBox(bn)}</span>
+                <span class="cap-mini ${capCls}">${tot}/${bx.capacity}</span>
+              </div>
+              <span class="meta-time mono">${fmtT(expOut(state, bn))}</span>
+            </div>
+            <div class="qc-dots-inline">
+              <i class="${!bx.qc.metalOk || hasFail ? "w" : ""}"></i>
+              <i class="${!bx.qc.cutOk ? "w" : ""}"></i>
+              <i class="${!bx.qc.weightOk ? "w" : ""}"></i>
+            </div>
+            <div class="u-frame">
+              <div class="bays">${baysHtml}</div>
+            </div>
+            <div class="u-wheel l"></div>
+            <div class="u-wheel r"></div>
+          </div>
+        `);
+      }
+      track.innerHTML = items.join("");
+    }
+
+    // Click trolley -> open Box Inspector modal (no free drag-drop onto arbitrary boxes; FIFO ascending only!)
+    const trackEl = document.getElementById("trolleyTrack");
+    trackEl.addEventListener("click", e => {
+      const el = e.target.closest(".trolley");
+      if (!el) return;
+      openBoxModal(Number(el.dataset.box));
+    });
+
+    // ALWAYS-VISIBLE dock right under Exit Door for unassigned exited boxes (strictly smallest box first)
+    function renderUnassigned() {
+      const host = document.getElementById("unassignedHost");
+      state.unassignedExited.sort((a, b) => a.boxNo - b.boxNo);
+      const n = state.unassignedExited.length;
+      const crit = n >= 3;
+      const ed = canEdit();
+      host.innerHTML = `
+        <div class="exit-dock ${crit ? "crit" : n > 0 ? "has-items" : ""}">
+          <div class="exit-dock-left">
+            <strong style="color:${crit ? "#991B1B" : n > 0 ? "#92400E" : "#334155"}">
+              ${crit ? "🚨" : n > 0 ? "⚠️" : "📤"} Thùng đã ra lò — Chờ gán kiện
+            </strong>
+            <span class="badge mono ${crit ? "red" : n > 0 ? "amber" : ""}">${n}</span>
+            ${n === 0 ? `<span style="font-size:11.5px;color:var(--muted)">Trống — thùng chưa gán khi trôi qua Cửa Ra lò sẽ đọng tại đây (bắt buộc gán từ số nhỏ → lớn).</span>` : `<span style="font-size:11px;color:var(--muted)">Gán lần lượt từ nhỏ → lớn</span>`}
+          </div>
+          ${n > 0 ? `
+            <div class="exit-dock-items">
+              ${state.unassignedExited.map((u, idx) => `
+                <span class="mini-u-chip mono" style="${idx > 0 ? "opacity:.68" : ""}" title="${idx > 0 ? "Phải gán thùng có số nhỏ hơn trước" : "Thùng nhỏ nhất tiếp theo"}">
+                  <span class="mini-u-icon"></span>
+                  <span>${padBox(u.boxNo)} · ${fmtT(u.actualOutMs)}</span>
+                  <button class="btn xs primary" ${(!ed || idx > 0) ? "disabled" : ""} onclick="window.__assignBack(${u.boxNo})">${idx === 0 ? "Gán" : "Chờ"}</button>
+                </span>
+              `).join("")}
+              <button class="btn sm" ${!ed ? "disabled" : ""} onclick="window.__clearUn()">Bỏ qua</button>
+            </div>
+          ` : ""}
+        </div>
+      `;
+    }
+
+    function renderQcGate() {
+      const host = document.getElementById("qcGateHost");
+      const w = state.pending.find(d => d.waitingQc);
+      if (!w) { host.innerHTML = ""; return; }
+      const f = state.qcForm;
+      const ed = canEdit();
+      const ok = f.metalOk && f.scaleOk && f.dryingOk;
+      host.innerHTML = `
+        <section class="qc-gate">
+          <div class="qc-gate-top">
+            <strong style="color:#991B1B;font-size:14px">🔴 KIỆN ĐỎ: ${esc(w.maLo)}-${esc(w.kien)} (${w.soBanh}b) · ${trigText(w.qcTrigger)}</strong>
+            <span class="badge red mono">Chốt ra lò: ${fmtT(w.waitExitMs, true)}</span>
+          </div>
+          <div class="qc-grid">
+            <div class="qc-item"><label><input type="checkbox" ${!ed ? "disabled" : ""} ${f.metalOk ? "checked" : ""} onchange="window.__qf('metalOk', this.checked)"> 1. Máy dò kim loại (mẫu chuẩn)</label></div>
+            <div class="qc-item"><label><input type="checkbox" ${!ed ? "disabled" : ""} ${f.scaleOk ? "checked" : ""} onchange="window.__qf('scaleOk', this.checked)"> 2. Cân (quả cân chuẩn)</label></div>
+            <div class="qc-item">
+              <label><input type="checkbox" ${!ed ? "disabled" : ""} ${f.dryingOk ? "checked" : ""} onchange="window.__qf('dryingOk', this.checked)"> 3. Chế độ sấy buồng đốt</label>
+              <div class="qc-actual">
+                <label>Đ1 °C<input type="number" ${!ed ? "disabled" : ""} value="${f.t1}" oninput="window.__qv('t1', this.value)"></label>
+                <label>Đ2 °C<input type="number" ${!ed ? "disabled" : ""} value="${f.t2}" oninput="window.__qv('t2', this.value)"></label>
+                <label>Phút<input type="number" step="0.1" ${!ed ? "disabled" : ""} value="${f.time}" oninput="window.__qv('time', this.value)"></label>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end">
+            <button class="btn danger" ${(!ed || !ok) ? "disabled" : ""} onclick="window.__confirmQc('${w.id}')">✓ Xác nhận &amp; Gửi</button>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderPending() {
+      const cnt = state.pending.length;
+      const badge = document.getElementById("pendBadge");
+      badge.textContent = `${cnt} / ${state.cfg.maxPending}`;
+      badge.className = `badge mono ${cnt >= state.cfg.maxPending ? "full" : ""}`;
+      document.getElementById("btnScan").disabled = !canEdit() || cnt >= state.cfg.maxPending;
+
+      const grid = document.getElementById("pendingGrid");
+      if (!cnt) { grid.innerHTML = `<div class="empty-msg" style="grid-column:1/-1">Trống — bấm <strong>+ Quét</strong></div>`; return; }
+
+      const ed = canEdit();
+      grid.innerHTML = state.pending.map((d, i) => {
+        const range = d.tu != null ? (d.tu === d.den ? padBox(d.tu) : `${padBox(d.tu)}–${padBox(d.den)}`) : "—";
+        const isLocked = !!d.hasExitedSlice || !!d.waitingQc;
+        const prevLocked = i > 0 && (!!state.pending[i - 1].hasExitedSlice || !!state.pending[i - 1].waitingQc);
+        const nextLocked = i < cnt - 1 && (!!state.pending[i + 1].hasExitedSlice || !!state.pending[i + 1].waitingQc);
+        const cls = `kcard ${d.waitingQc ? "wait" : d.qcRequired ? "red" : isLocked ? "locked" : ""}`;
+        const slicesHtml = (d.slicePlan || []).map(sl =>
+          `<span class="k-sl-chip mono ${sl.exited ? "exited" : sl.isOver ? "over" : ""}" title="${sl.exited ? "Đã ra lò" : `Sức chứa thùng: ${sl.cap}b`}">${padBox(sl.boxNo)}:${sl.banh}b${sl.isOver ? "!" : ""}</span>`
+        ).join("");
+        return `
+          <div class="${cls}">
+            <div class="krow">
+              <span class="kcode">${esc(shortLo(d.maLo))} · ${esc(d.kien)}</span>
+              <span class="badge mono">${d.soBanh}b</span>
+            </div>
+            <div class="ksub">
+              ${d.waitingQc ? `<span class="badge red">CHỜ KT</span>` : d.qcRequired ? `<span class="badge red">ĐỎ</span>` : `<span class="badge blue">${d.cyclePos}/${state.cfg.qcCycle}</span>`}
+              <span class="badge green mono">${range}</span>
+              <span class="mono">${fmtT(d.outMs)}</span>
+            </div>
+            ${slicesHtml ? `<div class="k-slices">${slicesHtml}</div>` : ""}
+            ${!d.waitingQc ? `
+              <div class="kact">
+                <button class="btn xs" onclick="window.__openKien('${d.id}')">Chỉnh thùng</button>
+                <div style="display:flex;gap:3px">
+                  <button class="btn xs" ${(!ed || isLocked || i === 0 || prevLocked) ? "disabled" : ""} onclick="window.__mv('${d.id}', -1)" title="Đưa lên trước (tuần tự)">↑</button>
+                  <button class="btn xs" ${(!ed || isLocked || i === cnt - 1 || nextLocked) ? "disabled" : ""} onclick="window.__mv('${d.id}', 1)" title="Đưa ra sau (tuần tự)">↓</button>
+                  <button class="btn xs" ${(!ed || isLocked) ? "disabled" : ""} onclick="window.__rm('${d.id}')" title="${isLocked ? "Đã ra lò dở, không gỡ được" : "Gỡ kiện"}">✕</button>
+                </div>
+              </div>
+            ` : ""}
+          </div>
+        `;
+      }).join("");
+    }
+
+    function getOverStandardBoxes() {
+      const rows = [];
+      Object.values(state.boxes).forEach(bx => {
+        if (bx.capacity > state.cfg.normalMaxBanh) {
+          const cp = getCaPha(bx.boxNo, state.shiftNo, state.cfg.boxCount);
+          const kiens = bx.slices.filter(s => !s.isEx).map(s => `${shortLo(s.maLo)}-${s.kien} (${s.banh}b)`).join(", ");
+          rows.push({
+            boxNo: bx.boxNo,
+            capacity: bx.capacity,
+            over: bx.capacity - state.cfg.normalMaxBanh,
+            caPha: cp.label,
+            isPrev: cp.isPrev,
+            caRaLo: `Ca ${state.shiftNo}`,
+            exited: bx.exited,
+            outMs: expOut(state, bx.boxNo),
+            kiens: kiens || "Trống"
+          });
+        }
+      });
+      return rows.sort((a, b) => a.boxNo - b.boxNo);
+    }
+
+    function renderTabs() {
+      const overBoxes = getOverStandardBoxes();
+      document.getElementById("f05Cnt").textContent = state.sent.length;
+      document.getElementById("skillCnt").textContent = overBoxes.length;
+      document.getElementById("evCnt").textContent = state.events.length;
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === activeTab));
+      const host = document.getElementById("tabBody");
+
+      if (activeTab === "f05") {
+        if (!state.sent.length) { host.innerHTML = `<div class="empty-msg">Chưa có kiện ra lò.</div>`; return; }
+        host.innerHTML = `
+          <div class="table-wrap"><table>
+            <thead><tr><th>Lô · Kiện</th><th>Thùng</th><th>Bành</th><th>Giờ ra lò</th><th>QC thùng</th><th>KT thiết bị</th></tr></thead>
+            <tbody>${state.sent.map(h => `
+              <tr>
+                <td><strong>${esc(h.maLo)}-${esc(h.kien)}</strong> ${h.isEx ? `<span class="badge violet">NL</span>` : ""}</td>
+                <td class="mono">${h.tu === h.den ? padBox(h.tu) : `${padBox(h.tu)}–${padBox(h.den)}`}</td>
+                <td class="mono"><strong>${h.soBanh}</strong></td>
+                <td class="mono" style="color:var(--green);font-weight:800">${fmtT(h.quetMs, true)}</td>
+                <td>${h.failText ? `<span class="badge amber">${esc(h.failText)}</span>` : `<span class="badge green">Đạt</span>`}</td>
+                <td>${h.qcRequired ? `<span class="badge red">${trigText(h.qcTrigger)}</span> ${h.qcInfo ? `<span class="mono" style="font-size:11px"> ${h.qcInfo.t1}°/${h.qcInfo.t2}°/${h.qcInfo.time}p</span>` : ""}` : "—"}</td>
+              </tr>
+            `).join("")}</tbody>
+          </table></div>
+        `;
+      } else if (activeTab === "skill") {
+        if (!overBoxes.length) {
+          host.innerHTML = `<div class="empty-msg">Chưa có thùng vượt chuẩn <strong>&gt; 15 bành</strong> (16–18b). Tăng số bành thùng lên 16–18 để xem ghi nhận đánh giá tay nghề cho <strong>Ca phả</strong>.</div>`;
+          return;
+        }
+        host.innerHTML = `
+          <div class="table-wrap"><table>
+            <thead><tr><th>Thùng</th><th>Bành (Vượt)</th><th>Kiện liên quan</th><th>Ca phả (Tính tay nghề)</th><th>Ca ra lò</th><th>Giờ ra lò</th></tr></thead>
+            <tbody>${overBoxes.map(r => `
+              <tr>
+                <td class="mono"><strong>${padBox(r.boxNo)}</strong></td>
+                <td class="mono"><span class="badge amber">${r.capacity}b (+${r.over}b)</span></td>
+                <td>${esc(r.kiens)}</td>
+                <td><span class="badge ${r.isPrev ? "violet" : "blue"}"><strong>${esc(r.caPha)}</strong></span></td>
+                <td style="color:var(--muted)">${esc(r.caRaLo)} (không tính)</td>
+                <td class="mono">${fmtT(r.outMs)} ${r.exited ? `<span class="badge green">Đã ra</span>` : ""}</td>
+              </tr>
+            `).join("")}</tbody>
+          </table></div>
+        `;
+      } else {
+        if (!state.events.length) { host.innerHTML = `<div class="empty-msg">Chưa có sự kiện.</div>`; return; }
+        host.innerHTML = `
+          <div class="table-wrap"><table>
+            <thead><tr><th style="width:92px">Giờ</th><th style="width:95px">Loại</th><th>Nội dung</th></tr></thead>
+            <tbody>${state.events.map(e => `
+              <tr>
+                <td class="mono">${fmtT(e.ms, true)}</td>
+                <td><span class="badge ${e.type === "stop" || e.type === "qc" ? "red" : e.type === "param" ? "amber" : "green"}">${esc(e.type.toUpperCase())}</span></td>
+                <td>${esc(e.txt)}</td>
+              </tr>
+            `).join("")}</tbody>
+          </table></div>
+        `;
+      }
+    }
+
+    // ===== BOX INSPECTOR MODAL =====
+    function openBoxModal(bn) { openBoxNo = bn; renderBoxModal(); document.getElementById("modalBox").classList.add("open"); }
+    function renderBoxModal() {
+      if (openBoxNo == null) return;
+      const bn = openBoxNo;
+      const bx = ensureBox(state, bn);
+      const ed = canEdit() && !bx.exited;
+      const exSum = bx.exceptionSlices.reduce((a, e) => a + e.banh, 0);
+      const tot = bx.slices.reduce((a, s) => a + s.banh, 0);
+      const cp = getCaPha(bn, state.shiftNo, state.cfg.boxCount);
+      const isOver = bx.capacity > state.cfg.normalMaxBanh;
+
+      document.getElementById("mbNum").textContent = padBox(bn);
+      document.getElementById("mbTime").textContent = bx.exited ? `Ra ${fmtT(bx.actualOutMs)}` : `DK ${fmtT(expOut(state, bn))}`;
+      document.getElementById("mbBody").innerHTML = `
+        <div class="stepper">
+          <div>
+            <div style="font-size:13px;font-weight:800">Số bành thùng (chuẩn ${state.cfg.defaultBanh}–${state.cfg.normalMaxBanh} · trần ${state.cfg.maxBanh})</div>
+            <div style="font-size:11px;color:var(--muted)">Ca phả: <strong>${esc(cp.label)}</strong> · ${cp.isPrev ? "Thùng #01–#30 để lại từ ca trước" : "Thùng #31+ ca hiện tại phả"}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button class="btn sm" ${(!ed || bx.capacity <= Math.max(1, exSum)) ? "disabled" : ""} onclick="window.__chgCap(${bn}, -1)">−1</button>
+            <strong class="mono" style="font-size:19px;min-width:28px;text-align:center;color:${isOver ? "#C2410C" : "var(--navy)"}">${bx.capacity}</strong>
+            <button class="btn sm primary" ${(!ed || bx.capacity >= state.cfg.maxBanh) ? "disabled" : ""} onclick="window.__chgCap(${bn}, 1)">+1</button>
+          </div>
+        </div>
+        ${isOver ? `<div class="over-alert">🏆 Vượt chuẩn <strong>&gt;15 bành (+${bx.capacity - state.cfg.normalMaxBanh}b)</strong> — ghi nhận đánh giá tay nghề cuối năm cho <strong>${esc(cp.label)}</strong> (KHÔNG tính cho Ca ${state.shiftNo} ra lò).</div>` : ""}
+        <div style="display:flex;flex-direction:column;gap:4px">
+          ${bx.slices.length ? bx.slices.map(s => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 9px;border-radius:8px;background:${s.isEx ? "var(--violet-bg)" : "#F8FAFC"};border:1px solid var(--border-soft);font-size:12.5px;font-weight:700">
+              <span>${s.isEx ? "★ NL " : ""}${esc(s.maLo)}-${esc(s.kien)} ${s.isEnd && !s.isEx ? `<span class="badge green">Chốt</span>` : ""}</span>
+              <span><span class="mono">${s.banh}b</span> ${s.isEx && ed ? `<button class="btn xs" onclick="window.__rmEx(${bn}, '${s.draftId}')">✕</button>` : ""}</span>
+            </div>
+          `).join("") : `<div class="empty-msg" style="padding:8px">Trống (${tot}/${bx.capacity})</div>`}
+        </div>
+        <div class="chk-list">
+          <label><input type="checkbox" ${!ed ? "disabled" : ""} ${bx.qc.metalOk ? "checked" : ""} onchange="window.__bqc(${bn},'metalOk',this.checked)"> Dò kim loại (100%)</label>
+          <label><input type="checkbox" ${!ed ? "disabled" : ""} ${bx.qc.cutOk ? "checked" : ""} onchange="window.__bqc(${bn},'cutOk',this.checked)"> Cắt kiểm tra bành mủ (10%)</label>
+          <label><input type="checkbox" ${!ed ? "disabled" : ""} ${bx.qc.weightOk ? "checked" : ""} onchange="window.__bqc(${bn},'weightOk',this.checked)"> Cân lại bành mủ (10%)</label>
+        </div>
+        <div class="fail-panel">
+          <div class="fgrid">
+            <div class="field"><label>Số bành lỗi giữ trong kiện</label><input type="number" min="0" max="${bx.capacity}" ${!ed ? "disabled" : ""} value="${bx.qc.failCount}" onchange="window.__bqc(${bn},'failCount',Number(this.value||0))"></div>
+            <div class="field"><label>Ghi chú</label><input type="text" ${!ed ? "disabled" : ""} value="${esc(bx.qc.failNote)}" onchange="window.__bqc(${bn},'failNote',this.value)"></div>
+          </div>
+          <div style="display:grid;grid-template-columns:1.3fr .65fr auto;gap:6px;align-items:end;border-top:1px dashed #F59E0B;padding-top:7px">
+            <div class="field"><label>Lô ngoại lệ</label><input id="inpExLo" type="text" ${!ed ? "disabled" : ""} value="9901ex/26"></div>
+            <div class="field"><label>Bành</label><input id="inpExBanh" type="number" min="1" max="${Math.max(1, bx.capacity - exSum)}" ${!ed ? "disabled" : ""} value="2"></div>
+            <button class="btn sm warn" ${!ed ? "disabled" : ""} onclick="window.__addEx(${bn})">Gán NL</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // ===== START AUTO MODAL LOGIC (now() default + editable + confirm) =====
+    const openM = id => document.getElementById(id).classList.add("open");
+    const closeM = id => document.getElementById(id).classList.remove("open");
+    document.querySelectorAll("[data-close]").forEach(el => el.addEventListener("click", () => closeM(el.dataset.close)));
+
+    function syncStartSummary() {
+      const tdStr = document.getElementById("inpTd").value;
+      const tdMs = parseHHMM(tdStr, startModalRefMs);
+      const hot = document.getElementById("chkHot").checked;
+      if (!startModalVhTouched && !hot) {
+        document.getElementById("inpVh").value = fmtT(tdMs - 60 * 60000);
+      }
+      const vhStr = document.getElementById("inpVh").value;
+      const out1Ms = tdMs + state.cfg.params.dryMin * 60000;
+      document.getElementById("inpOutFirst").value = fmtT(out1Ms, true);
+      document.getElementById("sumVh").textContent = hot ? "Nóng sẵn" : (vhStr || "—");
+      document.getElementById("sumTd").textContent = fmtT(tdMs);
+      document.getElementById("sumOut1").textContent = fmtT(out1Ms, true);
+    }
+
+    window.__openStart = () => {
+      startModalRefMs = nowMs();
+      startModalVhTouched = false;
+      document.getElementById("inpTd").value = fmtT(startModalRefMs);
+      document.getElementById("inpVh").value = fmtT(startModalRefMs - 60 * 60000);
+      document.getElementById("chkHot").checked = false;
+      document.getElementById("vhField").style.display = "block";
+      document.getElementById("chkConfirmStart").checked = false;
+      document.getElementById("btnDoStart").disabled = true;
+      syncStartSummary();
+      openM("modalStart");
+    };
+    document.getElementById("inpTd").addEventListener("input", () => {
+      document.getElementById("chkConfirmStart").checked = false;
+      document.getElementById("btnDoStart").disabled = true;
+      syncStartSummary();
+    });
+    document.getElementById("inpVh").addEventListener("input", () => {
+      startModalVhTouched = true;
+      document.getElementById("chkConfirmStart").checked = false;
+      document.getElementById("btnDoStart").disabled = true;
+      syncStartSummary();
+    });
+    document.getElementById("chkHot").addEventListener("change", e => {
+      document.getElementById("vhField").style.display = e.target.checked ? "none" : "block";
+      syncStartSummary();
+    });
+    document.getElementById("chkConfirmStart").addEventListener("change", e => {
+      document.getElementById("btnDoStart").disabled = !e.target.checked;
+    });
+    document.getElementById("btnDoStart").addEventListener("click", () => {
+      if (!document.getElementById("chkConfirmStart").checked) return;
+      const tdMs = parseHHMM(document.getElementById("inpTd").value, startModalRefMs);
+      const hot = document.getElementById("chkHot").checked;
+      let vhMs = hot ? null : parseHHMM(document.getElementById("inpVh").value, startModalRefMs);
+      if (vhMs != null && vhMs > tdMs) vhMs -= 24 * 3600000; // handle midnight crossing (e.g. 23:00 -> 00:00)
+      state.alreadyHot = hot;
+      state.vanHanhMs = vhMs;
+      state.tuDongMs = tdMs;
+      state.simNowMs = tdMs;
+      state.status = "running";
+      state.currentBoxStartMs = tdMs;
+      state.currentBoxDurationMs = state.cfg.params.dryMin * 60000;
+      state.currentBoxTargetOutMs = tdMs + state.currentBoxDurationMs;
+      state.events.unshift({
+        ms: tdMs,
+        type: "start",
+        txt: `Đã xác nhận chạy tự động · VH ${hot ? "Nóng sẵn" : fmtT(vhMs)} · TĐ ${fmtT(tdMs)} · #01 ra ${fmtT(state.currentBoxTargetOutMs, true)}`
+      });
+      closeM("modalStart");
+      toast(`▶ Đã lưu & chạy tự động! #01 ra ${fmtT(state.currentBoxTargetOutMs)}`);
+      renderAll();
+    });
+
+    // ===== STOP MODAL LOGIC (Line + Equipment filter, optional) =====
+    function refreshStopModalEquip() {
+      const line = document.getElementById("selStopLine").value;
+      const q = document.getElementById("inpStopEqSearch").value;
+      const cur = document.getElementById("selStopEquip").value;
+      document.getElementById("selStopEquip").innerHTML = equipOptionsHtml(line, cur, q);
+    }
+
+    window.__openStop = () => {
+      document.getElementById("stopPreview").textContent = `Tại ${padBox(state.currentBoxNo)} · ${fmtT(state.simNowMs, true)}`;
+      document.getElementById("inpStopNote").value = "";
+      document.getElementById("inpStopEqSearch").value = "";
+      document.getElementById("selStopLine").innerHTML = EQUIP_LINES.map(l => `<option value="${l}" ${l === "Mủ tạp" ? "selected" : ""}>${l}</option>`).join("");
+      document.getElementById("selStopEquip").innerHTML = equipOptionsHtml("Mủ tạp", "");
+      openM("modalStop");
+    };
+    document.getElementById("selStopLine").addEventListener("change", refreshStopModalEquip);
+    document.getElementById("inpStopEqSearch").addEventListener("input", refreshStopModalEquip);
+
+    document.getElementById("btnDoStop").addEventListener("click", () => {
+      const reason = document.getElementById("selStop").value;
+      const line = document.getElementById("selStopLine").value;
+      const eqId = document.getElementById("selStopEquip").value;
+      const eq = getEquipById(eqId);
+      const note = document.getElementById("inpStopNote").value.trim();
+      state.status = "paused";
+      state.pausedAtMs = state.simNowMs;
+      state.lastStopBox = state.currentBoxNo;
+      state.lastStopReason = reason;
+      state.lastStopLine = line;
+      state.lastStopEquipId = eqId;
+      state.lastStopNote = note;
+      state.events.unshift({
+        ms: state.simNowMs,
+        type: "stop",
+        txt: `STOP ${padBox(state.currentBoxNo)} · ${reason}${eq ? ` · TB: [${eq.line}] ${eq.id} ${eq.name}` : ""}${note ? ` (${note})` : ""}`
+      });
+      closeM("modalStop");
+      toast(`⏸ Ngưng lò ${padBox(state.currentBoxNo)}${eq ? " · " + eq.name : ""}`, "warn");
+      renderAll();
+    });
+
+    window.__play = () => {
+      if (state.status !== "paused") return;
+      const dur = Math.max(0, state.simNowMs - state.pausedAtMs);
+      state.totalPausedMs += dur;
+      state.currentBoxTargetOutMs += dur;
+      state.currentBoxStartMs += dur;
+      state.status = "running";
+      state.pausedAtMs = null;
+      const nxt = state.pending.find(d => !d.waitingQc);
+      if (nxt) nxt.afterStopForced = true;
+      const eq = getEquipById(state.lastStopEquipId);
+      state.events.unshift({
+        ms: state.simNowMs,
+        type: "play",
+        txt: `PLAY ${padBox(state.currentBoxNo)} (+${Math.round(dur / 60000)}p)${eq ? ` · TB: ${eq.name}` : ""}${nxt ? ` · ${shortLo(nxt.maLo)}-${nxt.kien} → ĐỎ` : ""}`
+      });
+      toast(`▶ Chạy tiếp (+${Math.round(dur / 60000)}p)`);
+      renderAll();
+    };
+
+    window.__takeOver = () => { state.opIsSelf = true; state.operatorName = "Admin"; state.events.unshift({ ms: state.simNowMs, type: "info", txt: "Admin tiếp quản điều khiển" }); renderAll(); };
+    window.__passOp = () => { state.opIsSelf = false; state.operatorName = "Trần Văn Bình"; state.events.unshift({ ms: state.simNowMs, type: "info", txt: "Bàn giao máy cho Trần Văn Bình" }); toast("Đã bàn giao — chuyển sang Chỉ xem", "warn"); renderAll(); };
+
+    // ===== KIEN BOX ALLOCATION MODAL =====
+    window.__openKien = id => { openKienId = id; renderKienModal(); document.getElementById("modalKien").classList.add("open"); };
+    function renderKienModal() {
+      if (!openKienId) return;
+      const d = state.pending.find(x => x.id === openKienId);
+      if (!d) return;
+      document.getElementById("mkTitle").textContent = `${shortLo(d.maLo)} · Kiện ${d.kien} (${d.soBanh} bành)`;
+      const plan = d.slicePlan || [];
+      const edBase = canEdit();
+      document.getElementById("mkBody").innerHTML = `
+        <div style="font-size:12px;color:var(--muted)">
+          Gán <strong>tuần tự từ nhỏ → lớn</strong> (không nhảy cóc). Tăng/giảm ở cấp từng thùng; tổng bành của kiện giữ nguyên <strong>${d.soBanh}b</strong>.
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${plan.length ? plan.map(sl => {
+            const bx = ensureBox(state, sl.boxNo);
+            const cp = getCaPha(sl.boxNo, state.shiftNo, state.cfg.boxCount);
+            const ed = edBase && !bx.exited;
+            const exSum = bx.exceptionSlices.reduce((a, e) => a + e.banh, 0);
+            const over = bx.capacity > state.cfg.normalMaxBanh;
+            return `
+              <div class="stepper" style="${over ? "border-color:#FB923C;background:#FFF7ED" : ""}">
+                <div>
+                  <div class="mono" style="font-size:13px;font-weight:800">
+                    ${padBox(sl.boxNo)} · Lấy <strong>${sl.banh}b</strong>
+                    ${sl.exited ? `<span class="badge green">Đã ra</span>` : ""}
+                    ${over ? `<span class="badge amber">&gt;15b (${esc(cp.label)})</span>` : ""}
+                  </div>
+                  <div style="font-size:11px;color:var(--muted)">Ca phả: ${esc(cp.label)} · Sức chứa thùng: ${bx.capacity}/${state.cfg.maxBanh}b</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px">
+                  <button class="btn sm" ${(!ed || bx.capacity <= Math.max(1, exSum)) ? "disabled" : ""} onclick="window.__chgCap(${sl.boxNo}, -1)">−1</button>
+                  <strong class="mono" style="font-size:16px;min-width:24px;text-align:center">${bx.capacity}</strong>
+                  <button class="btn sm primary" ${(!ed || bx.capacity >= state.cfg.maxBanh) ? "disabled" : ""} onclick="window.__chgCap(${sl.boxNo}, 1)">+1</button>
+                </div>
+              </div>
+            `;
+          }).join("") : `<div class="empty-msg">Chưa có phân bổ thùng.</div>`}
+        </div>
+      `;
+    }
+
+    window.__chgCap = (bn, delta) => {
+      const bx = ensureBox(state, bn);
+      const exSum = bx.exceptionSlices.reduce((a, e) => a + e.banh, 0);
+      const next = bx.capacity + delta;
+      if (next > state.cfg.maxBanh) return toast(`Trần cứng ${state.cfg.maxBanh} bành/thùng!`, "err");
+      if (next < Math.max(1, exSum)) return;
+      const wasOver = bx.capacity > state.cfg.normalMaxBanh;
+      bx.capacity = next;
+      const cp = getCaPha(bn, state.shiftNo, state.cfg.boxCount);
+      if (next > state.cfg.normalMaxBanh) {
+        state.events.unshift({
+          ms: state.simNowMs,
+          type: "param",
+          txt: `Thùng ${padBox(bn)} tăng ${next}b (>15b, +${next - state.cfg.normalMaxBanh}b) — tính tay nghề cho ${cp.label}`
+        });
+        toast(`🏆 ${padBox(bn)} → ${next}b (>15b tính cho ${cp.label})`, "warn");
+      } else if (wasOver) {
+        toast(`${padBox(bn)} hạ về ${next}b (đạt chuẩn ≤15b)`);
+      } else {
+        toast(`${padBox(bn)} → ${next}b`);
+      }
+      renderAll();
+      renderBoxModal();
+      renderKienModal();
+    };
+    window.__bqc = (bn, k, v) => { ensureBox(state, bn).qc[k] = v; renderAll(); };
+    window.__addEx = bn => {
+      const bx = ensureBox(state, bn);
+      const maLo = document.getElementById("inpExLo").value.trim();
+      const banh = Number(document.getElementById("inpExBanh").value || 0);
+      const exSum = bx.exceptionSlices.reduce((a, e) => a + e.banh, 0);
+      if (!maLo || banh <= 0 || exSum + banh > bx.capacity) return toast("Số bành ngoại lệ không hợp lệ", "err");
+      bx.exceptionSlices.push({ id: "ex_" + Date.now(), maLo, banh });
+      toast(`★ +${banh}b NL (${maLo}) vào ${padBox(bn)}`);
+      renderAll();
+      renderBoxModal();
+    };
+    window.__rmEx = (bn, id) => { const bx = ensureBox(state, bn); bx.exceptionSlices = bx.exceptionSlices.filter(x => x.id !== id); renderAll(); renderBoxModal(); };
+
+    window.__mv = (id, dir) => {
+      const i = state.pending.findIndex(d => d.id === id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= state.pending.length) return;
+      if (state.pending[i].waitingQc || state.pending[i].hasExitedSlice) return toast("Kiện đã ra lò một phần — không thể đổi thứ tự.", "err");
+      if (state.pending[j].waitingQc || state.pending[j].hasExitedSlice) return toast("Không thể chen trước kiện đã ra lò.", "err");
+      [state.pending[i], state.pending[j]] = [state.pending[j], state.pending[i]];
+      renderAll();
+    };
+    window.__rm = id => {
+      const d = state.pending.find(x => x.id === id);
+      if (d && (d.waitingQc || d.hasExitedSlice)) return toast("Kiện đã ra lò một phần — không thể gỡ.", "err");
+      state.pending = state.pending.filter(d => d.id !== id);
+      renderAll();
+    };
+    window.__qf = (k, v) => { state.qcForm[k] = v; renderQcGate(); };
+    window.__qv = (k, v) => { state.qcForm[k] = Number(v); };
+    window.__confirmQc = id => {
+      const d = state.pending.find(x => x.id === id);
+      if (!d) return;
+      const f = state.qcForm;
+      if (!f.metalOk || !f.scaleOk || !f.dryingOk) return;
+      commitDraft(state, d, d.waitExitMs || state.simNowMs, { ...f });
+      state.events.unshift({ ms: state.simNowMs, type: "send", txt: `Xác nhận ĐỎ ${shortLo(d.maLo)}-${d.kien} (${f.t1}°/${f.t2}°/${f.time}p)` });
+      toast(`✓ Đã gửi ${shortLo(d.maLo)}-${d.kien}`);
+      renderAll();
+    };
+
+    window.__clearUn = () => { state.unassignedExited = []; renderUnassigned(); };
+    window.__assignBack = bn => {
+      state.unassignedExited.sort((a, b) => a.boxNo - b.boxNo);
+      if (!state.unassignedExited.length || state.unassignedExited[0].boxNo !== bn) {
+        return toast("Phải gán lần lượt từ thùng có số thứ tự nhỏ nhất!", "err");
+      }
+      const u = state.unassignedExited[0];
+      const maLo = `${state.nextLot}${state.cfg.lotSuffix}`;
+      const kien = LETTERS[state.nextLetIdx];
+      advLot();
+      state.sent.unshift({ id: "hb_" + Date.now(), maLo, kien, soBanh: state.cfg.defaultBanh, tu: bn, den: bn, quetMs: u.actualOutMs, isEx: false, qcRequired: false, failText: "" });
+      state.unassignedExited = state.unassignedExited.filter(x => x.boxNo !== bn);
+      toast(`Gán bù ${shortLo(maLo)}-${kien} vào ${padBox(bn)}`);
+      renderAll();
+    };
+
+    function advLot() { state.nextLetIdx++; if (state.nextLetIdx >= LETTERS.length) { state.nextLetIdx = 0; state.nextLot++; } }
+
+    document.getElementById("btnScan").addEventListener("click", () => {
+      if (state.pending.length >= state.cfg.maxPending) return toast(`Tối đa ${state.cfg.maxPending} kiện!`, "err");
+      document.getElementById("inpLo").value = `${state.nextLot}${state.cfg.lotSuffix}`;
+      document.getElementById("selKien").value = LETTERS[state.nextLetIdx];
+      document.getElementById("inpBanh").value = 36;
+      document.getElementById("inpNote").value = "";
+      openM("modalScan");
+    });
+    document.getElementById("btnDoScan").addEventListener("click", () => {
+      if (state.pending.length >= state.cfg.maxPending) return;
+      state.pending.push({
+        id: "d" + (state.nextSeq++),
+        maLo: document.getElementById("inpLo").value.trim() || `${state.nextLot}${state.cfg.lotSuffix}`,
+        kien: document.getElementById("selKien").value,
+        soBanh: Math.max(1, Math.min(36, Number(document.getElementById("inpBanh").value || 36))),
+        note: document.getElementById("inpNote").value.trim(),
+        afterStopForced: false
+      });
+      advLot();
+      closeM("modalScan");
+      renderAll();
+    });
+
+    document.getElementById("btnParams").addEventListener("click", () => {
+      const p = state.cfg.params;
+      document.getElementById("inpT1").value = p.t1;
+      document.getElementById("inpT2").value = p.t2;
+      document.getElementById("inpDry").value = p.dryMin;
+      document.getElementById("inpCap").value = p.capacity;
+      openM("modalParams");
+    });
+    document.getElementById("btnDoParams").addEventListener("click", () => {
+      const old = { ...state.cfg.params };
+      const t1 = Number(document.getElementById("inpT1").value || old.t1);
+      const t2 = Number(document.getElementById("inpT2").value || old.t2);
+      const dryMin = Math.max(1, Number(document.getElementById("inpDry").value || old.dryMin));
+      const capacity = Math.max(0.1, Number(document.getElementById("inpCap").value || old.capacity));
+      state.cfg.params = { t1, t2, dryMin, capacity };
+      if (state.status !== "idle") {
+        const ref = state.status === "paused" ? state.pausedAtMs : state.simNowMs;
+        const ratio = Math.max(0, Math.min(1, (state.currentBoxTargetOutMs - ref) / Math.max(1, state.currentBoxDurationMs)));
+        state.currentBoxDurationMs = dryMin * 60000;
+        state.currentBoxTargetOutMs = ref + ratio * state.currentBoxDurationMs;
+        state.currentBoxStartMs = state.currentBoxTargetOutMs - state.currentBoxDurationMs;
+      } else {
+        state.currentBoxDurationMs = dryMin * 60000;
+        state.currentBoxTargetOutMs = state.simNowMs + state.currentBoxDurationMs;
+      }
+      state.events.unshift({ ms: state.simNowMs, type: "param", txt: `Đổi chế độ: ${old.t1}°/${old.t2}°/${old.dryMin}p → ${t1}°/${t2}°/${dryMin}p` });
+      closeM("modalParams");
+      toast(`⚙ ${t1}°/${t2}° · ${dryMin}p/thùng`);
+      renderAll();
+    });
+
+    window.__openHo = () => {
+      const wq = state.pending.filter(d => d.waitingQc).length;
+      document.getElementById("btnDoHo").disabled = wq > 0;
+      document.getElementById("hoBody").innerHTML = wq
+        ? `<div class="banner stop" style="animation:none">Còn ${wq} kiện đỏ chưa xác nhận!</div>`
+        : `<div class="hud-chip">Ca ${state.shiftNo}: ${state.sent.filter(x => !x.isEx).length} kiện đã gửi · ${Math.round(state.totalPausedMs / 60000)}p dừng · ${state.pending.length} kiện chuyển ca sau</div>`;
+      openM("modalHandover");
+    };
+    document.getElementById("btnDoHo").addEventListener("click", () => {
+      const nextShift = state.shiftNo + 1;
+      const carry = state.pending.filter(d => !d.waitingQc).map(d => ({ ...d, afterStopForced: false }));
+      const prevP = { ...state.cfg.params };
+      state = initState();
+      state.shiftNo = nextShift;
+      state.cfg.params = prevP;
+      state.pending = carry;
+      state.alreadyHot = true;
+      state.events = [{ ms: state.simNowMs, type: "info", txt: `Mở Ca ${nextShift} từ #01 (${carry.length} kiện chuyển ca)` }];
+      closeM("modalHandover");
+      toast(`Mở Ca ${nextShift} từ #01`);
+      renderAll();
+    });
+
+    // Toolbar controls
+    document.querySelectorAll("#speedSeg button").forEach(b => b.addEventListener("click", () => { speed = Number(b.dataset.speed); renderToolbar(); }));
+    document.querySelectorAll("#roleSeg button").forEach(b => b.addEventListener("click", () => { role = b.dataset.role; renderAll(); }));
+    document.querySelectorAll("#viewSeg button").forEach(b => b.addEventListener("click", () => {
+      viewMode = b.dataset.view;
+      renderDryer();
+      if (viewMode === "closeup") document.getElementById("tunnelScroll").scrollLeft = 0;
+      applyMotionFrame();
+    }));
+    document.getElementById("btnFF").addEventListener("click", () => {
+      if (state.status === "idle") return toast("Bấm 'Chạy tự động' trước", "warn");
+      if (state.status === "paused") { state.simNowMs += 15 * 60000; toast("+15p ngưng lò", "warn"); return renderAll(); }
+      state.simNowMs = state.currentBoxTargetOutMs;
+      exitFrontBox(state);
+      renderAll();
+    });
+    document.getElementById("btnTestEmpty").addEventListener("click", () => {
+      const demoNo = state.currentBoxNo + 30 + state.unassignedExited.length;
+      state.unassignedExited.push({ boxNo: demoNo, actualOutMs: nowMs() });
+      toast(`Đã thêm mẫu thùng trống ${padBox(demoNo)} vào khay dưới Cửa Ra lò`, state.unassignedExited.length >= 3 ? "err" : "warn");
+      renderUnassigned();
+    });
+    document.getElementById("btnReset").addEventListener("click", () => { state = initState(); role = "operator"; renderAll(); toast("Đã reset"); });
+    document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => { activeTab = b.dataset.tab; renderTabs(); }));
+
+    state = initState();
+    renderAll();
+    requestAnimationFrame(loop);
+  })();
+  </script>
+</body>
+</html>

@@ -1,3 +1,14 @@
+# Bản mẫu Lò sấy Mủ tạp
+
+**`index.html` (2026-12-23, thiết kế lại sau góp ý ui1–ui3)** — bản chính để thử trên điện thoại:
+- 1 dòng trên: Ca · T1/T2 · thời gian sấy · giờ · KM/VI · ⚙ (tốc độ mô phỏng, F05, giao ca — chỉ bản mẫu).
+- Lò: "Ra #xx" + đếm ngược + thanh tiến độ; 2 đầu lò chỉ còn mũi tên ← (trái = cửa ra, phải = đầu nạp); T2 (phía ra) · T1 (phía vào).
+  Chạm xe = sửa số bành (−/+, giữ nhấn tăng nhanh, trần 18, > 15 cam + Ca phả). Dưới lò: 📤 thùng đã ra chưa gán kiện / thùng ✂ chưa kiểm.
+- Kiện 1 cột: chạm thẳng chip `#01:14b` để sửa số bành thùng đó; 🧲 chạm 1 lần. Không còn "Chỉnh thùng", ↑ ↓ ✕.
+- Thanh dưới cố định: 1 nút chính (Chạy / Dừng / Chạy tiếp / Kiểm tra kiện đỏ) + Quét.
+- Ngưng lùi: chạm thùng đã ra (sau kiện đỏ đã kiểm) → "Lò ngưng từ thùng này".
+- Bản cũ: `index-v1.html` (bản trước góp ý), `index-v2.html` (dạng ô số).
+
 # Bản mẫu Mô phỏng — Lò sấy Mủ tạp Realtime (Đợt 3)
 `ui-prototypes/dryer-realtime-sim/index.html`
 
