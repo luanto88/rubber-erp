@@ -62,6 +62,35 @@
   .car.fresh .bin, .chip.fresh { animation:blink 1s ease-in-out infinite; }
   @keyframes blink { 50% { box-shadow:0 0 0 4px #4ade80; } }
   @media (prefers-reduced-motion:reduce) { .car.fresh .bin, .chip.fresh { animation:none; box-shadow:0 0 0 3px #4ade80; } }
+  /* Hơi nhiệt mờ trên + dưới, trôi xuyên qua các thùng */
+  .haze { position:absolute; left:-30px; right:-30px; height:50px; pointer-events:none; z-index:3; opacity:.85; filter:blur(5px);
+    mix-blend-mode:screen;
+    background:radial-gradient(ellipse 50px 16px at 18% 55%,rgba(253,186,116,.9),transparent 72%),
+      radial-gradient(ellipse 74px 13px at 52% 40%,rgba(255,255,255,.6),transparent 72%),
+      radial-gradient(ellipse 58px 18px at 84% 60%,rgba(251,146,60,.85),transparent 72%);
+    background-size:200px 100%; animation:haze 5s linear infinite, rise 2.6s ease-in-out infinite alternate; }
+  .haze.top { top:12px; }
+  .haze.bot { bottom:14px; height:36px; background-size:160px 100%; animation-duration:7s, 3.2s; animation-direction:reverse, alternate; }
+  @keyframes haze { to { background-position:-200px 0; } }
+  @keyframes rise { from { transform:translateY(3px) scaleY(.9); } to { transform:translateY(-5px) scaleY(1.15); } }
+  .stopped .haze { opacity:.2; animation-play-state:paused; }
+  @media (prefers-reduced-motion:reduce) { .haze { animation:none; } }
+  .car.nok .tag { color:#fbbf24; }
+  .owarn { margin:6px 12px 0; border-radius:10px; padding:7px 10px; font-weight:900; font-size:14px; display:none; }
+  .owarn.on { display:block; } .owarn.red { background:#dc2626; color:#fff; animation:blinkw 1s ease-in-out infinite; }
+  .owarn.amber { background:#fbbf24; color:#111827; }
+  @keyframes blinkw { 50% { opacity:.7; } }
+  .scan.pulse { border-color:var(--red); color:var(--red); box-shadow:0 0 0 4px var(--red-bg); }
+  .tbq { width:100%; height:46px; border:2px solid var(--line); border-radius:12px; padding:0 12px; font-size:16px; margin-top:10px; }
+  .tbl { max-height:220px; overflow-y:auto; margin-top:6px; border:1px solid var(--line); border-radius:12px; }
+  .tbl button { display:flex; gap:8px; width:100%; text-align:left; padding:11px 12px; border-bottom:1px solid var(--line); font-size:15px; }
+  .tbl button b { min-width:64px; } .tbl button.sel { background:var(--green-bg); color:#14532d; font-weight:800; }
+  .tbl .none { padding:12px; color:var(--mute); text-align:center; }
+  .note { width:100%; min-height:64px; border:2px solid var(--line); border-radius:12px; padding:8px 12px; font:inherit; font-size:16px; margin-top:10px; }
+  .note.req { border-color:var(--red); }
+  .cas { display:flex; gap:8px; margin-top:6px; }
+  .cas button { flex:1; height:48px; border-radius:12px; border:2px solid var(--line); font-weight:900; font-size:17px; }
+  .cas button.sel { border-color:var(--ink); background:var(--ink); color:#fff; } .cas button[disabled] { opacity:.3; }
   .peek { position:absolute; right:10px; top:6px; background:#fbbf24; color:#111827; font-weight:900; font-size:13px; border-radius:999px; padding:3px 10px; display:none; }
   .peek.on { display:block; }
 
@@ -171,7 +200,8 @@
   <section class="oven" id="oven">
     <div class="ohead"><span class="nx" id="nx"></span><span class="cd num" id="cd"></span><div class="prog"><i id="pg"></i></div></div>
     <div class="flow"><b id="t2"></b><span class="arw">← ← ← ← ← ← ← ←</span><b id="t1"></b></div>
-    <div class="view" id="view"><div class="rail"></div><span class="peek num" id="peek"></span></div>
+    <div class="view" id="view"><div class="rail"></div><div class="haze top"></div><div class="haze bot"></div><span class="peek num" id="peek"></span></div>
+    <div class="owarn num" id="owarn"></div>
   </section>
 
   <div class="qh"><span>📦</span><span id="qc" class="num"></span></div>
@@ -200,7 +230,10 @@ const T = {
     clearErr:"Bỏ lỗi", inRange:"Đạt", outRange:"Ngoài {a}–{b}", tol:"Lệch > ±0,02",
     vh:"Vận hành", t0:"Chạy", hot:"🔥 Lò nóng sẵn", good:"Tốt", mid:"Đạt", bad:"Kém", paused:"Ngưng {d}′",
     back:"Lùi ngưng về #{n}", f05:"📄 F05", handover:"Giao ca", endShift:"■ KẾT THÚC CA", sentN:"Đã gửi", partial:"Dở dang", nextCa:"Ca sau", reset:"Làm lại", prevLast:"Ca trước · thùng cuối ra",
-    mustAfter:"Ra #01 phải sau {t}", prevBroken:"⚠ Ca trước", fixed:"✓ Đã sửa xong", simBroken:"Ca trước báo hư" },
+    mustAfter:"Ra #01 phải sau {t}", prevBroken:"⚠ Ca trước", fixed:"✓ Đã sửa xong", simBroken:"Ca trước báo hư",
+    rDoiCa:"Đổi ca", note:"Ghi chú", noteReq:"Nhập nội dung *", findTb:"Tìm mã / tên thiết bị", pickTb:"Chọn thiết bị hư *",
+    noTb:"Không tìm thấy", unsaved:"Chưa lưu — bấm ✓ LƯU, hoặc ✕ lần nữa để bỏ", saveBtn:"✓ LƯU",
+    emptyOut:"⚠ {n} ra lò chưa có kiện — quét QR", emptySoon:"{n} sắp ra chưa có kiện", stopWithShift:"⏸ Lò dừng khi đổi ca" },
   km:{ run:"▶ ដំណើរការ", stop:"⏸ ឈប់", resume:"▶ បន្ត", check:"🔴 ពិនិត្យ", out:"ចេញ", box:"ធុង",
     in_at:"ចូលឡ", out_at:"ចេញឡ", kg:"ទម្ងន់/ថាស", banh:"ដុំ", caPha:"វេនរៀប", caTruoc:"វេនមុន", cut:"✂ កាត់ពិនិត្យ", ok:"ឆ្លង",
     loi:"ដុំខូច", reweigh:"⚖ ថ្លឹងឡើងវិញ", save:"រក្សាទុក", stopHere:"⏸ ឡឈប់ពីធុងនេះ", lock:"🔒 មុនឡាំងក្រហមដែលបានពិនិត្យ",
@@ -209,7 +242,15 @@ const T = {
     clearErr:"លុបការខូច", inRange:"ឆ្លង", outRange:"ក្រៅ {a}–{b}", tol:"ខុស > ±0,02",
     vh:"បើកឡ", t0:"ដំណើរការ", hot:"🔥 ឡក្តៅស្រាប់", good:"ល្អ", mid:"ឆ្លង", bad:"ខ្សោយ", paused:"ឈប់ {d}′",
     back:"ថយការឈប់ទៅ #{n}", f05:"📄 F05", handover:"ប្តូរវេន", endShift:"■ បញ្ចប់វេន", sentN:"បានផ្ញើ", partial:"មិនទាន់រួច", nextCa:"វេនបន្ទាប់", reset:"ចាប់ផ្តើមម្តងទៀត", prevLast:"វេនមុន · ធុងចុងក្រោយ",
-    mustAfter:"ចេញ #01 ក្រោយ {t}", prevBroken:"⚠ វេនមុន", fixed:"✓ ជួសជុលរួច", simBroken:"វេនមុនខូច" } };
+    mustAfter:"ចេញ #01 ក្រោយ {t}", prevBroken:"⚠ វេនមុន", fixed:"✓ ជួសជុលរួច", simBroken:"វេនមុនខូច",
+    rDoiCa:"ប្តូរវេន", note:"កំណត់ចំណាំ", noteReq:"សូមបញ្ចូលខ្លឹមសារ *", findTb:"ស្វែងរកលេខ / ឈ្មោះឧបករណ៍", pickTb:"ជ្រើសឧបករណ៍ខូច *",
+    noTb:"រកមិនឃើញ", unsaved:"មិនទាន់រក្សាទុក — ចុច ✓ រក្សាទុក ឬ ✕ ម្តងទៀតដើម្បីបោះបង់", saveBtn:"✓ រក្សាទុក",
+    emptyOut:"⚠ {n} ចេញឡគ្មានឡាំង — ស្កេន QR", emptySoon:"{n} ជិតចេញគ្មានឡាំង", stopWithShift:"⏸ ឡឈប់ពេលប្តូរវេន" } };
+/* Bản thật: maintenance_assets đang dùng, bo_phan = dây chuyền của lò (Mủ tạp). */
+const ASSETS = [["MBT-1","Máy băm thô 1"],["MBT-2","Máy băm thô 2"],["MBTN","Máy băm tinh"],["MCC-1","Máy cán crep 1"],
+  ["MCC-2","Máy cán crep 2"],["MCC-3","Máy cán crep 3"],["MCC-4","Máy cán crep 4"],["BC-1","Băng chuyền cấp liệu"],
+  ["BTN","Bơm tuần hoàn nước"],["LS-DD","Lò sấy — đầu đốt"],["LS-QG","Lò sấy — quạt gió"],["LS-XT","Lò sấy — xích kéo thùng"],
+  ["MEB","Máy ép bành"],["MDKL","Máy dò kim loại"],["CDT","Cân điện tử 60 kg"],["XN-02","Xe nâng 02"]];
 let lang = localStorage.getItem("dryer_lang") || "vi";
 const t = (k, v = {}) => (T[lang][k] ?? T.vi[k] ?? k).replace(/\{(\w+)\}/g, (_, x) => v[x] ?? "");
 const QR_ICON = `<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M17 17h4v4M20 20h1"/></svg>`;
@@ -291,7 +332,7 @@ function buildCars(ex, A, R) {
   for (let i = from; i <= to; i++) {
     const el = document.createElement("div");
     const ks = boxKien[i] || [];
-    el.className = "car" + (capOf(i) > CFG.banhChuan ? " over" : "") + (redBox.has(i) ? " red" : "") + (S.err[i] ? " err" : "");
+    el.className = "car" + (capOf(i) > CFG.banhChuan ? " over" : "") + (redBox.has(i) ? " red" : "") + (S.err[i] ? " err" : "") + (ks.length ? "" : " nok");
     el.dataset.i = i;
     el.innerHTML = `<span class="tag num">${disp(i)}</span><div class="bin">
       <div class="cell"><i class="lx"></i></div><div class="cell"><i class="lx"></i></div>${ks.length ? `<em>${ks[ks.length - 1]}</em>` : ""}</div>
@@ -368,6 +409,19 @@ function render() {
   $("oven").classList.toggle("stopped", stopped());
   buildCars(ex, A, R);
 
+  // Thùng ra lò mà chưa có kiện lưu tạm để gán ⇒ cảnh báo (rung 1 lần mỗi thùng mới)
+  const maxBox = A.length ? lastBox(A[A.length - 1]) : 0;
+  const w = $("owarn"); w.className = "owarn num";
+  let needScan = false;
+  if (S.t0 != null && ex > Math.max(maxBox, S.lockTo)) {
+    const a = Math.max(maxBox, S.lockTo) + 1;
+    w.textContent = t("emptyOut", { n: a === ex ? disp(ex) : `${disp(a)}–${disp(ex)}` });
+    w.classList.add("on", "red"); needScan = true;
+    if (ex > (S.warnedEmpty ?? 0)) { S.warnedEmpty = ex; navigator.vibrate?.([200, 100, 200]); }
+  } else if (S.t0 != null && !stopped() && ex + 1 > maxBox) {
+    w.textContent = t("emptySoon", { n: disp(ex + 1) }) + ` · ${dur(exitAt(ex + 1) - simNow)}`; w.classList.add("on", "amber");
+  }
+
   // Kiện — 1 cột, chạm chip #xx:yyb để sửa số bành thùng đó
   const pending = S.kiens.filter((k) => !k.sentAt).length;
   $("qc").textContent = `${pending}/${CFG.maxCho}`;
@@ -404,12 +458,12 @@ function render() {
   else if (stopped()) {
     main.classList.add("go"); main.textContent = t("resume"); main.onclick = resume;
     const st = S.stops.find((s) => s.to == null);
-    const info = document.createElement("span"); info.className = "stopinfo num"; info.textContent = `⏸ ${hm(st.from)} · ${dur(simNow - st.from)}`;
+    const info = document.createElement("span"); info.className = "stopinfo num"; info.textContent = `⏸ ${hm(st.from)} · ${dur(simNow - st.from)} · ${stopText(st)}`;
     d.appendChild(info);
   } else { main.classList.add("stop"); main.textContent = t("stop"); main.onclick = () => openStop(null); }
   d.appendChild(main);
   const sc = document.createElement("button"); sc.className = "scan"; sc.innerHTML = QR_ICON; sc.setAttribute("aria-label", "QR");
-  sc.disabled = pending >= CFG.maxCho; sc.onclick = scan; d.appendChild(sc);
+  sc.disabled = pending >= CFG.maxCho; sc.onclick = scan; if (needScan) sc.classList.add("pulse"); d.appendChild(sc);
 }
 
 /* Thao tác */
@@ -430,13 +484,18 @@ function resume() {
 
 /* Tấm đáy */
 const sheetOn = () => $("sheet").classList.contains("on");
+let beforeClose = null;   // trả false = chưa cho đóng (vd còn thay đổi chưa lưu)
 function openSheet(title, html) {
+  beforeClose = null;
   $("sheet").innerHTML = `<div class="sh"><span>${title}</span><button class="x" data-x>✕</button></div>${html}`;
   $("sheet").classList.add("on"); $("scrim").classList.add("on");
-  $("sheet").querySelector("[data-x]").onclick = closeSheet;
+  $("sheet").querySelector("[data-x]").onclick = () => closeSheet();
 }
-function closeSheet() { $("sheet").classList.remove("on"); $("scrim").classList.remove("on"); render(); }
-$("scrim").onclick = closeSheet;
+function closeSheet(force) {
+  if (!force && beforeClose && beforeClose() === false) return;
+  beforeClose = null; $("sheet").classList.remove("on"); $("scrim").classList.remove("on"); render();
+}
+$("scrim").onclick = () => closeSheet();
 function toast(m) { const e = $("toast"); e.textContent = m; e.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove("on"), 2200); }
 function hold(btn, fn) {   // giữ nhấn = tăng nhanh
   let a, b; const end = () => { clearTimeout(a); clearInterval(b); };
@@ -456,6 +515,9 @@ function openBox(i) {
   const ks = []; A.forEach((sl, k) => sl.forEach((s) => { if (s.box === i) ks.push(`${S.kiens[k].code}:${s.banh}b`); }));
   const overCss = "background:#ffedd5;color:#9a3412";
   const off = (kg) => Math.abs(kg - CFG.loaiBanh) > CFG.canDungSai + 1e-9;
+  let warned = false;
+  const dirty = () => (canEdit && cap !== capOf(i)) || (showErr && er && JSON.stringify(er) !== JSON.stringify(S.err[i] ?? null));
+  const save = () => { if (canEdit) S.cap[i] = cap; if (showErr && er) S.err[i] = er; closeSheet(true); toast(`✓ ${disp(i)} · ${cap}b`); };
   const draw = () => {
     openSheet(`${t("box")} ${disp(i)}${canEdit ? (out ? ` · ${Math.ceil((exitAt(ex + 1) - simNow) / MIN)}′` : "") : " 🔒"}`, `
       ${!canEdit ? "" : `<div class="stepper"><button class="st" id="m">−</button><span class="val num ${cap > CFG.banhChuan ? "amber" : ""}" id="v">${cap}</span><button class="st" id="p">+</button></div>`}
@@ -473,12 +535,13 @@ function openBox(i) {
         ${er ? `<div class="stepper"><button class="st" id="em">−</button><span class="val num bad" id="ev">${er.n}</span><button class="st" id="ep">+</button></div>
           ${er.type === "eScale" ? `<div class="stepper"><button class="st" id="km">−</button><span class="val mid num ${off(er.kg) ? "bad" : ""}" id="kv">${er.kg.toFixed(2)}</span><button class="st" id="kp">+</button></div>
             <div class="badv" id="kw" style="text-align:center;${off(er.kg) ? "" : "visibility:hidden"}">${t("tol")}</div>` : ""}
-          <button class="act" id="es" style="background:var(--violet)">${t("save")}</button>
           ${S.err[i] ? `<button class="act ghost" id="ec">${t("clearErr")}</button>` : ""}` : ""}` : ""}
-      ${canBack ? `<button class="act red" id="back">${t("stopHere")}</button>`
+      ${canEdit || (out && showErr) ? `<div class="warnline" id="uw" style="display:none"><span>${t("unsaved")}</span></div>
+        <button class="act green" id="sv">${t("saveBtn")}</button>` : ""}
+      ${canBack ? `<button class="act ghost" style="color:var(--red)" id="back">${t("stopHere")}</button>`
         : out && S.t0 != null && !stopped() ? `<button class="act ghost" disabled>${t("lock")}</button>` : ""}`);
     if (canEdit) {
-      const upd = () => { S.cap[i] = cap; $("v").textContent = cap; $("v").classList.toggle("amber", cap > CFG.banhChuan);
+      const upd = () => { warned = false; $("uw").style.display = "none"; $("v").textContent = cap; $("v").classList.toggle("amber", cap > CFG.banhChuan);
         $("kg").textContent = (cap * CFG.loaiBanh / CFG.soHoc).toFixed(1); $("phaBox").style.cssText = cap > CFG.banhChuan ? overCss : ""; };
       hold($("m"), () => { cap = Math.max(1, cap - 1); upd(); });
       hold($("p"), () => { cap = Math.min(CFG.banhMax, cap + 1); upd(); });
@@ -495,31 +558,57 @@ function openBox(i) {
       hold($("km"), () => { er.kg = Math.round((er.kg - 0.02) * 100) / 100; kv(); });
       hold($("kp"), () => { er.kg = Math.round((er.kg + 0.02) * 100) / 100; kv(); });
     }
-    if ($("es")) $("es").onclick = () => { S.err[i] = er; closeSheet(); };
-    if ($("ec")) $("ec").onclick = () => { delete S.err[i]; closeSheet(); };
+    if ($("sv")) $("sv").onclick = save;
+    if ($("ec")) $("ec").onclick = () => { delete S.err[i]; closeSheet(true); };
+    beforeClose = () => {   // ✕ khi còn thay đổi: nhắc 1 lần, bấm ✕ lần nữa mới bỏ
+      if (!dirty() || warned) return true;
+      warned = true; $("uw").style.display = "flex"; $("sv").scrollIntoView({ block:"nearest" }); return false;
+    };
     if (canBack) $("back").onclick = () => openStop(i);
   };
   draw();
 }
 
 /* Dừng (atBox = null) hoặc ngưng lùi về thùng atBox (quên bấm dừng) */
-function openStop(atBox) {
-  let r = null;
-  const R = [["rMay", "🔧"], ["rDien", "⚡"], ["rNL", "📦"], ["rKhac", "•••"]];
+function openStop(atBox, opts = {}) {
+  let r = opts.reason ?? null, tb = null, note = "", q = "";
+  const R = [["rMay", "🔧"], ["rDien", "⚡"], ["rNL", "📦"], ["rDoiCa", "🔄"], ["rKhac", "•••"]];
+  const norm = (x) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const valid = () => r && (r !== "rMay" || tb) && (r !== "rKhac" || note.trim());
+  const updOk = () => { $("ok").disabled = !valid(); $("nt").classList.toggle("req", r === "rKhac" && !note.trim()); };
+  const list = () => {   // chỉ vẽ lại danh sách ⇒ ô tìm giữ con trỏ
+    const words = q.split(/\s+/).map(norm).filter(Boolean);
+    const rows = ASSETS.filter(([m, n]) => words.every((w) => norm(m + " " + n).includes(w)));
+    $("tbl").innerHTML = rows.length ? rows.map(([m, n]) => `<button data-tb="${m}" class="${tb?.ma === m ? "sel" : ""}"><b>${m}</b><span>${n}</span></button>`).join("")
+      : `<div class="none">${t("noTb")}</div>`;
+    $("tbl").querySelectorAll("[data-tb]").forEach((b) => (b.onclick = () => {
+      const a = ASSETS.find(([m]) => m === b.dataset.tb); tb = { ma:a[0], ten:a[1] }; list(); updOk(); }));
+  };
   const draw = () => {
     openSheet(atBox ? `⏸ ${disp(atBox)}` : "⏸", `
-      <div class="opts">${R.map(([k, ic]) => `<button class="opt ${r === k ? "sel" : ""}" data-r="${k}"><span class="ic">${ic}</span>${t(k)}</button>`).join("")}</div>
-      <button class="act red" id="ok" ${r ? "" : "disabled"}>${t("confirmStop")}</button>`);
-    $("sheet").querySelectorAll("[data-r]").forEach((b) => (b.onclick = () => { r = b.dataset.r; draw(); }));
+      <div class="opts">${R.map(([k, ic]) => `<button class="opt ${r === k ? "sel" : ""}" style="flex-basis:30%" data-r="${k}"><span class="ic">${ic}</span>${t(k)}</button>`).join("")}</div>
+      ${r === "rMay" ? `<div class="sec">${t("pickTb")} · Mủ tạp</div>
+        <input class="tbq" id="tq" placeholder="🔍 ${t("findTb")}" value="${q}"/>
+        ${tb ? `<div class="g ok" style="margin:8px 0 0"><span class="ic">🔧</span><div class="t">${tb.ma} - ${tb.ten}</div></div>` : ""}
+        <div class="tbl" id="tbl"></div>` : ""}
+      ${r ? `<textarea class="note" id="nt" placeholder="${r === "rKhac" ? t("noteReq") : t("note")}">${note}</textarea>` : `<textarea class="note" id="nt" hidden></textarea>`}
+      <button class="act red" id="ok">${t("confirmStop")}</button>`);
+    $("sheet").querySelectorAll("[data-r]").forEach((b) => (b.onclick = () => { r = b.dataset.r; if (r !== "rMay") tb = null; draw(); }));
+    if ($("tq")) { $("tq").oninput = (e) => { q = e.target.value; list(); }; list(); }
+    $("nt").oninput = (e) => { note = e.target.value; updOk(); };
+    updOk();
     $("ok").onclick = () => {
+      if (!valid()) return;
       const from = atBox ? exitAt(atBox) - 1000 : simNow;   // thùng đó trở đi quay lại lò
-      S.stops.push({ from, to:null, reason:r, atBox, late:!!atBox, pressedAt:simNow });
+      S.stops.push({ from, to:null, reason:r, tb, note:note.trim(), atBox, late:!!atBox, pressedAt:simNow });
       if (atBox) toast(t("back", { n: disp(atBox).replace("#", "") }));
-      closeSheet();
+      closeSheet(true);
     };
   };
   draw();
 }
+/** Chữ ngắn của 1 lần ngưng: "🔧 MCC-2" / "Khác: hết bao bì" */
+const stopText = (st) => `${t(st.reason)}${st.tb ? " · " + st.tb.ma : ""}${st.note ? ": " + st.note : ""}`;
 
 /* KT thiết bị: máy dò (mẫu chuẩn) · cân (quả cân ±0,02) · chế độ sấy · MC2 / MC5 (−/+ bước 1, tự Đạt trong vùng) · cốm */
 function openGate(idx) {
@@ -575,7 +664,7 @@ function openStart() {
         <label class="${bad ? "bad" : ""}">${t("out")} #01<input type="time" id="o1" value="${hm(o1)}"/></label>
       </div>
       ${bad ? `<div class="warnline"><span>${t("mustAfter", { t: hm(S.prevLast) })}</span></div>` : ""}
-      ${S.prevBroken ? `<div class="warnline"><span>${t("prevBroken")} 🔧 ${t(S.prevBroken.reason)}</span><span class="num">${hm(S.prevBroken.at)}</span></div>
+      ${S.prevBroken ? `<div class="warnline"><span>${t("prevBroken")} 🔧 ${stopText(S.prevBroken)}</span><span class="num">${hm(S.prevBroken.at)}</span></div>
         <button class="toggle ${fixed ? "on" : ""}" id="fx">${t("fixed")}</button>` : ""}
       <button class="toggle hot ${hot ? "on" : ""}" id="hot">${t("hot")}</button>
       <button class="act green" id="go" ${blocked ? "disabled" : ""}>${t("run")}</button>`);
@@ -593,7 +682,8 @@ function openStart() {
    Bản thật: gọi luồng Kết thúc ca của Hub (F09 + đóng điểm danh), rồi giao quyền điều khiển. */
 function openEndShift() {
   const ex = exited(), A = allocate(), R = reds();
-  const next = { A:"B", B:"C", C:"A" }[S.ca];
+  // Bản mẫu gợi ý ca kế theo vòng A→B→C; bản thật = Ca/Tổ của trực ca NHẬN lò (phân công điểm danh), chọn lại được.
+  let next = { A:"B", B:"C", C:"A" }[S.ca], halt = false;
   const sentN = S.kiens.filter((k) => k.sentAt && k.ca === S.ca).length;
   const parts = [];
   S.kiens.forEach((k, i) => {
@@ -602,8 +692,12 @@ function openEndShift() {
     if (done > 0) parts.push({ i, done });
   });
   const gateIdx = S.kiens.findIndex((k, i) => stateOf(i, A, R, ex) === "gate");
+  const draw = () => {
   openSheet(`Ca ${S.ca} → ${next}`, `
-    <div class="facts">
+    <div class="sec" style="margin-top:0">${t("nextCa")}</div>
+    <div class="cas">${["A", "B", "C"].map((c) => `<button data-c="${c}" class="${c === next ? "sel" : ""}" ${c === S.ca ? "disabled" : ""}>Ca ${c}</button>`).join("")}</div>
+    <button class="toggle ${halt ? "on" : ""}" id="halt" ${S.t0 == null || stopped() ? "disabled" : ""}>${t("stopWithShift")}</button>
+    <div class="facts" style="margin-top:10px">
       <div class="fact num"><span>${t("sentN")}</span>✓ ${sentN}</div>
       <div class="fact num"><span>${t("partial")}</span>${parts.length}</div>
     </div>
@@ -612,6 +706,8 @@ function openEndShift() {
         ${full ? "" : `<div class="num" style="color:#64748b">Ca ${S.ca}: ${p.done}b · ${t("nextCa")}: ${k.banh - p.done}b</div>`}</div></div>`; }).join("")}
     ${gateIdx >= 0 ? `<div class="warnline"><span>🔴 ${S.kiens[gateIdx].code} · ${t("red")}</span></div>` : ""}
     <button class="act red" id="es" ${gateIdx >= 0 ? "disabled" : ""}>${t("endShift")} ${S.ca}</button>`);
+  $("sheet").querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { next = b.dataset.c; draw(); }));
+  $("halt").onclick = () => { halt = !halt; draw(); };
   $("es").onclick = () => {
     // Tách từ cuối lên để chỉ số không lệch. Tổng bành giữ nguyên ⇒ phân bổ thùng không đổi.
     for (const p of [...parts].reverse()) {
@@ -626,8 +722,11 @@ function openEndShift() {
     if (firstNew >= 0) S.kiens[firstNew].forced = true;
     S.lockTo = ex;                       // thùng đã ra khoá hết
     S.prevBase = S.base; S.base = ex; S.prevCa = S.ca; S.ca = next;
-    closeSheet(); toast(`Ca ${S.ca} ▶`);
+    if (halt && S.t0 != null && !stopped()) S.stops.push({ from:simNow, to:null, reason:"rDoiCa", tb:null, note:"", pressedAt:simNow });
+    closeSheet(true); toast(`Ca ${S.ca} ▶`);
   };
+  };
+  draw();
 }
 
 /* ⚙ chỉ bản mẫu */
@@ -639,7 +738,7 @@ function openGear() {
     <button class="act ghost" id="rs">${t("reset")}</button>`);
   $("sheet").querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { speed = Number(b.dataset.s); openGear(); }));
   $("f05").onclick = openF05;
-  $("br").onclick = () => { S.prevBroken = S.prevBroken ? null : { reason:"rMay", at:S.prevLast }; openGear(); };
+  $("br").onclick = () => { S.prevBroken = S.prevBroken ? null : { reason:"rMay", tb:{ ma:"LS-DD", ten:"Lò sấy — đầu đốt" }, note:"", at:S.prevLast }; openGear(); };
   $("rs").onclick = () => location.reload();
 }
 function openF05() {
@@ -651,7 +750,7 @@ function openF05() {
     rows.push(`<tr><td>${p2(i - S.base)}</td><td>${hm(exitAt(i) - CFG.soThung * S.dry)}</td><td>${hm(exitAt(i))}</td>
       <td>${(capOf(i) * CFG.loaiBanh / CFG.soHoc).toFixed(1)}</td><td>${capOf(i)}</td><td>${kiemOf(i)}</td>
       <td>${e && e.type === "eScale" ? e.kg.toFixed(2) : CFG.loaiBanh.toFixed(2)}</td><td>${cell("eCut")}</td><td>${cell("eMetal")}</td>
-      <td>${lots.join(", ")}</td><td>${st ? "⏸ " + t(st.reason) : ""}</td></tr>`);
+      <td>${lots.join(", ")}</td><td>${st ? "⏸ " + stopText(st) : ""}</td></tr>`);
   }
   openSheet(`F05 · Ca ${S.ca}`, `<div style="overflow-x:auto"><table class="f05"><tr><th>Thùng</th><th>Vào</th><th>Ra</th><th>KL/vỉ</th><th>Bành</th><th>Kiểm</th><th>Cân lại</th><th>Cắt</th><th>Dò KL</th><th>Lô TP</th><th>Ghi chú</th></tr>
     ${rows.join("") || `<tr><td colspan="11">—</td></tr>`}</table></div>`);
