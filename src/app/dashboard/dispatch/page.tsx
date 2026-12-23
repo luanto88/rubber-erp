@@ -363,6 +363,23 @@ function inferDayChuyenFromRows(rows: DxRow[] | undefined, fallback = "Mủ tạ
   return hasMuNuoc ? "Mủ nước" : fallback
 }
 
+function isPureThuMuaDispatchRows(
+  rows: Array<{ so_xe?: string; ghi_chu?: string; diem_gn?: string[] }>,
+): boolean {
+  const nonEmpty = rows.filter(
+    (r) =>
+      Boolean((r.so_xe || "").trim()) ||
+      Boolean((r.ghi_chu || "").trim()) ||
+      Boolean(r.diem_gn?.length),
+  )
+  if (nonEmpty.length === 0) return false
+  return nonEmpty.every(
+    (r) =>
+      String(r.ghi_chu || "").trim().toUpperCase() === "TM" ||
+      (!(r.diem_gn?.length) && /^TM\d+/i.test(String(r.so_xe || "").trim())),
+  )
+}
+
 // MultiSelect inline dropdown
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 function MultiSelect({ options, selected, onChange, placeholder }: {
@@ -1682,11 +1699,13 @@ export default function DispatchPage() {
       }
     }
     setSaving(true)
+    const autoSwitchedThuMua = isPureThuMuaDispatchRows(formRows) && formCN !== "Không"
+    const effectiveCN = autoSwitchedThuMua ? "Không" : formCN
     try {
       const payload = {
         factory_id: factoryId,
         ngay: formNgay,
-        chung_nhan: formCN,
+        chung_nhan: effectiveCN,
         day_chuyen: formDayChuyen,
         rows: formRows.map((r,i) => ({
           ...r,
@@ -1705,7 +1724,7 @@ export default function DispatchPage() {
           .update({
             factory_id: factoryId,
             ngay: formNgay,
-            chung_nhan: formCN,
+            chung_nhan: effectiveCN,
             day_chuyen: formDayChuyen,
             updated_at: new Date().toISOString(),
           })
@@ -1730,14 +1749,19 @@ export default function DispatchPage() {
           })),
           deliveryPoints,
         })
-        showToast("Đã cập nhật bảng phân xe")
+        if (autoSwitchedThuMua) setFormCN("Không")
+        showToast(
+          autoSwitchedThuMua
+            ? "Đã lưu bảng phân xe (tự chuyển Chứng nhận sang 'Không' cho phiếu Thu mua)"
+            : "Đã cập nhật bảng phân xe",
+        )
       } else {
         const { data: inserted, error } = await supabase
           .from("dispatch_entries")
           .insert({
             factory_id: factoryId,
             ngay: formNgay,
-            chung_nhan: formCN,
+            chung_nhan: effectiveCN,
             day_chuyen: formDayChuyen,
             created_by: currentUser?.id ?? null,
           })
@@ -1759,7 +1783,12 @@ export default function DispatchPage() {
           })),
           deliveryPoints,
         })
-        showToast("Đã thêm bảng phân xe mới")
+        if (autoSwitchedThuMua) setFormCN("Không")
+        showToast(
+          autoSwitchedThuMua
+            ? "Đã lưu bảng phân xe (tự chuyển Chứng nhận sang 'Không' cho phiếu Thu mua)"
+            : "Đã thêm bảng phân xe mới",
+        )
         setKpiPrompt({
           recordId: inserted.id,
           recordLabel: `Bảng phân xe ngày ${formatDateDisplay(formNgay) || formNgay}`,
@@ -1960,10 +1989,11 @@ export default function DispatchPage() {
     try {
     for (const [ngay, rows] of Object.entries(byDate)) {
       const dayChuyen = inferDayChuyenFromRows(rows)
+      const importCN = isPureThuMuaDispatchRows(rows) ? "Không" : "PEFC CS"
       const { data: existing } = await supabase.from("dispatch_entries")
         .select("id").eq("factory_id", factoryId).eq("ngay", ngay).single()
       if (existing) {
-        await supabase.from("dispatch_entries").update({ chung_nhan: "PEFC CS", day_chuyen: dayChuyen }).eq("id", existing.id)
+        await supabase.from("dispatch_entries").update({ chung_nhan: importCN, day_chuyen: dayChuyen }).eq("id", existing.id)
         await replaceDispatchEntryRows(supabase, {
           dispatchEntryId: existing.id,
           ngay,
@@ -1974,7 +2004,7 @@ export default function DispatchPage() {
       } else {
         const { data: inserted, error } = await supabase
           .from("dispatch_entries")
-          .insert({ factory_id: factoryId, ngay, chung_nhan: "PEFC CS", day_chuyen: dayChuyen, created_by: currentUser?.id ?? null })
+          .insert({ factory_id: factoryId, ngay, chung_nhan: importCN, day_chuyen: dayChuyen, created_by: currentUser?.id ?? null })
           .select("id")
           .single()
         if (error) throw error

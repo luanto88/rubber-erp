@@ -37,6 +37,7 @@ import { loadOutputDayApproval } from "@/lib/output-approval"
 import type { ApprovalStamp } from "@/lib/pdf-approval-stamp"
 import {
   buildLoThuHoach,
+  getAllowedDoi,
   normalizeDeliveryPoints,
   resolveTripDoiNhos,
   type DiemGN,
@@ -568,8 +569,19 @@ export function OutputReconcileView({
 
   const togglePatchDiemGn = (patch: DispatchPatchItem, maLo: string) => {
     const cur = patch.diem_gn || []
-    const next = cur.includes(maLo) ? cur.filter((x) => x !== maLo) : [...cur, maLo]
-    updatePatchOverride(patch.id, { diem_gn: next })
+    if (cur.includes(maLo)) {
+      updatePatchOverride(patch.id, { diem_gn: cur.filter((x) => x !== maLo) })
+      return
+    }
+    const clickedDoi = deliveryPoints.find((d) => d.ma_lo === maLo)?.doi
+    if (patch.doi && patch.doi > 0 && clickedDoi === patch.doi && cur.length > 0) {
+      const hasAnyMatchingTeam = cur.some((code) => deliveryPoints.find((d) => d.ma_lo === code)?.doi === patch.doi)
+      if (!hasAnyMatchingTeam) {
+        updatePatchOverride(patch.id, { diem_gn: [maLo] })
+        return
+      }
+    }
+    updatePatchOverride(patch.id, { diem_gn: [...cur, maLo] })
   }
 
   const togglePatchPhien = (patch: DispatchPatchItem, label: string) => {
@@ -655,6 +667,32 @@ export function OutputReconcileView({
     !dispatchEditBlockedByApproval &&
     !dispatchEditBlockedByPerm &&
     !loadingDayContext
+
+  const commitBlockReasons = useMemo(() => {
+    const reasons: string[] = []
+    if (dayApproval) reasons.push(`Ngày đã duyệt sản lượng (${dayApproval.ten})`)
+    if (dispatchEditBlockedByApproval) reasons.push("Phiếu Điều xe đã duyệt")
+    if (dispatchEditBlockedByPerm) reasons.push("Thiếu quyền sửa Điều xe (dispatch.edit)")
+    if (reconcile.hasUnknownDoiNho) reasons.push("Đội nhỏ lạ trong bảng Số thêm vô")
+    const errRows = reconcile.rows.filter((r) => r.blockingErrors.length > 0)
+    if (errRows.length > 0) reasons.push(`${errRows.length} dòng sản lượng có lỗi chặn`)
+    const unresolved = reconcile.patches.filter((p) => p.enabled && p.needs_manual_route)
+    if (unresolved.length > 0) {
+      const detail = unresolved
+        .map((p) => `${p.so_xe} (Đ${p.doi ?? "?"}): ${(p.unresolvedReasons || []).join(", ") || "chưa đủ thông tin"}`)
+        .join(" · ")
+      reasons.push(`${unresolved.length} điều chỉnh chưa hoàn tất — ${detail}`)
+    }
+    return reasons
+  }, [dayApproval, dispatchEditBlockedByApproval, dispatchEditBlockedByPerm, reconcile])
+
+  const patchByOutputUid = useMemo(
+    () => new Map(reconcile.patches.map((p) => [p.linked_output_uid, p])),
+    [reconcile.patches],
+  )
+
+  const allPatchesEnabled =
+    reconcile.patches.length > 0 && reconcile.patches.every((p) => p.enabled)
 
   // Step 3: Commit to Dispatch + Production + writeBackToDispatch
   const handleCommitAll = async () => {
@@ -1415,6 +1453,21 @@ export function OutputReconcileView({
             </div>
           )}
 
+          {/* Banner phát hiện phiếu Thu mua bị lưu nhầm Chứng nhận PEFC CS */}
+          {reconcile.mislabeledThuMuaCount > 0 && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="text-xs text-amber-900 space-y-1">
+                <p className="font-extrabold text-sm">
+                  Phát hiện {reconcile.mislabeledThuMuaCount} phiếu Điều xe Thu mua đang ghi sai Chứng nhận (&quot;PEFC CS&quot; thay vì &quot;Không&quot;)
+                </p>
+                <p>
+                  Hệ thống đã tự loại phiếu thuần Thu mua (TM) này khỏi đối soát nông trường để không tạo chuyến C2/C3 giả. Bạn nên mở module <b>Điều xe</b> và đổi Chứng nhận phiếu đó sang <b>&quot;Không&quot;</b>.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* BANNER TRUNG TÂM: XÁC NHẬN & SỬA ĐIỀU XE NGAY TẠI CHỖ */}
           <div
             className={`rounded-2xl border p-4 space-y-3 ${
@@ -1463,15 +1516,16 @@ export function OutputReconcileView({
                   <button
                     type="button"
                     onClick={() => {
+                      const targetEnabled = !allPatchesEnabled
                       const next: Record<string, PatchOverride> = { ...patchOverrides }
                       reconcile.patches.forEach((p) => {
-                        next[p.id] = { ...(next[p.id] || {}), enabled: true }
+                        next[p.id] = { ...(next[p.id] || {}), enabled: targetEnabled }
                       })
                       setPatchOverrides(next)
                     }}
                     className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700"
                   >
-                    Xác nhận tất cả ({reconcile.patches.length})
+                    {allPatchesEnabled ? "Bỏ chọn tất cả" : `Chọn tất cả (${reconcile.patches.length})`}
                   </button>
                 </div>
               )}
@@ -1487,6 +1541,27 @@ export function OutputReconcileView({
               </div>
             )}
 
+            {/* Cảnh báo cụ thể các mục đang chặn lưu (Điểm GN sai đội / thiếu tài xế / thiếu phiên) */}
+            {reconcile.hasUnresolvedManualRoute && (
+              <div className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <div className="space-y-0.5">
+                  <p className="font-extrabold">
+                    Còn {reconcile.patches.filter((p) => p.enabled && p.needs_manual_route).length} điều chỉnh chưa hoàn tất — chưa thể bấm Xác nhận &amp; Đồng bộ:
+                  </p>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {reconcile.patches
+                      .filter((p) => p.enabled && p.needs_manual_route)
+                      .map((p) => (
+                        <li key={p.id}>
+                          <b>Xe {p.so_xe} (Đội {p.doi ?? "?"})</b>: {(p.unresolvedReasons || []).join(", ") || "Cần kiểm tra lại thông tin chuyến"}
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+
             {/* Danh sách các đề xuất sửa/thêm trực tiếp trên Banner */}
             {reconcile.patches.length > 0 && (
               <div className="space-y-2">
@@ -1495,6 +1570,14 @@ export function OutputReconcileView({
                   const teamPoints = deliveryPoints.filter((dp) => !p.doi || dp.doi === p.doi)
                   const selectablePoints = teamPoints.length > 0 ? teamPoints : deliveryPoints
                   const doiNhoBadges = isTmPatch ? [] : resolveTripDoiNhos(p.diem_gn, deliveryPoints)
+                  const patchDois = !isTmPatch && p.diem_gn.length > 0 ? getAllowedDoi(deliveryPoints, p.diem_gn) : []
+                  const wrongDoiDiem = Boolean(!isTmPatch && p.doi && p.diem_gn.length > 0 && !patchDois.includes(p.doi))
+                  const wrongTeamPoints = !isTmPatch && p.doi
+                    ? p.diem_gn.filter((code) => {
+                        const dp = deliveryPoints.find((d) => d.ma_lo === code)
+                        return dp ? dp.doi !== p.doi : false
+                      })
+                    : []
                   const patchHasPhien = isTmPatch || hasValidPhien(p.phien, p.stops_detail, p.diem_gn)
                   const hasPerStopPhien =
                     !isTmPatch &&
@@ -1628,7 +1711,7 @@ export function OutputReconcileView({
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span
                                 className={`px-2 py-1 rounded-lg border text-xs font-bold ${
-                                  p.diem_gn.length === 0 && p.enabled
+                                  (p.diem_gn.length === 0 || wrongDoiDiem) && p.enabled
                                     ? "border-rose-400 bg-rose-50 text-rose-700"
                                     : "border-slate-200 bg-slate-50 text-slate-700"
                                 }`}
@@ -1644,6 +1727,11 @@ export function OutputReconcileView({
                               >
                                 {editingDiemPatchId === p.id ? "Đóng" : "Chọn điểm GN"}
                               </button>
+                              {wrongDoiDiem && p.enabled && (
+                                <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-extrabold">
+                                  Sai Đội (cần chọn điểm Đội {p.doi})
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1702,6 +1790,19 @@ export function OutputReconcileView({
 
                       {!isTmPatch && editingDiemPatchId === p.id && (
                         <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap gap-1.5">
+                          {wrongTeamPoints.map((code) => {
+                            const dp = deliveryPoints.find((d) => d.ma_lo === code)
+                            return (
+                              <button
+                                key={`wrong_${code}`}
+                                type="button"
+                                onClick={() => togglePatchDiemGn(p, code)}
+                                className="px-2.5 py-1 rounded-lg text-xs font-bold border bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100 transition-all"
+                              >
+                                {code} (Đ{dp?.doi ?? "?"} sai Đội — bấm để bỏ)
+                              </button>
+                            )
+                          })}
                           {selectablePoints.map((dp) => {
                             const active = p.diem_gn.includes(dp.ma_lo)
                             return (
@@ -1789,21 +1890,29 @@ export function OutputReconcileView({
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={!canCommit || savingToDb}
-              onClick={handleCommitAll}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs sm:text-sm font-extrabold shadow-sm transition-all"
-            >
-              {savingToDb ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              <span>
-                {savingToDb
-                  ? "Đang đồng bộ..."
-                  : reconcile.patches.some((p) => p.enabled)
-                    ? "Xác nhận & Đồng bộ Điều xe + Sản lượng"
-                    : "Lưu Sản lượng & Đồng bộ Điều xe"}
-              </span>
-            </button>
+            <div className="flex flex-col items-end gap-1">
+              <button
+                type="button"
+                disabled={!canCommit || savingToDb}
+                onClick={handleCommitAll}
+                title={!canCommit && commitBlockReasons.length > 0 ? commitBlockReasons.join("\n") : undefined}
+                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs sm:text-sm font-extrabold shadow-sm transition-all"
+              >
+                {savingToDb ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                <span>
+                  {savingToDb
+                    ? "Đang đồng bộ..."
+                    : reconcile.patches.some((p) => p.enabled)
+                      ? "Xác nhận & Đồng bộ Điều xe + Sản lượng"
+                      : "Lưu Sản lượng & Đồng bộ Điều xe"}
+                </span>
+              </button>
+              {!canCommit && commitBlockReasons.length > 0 && reconcile.rows.length > 0 && (
+                <span className="text-[11px] font-bold text-rose-600 text-right max-w-md">
+                  Đang bị khóa: {commitBlockReasons[0]}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* ── TAB 1: BẢNG SẢN LƯỢNG SAU TÁCH (MẪU NM) ────────────────────── */}
@@ -1898,11 +2007,12 @@ export function OutputReconcileView({
                             ) : r.warnings.length > 0 ? (
                               <span className="text-amber-700 font-medium">{r.warnings[0]}</span>
                             ) : r.status === "needs_input" ? (
-                              !thuMua && !hasValidPhien(r.phien, r.stops_detail, r.diem_gn) ? (
-                                <span className="text-rose-700 font-bold">Chưa chọn phiên EUDR</span>
-                              ) : (
-                                <span className="text-amber-700 font-bold">Cần bổ sung</span>
-                              )
+                              <span className="text-rose-700 font-bold">
+                                {patchByOutputUid.get(r.uid)?.unresolvedReasons?.[0] ||
+                                  (!thuMua && !hasValidPhien(r.phien, r.stops_detail, r.diem_gn)
+                                    ? "Chưa chọn phiên EUDR"
+                                    : "Cần bổ sung")}
+                              </span>
                             ) : r.status === "auto_patch" ? (
                               <span className="text-sky-700 font-bold">Tự cập nhật ĐX</span>
                             ) : (
