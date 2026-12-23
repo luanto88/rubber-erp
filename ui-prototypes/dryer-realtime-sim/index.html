@@ -160,7 +160,7 @@
 <body>
 <div class="wrap">
   <div class="top">
-    <span class="pill" id="ca">Ca A</span>
+    <button class="pill" id="ca">Ca A</button>
     <span class="pill fire num" id="mode"></span>
     <span class="sp"></span>
     <span class="clock num" id="clock"></span>
@@ -199,7 +199,7 @@ const T = {
     dry:"Chế độ sấy", mc:"MC2 · MC5 · Cốm", done:"✓ XONG", retime:"Giờ mới", red:"KT thiết bị", report:"⚠ Báo lỗi", eMetal:"Kim loại", eCut:"Cắt lỗi", eScale:"Cân lệch",
     clearErr:"Bỏ lỗi", inRange:"Đạt", outRange:"Ngoài {a}–{b}", tol:"Lệch > ±0,02",
     vh:"Vận hành", t0:"Chạy", hot:"🔥 Lò nóng sẵn", good:"Tốt", mid:"Đạt", bad:"Kém", paused:"Ngưng {d}′",
-    back:"Lùi ngưng về #{n}", f05:"📄 F05", handover:"Giao ca", reset:"Làm lại", prevLast:"Ca trước · thùng cuối ra",
+    back:"Lùi ngưng về #{n}", f05:"📄 F05", handover:"Giao ca", endShift:"■ KẾT THÚC CA", sentN:"Đã gửi", partial:"Dở dang", nextCa:"Ca sau", reset:"Làm lại", prevLast:"Ca trước · thùng cuối ra",
     mustAfter:"Ra #01 phải sau {t}", prevBroken:"⚠ Ca trước", fixed:"✓ Đã sửa xong", simBroken:"Ca trước báo hư" },
   km:{ run:"▶ ដំណើរការ", stop:"⏸ ឈប់", resume:"▶ បន្ត", check:"🔴 ពិនិត្យ", out:"ចេញ", box:"ធុង",
     in_at:"ចូលឡ", out_at:"ចេញឡ", kg:"ទម្ងន់/ថាស", banh:"ដុំ", caPha:"វេនរៀប", caTruoc:"វេនមុន", cut:"✂ កាត់ពិនិត្យ", ok:"ឆ្លង",
@@ -208,7 +208,7 @@ const T = {
     scale:"ជញ្ជីង", dry:"របៀបសម្ងួត", mc:"MC2 · MC5 · គ្រាប់", done:"✓ រួចរាល់", retime:"ម៉ោងថ្មី", red:"ត្រួតពិនិត្យឧបករណ៍", report:"⚠ រាយការណ៍ខូច", eMetal:"ដែក", eCut:"កាត់ខូច", eScale:"ថ្លឹងខុស",
     clearErr:"លុបការខូច", inRange:"ឆ្លង", outRange:"ក្រៅ {a}–{b}", tol:"ខុស > ±0,02",
     vh:"បើកឡ", t0:"ដំណើរការ", hot:"🔥 ឡក្តៅស្រាប់", good:"ល្អ", mid:"ឆ្លង", bad:"ខ្សោយ", paused:"ឈប់ {d}′",
-    back:"ថយការឈប់ទៅ #{n}", f05:"📄 F05", handover:"ប្តូរវេន", reset:"ចាប់ផ្តើមម្តងទៀត", prevLast:"វេនមុន · ធុងចុងក្រោយ",
+    back:"ថយការឈប់ទៅ #{n}", f05:"📄 F05", handover:"ប្តូរវេន", endShift:"■ បញ្ចប់វេន", sentN:"បានផ្ញើ", partial:"មិនទាន់រួច", nextCa:"វេនបន្ទាប់", reset:"ចាប់ផ្តើមម្តងទៀត", prevLast:"វេនមុន · ធុងចុងក្រោយ",
     mustAfter:"ចេញ #01 ក្រោយ {t}", prevBroken:"⚠ វេនមុន", fixed:"✓ ជួសជុលរួច", simBroken:"វេនមុនខូច" } };
 let lang = localStorage.getItem("dryer_lang") || "vi";
 const t = (k, v = {}) => (T[lang][k] ?? T.vi[k] ?? k).replace(/\{(\w+)\}/g, (_, x) => v[x] ?? "");
@@ -225,7 +225,8 @@ const no = (i) => "#" + p2(i);
 
 /* Trạng thái. prevLast = giờ ra thùng cuối của ca trước (chống trùng giờ khi bấm Chạy). */
 const S = { t0:null, vh:null, dry:CFG.say * MIN, stops:[], cap:{}, err:{}, kiens:[], lot:2299, k:0, ca:"A",
-  prevLast:Date.now() - 3 * MIN, prevBroken:null };
+  prevLast:Date.now() - 3 * MIN, prevBroken:null,
+  base:0, prevBase:-30, prevCa:"C", lockTo:0 };   // base = thùng cuối của ca trước (F05 ca mới đếm từ 01)
 const capOf = (i) => S.cap[i] ?? CFG.banhMacDinh;
 const stopped = () => S.stops.some((s) => s.to == null);
 function exitAt(i) {
@@ -261,8 +262,15 @@ function stateOf(i, A, R, ex) {
   if (k.sentAt) return "sent";
   if (lb > ex) return "wait";
   if (R[i] && !k.gate) return "gate";
+  if (lb === ex && lb > S.lockTo) return "grace";   // thùng cuối vừa ra: chờ hết hạn sửa bành
   return "ready";   // dò kim loại / cắt / cân mặc định Đạt — chỉ báo khi có lỗi
 }
+/** Số thùng hiển thị: đếm lại từ 01 mỗi ca. */
+const disp = (i) => (i > S.base ? no(i - S.base) : `${S.prevCa}${no(i - S.prevBase)}`);
+/** Thùng thuộc kiện đã gửi ⇒ không bao giờ đổi số bành (không phân bổ lại kiện đã gửi). */
+function sentLocked(i, A) { return S.kiens.some((k, j) => k.sentAt && A[j].some((x) => x.box === i)); }
+/** Sửa được: chưa ra lò, hoặc là thùng VỪA ra (hạn sửa tới khi thùng kế tiếp ra). */
+const editable = (i, ex, A) => i >= ex && i > S.lockTo && !sentLocked(i, A);
 const kiemOf = (i) => Math.ceil(capOf(i) / CFG.banhKiem);   // 10 bành kiểm 1 bành
 const fresh = (i, ex) => S.t0 != null && i <= ex && simNow - exitAt(i) < S.dry;
 const lastGateBox = (A) => S.kiens.reduce((m, k, i) => (k.gate ? Math.max(m, lastBox(A[i])) : m), 0);
@@ -285,7 +293,7 @@ function buildCars(ex, A, R) {
     const ks = boxKien[i] || [];
     el.className = "car" + (capOf(i) > CFG.banhChuan ? " over" : "") + (redBox.has(i) ? " red" : "") + (S.err[i] ? " err" : "");
     el.dataset.i = i;
-    el.innerHTML = `<span class="tag num">${no(i)}</span><div class="bin">
+    el.innerHTML = `<span class="tag num">${disp(i)}</span><div class="bin">
       <div class="cell"><i class="lx"></i></div><div class="cell"><i class="lx"></i></div>${ks.length ? `<em>${ks[ks.length - 1]}</em>` : ""}</div>
       <div class="axle"><i></i><i></i></div>`;
     el._wh = el.querySelectorAll(".axle i");
@@ -313,7 +321,7 @@ function animate() {
     for (const wEl of el._wh) wEl.style.transform = `rotate(${ang}deg)`;
   }
   const pk = $("peek");
-  if (view.off < -CFG.pitch / 2) { pk.textContent = "👁 " + no(Math.round(ex - view.off / CFG.pitch)); pk.classList.add("on"); }
+  if (view.off < -CFG.pitch / 2) { pk.textContent = "👁 " + disp(Math.round(ex - view.off / CFG.pitch)); pk.classList.add("on"); }
   else pk.classList.remove("on");
   if (S.t0 != null) {
     const next = exited() + 1, left = exitAt(next) - simNow;
@@ -355,7 +363,7 @@ function render() {
   $("clock").textContent = hm(simNow);
   $("lang").textContent = lang === "vi" ? "KM" : "VI";
   $("t1").textContent = `T1 ${CFG.t1}°`; $("t2").textContent = `T2 ${CFG.t2}°`;
-  $("nx").textContent = `${t("out")} ${no(ex + 1)}`;
+  $("nx").textContent = `${t("out")} ${disp(ex + 1)}`;
   if (S.t0 == null) { $("cd").textContent = ""; $("pg").style.width = "0"; }
   $("oven").classList.toggle("stopped", stopped());
   buildCars(ex, A, R);
@@ -371,15 +379,16 @@ function render() {
     el.className = "kien" + (red ? " red" : "") + (st === "sent" ? " sent" : "");
     const badge = st === "sent" ? (k.retimed ? `<span class="bdg vio">✓ ${t("retime")}</span>` : `<span class="bdg ok">✓</span>`)
       : red ? `<span class="bdg red">${t("red")}</span>` : "";
-    el.innerHTML = `<div class="krow"><span class="kcode">${k.code.slice(0, 4)}·${k.code.slice(4)}</span><span class="kb num">${k.banh}b</span>${badge}
+    el.innerHTML = `<div class="krow"><span class="kcode">${k.code.slice(0, 4)}·${k.code.slice(4)}</span>${k.ca && k.ca !== S.ca ? `<span class="kb">Ca ${k.ca}</span>` : ""}<span class="kb num">${k.banh}b</span>${badge}
         <span class="kt num">${S.t0 == null ? "" : hm(exitAt(lastBox(A[i])))}</span></div>
       <div class="chips"></div>`;
     const ch = el.querySelector(".chips");
     A[i].forEach((s) => {
       const c = document.createElement("button");
       const out = s.box <= ex;
-      c.className = "chip num" + (capOf(s.box) > CFG.banhChuan ? " over" : "") + (out ? " out" : "") + (S.err[s.box] ? " err" : "") + (fresh(s.box, ex) ? " fresh" : "");
-      c.textContent = `${no(s.box)}:${s.banh}b${S.err[s.box] ? " ⚠" : ""}`;
+      c.className = "chip num" + (capOf(s.box) > CFG.banhChuan ? " over" : "") + (out && !(s.box === ex && editable(s.box, ex, A)) ? " out" : "") + (S.err[s.box] ? " err" : "") + (fresh(s.box, ex) ? " fresh" : "");
+      const grace = out && s.box === ex && editable(s.box, ex, A);
+      c.textContent = `${disp(s.box)}:${s.banh}b${S.err[s.box] ? " ⚠" : ""}${grace ? ` · ${Math.ceil((exitAt(ex + 1) - simNow) / MIN)}′` : ""}`;
       c.onclick = () => openBox(s.box);
       ch.appendChild(c);
     });
@@ -405,7 +414,7 @@ function render() {
 
 /* Thao tác */
 function scan() {
-  S.kiens.push({ code:`${S.lot}${"ABCD"[S.k]}`, banh:36, forced:false, gate:null, sentAt:null });
+  S.kiens.push({ code:`${S.lot}${"ABCD"[S.k]}`, banh:36, forced:false, gate:null, sentAt:null, ca:S.ca });
   if (++S.k === 4) { S.k = 0; S.lot++; }
   render();
 }
@@ -438,8 +447,9 @@ function hold(btn, fn) {   // giữ nhấn = tăng nhanh
 /* Thùng: sửa số bành / báo lỗi (mặc định Đạt) / ngưng lùi */
 function openBox(i) {
   const ex = exited(), out = i <= ex, A = allocate();
-  const pha = i <= CFG.soThung ? t("caTruoc") : "Ca " + S.ca;
-  const canBack = out && S.t0 != null && !stopped() && i > lastGateBox(A);
+  const pha = i - S.base <= CFG.soThung ? t("caTruoc") : "Ca " + S.ca;
+  const canEdit = editable(i, ex, A);
+  const canBack = out && S.t0 != null && !stopped() && i > lastGateBox(A) && i > S.lockTo;
   let cap = capOf(i);
   let er = S.err[i] ? { ...S.err[i] } : null;      // { type: eMetal|eCut|eScale, n, kg }
   let showErr = !!er;
@@ -447,8 +457,8 @@ function openBox(i) {
   const overCss = "background:#ffedd5;color:#9a3412";
   const off = (kg) => Math.abs(kg - CFG.loaiBanh) > CFG.canDungSai + 1e-9;
   const draw = () => {
-    openSheet(`${t("box")} ${no(i)}`, `
-      ${out ? "" : `<div class="stepper"><button class="st" id="m">−</button><span class="val num ${cap > CFG.banhChuan ? "amber" : ""}" id="v">${cap}</span><button class="st" id="p">+</button></div>`}
+    openSheet(`${t("box")} ${disp(i)}${canEdit ? (out ? ` · ${Math.ceil((exitAt(ex + 1) - simNow) / MIN)}′` : "") : " 🔒"}`, `
+      ${!canEdit ? "" : `<div class="stepper"><button class="st" id="m">−</button><span class="val num ${cap > CFG.banhChuan ? "amber" : ""}" id="v">${cap}</span><button class="st" id="p">+</button></div>`}
       <div class="facts">
         <div class="fact num"><span>${t("kg")}</span><b id="kg">${(cap * CFG.loaiBanh / CFG.soHoc).toFixed(1)}</b> kg</div>
         <div class="fact" id="phaBox" style="${cap > CFG.banhChuan ? overCss : ""}"><span>${t("caPha")}</span>${pha}</div>
@@ -467,7 +477,7 @@ function openBox(i) {
           ${S.err[i] ? `<button class="act ghost" id="ec">${t("clearErr")}</button>` : ""}` : ""}` : ""}
       ${canBack ? `<button class="act red" id="back">${t("stopHere")}</button>`
         : out && S.t0 != null && !stopped() ? `<button class="act ghost" disabled>${t("lock")}</button>` : ""}`);
-    if (!out) {
+    if (canEdit) {
       const upd = () => { S.cap[i] = cap; $("v").textContent = cap; $("v").classList.toggle("amber", cap > CFG.banhChuan);
         $("kg").textContent = (cap * CFG.loaiBanh / CFG.soHoc).toFixed(1); $("phaBox").style.cssText = cap > CFG.banhChuan ? overCss : ""; };
       hold($("m"), () => { cap = Math.max(1, cap - 1); upd(); });
@@ -497,14 +507,14 @@ function openStop(atBox) {
   let r = null;
   const R = [["rMay", "🔧"], ["rDien", "⚡"], ["rNL", "📦"], ["rKhac", "•••"]];
   const draw = () => {
-    openSheet(atBox ? `⏸ ${no(atBox)}` : "⏸", `
+    openSheet(atBox ? `⏸ ${disp(atBox)}` : "⏸", `
       <div class="opts">${R.map(([k, ic]) => `<button class="opt ${r === k ? "sel" : ""}" data-r="${k}"><span class="ic">${ic}</span>${t(k)}</button>`).join("")}</div>
       <button class="act red" id="ok" ${r ? "" : "disabled"}>${t("confirmStop")}</button>`);
     $("sheet").querySelectorAll("[data-r]").forEach((b) => (b.onclick = () => { r = b.dataset.r; draw(); }));
     $("ok").onclick = () => {
       const from = atBox ? exitAt(atBox) - 1000 : simNow;   // thùng đó trở đi quay lại lò
       S.stops.push({ from, to:null, reason:r, atBox, late:!!atBox, pressedAt:simNow });
-      if (atBox) toast(t("back", { n: p2(atBox) }));
+      if (atBox) toast(t("back", { n: disp(atBox).replace("#", "") }));
       closeSheet();
     };
   };
@@ -578,37 +588,78 @@ function openStart() {
   draw();
 }
 
+/* Kết thúc ca (lò KHÔNG dừng): kiện dở dang chia theo ca — phần bành đã ra lò gửi cho ca này,
+   phần còn lại thành kiện dở của ca sau (giống kiện dở dang ở màn quét). Thùng trong hạn sửa khoá ngay.
+   Bản thật: gọi luồng Kết thúc ca của Hub (F09 + đóng điểm danh), rồi giao quyền điều khiển. */
+function openEndShift() {
+  const ex = exited(), A = allocate(), R = reds();
+  const next = { A:"B", B:"C", C:"A" }[S.ca];
+  const sentN = S.kiens.filter((k) => k.sentAt && k.ca === S.ca).length;
+  const parts = [];
+  S.kiens.forEach((k, i) => {
+    if (k.sentAt) return;
+    const done = A[i].reduce((a, x) => a + (x.box <= ex ? x.banh : 0), 0);
+    if (done > 0) parts.push({ i, done });
+  });
+  const gateIdx = S.kiens.findIndex((k, i) => stateOf(i, A, R, ex) === "gate");
+  openSheet(`Ca ${S.ca} → ${next}`, `
+    <div class="facts">
+      <div class="fact num"><span>${t("sentN")}</span>✓ ${sentN}</div>
+      <div class="fact num"><span>${t("partial")}</span>${parts.length}</div>
+    </div>
+    ${parts.map((p) => { const k = S.kiens[p.i]; const full = p.done >= k.banh;
+      return `<div class="g"><span class="ic">◐</span><div class="t">${k.code} <span class="num">${p.done}/${k.banh}b</span>
+        ${full ? "" : `<div class="num" style="color:#64748b">Ca ${S.ca}: ${p.done}b · ${t("nextCa")}: ${k.banh - p.done}b</div>`}</div></div>`; }).join("")}
+    ${gateIdx >= 0 ? `<div class="warnline"><span>🔴 ${S.kiens[gateIdx].code} · ${t("red")}</span></div>` : ""}
+    <button class="act red" id="es" ${gateIdx >= 0 ? "disabled" : ""}>${t("endShift")} ${S.ca}</button>`);
+  $("es").onclick = () => {
+    // Tách từ cuối lên để chỉ số không lệch. Tổng bành giữ nguyên ⇒ phân bổ thùng không đổi.
+    for (const p of [...parts].reverse()) {
+      const k = S.kiens[p.i], lb = A[p.i].filter((x) => x.box <= ex).map((x) => x.box).pop();
+      if (p.done >= k.banh) { k.sentAt = simNow; k.sentExit = exitAt(lb); continue; }
+      const sentPart = { ...k, banh:p.done, sentAt:simNow, sentExit:exitAt(lb), part:true };
+      const rest = { ...k, banh:k.banh - p.done, sentAt:null, gate:null, forced:false, ca:next, cont:true };
+      S.kiens.splice(p.i, 1, sentPart, rest);
+    }
+    S.kiens.forEach((k) => { if (!k.sentAt) k.ca = next; });   // kiện chưa xong thuộc ca sau
+    const firstNew = S.kiens.findIndex((k) => !k.sentAt);   // kiện đầu ca mới = KT thiết bị
+    if (firstNew >= 0) S.kiens[firstNew].forced = true;
+    S.lockTo = ex;                       // thùng đã ra khoá hết
+    S.prevBase = S.base; S.base = ex; S.prevCa = S.ca; S.ca = next;
+    closeSheet(); toast(`Ca ${S.ca} ▶`);
+  };
+}
+
 /* ⚙ chỉ bản mẫu */
 function openGear() {
   openSheet("⚙", `
     <div class="opts">${[1, 60, 300].map((s) => `<button class="opt ${speed === s ? "sel" : ""}" data-s="${s}">×${s}</button>`).join("")}</div>
     <button class="act ghost" id="f05">${t("f05")}</button>
     <button class="act ghost" id="br" ${S.t0 != null ? "disabled" : ""}>🔧 ${t("simBroken")} ${S.prevBroken ? "✓" : ""}</button>
-    <button class="act ghost" id="ca">${t("handover")} → Ca ${S.ca === "A" ? "B" : "A"}</button>
     <button class="act ghost" id="rs">${t("reset")}</button>`);
   $("sheet").querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { speed = Number(b.dataset.s); openGear(); }));
   $("f05").onclick = openF05;
   $("br").onclick = () => { S.prevBroken = S.prevBroken ? null : { reason:"rMay", at:S.prevLast }; openGear(); };
-  $("ca").onclick = () => { S.ca = S.ca === "A" ? "B" : "A"; closeSheet(); };
   $("rs").onclick = () => location.reload();
 }
 function openF05() {
   const ex = exited(), A = allocate(), rows = [];
-  for (let i = 1; i <= ex; i++) {
+  for (let i = S.base + 1; i <= ex; i++) {
     const lots = []; A.forEach((sl, k) => sl.forEach((s) => { if (s.box === i) lots.push(S.kiens[k].code); }));
     const e = S.err[i], st = S.stops.find((s) => s.from >= exitAt(i - 1) && s.from < exitAt(i));
     const cell = (type) => (e && e.type === type ? `<b style="color:#7c3aed">${e.n} lỗi</b>` : "Đạt");
-    rows.push(`<tr><td>${p2(i)}</td><td>${hm(exitAt(i) - CFG.soThung * S.dry)}</td><td>${hm(exitAt(i))}</td>
+    rows.push(`<tr><td>${p2(i - S.base)}</td><td>${hm(exitAt(i) - CFG.soThung * S.dry)}</td><td>${hm(exitAt(i))}</td>
       <td>${(capOf(i) * CFG.loaiBanh / CFG.soHoc).toFixed(1)}</td><td>${capOf(i)}</td><td>${kiemOf(i)}</td>
       <td>${e && e.type === "eScale" ? e.kg.toFixed(2) : CFG.loaiBanh.toFixed(2)}</td><td>${cell("eCut")}</td><td>${cell("eMetal")}</td>
       <td>${lots.join(", ")}</td><td>${st ? "⏸ " + t(st.reason) : ""}</td></tr>`);
   }
-  openSheet("F05", `<div style="overflow-x:auto"><table class="f05"><tr><th>Thùng</th><th>Vào</th><th>Ra</th><th>KL/vỉ</th><th>Bành</th><th>Kiểm</th><th>Cân lại</th><th>Cắt</th><th>Dò KL</th><th>Lô TP</th><th>Ghi chú</th></tr>
+  openSheet(`F05 · Ca ${S.ca}`, `<div style="overflow-x:auto"><table class="f05"><tr><th>Thùng</th><th>Vào</th><th>Ra</th><th>KL/vỉ</th><th>Bành</th><th>Kiểm</th><th>Cân lại</th><th>Cắt</th><th>Dò KL</th><th>Lô TP</th><th>Ghi chú</th></tr>
     ${rows.join("") || `<tr><td colspan="11">—</td></tr>`}</table></div>`);
 }
 
 $("lang").onclick = () => { lang = lang === "vi" ? "km" : "vi"; localStorage.setItem("dryer_lang", lang); render(); };
 $("gear").onclick = openGear;
+$("ca").onclick = openEndShift;
 window.__sim = { S, view, scan, render, resume, exitAt, exited, phase, openBox, openStop, openGate, openStart,
   get now() { return simNow; }, set now(v) { simNow = v; }, set speed(v) { speed = v; } };
 render();
