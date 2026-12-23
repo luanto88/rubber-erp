@@ -48,7 +48,7 @@ import { formatNapSuffix, isNapCode, lotNapByKien, palletNeedsNap, parseNapMap, 
 import type { PalletComponentsConfig } from "@/lib/pallet-components";
 import type { GradeConfig } from "@/lib/product-grade";
 import { loadGradeConfigServer } from "@/lib/product-grade-server";
-import { getFactoryTodayISO, getTodayISODate } from "@/lib/date-utils";
+import { getFactoryProductionDayISO, getFactoryTodayISO, getTodayISODate } from "@/lib/date-utils";
 import { resolveShiftNamesAt, SHIFT_CODES } from "@/app/dashboard/product/confirm/shift-names";
 import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import { assertShiftNotLocked } from "@/app/dashboard/product/shift-lock";
@@ -2240,6 +2240,35 @@ function trustOfflineFlag(input: { savedOffline?: boolean; queuedAt?: string | n
   return input.ngaySx <= getFactoryTodayISO();
 }
 
+/**
+ * Đợt 2 (2026-12-23): ngày SX phải đúng "ngày sản xuất" của thời điểm quét (giờ nhà máy, mốc 05:00).
+ * Quét lúc mất mạng ⇒ so theo giờ quét trên máy (`queuedAt`) khi đã tin được cờ offline; còn lại so giờ
+ * máy chủ. Admin nhập bù được. Trả câu báo lỗi hoặc null.
+ */
+async function backdateError(
+  factoryId: string,
+  userId: string,
+  ngaySx: string,
+  scanAt: Date,
+): Promise<string | null> {
+  const expected = getFactoryProductionDayISO(scanAt);
+  if (ngaySx === expected) return null;
+  const { data: profile } = await getSupabaseAdmin()
+    .from("profiles")
+    .select("role")
+    .eq("id", userId)
+    .eq("factory_id", factoryId)
+    .maybeSingle();
+  if (profile?.role === "admin") return null;
+  const vn = (iso: string) => iso.split("-").reverse().join("/");
+  return `Ngày sản xuất phải là ${vn(expected)} (ngày sản xuất hiện tại, đổi ngày lúc 05:00). Nhập bù ngày ${vn(ngaySx)} cần admin.`;
+}
+
+function draftScanTime(input: { savedOffline?: boolean; queuedAt?: string | null; ngaySx: string }): Date {
+  if (trustOfflineFlag(input) && input.queuedAt) return new Date(Date.parse(input.queuedAt));
+  return new Date();
+}
+
 const DRAFT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // "Lưu tạm" — ghi nhanh 1 nháp, KHÔNG validate tồn kho/capacity (rẻ, để quét liên tục nhiều kiện
@@ -2277,6 +2306,12 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
     // Ca đã phê duyệt (khoá) ⇒ chặn ngay khi lưu tạm, không đợi tới lúc "Gửi tất cả" (admin vẫn qua).
     // Đặt SAU nhánh alreadySaved: nháp đã lưu trước khi khoá vẫn được xác nhận lại bình thường.
     await assertShiftNotLocked({ factoryId: input.factoryId, ngaySx: input.ngaySx, ca: input.ca, actorUserId: userId });
+
+    // Đợt 2: chặn ngày SX lùi (chỉ admin nhập bù).
+    {
+      const err = await backdateError(input.factoryId, userId, input.ngaySx, draftScanTime(input));
+      if (err) return { success: false, error: err };
+    }
 
     // A2 (chốt 2026-11-26): phải điểm danh Ca trước khi quét thành phẩm — phiếu Ca này (ngày + dây chuyền của kiện) phải có
     // ít nhất 1 người. Không ngoại lệ (kể cả admin); mục lưu lúc mất mạng thì bỏ qua.
@@ -2721,12 +2756,18 @@ export async function updateDraftKien(input: UpdateDraftKienInput): Promise<Upda
     const supabase = getSupabaseAdmin();
     const { data: draft, error: draftErr } = await supabase
       .from("product_confirm_drafts")
-      .select("id, ma_lo, kien, loai_csr, loai_banh, created_by, factory_id, ngan_id, day_chuyen")
+      .select("id, ma_lo, kien, loai_csr, loai_banh, created_by, factory_id, ngan_id, day_chuyen, ngay_sx, created_at")
       .eq("id", input.draftId)
       .maybeSingle();
     if (draftErr || !draft) return { success: false, error: "Không tìm thấy nháp cần sửa." };
     if (draft.created_by !== userId) return { success: false, error: "Không có quyền sửa nháp này." };
     if (draft.factory_id !== input.factoryId) return { success: false, error: "Nháp không thuộc nhà máy hiện tại." };
+    // Đợt 2: đổi ngày SX của nháp ⇒ phải khớp ngày sản xuất lúc quét nháp (admin nhập bù được).
+    if (input.ngaySx !== draft.ngay_sx) {
+      const scanAt = draft.created_at ? new Date(draft.created_at) : new Date();
+      const err = await backdateError(input.factoryId, userId, input.ngaySx, scanAt);
+      if (err) return { success: false, error: err };
+    }
 
     const kien = draft.kien as KienLetter;
     const config = getLoaiBanhConfig(draft.loai_csr, Number(draft.loai_banh), await loadGradeConfigServer(input.factoryId));

@@ -24,6 +24,21 @@ export function getFactoryTodayISO(d: Date = new Date()): string {
   }).format(d)
 }
 
+/** Giờ bắt đầu "ngày sản xuất" — ca đêm 17:00–05:00 vẫn thuộc ngày hôm trước. */
+export const PRODUCTION_DAY_START_HOUR = 5
+
+/**
+ * Ngày sản xuất (`YYYY-MM-DD`) của thời điểm `d` theo giờ nhà máy, mốc 05:00 (trước 5 giờ sáng ⇒
+ * hôm qua). Dùng chung màn quét (mặc định ô Ngày SX) và server (chặn ngày SX lùi — Đợt 2).
+ */
+export function getFactoryProductionDayISO(d: Date = new Date()): string {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", { timeZone: FACTORY_TIME_ZONE, hour: "2-digit", hour12: false }).format(d),
+  ) % 24
+  const base = hour < PRODUCTION_DAY_START_HOUR ? new Date(d.getTime() - 24 * 3600_000) : d
+  return getFactoryTodayISO(base)
+}
+
 /** `dd/mm/yyyy` theo giờ nhà máy — dùng cho ngày in lên PDF / thay tag Office. */
 export function formatFactoryDateVN(d: Date = new Date()): string {
   return new Intl.DateTimeFormat("vi-VN", {

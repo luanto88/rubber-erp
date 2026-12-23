@@ -50,7 +50,7 @@ import {
   type SessionUser,
 } from "@/lib/auth";
 import { logoutWithConfirmQueueCheck } from "@/lib/confirm-logout";
-import { getTodayISODate } from "@/lib/date-utils";
+import { getFactoryProductionDayISO, getTodayISODate } from "@/lib/date-utils";
 import { getBocsForLoaiCSR, getLoaiBanhConfig, getLoaiBanhOptions, getLoaiCSRByDayChuyen } from "@/lib/product-lot-config";
 import { mergeWithLegacy, resolvePalletOptions } from "@/lib/product-packaging";
 import { usePackaging } from "@/app/dashboard/product/confirm/use-packaging";
@@ -213,10 +213,9 @@ function formatHMS(iso: string | null) {
 
 // Ca đêm kéo dài qua nửa đêm — mặc định "Ngày sản xuất" vẫn tính là hôm qua khi đang trong
 // khoảng 00:00-04:59, chỉ chuyển sang hôm nay từ 05:00 trở đi (đã chốt với người dùng).
+// Đợt 2: dùng chung hàm của server (giờ nhà máy, không theo múi giờ của điện thoại).
 function getDefaultNgaySx(d: Date): string {
-  const base = new Date(d);
-  if (base.getHours() < 5) base.setDate(base.getDate() - 1);
-  return `${base.getFullYear()}-${pad2(base.getMonth() + 1)}-${pad2(base.getDate())}`;
+  return getFactoryProductionDayISO(d);
 }
 
 // Đọc QR đã quét: nội dung là URL đầy đủ dạng ".../product-label?f=...&lo=...&kien=..." (xem
@@ -643,6 +642,11 @@ export default function ConfirmKienProductionPage() {
   }, []);
 
   const isAdmin = currentUser?.role === "admin";
+  // Đợt 2: người không phải admin — form để mở qua 05:00 thì ô Ngày SX tự sang ngày sản xuất mới.
+  const productionDayNow = getDefaultNgaySx(now);
+  useEffect(() => {
+    if (currentUser && !isAdmin) setNgaySx((prev) => (prev === productionDayNow ? prev : productionDayNow));
+  }, [currentUser, isAdmin, productionDayNow]);
   useEffect(() => {
     setRecentNotes(loadRecentNotes(currentUser?.id || ""));
   }, [currentUser?.id]);
@@ -2144,12 +2148,18 @@ export default function ConfirmKienProductionPage() {
                   </div>
                 )}
                 <Field label={tt("ngaySanXuat")} icon={<Calendar size={13} />}>
+                  {/* Đợt 2: ngày SX khoá theo ngày sản xuất hiện tại (mốc 05:00); chỉ admin nhập bù. */}
                   <input
                     type="date"
                     value={ngaySx}
+                    disabled={!isAdmin}
+                    title={!isAdmin ? tt("ngaySxKhoa") : undefined}
                     onChange={(e) => setNgaySx(e.target.value)}
-                    className={highlightFieldClass}
+                    className={`${highlightFieldClass} disabled:cursor-not-allowed disabled:opacity-80`}
                   />
+                  {isAdmin && ngaySx !== getDefaultNgaySx(now) && (
+                    <p className="mt-1 text-xs font-semibold text-amber-700">{tt("ngaySxNhapBu")}</p>
+                  )}
                 </Field>
                 <Field label={tt("gioSanXuat")} icon={<Clock size={13} />}>
                   <div className="flex h-[42px] items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-600">
@@ -2677,6 +2687,7 @@ export default function ConfirmKienProductionPage() {
           caLabel={caLabel}
           factoryId={factoryId}
           draft={editingDraft}
+          canChangeDate={isAdmin}
           saving={draftEditSaving}
           error={draftEditError}
           onCancel={() => {
@@ -2693,6 +2704,7 @@ export default function ConfirmKienProductionPage() {
       {editingQueueItem && factoryId && (
         <EditDraftModal
           key={editingQueueItem.id}
+          canChangeDate={isAdmin}
           tt={tt}
           lang={lang}
           caLabel={caLabel}
@@ -3839,12 +3851,15 @@ function EditDraftModal({
   onSave,
   nganOptionsOverride,
   palletCompsOverride,
+  canChangeDate,
 }: {
   tt: (key: string, vars?: Record<string, string | number>) => string;
   lang: Lang;
   caLabel: (c: string) => string;
   factoryId: string;
   draft: ConfirmDraftRow;
+  /** Đợt 2: chỉ admin đổi được ngày SX của nháp (nhập bù). */
+  canChangeDate: boolean;
   /** Danh sách ngăn có sẵn (gói tải sẵn) — có thì KHÔNG gọi server, dùng được khi mất mạng. */
   nganOptionsOverride?: ActiveNganOption[];
   /** Mất mạng: thành phần pallet từ gói tải sẵn. */
@@ -3929,8 +3944,10 @@ function EditDraftModal({
             <input
               type="date"
               value={ngaySx}
+              disabled={!canChangeDate}
+              title={!canChangeDate ? tt("ngaySxKhoa") : undefined}
               onChange={(e) => setNgaySx(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-50"
             />
           </Field>
           <div className="grid grid-cols-5 gap-3">
