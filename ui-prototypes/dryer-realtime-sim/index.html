@@ -88,6 +88,11 @@
   .tbl .none { padding:12px; color:var(--mute); text-align:center; }
   .note { width:100%; min-height:64px; border:2px solid var(--line); border-radius:12px; padding:8px 12px; font:inherit; font-size:16px; margin-top:10px; }
   .note.req { border-color:var(--red); }
+  .cuts { display:flex; flex-direction:column; gap:6px; }
+  .cuts button { display:flex; justify-content:space-between; align-items:center; height:50px; padding:0 14px; border-radius:12px; border:2px solid var(--line); font-size:15px; }
+  .cuts button.sel { border-color:var(--ink); background:#f1f5f9; }
+  .cuts button.sel b::before { content:"● "; } .cuts button span { color:var(--mute); font-weight:800; }
+  .sum { margin-top:10px; background:#f8fafc; border-radius:12px; padding:10px 12px; font-size:14px; font-weight:700; display:flex; flex-direction:column; gap:4px; }
   .cas { display:flex; gap:8px; margin-top:6px; }
   .cas button { flex:1; height:48px; border-radius:12px; border:2px solid var(--line); font-weight:900; font-size:17px; }
   .cas button.sel { border-color:var(--ink); background:var(--ink); color:#fff; } .cas button[disabled] { opacity:.3; }
@@ -110,6 +115,7 @@
   .krow { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
   .kcode { font-size:18px; font-weight:900; }
   .kb { font-size:13px; font-weight:800; background:#f1f5f9; border-radius:999px; padding:2px 8px; }
+  .del { width:36px; height:36px; border-radius:10px; background:#fff; border:1.5px solid var(--line); font-size:16px; flex:0 0 auto; }
   .kt { margin-left:auto; color:var(--mute); font-weight:700; font-size:14px; }
   .bdg { font-size:12px; font-weight:900; padding:2px 8px; border-radius:999px; }
   .bdg.red { background:var(--red); color:#fff; } .bdg.ok { background:var(--green-bg); color:var(--green); }
@@ -125,6 +131,7 @@
   .main.check { background:var(--red); box-shadow:0 0 0 4px var(--red-bg); }
   .scan { flex:0 0 70px; height:58px; border-radius:16px; border:2px solid var(--ink); display:flex; align-items:center; justify-content:center; }
   .scan[disabled] { opacity:.35; }
+  .stopinfo.need { background:#fbbf24; color:#111827; animation:blinkw 1s ease-in-out infinite; }
   .stopinfo { position:absolute; left:50%; transform:translateX(-50%); top:-44px; background:var(--red); color:#fff;
     font-weight:800; font-size:14px; padding:5px 12px; border-radius:999px; white-space:nowrap; }
 
@@ -147,6 +154,16 @@
   .mc .n { min-width:44px; height:40px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:900; border:2px solid var(--green); color:var(--green); background:#fff; }
   .mc .n.bad { border-color:var(--red); color:var(--red); background:var(--red-bg); }
   .mc .rg { font-size:12px; color:var(--mute); font-weight:700; }
+  .smp { display:flex; gap:6px; margin-top:6px; }
+  .smp button { flex:1; height:40px; border-radius:10px; font-weight:900; font-size:14px; border:2px solid var(--green); color:var(--green); background:#fff; white-space:nowrap; }
+  .smp button.bad { border-color:var(--red); color:#fff; background:var(--red); }
+  .row1 { display:flex; align-items:center; gap:4px; margin-top:6px; flex-wrap:nowrap; }
+  .row1 .lb { font-size:12px; color:var(--mute); font-weight:800; }
+  .sp1 { display:inline-flex; align-items:center; gap:3px; }
+  .sp1 button { width:30px; height:38px; border-radius:9px; background:#fff; border:1.5px solid var(--line); font-size:18px; font-weight:900; touch-action:manipulation; }
+  .sp1 b { min-width:38px; text-align:center; font-size:17px; }
+  .sp1 b.bad { color:var(--red); }
+  .hint { font-size:12px; color:var(--mute); font-weight:700; }
   .okv { color:var(--green); font-weight:900; font-size:13px; } .badv { color:var(--red); font-weight:900; font-size:13px; }
   .facts { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px; }
   .fact { background:#f8fafc; border-radius:12px; padding:8px 10px; font-weight:800; font-size:16px; }
@@ -220,7 +237,7 @@
    Chữ Khmer máy dịch — cần người bản ngữ duyệt. */
 const CFG = { soThung:30, banhMacDinh:14, banhChuan:15, banhMax:18, maxCho:8, chuKy:4, loaiBanh:35, soHoc:28,
   canDungSai:0.02, say:9.5, t1:115, t2:112, pitch:96, quayLai:4000, banhKiem:10, wheel:20,
-  mc2:[11, 13], mc5:[10, 12] };
+  mc2:[11, 13], mc5:[10, 12], boc:0.04, hau:"cs", nam:"26", tempTol:2 };
 const T = {
   vi:{ run:"▶ CHẠY", stop:"⏸ DỪNG", resume:"▶ CHẠY TIẾP", check:"🔴 KIỂM TRA", out:"Ra", box:"Thùng",
     in_at:"Vào lò", out_at:"Ra lò", kg:"KL/vỉ", banh:"Bành", caPha:"Ca phả", caTruoc:"Ca trước", cut:"✂ Cắt kiểm tra", ok:"Đạt",
@@ -233,7 +250,11 @@ const T = {
     mustAfter:"Ra #01 phải sau {t}", prevBroken:"⚠ Ca trước", fixed:"✓ Đã sửa xong", simBroken:"Ca trước báo hư",
     rDoiCa:"Đổi ca", note:"Ghi chú", noteReq:"Nhập nội dung *", findTb:"Tìm mã / tên thiết bị", pickTb:"Chọn thiết bị hư *",
     noTb:"Không tìm thấy", unsaved:"Chưa lưu — bấm ✓ LƯU, hoặc ✕ lần nữa để bỏ", saveBtn:"✓ LƯU",
-    emptyOut:"⚠ {n} ra lò chưa có kiện — quét QR", emptySoon:"{n} sắp ra chưa có kiện", stopWithShift:"⏸ Lò dừng khi đổi ca" },
+    emptyOut:"⚠ {n} ra lò chưa có kiện — quét QR", emptySoon:"{n} sắp ra chưa có kiện", stopWithShift:"⏸ Lò dừng khi đổi ca",
+    del:"Xoá kiện", delQ:"Xoá kiện quét dư? Kiện chưa có bành nào ra lò.", needReason:"Chọn lý do", whyStop:"Lý do",
+    doiCaHint:"Lưu xong sẽ mở Kết thúc ca để chốt kiện của ca này.", saveToShift:"✓ LƯU → Kết thúc ca", dryRef:"Chế độ hiện hành",
+    cutAt:"Kết thúc ca tại", cutKien:"Hết kiện {k}", cutNow:"Thùng vừa ra (chia kiện dở)", scanBy:"quét", dropUnused:"Xoá kiện quét trước chưa dùng",
+    ovenStopped:"Lò đang dừng" },
   km:{ run:"▶ ដំណើរការ", stop:"⏸ ឈប់", resume:"▶ បន្ត", check:"🔴 ពិនិត្យ", out:"ចេញ", box:"ធុង",
     in_at:"ចូលឡ", out_at:"ចេញឡ", kg:"ទម្ងន់/ថាស", banh:"ដុំ", caPha:"វេនរៀប", caTruoc:"វេនមុន", cut:"✂ កាត់ពិនិត្យ", ok:"ឆ្លង",
     loi:"ដុំខូច", reweigh:"⚖ ថ្លឹងឡើងវិញ", save:"រក្សាទុក", stopHere:"⏸ ឡឈប់ពីធុងនេះ", lock:"🔒 មុនឡាំងក្រហមដែលបានពិនិត្យ",
@@ -245,7 +266,11 @@ const T = {
     mustAfter:"ចេញ #01 ក្រោយ {t}", prevBroken:"⚠ វេនមុន", fixed:"✓ ជួសជុលរួច", simBroken:"វេនមុនខូច",
     rDoiCa:"ប្តូរវេន", note:"កំណត់ចំណាំ", noteReq:"សូមបញ្ចូលខ្លឹមសារ *", findTb:"ស្វែងរកលេខ / ឈ្មោះឧបករណ៍", pickTb:"ជ្រើសឧបករណ៍ខូច *",
     noTb:"រកមិនឃើញ", unsaved:"មិនទាន់រក្សាទុក — ចុច ✓ រក្សាទុក ឬ ✕ ម្តងទៀតដើម្បីបោះបង់", saveBtn:"✓ រក្សាទុក",
-    emptyOut:"⚠ {n} ចេញឡគ្មានឡាំង — ស្កេន QR", emptySoon:"{n} ជិតចេញគ្មានឡាំង", stopWithShift:"⏸ ឡឈប់ពេលប្តូរវេន" } };
+    emptyOut:"⚠ {n} ចេញឡគ្មានឡាំង — ស្កេន QR", emptySoon:"{n} ជិតចេញគ្មានឡាំង", stopWithShift:"⏸ ឡឈប់ពេលប្តូរវេន",
+    del:"លុបឡាំង", delQ:"លុបឡាំងដែលស្កេនលើស? មិនទាន់មានដុំចេញឡ។", needReason:"ជ្រើសមូលហេតុ", whyStop:"មូលហេតុ",
+    doiCaHint:"រក្សាទុករួចនឹងបើកការបញ្ចប់វេន។", saveToShift:"✓ រក្សាទុក → បញ្ចប់វេន", dryRef:"របៀបបច្ចុប្បន្ន",
+    cutAt:"បញ្ចប់វេននៅ", cutKien:"អស់ឡាំង {k}", cutNow:"ធុងទើបចេញ (ចែកឡាំងមិនទាន់រួច)", scanBy:"ស្កេន", dropUnused:"លុបឡាំងស្កេនមុនមិនបានប្រើ",
+    ovenStopped:"ឡកំពុងឈប់" } };
 /* Bản thật: maintenance_assets đang dùng, bo_phan = dây chuyền của lò (Mủ tạp). */
 const ASSETS = [["MBT-1","Máy băm thô 1"],["MBT-2","Máy băm thô 2"],["MBTN","Máy băm tinh"],["MCC-1","Máy cán crep 1"],
   ["MCC-2","Máy cán crep 2"],["MCC-3","Máy cán crep 3"],["MCC-4","Máy cán crep 4"],["BC-1","Băng chuyền cấp liệu"],
@@ -399,7 +424,7 @@ function render() {
   const ex = exited(), A = allocate(), R = reds();
   S.kiens.forEach((k, i) => { if (stateOf(i, A, R, ex) === "ready") { k.sentAt = simNow; k.sentExit = exitAt(lastBox(A[i])); } });
 
-  $("ca").textContent = "Ca " + S.ca;
+  $("ca").textContent = "Ca " + S.ca + " ▾";
   $("mode").textContent = `🔥 ${CFG.t1}°/${CFG.t2}° · ${String(CFG.say).replace(".", ",")}′`;
   $("clock").textContent = hm(simNow);
   $("lang").textContent = lang === "vi" ? "KM" : "VI";
@@ -433,9 +458,10 @@ function render() {
     el.className = "kien" + (red ? " red" : "") + (st === "sent" ? " sent" : "");
     const badge = st === "sent" ? (k.retimed ? `<span class="bdg vio">✓ ${t("retime")}</span>` : `<span class="bdg ok">✓</span>`)
       : red ? `<span class="bdg red">${t("red")}</span>` : "";
-    el.innerHTML = `<div class="krow"><span class="kcode">${k.code.slice(0, 4)}·${k.code.slice(4)}</span>${k.ca && k.ca !== S.ca ? `<span class="kb">Ca ${k.ca}</span>` : ""}<span class="kb num">${k.banh}b</span>${badge}
-        <span class="kt num">${S.t0 == null ? "" : hm(exitAt(lastBox(A[i])))}</span></div>
+    el.innerHTML = `<div class="krow"><span class="kcode">${k.lo}·${k.kien}</span>${k.ca && k.ca !== S.ca ? `<span class="kb">Ca ${k.ca}</span>` : ""}<span class="kb num">${k.banh}b</span>${badge}
+        <span class="kt num">${S.t0 == null ? "" : hm(exitAt(lastBox(A[i])))}</span>${canDelKien(i, A, ex) ? `<button class="del" data-del="${i}" aria-label="Xoá">🗑</button>` : ""}</div>
       <div class="chips"></div>`;
+    const dl = el.querySelector("[data-del]"); if (dl) dl.onclick = () => askDelKien(i);
     const ch = el.querySelector(".chips");
     A[i].forEach((s) => {
       const c = document.createElement("button");
@@ -456,19 +482,36 @@ function render() {
   if (S.t0 == null) { main.classList.add("go"); main.textContent = t("run"); main.onclick = openStart; }
   else if (gi >= 0) { main.classList.add("check"); main.textContent = `${t("check")} ${S.kiens[gi].code}`; main.onclick = () => openGate(gi); }
   else if (stopped()) {
-    main.classList.add("go"); main.textContent = t("resume"); main.onclick = resume;
     const st = S.stops.find((s) => s.to == null);
-    const info = document.createElement("span"); info.className = "stopinfo num"; info.textContent = `⏸ ${hm(st.from)} · ${dur(simNow - st.from)} · ${stopText(st)}`;
+    main.classList.add("go"); main.textContent = t("resume");
+    main.onclick = () => (st.reason ? resume() : openReason(st, resume));   // thiếu lý do ⇒ chọn trước khi chạy tiếp
+    const info = document.createElement("button"); info.className = "stopinfo num" + (st.reason ? "" : " need");
+    info.textContent = `⏸ ${hm(st.from)} · ${dur(simNow - st.from)} · ${st.reason ? stopText(st) : t("needReason")}`;
+    info.onclick = () => openReason(st);
     d.appendChild(info);
-  } else { main.classList.add("stop"); main.textContent = t("stop"); main.onclick = () => openStop(null); }
+  } else { main.classList.add("stop"); main.textContent = t("stop"); main.onclick = () => stopNow(null); }
   d.appendChild(main);
   const sc = document.createElement("button"); sc.className = "scan"; sc.innerHTML = QR_ICON; sc.setAttribute("aria-label", "QR");
   sc.disabled = pending >= CFG.maxCho; sc.onclick = scan; if (needScan) sc.classList.add("pulse"); d.appendChild(sc);
 }
 
+/* Kiện quét dư (vd quét trước 8 kiện rồi máy hư): xoá được khi CHƯA có bành nào ra lò, chưa gửi, đúng ca đã quét. */
+function canDelKien(i, A, ex) { const k = S.kiens[i]; return !k.sentAt && !k.cont && k.caQuet === S.ca && A[i][0].box > ex; }
+function askDelKien(i) {
+  const k = S.kiens[i];
+  openSheet(`🗑 ${k.lo}·${k.kien}`, `<div class="warnline"><span>${t("delQ")}</span></div>
+    <button class="act red" id="dk">🗑 ${t("del")}</button>`);
+  $("dk").onclick = () => {
+    // Xoá kiện cuối ⇒ lần quét sau dùng lại mã đó; xoá kiện giữa ⇒ các kiện sau dồn lên thùng trước
+    if (i === S.kiens.length - 1) { S.k = "ABCD".indexOf(k.kien); S.lot = Number(k.lo.replace(/\D/g, "")); }
+    S.kiens.splice(i, 1); closeSheet(true); toast(`🗑 ${k.lo}·${k.kien}`);
+  };
+}
+
 /* Thao tác */
 function scan() {
-  S.kiens.push({ code:`${S.lot}${"ABCD"[S.k]}`, banh:36, forced:false, gate:null, sentAt:null, ca:S.ca });
+  const lo = `${S.lot}${CFG.hau}`, kien = "ABCD"[S.k];
+  S.kiens.push({ code:lo + kien, lo, kien, banh:36, forced:false, gate:null, sentAt:null, ca:S.ca, caQuet:S.ca });
   if (++S.k === 4) { S.k = 0; S.lot++; }
   render();
 }
@@ -514,7 +557,7 @@ function openBox(i) {
   let showErr = !!er;
   const ks = []; A.forEach((sl, k) => sl.forEach((s) => { if (s.box === i) ks.push(`${S.kiens[k].code}:${s.banh}b`); }));
   const overCss = "background:#ffedd5;color:#9a3412";
-  const off = (kg) => Math.abs(kg - CFG.loaiBanh) > CFG.canDungSai + 1e-9;
+  const off = (kg) => Math.abs(kg - CFG.loaiBanh - CFG.boc) > CFG.canDungSai + 1e-9;   // cân lại có bọc 0,04
   let warned = false;
   const dirty = () => (canEdit && cap !== capOf(i)) || (showErr && er && JSON.stringify(er) !== JSON.stringify(S.err[i] ?? null));
   const save = () => { if (canEdit) S.cap[i] = cap; if (showErr && er) S.err[i] = er; closeSheet(true); toast(`✓ ${disp(i)} · ${cap}b`); };
@@ -548,7 +591,7 @@ function openBox(i) {
     }
     if ($("rep")) $("rep").onclick = () => { showErr = true; draw(); };
     $("sheet").querySelectorAll("[data-e]").forEach((b) => (b.onclick = () => {
-      er = { type:b.dataset.e, n:er?.n ?? 1, kg:er?.kg ?? CFG.loaiBanh }; draw(); }));
+      er = { type:b.dataset.e, n:er?.n ?? 1, kg:er?.kg ?? CFG.loaiBanh + CFG.boc }; draw(); }));
     if ($("em")) {
       hold($("em"), () => { er.n = Math.max(1, er.n - 1); $("ev").textContent = er.n; });
       hold($("ep"), () => { er.n = Math.min(capOf(i), er.n + 1); $("ev").textContent = er.n; });
@@ -564,14 +607,23 @@ function openBox(i) {
       if (!dirty() || warned) return true;
       warned = true; $("uw").style.display = "flex"; $("sv").scrollIntoView({ block:"nearest" }); return false;
     };
-    if (canBack) $("back").onclick = () => openStop(i);
+    if (canBack) $("back").onclick = () => { closeSheet(true); stopNow(i); };
   };
   draw();
 }
 
 /* Dừng (atBox = null) hoặc ngưng lùi về thùng atBox (quên bấm dừng) */
-function openStop(atBox, opts = {}) {
-  let r = opts.reason ?? null, tb = null, note = "", q = "";
+/* DỪNG: lò ngưng NGAY khi bấm (thùng không ra thêm trong lúc chọn lý do), rồi mới chọn lý do.
+   atBox = ngưng lùi về thùng đó (quên bấm dừng). Thiếu lý do ⇒ CHẠY TIẾP bắt chọn trước. */
+function stopNow(atBox) {
+  const from = atBox ? exitAt(atBox) - 1000 : simNow;   // thùng đó trở đi quay lại lò
+  const st = { from, to:null, reason:null, tb:null, note:"", atBox, late:!!atBox, pressedAt:simNow };
+  S.stops.push(st);
+  if (atBox) toast(t("back", { n: disp(atBox).replace("#", "") }));
+  render(); openReason(st);
+}
+function openReason(st, after) {
+  let r = st.reason, tb = st.tb, note = st.note ?? "", q = "";
   const R = [["rMay", "🔧"], ["rDien", "⚡"], ["rNL", "📦"], ["rDoiCa", "🔄"], ["rKhac", "•••"]];
   const norm = (x) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]/g, "");
   const valid = () => r && (r !== "rMay" || tb) && (r !== "rKhac" || note.trim());
@@ -585,24 +637,24 @@ function openStop(atBox, opts = {}) {
       const a = ASSETS.find(([m]) => m === b.dataset.tb); tb = { ma:a[0], ten:a[1] }; list(); updOk(); }));
   };
   const draw = () => {
-    openSheet(atBox ? `⏸ ${disp(atBox)}` : "⏸", `
+    openSheet(`⏸ ${hm(st.from)}${st.atBox ? " · " + disp(st.atBox) : ""} · ${t("whyStop")}`, `
       <div class="opts">${R.map(([k, ic]) => `<button class="opt ${r === k ? "sel" : ""}" style="flex-basis:30%" data-r="${k}"><span class="ic">${ic}</span>${t(k)}</button>`).join("")}</div>
       ${r === "rMay" ? `<div class="sec">${t("pickTb")} · Mủ tạp</div>
         <input class="tbq" id="tq" placeholder="🔍 ${t("findTb")}" value="${q}"/>
-        ${tb ? `<div class="g ok" style="margin:8px 0 0"><span class="ic">🔧</span><div class="t">${tb.ma} - ${tb.ten}</div></div>` : ""}
         <div class="tbl" id="tbl"></div>` : ""}
-      ${r ? `<textarea class="note" id="nt" placeholder="${r === "rKhac" ? t("noteReq") : t("note")}">${note}</textarea>` : `<textarea class="note" id="nt" hidden></textarea>`}
-      <button class="act red" id="ok">${t("confirmStop")}</button>`);
+      ${r === "rDoiCa" ? `<div class="warnline" style="background:#e0f2fe;color:#075985"><span>${t("doiCaHint")}</span></div>` : ""}
+      <textarea class="note" id="nt" ${r ? "" : "hidden"} placeholder="${r === "rKhac" ? t("noteReq") : t("note")}">${note}</textarea>
+      <button class="act" id="ok">${r === "rDoiCa" ? t("saveToShift") : t("saveBtn")}</button>`);
     $("sheet").querySelectorAll("[data-r]").forEach((b) => (b.onclick = () => { r = b.dataset.r; if (r !== "rMay") tb = null; draw(); }));
     if ($("tq")) { $("tq").oninput = (e) => { q = e.target.value; list(); }; list(); }
     $("nt").oninput = (e) => { note = e.target.value; updOk(); };
     updOk();
     $("ok").onclick = () => {
       if (!valid()) return;
-      const from = atBox ? exitAt(atBox) - 1000 : simNow;   // thùng đó trở đi quay lại lò
-      S.stops.push({ from, to:null, reason:r, tb, note:note.trim(), atBox, late:!!atBox, pressedAt:simNow });
-      if (atBox) toast(t("back", { n: disp(atBox).replace("#", "") }));
+      Object.assign(st, { reason:r, tb, note:note.trim() });
       closeSheet(true);
+      if (r === "rDoiCa") openEndShift();   // dừng để đổi ca ⇒ mở luôn Kết thúc ca
+      else if (after) after();
     };
   };
   draw();
@@ -610,40 +662,46 @@ function openStop(atBox, opts = {}) {
 /** Chữ ngắn của 1 lần ngưng: "🔧 MCC-2" / "Khác: hết bao bì" */
 const stopText = (st) => `${t(st.reason)}${st.tb ? " · " + st.tb.ma : ""}${st.note ? ": " + st.note : ""}`;
 
-/* KT thiết bị: máy dò (mẫu chuẩn) · cân (quả cân ±0,02) · chế độ sấy · MC2 / MC5 (−/+ bước 1, tự Đạt trong vùng) · cốm */
+/* KT thiết bị — MẶC ĐỊNH ĐẠT, chỉ chạm khi sai:
+   máy dò 3 mẫu chuẩn Fe / Non-Fe / SUS (chạm = đổi Đạt ↔ Lỗi) · cân quả cân 35,00 ±0,02 ·
+   chế độ sấy T1 / T2 điền theo chế độ mới nhất, sửa được, lệch > ±2° ⇒ đỏ · MC2 / MC5 chỉ số (ngoài vùng ⇒ đỏ). */
 function openGate(idx) {
   const k = S.kiens[idx], prev = [...S.kiens].reverse().find((x) => x.gate)?.gate;
-  const g = { metal:null, scale:null, dry:null, kg:CFG.loaiBanh,
-    mc2:prev?.mc2 ?? Math.round((CFG.mc2[0] + CFG.mc2[1]) / 2), mc5:prev?.mc5 ?? Math.round((CFG.mc5[0] + CFG.mc5[1]) / 2), com:prev?.com ?? "good" };
-  const off = (kg) => Math.abs(kg - CFG.loaiBanh) > CFG.canDungSai + 1e-9;
+  const g = { fe:true, nonfe:true, sus:true, kg:CFG.loaiBanh, t1:CFG.t1, t2:CFG.t2,
+    mc2:prev?.mc2 ?? Math.round((CFG.mc2[0] + CFG.mc2[1]) / 2), mc5:prev?.mc5 ?? Math.round((CFG.mc5[0] + CFG.mc5[1]) / 2) };
+  const offKg = (kg) => Math.abs(kg - CFG.loaiBanh) > CFG.canDungSai + 1e-9;
+  const offT = (v, ref) => Math.abs(v - ref) > CFG.tempTol;
   const inR = (v, r) => v >= r[0] && v <= r[1];
-  const row = (key, ic, title, extra = "") => `<div class="g ${g[key] === true ? "ok" : g[key] === false ? "bad" : ""}">
-      <span class="ic">${ic}</span><div class="t">${title}${extra}</div>
-      <button class="cross" data-b="${key}">✗</button><button class="tick" data-o="${key}">✓</button></div>`;
-  const mcLine = (key, r) => `<div class="mc"><span class="lbl">${key.toUpperCase()}</span>
-      <button data-d="${key}" data-s="-1">−</button><span class="n num ${inR(g[key], r) ? "" : "bad"}" id="${key}v">${g[key]}</span><button data-d="${key}" data-s="1">+</button>
-      <span id="${key}s">${inR(g[key], r) ? `<span class="okv">✓ ${t("inRange")}</span>` : `<span class="badv">${t("outRange", { a:r[0], b:r[1] })}</span>`}</span></div>`;
+  const bad = () => ({ metal:!(g.fe && g.nonfe && g.sus), scale:offKg(g.kg), dry:offT(g.t1, CFG.t1) || offT(g.t2, CFG.t2),
+    mc:!inR(g.mc2, CFG.mc2) || !inR(g.mc5, CFG.mc5) });
+  const sp = (id, val, isBad, fmt = (x) => x) => `<span class="sp1"><button data-k="${id}" data-s="-1">−</button><b class="num ${isBad ? "bad" : ""}" id="${id}v">${fmt(val)}</b><button data-k="${id}" data-s="1">+</button></span>`;
   const draw = () => {
-    const ready = ["metal", "scale", "dry"].every((x) => g[x] != null);
-    const mcOk = inR(g.mc2, CFG.mc2) && inR(g.mc5, CFG.mc5);
-    openSheet(`🔴 ${k.code} · ${t("red")}`, `
-      ${row("metal", "🧲", t("metal"))}
-      ${row("scale", "⚖️", t("scale"), `<div class="mini"><button id="sm">−</button><input id="sv" class="num" readonly value="${g.kg.toFixed(2)}"/><button id="sp">+</button>
-        <span class="badv" id="sw" style="${off(g.kg) ? "" : "visibility:hidden"}">${t("tol")}</span></div>`)}
-      ${row("dry", "🌡️", t("dry"), `<div class="num" style="font-weight:700;color:#64748b">T1 ${CFG.t1}° · T2 ${CFG.t2}° · ${String(CFG.say).replace(".", ",")}′</div>`)}
-      <div class="g ${mcOk ? "ok" : "bad"}" id="mcBox"><span class="ic">📏</span><div class="t">${mcLine("mc2", CFG.mc2)}${mcLine("mc5", CFG.mc5)}
-        <div class="mc"><span class="lbl">Cốm</span><button id="com" style="width:auto;padding:0 12px;font-size:15px">${t(g.com)}</button></div></div></div>
-      <button class="act green" id="dn" ${ready ? "" : "disabled"}>${t("done")}</button>`);
-    $("sheet").querySelectorAll("[data-o]").forEach((b) => (b.onclick = () => { g[b.dataset.o] = true; draw(); }));
-    $("sheet").querySelectorAll("[data-b]").forEach((b) => (b.onclick = () => { g[b.dataset.b] = false; draw(); }));
-    const sv = () => { $("sv").value = g.kg.toFixed(2); $("sv").style.cssText = off(g.kg) ? "background:#fee2e2;color:#dc2626;border-color:#dc2626" : "";
-      $("sw").style.visibility = off(g.kg) ? "visible" : "hidden"; };
-    sv();
-    hold($("sm"), () => { g.kg = Math.round((g.kg - 0.02) * 100) / 100; sv(); });
-    hold($("sp"), () => { g.kg = Math.round((g.kg + 0.02) * 100) / 100; sv(); });
-    $("sheet").querySelectorAll("[data-d]").forEach((b) => (b.onclick = () => { g[b.dataset.d] = Math.max(0, g[b.dataset.d] + Number(b.dataset.s)); draw(); }));
-    $("com").onclick = () => { g.com = { good:"mid", mid:"bad", bad:"good" }[g.com]; draw(); };
-    $("dn").onclick = () => { k.gate = { ...g, mcOk, at:simNow }; closeSheet(); };
+    const b = bad();
+    openSheet(`🔴 ${k.lo}·${k.kien} · ${t("red")}`, `
+      <div class="g ${b.metal ? "bad" : "ok"}"><span class="ic">🧲</span><div class="t">${t("metal")}
+        <div class="smp">${[["fe", "Fe"], ["nonfe", "Non-Fe"], ["sus", "SUS"]].map(([x, n]) =>
+          `<button data-m="${x}" class="${g[x] ? "ok" : "bad"}">${g[x] ? "✓" : "✗"} ${n}</button>`).join("")}</div></div></div>
+      <div class="g ${b.scale ? "bad" : "ok"}"><span class="ic">⚖️</span><div class="t">${t("scale")}
+        <div class="row1">${sp("kg", g.kg, b.scale, (x) => x.toFixed(2))}<span class="hint">35,00 ±0,02</span></div></div></div>
+      <div class="g ${b.dry ? "bad" : "ok"}"><span class="ic">🌡️</span><div class="t">${t("dry")} · ${String(CFG.say).replace(".", ",")}′
+        <div class="row1"><span class="lb">T1</span>${sp("t1", g.t1, offT(g.t1, CFG.t1), (x) => x + "°")}<span class="lb">T2</span>${sp("t2", g.t2, offT(g.t2, CFG.t2), (x) => x + "°")}</div>
+        <div class="hint">${t("dryRef")} T1 ${CFG.t1}° · T2 ${CFG.t2}° · ±${CFG.tempTol}°</div></div></div>
+      <div class="g ${b.mc ? "bad" : "ok"}"><span class="ic">📏</span><div class="t">
+        <div class="row1"><span class="lb">MC2</span>${sp("mc2", g.mc2, !inR(g.mc2, CFG.mc2))}<span class="lb">MC5</span>${sp("mc5", g.mc5, !inR(g.mc5, CFG.mc5))}</div></div></div>
+      <button class="act ${Object.values(b).some(Boolean) ? "red" : "green"}" id="dn">${t("done")}</button>`);
+    $("sheet").querySelectorAll("[data-m]").forEach((x) => (x.onclick = () => { g[x.dataset.m] = !g[x.dataset.m]; draw(); }));
+    const step = { kg:0.02, t1:1, t2:1, mc2:1, mc5:1 };
+    $("sheet").querySelectorAll("[data-k]").forEach((x) => hold(x, () => {
+      const key = x.dataset.k; g[key] = Math.round((g[key] + Number(x.dataset.s) * step[key]) * 100) / 100;
+      const v = $(key + "v"), f = key === "kg" ? g.kg.toFixed(2) : key[0] === "t" ? g[key] + "°" : g[key];
+      v.textContent = f;
+      const nb = key === "kg" ? offKg(g.kg) : key === "t1" ? offT(g.t1, CFG.t1) : key === "t2" ? offT(g.t2, CFG.t2) : !inR(g[key], CFG[key]);
+      v.classList.toggle("bad", nb);
+      const bb = bad(), box = v.closest(".g"), grp = key === "kg" ? "scale" : key[0] === "t" ? "dry" : "mc";
+      box.classList.toggle("bad", bb[grp]); box.classList.toggle("ok", !bb[grp]);
+      $("dn").className = "act " + (Object.values(bb).some(Boolean) ? "red" : "green");
+    }));
+    $("dn").onclick = () => { k.gate = { ...g, bad:bad(), at:simNow }; closeSheet(true); };
   };
   draw();
 }
@@ -677,54 +735,83 @@ function openStart() {
   draw();
 }
 
-/* Kết thúc ca (lò KHÔNG dừng): kiện dở dang chia theo ca — phần bành đã ra lò gửi cho ca này,
-   phần còn lại thành kiện dở của ca sau (giống kiện dở dang ở màn quét). Thùng trong hạn sửa khoá ngay.
-   Bản thật: gọi luồng Kết thúc ca của Hub (F09 + đóng điểm danh), rồi giao quyền điều khiển. */
+/* Kết thúc ca (lò KHÔNG dừng). Chọn MỐC kết thúc = thùng cuối của ca này:
+   - mặc định = kiện vừa ra trọn gần nhất; thao tác chậm (lò đã ra thêm kiện) ⇒ chọn lại kiện trước đó.
+   - kiện ra trọn tới mốc ⇒ gửi cho ca này; kiện vắt qua mốc ⇒ chia: phần tới mốc ca này, phần sau ca sau.
+   - kiện sau mốc ĐÃ có bành ra ⇒ chuyển ca sau (ghi rõ "quét ca A"); kiện quét trước CHƯA ra bành nào ⇒ xoá
+     (ca nào quét ca đó dùng — ca sau tự quét).
+   Bản thật: gọi luồng Kết thúc ca của Hub (F09 + đóng điểm danh) rồi giao quyền điều khiển. */
+function endShiftPlan(cut, A, R, ex) {
+  // Quy tắc: kiện thuộc ca của THÙNG RA CUỐI (lúc ép kiện xong). Kiện đã gửi mà ra sau mốc ⇒ chuyển ca sau.
+  const p = { send:[], split:[], move:[], drop:[], recall:[], gate:-1 };
+  S.kiens.forEach((k, i) => {
+    if (k.sentAt) { if (k.ca === S.ca && lastBox(A[i]) > cut) p.recall.push(i); return; }
+    const inA = A[i].filter((x) => x.box <= cut).reduce((a, x) => a + x.banh, 0);
+    if (inA >= k.banh) { if (R[i] && !k.gate) p.gate = i; else p.send.push(i); }
+    else if (inA > 0) p.split.push({ i, a:inA });
+    else if (A[i][0].box <= ex) p.move.push(i);
+    else p.drop.push(i);
+  });
+  return p;
+}
 function openEndShift() {
   const ex = exited(), A = allocate(), R = reds();
-  // Bản mẫu gợi ý ca kế theo vòng A→B→C; bản thật = Ca/Tổ của trực ca NHẬN lò (phân công điểm danh), chọn lại được.
+  // Ca nhận: bản mẫu gợi ý vòng A→B→C; bản thật = Ca/Tổ của trực ca NHẬN lò (phân công điểm danh), chọn lại được.
   let next = { A:"B", B:"C", C:"A" }[S.ca], halt = false;
+  // Các mốc có thể chọn: thùng cuối của kiện đã ra trọn (mới nhất trước), + "thùng vừa ra" nếu đang giữa 1 kiện
+  const cuts = [];
+  S.kiens.forEach((k, i) => { const lb = lastBox(A[i]); if (lb <= ex && lb > S.lockTo && (!k.sentAt || k.ca === S.ca)) cuts.push({ box:lb, label:`${k.lo}·${k.kien}` }); });
+  cuts.reverse();
+  if (ex > S.lockTo && !cuts.some((c) => c.box === ex)) cuts.unshift({ box:ex, label:null });
+  let cut = (cuts.find((c) => c.label) ?? cuts[0])?.box ?? ex;
   const sentN = S.kiens.filter((k) => k.sentAt && k.ca === S.ca).length;
-  const parts = [];
-  S.kiens.forEach((k, i) => {
-    if (k.sentAt) return;
-    const done = A[i].reduce((a, x) => a + (x.box <= ex ? x.banh : 0), 0);
-    if (done > 0) parts.push({ i, done });
-  });
-  const gateIdx = S.kiens.findIndex((k, i) => stateOf(i, A, R, ex) === "gate");
+  const nm = (i) => `${S.kiens[i].lo}·${S.kiens[i].kien}`;
   const draw = () => {
-  openSheet(`Ca ${S.ca} → ${next}`, `
-    <div class="sec" style="margin-top:0">${t("nextCa")}</div>
-    <div class="cas">${["A", "B", "C"].map((c) => `<button data-c="${c}" class="${c === next ? "sel" : ""}" ${c === S.ca ? "disabled" : ""}>Ca ${c}</button>`).join("")}</div>
-    <button class="toggle ${halt ? "on" : ""}" id="halt" ${S.t0 == null || stopped() ? "disabled" : ""}>${t("stopWithShift")}</button>
-    <div class="facts" style="margin-top:10px">
-      <div class="fact num"><span>${t("sentN")}</span>✓ ${sentN}</div>
-      <div class="fact num"><span>${t("partial")}</span>${parts.length}</div>
-    </div>
-    ${parts.map((p) => { const k = S.kiens[p.i]; const full = p.done >= k.banh;
-      return `<div class="g"><span class="ic">◐</span><div class="t">${k.code} <span class="num">${p.done}/${k.banh}b</span>
-        ${full ? "" : `<div class="num" style="color:#64748b">Ca ${S.ca}: ${p.done}b · ${t("nextCa")}: ${k.banh - p.done}b</div>`}</div></div>`; }).join("")}
-    ${gateIdx >= 0 ? `<div class="warnline"><span>🔴 ${S.kiens[gateIdx].code} · ${t("red")}</span></div>` : ""}
-    <button class="act red" id="es" ${gateIdx >= 0 ? "disabled" : ""}>${t("endShift")} ${S.ca}</button>`);
-  $("sheet").querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { next = b.dataset.c; draw(); }));
-  $("halt").onclick = () => { halt = !halt; draw(); };
-  $("es").onclick = () => {
-    // Tách từ cuối lên để chỉ số không lệch. Tổng bành giữ nguyên ⇒ phân bổ thùng không đổi.
-    for (const p of [...parts].reverse()) {
-      const k = S.kiens[p.i], lb = A[p.i].filter((x) => x.box <= ex).map((x) => x.box).pop();
-      if (p.done >= k.banh) { k.sentAt = simNow; k.sentExit = exitAt(lb); continue; }
-      const sentPart = { ...k, banh:p.done, sentAt:simNow, sentExit:exitAt(lb), part:true };
-      const rest = { ...k, banh:k.banh - p.done, sentAt:null, gate:null, forced:false, ca:next, cont:true };
-      S.kiens.splice(p.i, 1, sentPart, rest);
-    }
-    S.kiens.forEach((k) => { if (!k.sentAt) k.ca = next; });   // kiện chưa xong thuộc ca sau
-    const firstNew = S.kiens.findIndex((k) => !k.sentAt);   // kiện đầu ca mới = KT thiết bị
-    if (firstNew >= 0) S.kiens[firstNew].forced = true;
-    S.lockTo = ex;                       // thùng đã ra khoá hết
-    S.prevBase = S.base; S.base = ex; S.prevCa = S.ca; S.ca = next;
-    if (halt && S.t0 != null && !stopped()) S.stops.push({ from:simNow, to:null, reason:"rDoiCa", tb:null, note:"", pressedAt:simNow });
-    closeSheet(true); toast(`Ca ${S.ca} ▶`);
-  };
+    const P = endShiftPlan(cut, A, R, ex);
+    openSheet(`■ ${t("endShift").replace("■ ", "")} ${S.ca} → ${next}`, `
+      <div class="sec" style="margin-top:0">${t("cutAt")}</div>
+      <div class="cuts">${cuts.slice(0, 5).map((c) => `<button data-cut="${c.box}" class="${c.box === cut ? "sel" : ""}">
+        <b>${c.label ? t("cutKien", { k:c.label }) : t("cutNow")}</b><span class="num">${disp(c.box)} · ${hm(exitAt(c.box))}</span></button>`).join("")
+        || `<div class="none">—</div>`}</div>
+      <div class="sum">
+        <div>✓ ${t("sentN")}: <b>${sentN + P.send.length - P.recall.length}</b>${P.send.length ? ` <span class="hint">(+${P.send.map(nm).join(", ")})</span>` : ""}</div>
+        ${P.split.map((x) => `<div>◐ ${nm(x.i)}: <b>${x.a}b</b> Ca ${S.ca} · <b>${S.kiens[x.i].banh - x.a}b</b> Ca ${next}</div>`).join("")}
+        ${P.move.length + P.recall.length ? `<div>→ Ca ${next}: ${[...P.recall, ...P.move].map(nm).join(", ")} <span class="hint">(${t("scanBy")} Ca ${S.ca})</span></div>` : ""}
+        ${P.drop.length ? `<div style="color:var(--red)">🗑 ${t("dropUnused")}: ${P.drop.map(nm).join(", ")}</div>` : ""}
+      </div>
+      ${P.gate >= 0 ? `<div class="warnline"><span>🔴 ${nm(P.gate)} · ${t("red")}</span></div>` : ""}
+      <div class="sec">${t("nextCa")}</div>
+      <div class="cas">${["A", "B", "C"].map((c) => `<button data-c="${c}" class="${c === next ? "sel" : ""}" ${c === S.ca ? "disabled" : ""}>Ca ${c}</button>`).join("")}</div>
+      <button class="toggle ${halt || stopped() ? "on" : ""}" id="halt" ${S.t0 == null || stopped() ? "disabled" : ""}>${stopped() ? "⏸ " + t("ovenStopped") : t("stopWithShift")}</button>
+      <button class="act red" id="es" ${P.gate >= 0 ? "disabled" : ""}>${t("endShift")} ${S.ca}</button>`);
+    $("sheet").querySelectorAll("[data-cut]").forEach((b) => (b.onclick = () => { cut = Number(b.dataset.cut); draw(); }));
+    $("sheet").querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { next = b.dataset.c; draw(); }));
+    $("halt").onclick = () => { halt = !halt; draw(); };
+    $("es").onclick = () => {
+      const P2 = endShiftPlan(cut, A, R, ex);
+      const exitOf = (i, upTo) => exitAt(A[i].filter((x) => x.box <= upTo).map((x) => x.box).pop());
+      P2.send.forEach((i) => { S.kiens[i].sentAt = simNow; S.kiens[i].sentExit = exitOf(i, cut); });
+      P2.move.forEach((i) => { S.kiens[i].ca = next; });
+      P2.recall.forEach((i) => { S.kiens[i].ca = next; S.kiens[i].reCa = true; });   // bản thật: sửa ca giao dịch (ca chưa phê duyệt)
+      // Tách / xoá từ cuối lên để chỉ số không lệch. Bành giữ nguyên ⇒ phân bổ thùng của kiện còn lại không đổi.
+      const ops = [...P2.split.map((x) => ({ i:x.i, a:x.a })), ...P2.drop.map((i) => ({ i, drop:true }))].sort((a, b) => b.i - a.i);
+      for (const o of ops) {
+        const k = S.kiens[o.i];
+        if (o.drop) { S.kiens.splice(o.i, 1); continue; }
+        const sentPart = { ...k, banh:o.a, sentAt:simNow, sentExit:exitOf(o.i, cut), part:true };
+        const rest = { ...k, banh:k.banh - o.a, sentAt:null, gate:null, forced:false, ca:next, cont:true };
+        S.kiens.splice(o.i, 1, sentPart, rest);
+      }
+      if (P2.drop.length) { const f = S.kiens.filter((k) => !k.sentAt).pop() ?? S.kiens[S.kiens.length - 1];
+        // lần quét kế tiếp nối mã sau kiện còn giữ cuối cùng
+        if (f) { const n = "ABCD".indexOf(f.kien) + 1; S.lot = Number(f.lo.replace(/\D/g, "")) + (n === 4 ? 1 : 0); S.k = n % 4; } }
+      const firstNew = S.kiens.findIndex((k) => !k.sentAt);   // kiện đầu ca mới = KT thiết bị
+      if (firstNew >= 0) S.kiens[firstNew].forced = true;
+      S.lockTo = cut;                      // thùng tới mốc khoá hết
+      S.prevBase = S.base; S.base = cut; S.prevCa = S.ca; S.ca = next;
+      if (halt && S.t0 != null && !stopped()) S.stops.push({ from:simNow, to:null, reason:"rDoiCa", tb:null, note:"", pressedAt:simNow });
+      closeSheet(true); toast(`Ca ${S.ca} ▶`);
+    };
   };
   draw();
 }
@@ -741,15 +828,17 @@ function openGear() {
   $("br").onclick = () => { S.prevBroken = S.prevBroken ? null : { reason:"rMay", tb:{ ma:"LS-DD", ten:"Lò sấy — đầu đốt" }, note:"", at:S.prevLast }; openGear(); };
   $("rs").onclick = () => location.reload();
 }
+/** Bản mẫu: số cân lại "đẹp" 35,02–35,06 (bành 35 + bọc 0,04 ±0,02), cố định theo thùng. Bản thật: xem kế hoạch. */
+const reweighOf = (i) => CFG.loaiBanh + CFG.boc + ((((i * 2654435761) >>> 0) % 5) - 2) / 100;
 function openF05() {
   const ex = exited(), A = allocate(), rows = [];
   for (let i = S.base + 1; i <= ex; i++) {
-    const lots = []; A.forEach((sl, k) => sl.forEach((s) => { if (s.box === i) lots.push(S.kiens[k].code); }));
+    const lots = []; A.forEach((sl, k) => sl.forEach((s) => { if (s.box === i) lots.push(`${S.kiens[k].lo}/${CFG.nam}-${S.kiens[k].kien}`); }));
     const e = S.err[i], st = S.stops.find((s) => s.from >= exitAt(i - 1) && s.from < exitAt(i));
     const cell = (type) => (e && e.type === type ? `<b style="color:#7c3aed">${e.n} lỗi</b>` : "Đạt");
     rows.push(`<tr><td>${p2(i - S.base)}</td><td>${hm(exitAt(i) - CFG.soThung * S.dry)}</td><td>${hm(exitAt(i))}</td>
       <td>${(capOf(i) * CFG.loaiBanh / CFG.soHoc).toFixed(1)}</td><td>${capOf(i)}</td><td>${kiemOf(i)}</td>
-      <td>${e && e.type === "eScale" ? e.kg.toFixed(2) : CFG.loaiBanh.toFixed(2)}</td><td>${cell("eCut")}</td><td>${cell("eMetal")}</td>
+      <td>${e && e.type === "eScale" ? e.kg.toFixed(2) : reweighOf(i).toFixed(2)}</td><td>${cell("eCut")}</td><td>${cell("eMetal")}</td>
       <td>${lots.join(", ")}</td><td>${st ? "⏸ " + stopText(st) : ""}</td></tr>`);
   }
   openSheet(`F05 · Ca ${S.ca}`, `<div style="overflow-x:auto"><table class="f05"><tr><th>Thùng</th><th>Vào</th><th>Ra</th><th>KL/vỉ</th><th>Bành</th><th>Kiểm</th><th>Cân lại</th><th>Cắt</th><th>Dò KL</th><th>Lô TP</th><th>Ghi chú</th></tr>
@@ -759,7 +848,7 @@ function openF05() {
 $("lang").onclick = () => { lang = lang === "vi" ? "km" : "vi"; localStorage.setItem("dryer_lang", lang); render(); };
 $("gear").onclick = openGear;
 $("ca").onclick = openEndShift;
-window.__sim = { S, view, scan, render, resume, exitAt, exited, phase, openBox, openStop, openGate, openStart,
+window.__sim = { S, view, scan, render, resume, exitAt, exited, phase, openBox, stopNow, openReason, openGate, openStart, openEndShift, openF05,
   get now() { return simNow; }, set now(v) { simNow = v; }, set speed(v) { speed = v; } };
 render();
 requestAnimationFrame(animate);
