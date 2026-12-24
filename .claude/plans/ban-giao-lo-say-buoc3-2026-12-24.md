@@ -1,4 +1,4 @@
-# Bàn giao Lò sấy Mủ tạp + F05 / F13 — sang Bước 3 (2026-12-24)
+# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3 XONG, sang Bước 4 (2026-12-24)
 
 Nhánh: `feature/f05-lo-say` (chưa gộp `main`). Bản mẫu đã được người dùng duyệt qua 8 vòng thử trên điện thoại thật.
 Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurrent-chipmunk-of-e94f7fc7-cc72-49d1-9e16-063e880d6796.md`
@@ -11,11 +11,14 @@ Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurren
 - **Bước 2 — Bản mẫu** `ui-prototypes/dryer-realtime-sim/index.html` (1 file HTML tự chạy, không phụ thuộc mạng). Đây là ĐẶC TẢ
   SỐNG của Bước 3–5: mọi quy tắc dưới đây đều có code JS chạy được trong file này (hàm `exitAt`, `phase`, `exited`, `allocate`,
   `reds`, `stateOf`, `editable`, `endShiftPlan`, `qcOf`, `reweighOf`, `stopNow`/`resume`, `openF05`, `openF13`).
+- **Bước 3 — Engine thuần** `src/lib/dryer/pacing.ts` + `scripts/check-dryer-pacing.mjs` (22 ca PASS, tsc + eslint sạch). Chưa nơi nào
+  trong `src/app/` dùng. Chi tiết + chỗ khác bản mẫu: mục 3b.
 
 ## 2. Quy tắc nghiệp vụ đã chốt (nguồn sự thật cho engine)
 1. **Giờ ra lò**: thùng #k (đếm liên tục từ lúc lò chạy, không reset theo ca) ra khi thời gian chạy thật (bỏ các đoạn ngưng)
    = k × thời gian sấy. `exitAt(k) = t0 + k·dry + Σ thời lượng các đoạn ngưng bắt đầu trước thời điểm đó`.
-   Giờ vào lò = giờ ra − số thùng trong lò (30) × thời gian sấy.
+   Giờ vào lò = giờ thùng #(k − 30) ra, tức GỒM CẢ thời gian ngưng (người dùng chốt ở Bước 3, thay "giờ ra − 30 × thời gian sấy").
+   Đổi thời gian sấy = đổi tốc độ ngay, phần lượt còn lại của thùng đang chạy theo tốc độ mới.
 2. **Thùng**: mặc định 14 bành, chuẩn 15 (> 15 tô cam), tối đa 18; KL/vỉ = bành × loại bành ÷ 28 hộc (14 × 35 ÷ 28 = 17,5 kg).
 3. **Kiện**: 1 nguồn = nháp `product_confirm_drafts` (Lưu tạm ở màn quét). Kiện tự xếp FIFO lên thùng nhỏ nhất còn chỗ
    (không gán tay). Tối đa 8 kiện chờ. Giờ ra lò của kiện = giờ ra thùng cuối của kiện ⇒ ghi vào `lot_transactions.quet_luc`.
@@ -48,7 +51,7 @@ Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurren
 13. **F13** Sổ kiểm tra theo dõi thiết bị đo (`NMCB-QT01-F13`): 1 dòng / lần KT thiết bị: Ngày · Số lô · Fe 2.0 · Non-Fe 2.5 ·
     SUS304 3.0 · Kiểm tra cân · T1 · T2 · t · Người kiểm tra. Tiêu đề song ngữ Khmer TRƯỚC, Việt SAU (Khmer máy dịch, cần duyệt).
 
-## 3. Bước 3 — việc cần làm
+## 3. Bước 3 — đề bài gốc (ĐÃ LÀM; kiểu dữ liệu + chữ ký hàm ĐÚNG xem trong code, mục 3b)
 Viết engine thuần `src/lib/dryer/pacing.ts` (TypeScript, KHÔNG import server / supabase / React — dùng được cả trình duyệt lẫn
 server action) + script kiểm `scripts/check-dryer-pacing.mjs`. Chuyển logic từ bản mẫu sang, KHÔNG phát minh lại quy tắc.
 
@@ -95,18 +98,44 @@ Script tự kiểm bằng số cụ thể (không chỉ "không lỗi"); in PASS
 - Commit riêng trên `feature/f05-lo-say`; không stage `cung_cap_dl/` đang xoá hay CLAUDE.md đang sửa dở.
 - Tiếng Việt có dấu trong chú thích; số hiển thị dùng dấu phẩy thập phân.
 
+## 3b. Engine thật — khác đề bài / bản mẫu
+Người dùng đã duyệt: engine là nguồn đúng, bản mẫu HTML KHÔNG sửa theo.
+1. So ca bằng `shiftIdx` (tăng dần trong phiên lò), không so chữ A/B/C. Kiện có `shiftIdx` + `scanShiftIdx` (thay `caQuet`).
+2. `dry` là danh sách `{from, dryMs}`; `split` ⇒ `splits`; `prevBase` ⇒ `closed` (các ca đã đóng); thêm `gaps`.
+   `prevCa` = ca nạp thùng TRƯỚC phiên lò, null = lò rỗng ⇒ ca phả #01–#30 = chính ca đang chạy.
+3. **Thiếu kiện khi kết thúc ca** (`plan.missing > 0`): `applyEndShift` từ chối tới khi truyền `confirmMissing: true`; khi đó lưu vào
+   `gaps`, `allocate` nhảy qua, kiện ca sau không lấp vào thùng ca trước.
+4. Ngưng đúng lúc thùng ra ⇒ thùng đã ra. Các đoạn ngưng chồng nhau (ngưng lùi phủ ngưng cũ) chỉ tính 1 lần.
+5. Ngưng lùi ĐƯỢC đi qua kiện đã gửi (chỉ tính lại giờ, `resume` trả `retimed`); chặn ở KT thiết bị đã kiểm và mốc ca trước.
+   Sau khi lùi, thùng / kiện đứng trước một kiện đã gửi không sửa / xoá được (nếu không kiện đã gửi bị phân bổ lại).
+6. Kiện đã gửi bị chia: phần ca này lấy giờ thùng cuối của phần đó ⇒ Bước 4 phải cập nhật `quet_luc` giao dịch cũ. Phần ca sau có
+   `reCa`, `gateAt = null`; lô vẫn kiểm lại ở kiện chưa gửi kế tiếp.
+7. Ca phả = ca đang trực lúc thùng vào lò (ca ngắn hơn 30 thùng vẫn đúng).
+8. `f05Rows` có `canDienSan` (true = số cân điền sẵn, trực ca chưa nhập). Bước 6 quyết cách in; nên phân biệt với số cân thật vì F05
+   là hồ sơ ISO.
+
+Lưu ý khi dùng: `kiens` phải đủ MỌI kiện từ đầu phiên lò, đúng thứ tự (phân bổ tính từ thùng #1). Kiện chỉ chờ KT thiết bị của chính
+nó: kiện đầu lô chưa kiểm không giữ lại các kiện sau. id phần chia = `<id gốc>~<shiftIdx>` (chỉ là khoá tạm, DB cấp id thật).
+
+## 3c. Chưa xử lý — chốt ở Bước 4–5
+- **Bành loại** (cắt lỗi / có kim loại): hiện chỉ là số liệu F05, không trừ bành của kiện.
+- **Quét nhầm kiện** (sai lô / ngăn) khi kiện đã có bành ra lò: chưa có đường sửa.
+- **Đóng phiên lò** (tắt lò hẳn): thùng còn trong lò, kiện dở, mở phiên mới lấy `prevCa` / giờ thùng cuối từ đâu.
+- **Lệch giờ** máy người dùng ↔ máy chủ: engine nhận `now` từ ngoài; đề xuất tính bù theo giờ máy chủ, máy chủ quyết khi gửi kiện.
+
 ## 4. Sau Bước 3
 Bước 4 migration (bảng `dryer_line_configs`, `dryer_sessions`, `dryer_events` insert-only, `dryer_box_qc`, `dryer_gates`, cột nháp /
 giao dịch, RPC; `submit_confirm_draft_batch` chép từ `20261270_fixes_after_test_f09.sql`) → Bước 5 màn Lò sấy trong
 `product/confirm/` → Bước 6 F05 + F13 PDF + bản cứng + Phiếu hệ thống ISO → Bước 7 tài liệu + test tay + gộp main.
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và file kế hoạch tổng nêu trong đó (mục "Bản mẫu vòng 3 → 8" và "Kế hoạch
-> code thật"). Đang ở nhánh `feature/f05-lo-say`. Làm **Bước 3**: viết engine thuần `src/lib/dryer/pacing.ts` theo đúng quy tắc
-> mục 2 và chuyển logic từ bản mẫu `ui-prototypes/dryer-realtime-sim/index.html` (đọc các hàm `exitAt`, `phase`, `allocate`,
-> `reds`, `stateOf`, `editable`, `endShiftPlan`, `qcOf`, `reweighOf`, `openF05`, `openF13`). Viết `scripts/check-dryer-pacing.mjs` với
-> đủ 10 ca kiểm mục 3.3 (so số cụ thể). Chạy script + `npx tsc --noEmit` + `npx eslint` cho file mới, báo PASS/FAIL. Không sửa
-> `src/app/`, không migration, không `npm run build`. Xong thì commit trên nhánh và cập nhật file bàn giao này cho Bước 4.
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (nhất là mục 2, 3b, 3c) và file kế hoạch tổng nêu trong đó (mục "Bước 4" +
+> "Điều chỉnh kế hoạch code theo vòng 7"). Đang ở nhánh `feature/f05-lo-say`. Làm **Bước 4**: trước hết hỏi tôi chốt 4 mục ở 3c, rồi
+> viết migration lò sấy (bảng cấu hình, phiên, sự kiện insert-only, QC thùng, KT thiết bị, cột mới ở nháp + giao dịch, RLS + RPC) khớp
+> kiểu dữ liệu trong `src/lib/dryer/pacing.ts`. Phân bổ + giờ ra lò tính ở server action bằng engine này, KHÔNG viết lại trong SQL.
+> Trước khi chép `submit_confirm_draft_batch`, tìm migration MỚI NHẤT có hàm này (bàn giao ghi `20261270`, phải kiểm lại). Migration
+> tôi tự chạy tay. Chạy `node --experimental-strip-types scripts/check-dryer-pacing.mjs` + tsc + eslint. Không sửa màn hình (Bước 5),
+> không `npm run build`. Xong thì commit trên nhánh và cập nhật file bàn giao này cho Bước 5.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
 Chạy: `npx serve ui-prototypes/dryer-realtime-sim` → điện thoại cùng Wi-Fi mở `http://<IP máy>:3000`. ⚙ chỉnh tốc độ ×60 / ×300,

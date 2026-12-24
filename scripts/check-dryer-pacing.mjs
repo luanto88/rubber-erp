@@ -1,0 +1,295 @@
+// Kiểm engine lò sấy (src/lib/dryer/pacing.ts) bằng số cụ thể.
+// Chạy tại gốc repo: node --experimental-strip-types scripts/check-dryer-pacing.mjs
+import assert from "node:assert/strict"
+import * as E from "../src/lib/dryer/pacing.ts"
+
+const cfg = E.DEFAULT_DRYER_CONFIG // 30 thùng, 14 bành/thùng, bành 35 kg
+const MIN = 60_000
+const DRY = 9.5 * MIN
+const T0 = Date.UTC(2026, 11, 24, 0, 0, 0)
+const at = (k) => T0 + k * DRY // giờ ra thùng #k khi không ngưng
+const eq = (a, b, m) => assert.deepEqual(a, b, m)
+
+const start = (p = {}) => E.startState({ firstExit: T0 + DRY, dryMs: DRY, ca: "A", prevCa: "C", ...p })
+/** n kiện 36 bành từ 2299cs-A */
+const scan = (n, p = {}, from = 0) => Array.from({ length: n }, (_, j) => {
+  const i = from + j
+  const lo = `${2299 + Math.floor(i / 4)}cs`
+  const kien = "ABCD"[i % 4]
+  return { id: lo + kien, lo, kien, banh: 36, ca: "A", shiftIdx: 1, scanShiftIdx: 1, ...p }
+})
+const gate = (kiens, ids) => kiens.map((k) => (ids.includes(k.id) ? { ...k, gateAt: T0 } : k))
+const names = (kiens, idx) => idx.map((i) => kiens[i].id)
+const sl = (s) => s.map((x) => `${x.box}:${x.banh}`).join(" ")
+const good = (r) => { assert.equal(r.ok, true, r.error); return r }
+const bad = (r, re) => { assert.equal(r.ok, false, "phải bị từ chối"); assert.match(r.error, re) }
+const REASON = { reason: "mat_dien" }
+const pause = (st, kiens, from, to) =>
+  good(E.resume(good(E.setStopReason(good(E.stopNow(st, from)).st, REASON)).st, kiens, cfg, to))
+
+let failed = 0
+const test = (name, fn) => {
+  try { fn(); console.log(`PASS  ${name}`) } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message.replace(/\n/g, "\n      ")}`) }
+}
+
+test("1. Phân bổ kiện 36 bành lên thùng 14", () => {
+  const A = E.allocate(scan(5), start(), cfg)
+  eq(sl(A[0]), "1:14 2:14 3:8")
+  eq(sl(A[1]), "3:6 4:14 5:14 6:2")
+  eq(sl(A[4]), "11:10 12:14 13:12")
+})
+
+test("2. Sửa #03 còn 6 bành trong hạn ⇒ kéo sang #04, thùng kế ra mới gửi", () => {
+  const kiens = gate(scan(2), ["2299csA"])
+  const st = good(E.setBoxCap(start(), kiens, cfg, 3, 6, at(3) + MIN)).st
+  eq(sl(E.allocate(kiens, st, cfg)[0]), "1:14 2:14 3:6 4:2")
+  eq(E.kienState(0, kiens, st, cfg, at(3) + MIN), "wait")
+  eq(E.kienState(0, kiens, st, cfg, at(4)), "grace")
+  eq(E.autoSend(kiens, st, cfg, at(5) - 1).sent, [])
+  const r = E.autoSend(kiens, st, cfg, at(5))
+  eq(r.sent, [{ id: "2299csA", exitAt: at(4) }])
+  bad(E.setBoxCap(st, r.kiens, cfg, 3, 14, at(5)), /khoá/)
+  bad(E.setBoxCap(st, kiens, cfg, 6, 19, at(5)), /18/)
+})
+
+test("3a. Ngưng 60′ ⇒ mọi thùng sau dời đúng 60′; ngưng đúng lúc ra thì thùng đã ra", () => {
+  const st = pause(start(), [], at(10), at(10) + 60 * MIN).st
+  eq(E.exitAt(st, 10), at(10))
+  for (const k of [11, 12, 40]) eq(E.exitAt(st, k), at(k) + 60 * MIN)
+  const open = good(E.stopNow(start(), at(10) + MIN)).st
+  eq(E.exitAt(open, 11), Infinity)
+  eq(E.exitedCount(open, at(20)), 10)
+})
+
+test("3b. Đổi thời gian sấy 9,5′ → 10,5′: đúng lúc thùng ra và giữa lượt", () => {
+  const s1 = E.changeDry(start(), 10.5 * MIN, at(20))
+  eq([19, 20, 21, 22].map((k) => (E.exitAt(s1, k) - T0) / MIN), [180.5, 190, 200.5, 211])
+  const s2 = E.changeDry(start(), 10.5 * MIN, at(19) + 4.75 * MIN) // #20 chạy được nửa lượt
+  eq([19, 20, 21].map((k) => (E.exitAt(s2, k) - T0) / MIN), [180.5, 190.5, 201])
+})
+
+test("3c. Giờ vào lò gồm cả thời gian ngưng", () => {
+  const st = pause(start(), [], at(20), at(20) + 60 * MIN).st
+  eq((E.exitAt(st, 40) - E.inAt(st, cfg, 40)) / MIN, 345)
+  eq((E.exitAt(st, 60) - E.inAt(st, cfg, 60)) / MIN, 285)
+  eq((E.inAt(st, cfg, 1) - T0) / MIN, -275.5)
+})
+
+test("3d. phase và exitAt khớp nhau qua ngưng + đổi thời gian sấy", () => {
+  const st = E.changeDry(pause(start(), [], at(5) + MIN, at(5) + 40 * MIN).st, 11 * MIN, at(12) + 40 * MIN)
+  for (let k = 1; k <= 40; k++) {
+    const e = E.exitAt(st, k)
+    assert.ok(Math.abs(E.phase(st, e) - k) < 1e-5, `phase #${k}`)
+    eq([E.exitedCount(st, e - 2), E.exitedCount(st, e)], [k - 1, k])
+  }
+})
+
+/** Đã ra #34, 14 kiện; kiểm 2299A / 2300A / 2301A (thùng cuối #24), 2302A chưa kiểm */
+const at34 = (st = start(), now = at(34) + MIN) => ({
+  st, now, kiens: E.autoSend(gate(scan(14), ["2299csA", "2300csA", "2301csA"]), st, cfg, now).kiens,
+})
+
+test("4a. Ngưng lùi về #30 khi đã ra #34", () => {
+  const { st, now, kiens } = at34()
+  eq(kiens.filter((k) => k.sentAt).length, 12)
+  eq(E.kienState(12, kiens, st, cfg, now), "gate")
+  const back = good(E.lateStop(st, kiens, cfg, 30, now)).st
+  eq(E.exitedCount(back, now + 30 * MIN), 29)
+  eq(E.kienState(12, kiens, back, cfg, now), "wait")
+  eq(E.kienState(11, kiens, back, cfg, now), "sent")
+  bad(E.resume(back, kiens, cfg, now), /lý do/)
+  const R = now + 60 * MIN
+  const r = good(E.resume(good(E.setStopReason(back, REASON)).st, kiens, cfg, R))
+  eq(r.retimed, [{ id: "2301csD", exitAt: R + 1000 + DRY }]) // thùng cuối #31
+  eq(sl(E.allocate(r.kiens, r.st, cfg)[11]), "29:10 30:14 31:12")
+  eq(E.exitAt(r.st, 30), R + 1000)
+})
+
+test("4b. Ngưng lùi: chặn quá KT đã kiểm (#24), quá mốc ca trước, khi đang dừng", () => {
+  const { st, now, kiens } = at34()
+  bad(E.lateStop(st, kiens, cfg, 24, now), /đã kiểm/)
+  good(E.lateStop(st, kiens, cfg, 25, now))
+  bad(E.lateStop(st, kiens, cfg, 35, now), /chưa ra/)
+  bad(E.lateStop({ ...st, lockTo: 28 }, kiens, cfg, 28, now), /ca trước/)
+  bad(E.lateStop(good(E.stopNow(st, now)).st, kiens, cfg, 30, now), /đang dừng/)
+})
+
+test("4c. Ngưng lùi phủ mốc đổi thời gian sấy ⇒ chạy tiếp theo tốc độ mới", () => {
+  const s = E.changeDry(start(), 10.5 * MIN, at(32))
+  const now = E.exitAt(s, 34) + MIN
+  const back = good(E.setStopReason(good(E.lateStop(s, [], cfg, 30, now)).st, REASON)).st
+  const R = now + 20 * MIN
+  const r = good(E.resume(back, [], cfg, R)).st
+  // 1 giây còn lại của #30 theo tốc độ mới = 1000 × 10,5 / 9,5 = 1106 ms (làm tròn lên)
+  eq([29, 30, 31, 32].map((k) => E.exitAt(r, k)), [at(29), R + 1106, R + 1106 + 10.5 * MIN, R + 1106 + 21 * MIN])
+})
+
+test("4d. Ngưng lùi phủ lần ngưng cũ ⇒ không cộng 2 lần", () => {
+  const s = pause(start(), [], at(32) + MIN, at(32) + 11 * MIN).st
+  const now = at(34) + 15 * MIN
+  eq(E.exitedCount(s, now), 34)
+  const back = good(E.setStopReason(good(E.lateStop(s, [], cfg, 30, now)).st, REASON)).st
+  const r = good(E.resume(back, [], cfg, now + 5 * MIN)).st
+  eq(E.exitAt(r, 30), now + 5 * MIN + 1000)
+  eq(E.exitAt(r, 31), now + 5 * MIN + 1000 + DRY)
+})
+
+test("4e. Lùi qua kiện đã gửi: không sửa thùng / xoá kiện đứng trước kiện đã gửi", () => {
+  const st = start()
+  const now = at(37)
+  // 2302A chưa kiểm (#31–#34), 2302B đã gửi (#34–#36)
+  const kiens = E.autoSend(gate(scan(14), ["2299csA", "2300csA", "2301csA"]), st, cfg, now).kiens
+  assert.ok(kiens[13].sentAt && !kiens[12].sentAt)
+  const back = good(E.lateStop(st, kiens, cfg, 31, now)).st
+  eq(E.editableBox(32, kiens, back, cfg, now), false)
+  eq(E.canDeleteKien(12, kiens, back, cfg, now), false)
+  eq(E.editableBox(37, kiens, back, cfg, now), true)
+})
+
+test("5. KT thiết bị 1 lô / 1 lần; xoá kiện đầu lô; lô vắt ca kiểm lại", () => {
+  const kiens = scan(8)
+  eq(names(kiens, E.pendingGates(kiens)), ["2299csA", "2300csA"])
+  eq(E.canDeleteKien(4, kiens, start(), cfg, at(10)), true)
+  eq(E.canDeleteKien(4, kiens, start(), cfg, at(11)), false) // #11 đã ra
+  const less = kiens.filter((k) => k.id !== "2300csA")
+  eq(names(less, E.pendingGates(less)), ["2299csA", "2300csB"])
+  const r = endAt12()
+  eq(names(r.kiens, E.pendingGates(r.kiens)), ["2300csA~2"])
+  const more = [...gate(r.kiens, ["2300csA~2"]), ...scan(3, { ca: "B", shiftIdx: 2, scanShiftIdx: 2 }, 5)]
+  eq(E.pendingGates(more), [])
+})
+
+function endAt12(n = 7, p = {}) {
+  const st = start()
+  const now = at(12) + MIN
+  const kiens = E.autoSend(gate(scan(n), ["2299csA", "2300csA"]), st, cfg, now).kiens
+  return good(E.applyEndShift(st, kiens, cfg, { cut: 12, banh: 10, nextCa: "B", now, ...p }))
+}
+
+test("6. Kết thúc ca tại #12, 10 bành ca A", () => {
+  const now = at(12) + MIN
+  const r = endAt12()
+  eq(r.kiens.map((k) => `${k.id} ${k.ca} ${k.banh}`), [
+    "2299csA A 36", "2299csB A 36", "2299csC A 36", "2299csD A 36", "2300csA A 20", "2300csA~2 B 16",
+  ])
+  eq(r.dropped, ["2300csB", "2300csC"])
+  eq([r.st.base, r.st.lockTo, r.st.ca, r.st.shiftIdx, r.plan.missing], [11, 12, "B", 2, 0])
+  eq(r.kiens.map((k) => k.sentExit ?? null), [at(3), at(6), at(8), at(11), at(12), null])
+  eq(r.kiens[5].cont, true)
+  const a = E.f05Rows(r.st, r.kiens, cfg, {}, E.previousShift(r.st), now)
+  const b = E.f05Rows(r.st, r.kiens, cfg, {}, E.currentShift(r.st, now), now)
+  eq([a.length, a[11].so, a[11].banh, a[11].banhThung, a[11].lots], [12, 12, 10, 14, ["2300cs-A"]])
+  eq([b.length, b[0].so, b[0].banh, b[0].banhThung, b[0].lots], [1, 1, 4, 14, ["2300cs-A"]])
+  eq([E.boxLabel(r.st, 12), E.boxLabel(r.st, 11)], ["#01", "A#11"])
+  // Chưa KT thiết bị ⇒ chặn
+  bad(E.applyEndShift(start(), scan(7), cfg, { cut: 12, banh: 10, nextCa: "B", now }), /2299cs-A, 2300cs-A/)
+  bad(E.applyEndShift(start(), scan(7), cfg, { cut: 13, banh: 10, nextCa: "B", now }), /đã ra lò/)
+})
+
+test("7. Kiện đã gửi vắt qua mốc ⇒ tách 2 phần đã gửi", () => {
+  const st = start()
+  const now = at(14) + MIN
+  const kiens = E.autoSend(gate(scan(5), ["2299csA", "2300csA"]), st, cfg, now).kiens
+  assert.ok(kiens[4].sentAt)
+  const r = good(E.applyEndShift(st, kiens, cfg, { cut: 12, banh: 10, nextCa: "B", now }))
+  const [a, b] = r.kiens.slice(4)
+  eq([a.banh, a.ca, a.sentExit, !!a.reCa, a.sentAt], [20, "A", at(12), false, now])
+  eq([b.banh, b.ca, b.sentExit, b.reCa, b.sentAt, b.gateAt], [16, "B", at(13), true, now, null])
+  // Lô 2300 trong ca B vẫn phải kiểm 1 lần, ở kiện chưa gửi kế tiếp
+  const more = [...r.kiens, ...scan(2, { ca: "B", shiftIdx: 2, scanShiftIdx: 2 }, 5)]
+  eq(names(more, E.pendingGates(more)), ["2300csB"])
+})
+
+test("7b. Còn bành chưa có kiện ⇒ phải xác nhận; kiện ca B bắt đầu từ #13", () => {
+  const st = start()
+  const now = at(12) + MIN
+  const kiens = E.autoSend(gate(scan(4), ["2299csA"]), st, cfg, now).kiens // 144 bành, hết ở #11
+  eq(E.emptyBoxWarning(kiens, st, cfg, now), { kind: "out", from: 12, to: 12 })
+  const p = { cut: 12, banh: 14, nextCa: "B", now }
+  bad(E.applyEndShift(st, kiens, cfg, p), /24 bành/)
+  const r = good(E.applyEndShift(st, kiens, cfg, { ...p, confirmMissing: true }))
+  eq(r.st.gaps, [{ from: 144, to: 168 }])
+  const all = [...r.kiens, ...scan(1, { ca: "B", shiftIdx: 2, scanShiftIdx: 2 }, 4)]
+  eq(sl(E.allocate(all, r.st, cfg)[4]), "13:14 14:14 15:8")
+  eq(E.f05Rows(r.st, all, cfg, {}, E.previousShift(r.st), now).map((x) => x.lots.length), [1, 1, 2, 1, 1, 2, 1, 2, 1, 1, 1, 0])
+  eq(E.endShiftPlan(E.cumTo(r.st, cfg, 15), all, r.st, cfg, at(15)).missing, 6) // không đếm lại 24 bành cũ
+})
+
+test("7c. Ca giữa chia cả 2 đầu; ca A lặp lại không lẫn nhờ shiftIdx", () => {
+  let { st, kiens } = endAt12()
+  kiens = [...gate(kiens, ["2300csA~2"]), ...scan(3, { ca: "B", shiftIdx: 2, scanShiftIdx: 2 }, 5)]
+  const now = at(20) + MIN
+  kiens = E.autoSend(kiens, st, cfg, now).kiens // hết bành ở #21 (288)
+  const r = good(E.applyEndShift(st, kiens, cfg, { cut: 20, banh: 5, nextCa: "A", now }))
+  const B = E.f05Rows(r.st, r.kiens, cfg, {}, E.previousShift(r.st), now)
+  eq([B.length, B[0].banh, B[1].banh, B[8].banh], [9, 4, 14, 5])
+  eq([r.st.ca, r.st.shiftIdx, r.st.base], ["A", 3, 19])
+  const tail = r.kiens[r.kiens.length - 1]
+  eq([tail.id, tail.ca, tail.shiftIdx, tail.banh], ["2300csD~3", "A", 3, 17])
+  eq(names(r.kiens, E.pendingGates(r.kiens)), ["2300csD~3"]) // lô 2300 đã kiểm ở ca A trước vẫn kiểm lại
+  const A1 = E.f05Rows(r.st, r.kiens, cfg, {}, r.st.closed[0], now)
+  eq([A1.length, A1[11].banh], [12, 10])
+  eq(E.canDeleteKien(r.kiens.length - 1, r.kiens, r.st, cfg, at(12)), false)
+})
+
+test("8. Cân lại điền sẵn ∈ {35,02; 35,04; 35,06}, cố định; 35,08 ⇒ lỗi", () => {
+  const seen = new Set()
+  for (let k = 1; k <= 300; k++) {
+    seen.add(E.defaultReweigh(k, cfg))
+    eq(E.defaultReweigh(k, cfg), E.defaultReweigh(k, cfg))
+    eq(E.qcBad(E.defaultQc(k, cfg), cfg), false)
+  }
+  eq([...seen].sort(), [35.02, 35.04, 35.06])
+  const q = E.defaultQc(1, cfg)
+  eq([35.08, 35.0].map((kg) => E.qcBad({ ...q, kg }, cfg)), [true, true])
+  eq([E.qcBad({ ...q, cut: false }, cfg), E.qcBad({ ...q, sus: false }, cfg)], [true, true])
+})
+
+test("9. Ca phả #01–#30 = ca trước, #31 = ca hiện tại; lò rỗng; KL/vỉ", () => {
+  eq([1, 30, 31].map((k) => E.caPhaOf(start(), cfg, k)), ["C", "C", "A"])
+  eq([1, 30, 31].map((k) => E.caPhaOf(start({ prevCa: null }), cfg, k)), ["A", "A", "A"])
+  const st = { ...start(), base: 50, shiftIdx: 2, ca: "B", closed: [{ shiftIdx: 1, ca: "A", base: 0, to: 50 }] }
+  eq([51, 80, 81].map((k) => E.caPhaOf(st, cfg, k)), ["A", "A", "B"])
+  eq([E.kgPerTray(cfg, 14), E.checkCount(14), E.checkCount(10)], [17.5, 2, 1])
+})
+
+test("10. Bắt đầu chạy: giờ ra #01 phải sau thùng cuối ca trước", () => {
+  bad(E.checkStart({ firstExit: T0, prevLastExit: T0 }), /#01/)
+  bad(E.checkStart({ firstExit: T0 - 1, prevLastExit: T0 }), /#01/)
+  good(E.checkStart({ firstExit: T0 + 1, prevLastExit: T0 }))
+  good(E.checkStart({ firstExit: T0, prevLastExit: null }))
+  bad(E.checkStart({ firstExit: T0 + 1, prevLastExit: T0, prevBroken: true }), /sửa xong/)
+  good(E.checkStart({ firstExit: T0 + 1, prevLastExit: T0, prevBroken: true, fixed: true }))
+})
+
+test("11. Lý do dừng", () => {
+  bad(E.checkStopReason({ reason: "hu_may" }), /thiết bị/)
+  bad(E.checkStopReason({ reason: "khac", note: "  " }), /nội dung/)
+  good(E.checkStopReason({ reason: "hu_may", assetId: "x" }))
+  good(E.checkStopReason({ reason: "doi_ca" }))
+})
+
+test("12. Dòng F05: giờ, cân điền sẵn / đã nhập, lỗi, ngưng", () => {
+  const st = pause(start(), [], at(2) + MIN, at(2) + 11 * MIN).st
+  const now = at(3) + 11 * MIN
+  const qc = { 2: { ...E.defaultQc(2, cfg), kg: 35.08, cut: false, cutN: 2, sus: false, metN: 3 } }
+  const rows = E.f05Rows(st, scan(1), cfg, qc, E.currentShift(st, now), now)
+  eq(rows.map((r) => (r.ra - T0) / MIN), [9.5, 19, 38.5])
+  eq(rows.map((r) => [r.canDienSan, r.canLech, r.catLoi, r.klLoi, r.klMau]), [
+    [true, false, 0, 0, []], [false, true, 2, 3, ["SUS"]], [true, false, 0, 0, []],
+  ])
+  eq(rows.map((r) => r.stops.map((s) => s.reason)), [[], [], ["mat_dien"]])
+  eq(rows.map((r) => [r.kgVi, r.banh, r.soKiem, r.lots]), Array(3).fill([17.5, 14, 2, ["2299cs-A"]]))
+})
+
+test("13. Dòng F13: 1 dòng / lần KT, xếp theo giờ, tô lỗi", () => {
+  const g = { lo: "2299cs", kien: "A", shiftIdx: 1, at: T0, by: "Trực ca A", fe: true, nonfe: true, sus: true, kg: 35,
+    t1: 117, t2: 112, refT1: 115, refT2: 112, mc2: 12, mc5: 11, dryMs: DRY }
+  const rows = E.f13Rows([{ ...g, lo: "2300cs", at: T0 + MIN, nonfe: false, t1: 118, kg: 35.04, mc2: 14 }, g], cfg)
+  eq(rows.map((r) => r.lo), ["2299cs-A", "2300cs-A"])
+  eq(rows[0].bad, { metal: false, scale: false, t1: false, t2: false, mc2: false, mc5: false })
+  eq(rows[1].bad, { metal: true, scale: true, t1: true, t2: false, mc2: true, mc5: false })
+})
+
+console.log(failed ? `\n${failed} ca FAIL` : "\nTất cả PASS")
+process.exit(failed ? 1 : 0)
