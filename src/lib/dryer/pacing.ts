@@ -5,7 +5,8 @@
  * Quy ước:
  * - Giờ = ms epoch. `now` luôn do nơi gọi truyền vào.
  * - Thùng #k đếm liên tục từ lúc lò chạy (k = 1, 2, …), KHÔNG reset theo ca; số hiển thị theo ca = `boxLabel`.
- * - Danh sách kiện phải đủ mọi kiện từ đầu phiên lò, đúng thứ tự quét (kể cả kiện đã gửi, kiện ca trước).
+ * - Kiện tự xếp lên thùng theo thứ tự quét; trực ca đổi được thùng nào vào kiện nào (`pins`) vì thực tế 2 người vô 2 kiện
+ *   song song, hoặc 1 bành trong thùng sang lô ngoại lệ. Một thùng chứa bao nhiêu kiện cũng được, miễn đủ chỗ.
  * - So ca bằng `shiftIdx` (tăng dần trong phiên lò), chữ A/B/C chỉ để hiển thị.
  */
 
@@ -67,14 +68,16 @@ export type DryerDry = { from: number; dryMs: number }
 /** Thùng cuối của ca `shiftIdx`: `a` bành ca đó, `b` bành ca kế tiếp */
 export type DryerSplit = { box: number; a: number; b: number; shiftIdx: number; caA: string; caB: string }
 
-/** Khoảng bành [from, to) đã xác nhận bỏ trống lúc kết thúc ca (vị trí bành liên tục qua các thùng) */
-export type DryerGap = { from: number; to: number }
+/** Phần của thùng đã ghim cho 1 kiện; id null = bành ra lò không có kiện, đã xác nhận bỏ trống */
+export type DryerPin = { id: string | null; banh: number }
 
 /** Ca gồm các thùng base+1 … to */
 export type DryerShift = { shiftIdx: number; ca: string; base: number; to: number }
 
 export type DryerState = {
+  /** Giờ thùng `originBox` ra lò; mọi thùng sau tính từ mốc này */
   t0: number | null
+  originBox: number
   dry: DryerDry[]
   stops: DryerStop[]
   caps: Record<number, number>
@@ -86,7 +89,8 @@ export type DryerState = {
   /** Ca đã nạp thùng TRƯỚC khi phiên lò này chạy; null = lò rỗng, không có ca trước */
   prevCa: string | null
   splits: DryerSplit[]
-  gaps: DryerGap[]
+  /** Thùng ⇒ các phần đã ghim (trực ca chọn, kiện đã gửi, ca đã đóng); phần còn lại tự xếp */
+  pins: Record<number, DryerPin[]>
   closed: DryerShift[]
 }
 
@@ -108,6 +112,8 @@ export type DryerKien = {
   part?: boolean
   /** Phần còn lại của kiện, chuyển từ ca trước sang */
   cont?: boolean
+  /** Kiện ngoại lệ (lô / chủng loại khác): chỉ nhận bành trực ca gán tay, không tự xếp, không KT thiết bị riêng */
+  manual?: boolean
   /** Kiện ĐÃ GỬI bị chuyển (toàn bộ / một phần) sang ca sau */
   reCa?: boolean
 }
@@ -155,24 +161,26 @@ export function checkStart(p: {
   return { ok: true }
 }
 
-/** Trạng thái phiên lò mới. `firstExit` = giờ ra thùng #01. */
-export function startState(p: { firstExit: number; dryMs: number; ca: string; prevCa: string | null }): DryerState {
-  const t0 = p.firstExit - p.dryMs
+type StartInput = { dryMs: number; ca: string; shiftIdx?: number }
+
+function newState(t0: number, originBox: number, prevCa: string | null, p: StartInput): DryerState {
   return {
-    t0,
+    t0, originBox, prevCa,
     dry: [{ from: t0, dryMs: p.dryMs }],
-    stops: [],
-    caps: {},
-    lockTo: 0,
-    base: 0,
-    shiftIdx: 1,
-    ca: p.ca,
-    prevCa: p.prevCa,
-    splits: [],
-    gaps: [],
-    closed: [],
+    stops: [], caps: {}, lockTo: 0, base: 0, shiftIdx: p.shiftIdx ?? 1, ca: p.ca, splits: [], pins: {}, closed: [],
   }
 }
+
+/** Phiên mới khi trong lò còn thùng của ca `prevCa`. `firstExit` = giờ ra thùng #01. */
+export const startState = (p: StartInput & { firstExit: number; prevCa: string }): DryerState =>
+  newState(p.firstExit - p.dryMs, 0, p.prevCa, p)
+
+/**
+ * Phiên mới khi lò TRỐNG (đầu mùa): `loadAt` = lúc đẩy thùng #01 vào. Thùng trống bị đẩy ra không đếm;
+ * #01 ra sau đủ 30 lượt, #01–#30 do chính ca này phả.
+ */
+export const startEmptyState = (p: StartInput & { loadAt: number }, cfg: DryerConfig): DryerState =>
+  newState(p.loadAt, 1 - cfg.soThung, null, p)
 
 /** Đổi thời gian sấy: đổi tốc độ NGAY, phần lượt còn lại của thùng đang chạy theo tốc độ mới. */
 export function changeDry(st: DryerState, dryMs: number, now: number): DryerState {
@@ -212,12 +220,12 @@ function runSegments(st: DryerState, now?: number): RunSegment[] {
 /**
  * Giờ thùng #k ra lò. Ngưng đúng lúc thùng ra ⇒ thùng đó đã ra.
  * Lò đang ngưng: có `now` ⇒ giờ dự kiến nếu chạy lại ngay; không có ⇒ Infinity (chưa biết).
- * k ≤ 0: suy lùi trước lúc chạy (dùng cho giờ vào lò).
+ * Thùng trước mốc `originBox`: suy lùi theo thời gian sấy đầu phiên (dùng cho giờ vào lò).
  */
 export function exitAt(st: DryerState, k: number, now?: number): number {
   if (st.t0 == null) return Infinity
-  if (k <= 0) return st.t0 + k * firstDryMs(st)
-  let need = k
+  let need = k - st.originBox
+  if (need <= 0) return st.t0 + need * firstDryMs(st)
   for (const s of runSegments(st, now)) {
     const end = s.start + need * s.dryMs
     if (end <= s.end + 1e-3) return Math.ceil(end - 1e-3)
@@ -235,9 +243,9 @@ export function inAt(st: DryerState, cfg: DryerConfig, k: number, now?: number):
   return exitAt(st, k - cfg.soThung, now)
 }
 
-/** Vị trí liên tục của lò = số thùng đã ra, có phần lẻ (cho chuyển động mượt). */
+/** Vị trí liên tục của lò = số thùng đã ra, có phần lẻ (cho chuyển động mượt). Âm khi lò trống mới bắt đầu nạp. */
 export function phase(st: DryerState, now: number): number {
-  let p = 0
+  let p = st.originBox
   for (const s of runSegments(st, now)) {
     if (s.start >= now) break
     p += (Math.min(s.end, now) - s.start) / s.dryMs
@@ -246,7 +254,8 @@ export function phase(st: DryerState, now: number): number {
 }
 
 export function exitedCount(st: DryerState, now: number): number {
-  let n = Math.floor(phase(st, now))
+  if (st.t0 == null) return 0
+  let n = Math.max(0, Math.floor(phase(st, now)))
   while (exitAt(st, n + 1, now) <= now) n++
   while (n > 0 && exitAt(st, n, now) > now) n--
   return n
@@ -257,13 +266,6 @@ export const isStopped = (st: DryerState): boolean => st.stops.some((s) => s.to 
 /* ── Thùng ───────────────────────────────────────────────────────────────── */
 
 export const capOf = (st: DryerState, cfg: DryerConfig, k: number): number => st.caps[k] ?? cfg.banhMacDinh
-
-/** Tổng bành từ thùng #1 tới hết thùng #k */
-export function cumTo(st: DryerState, cfg: DryerConfig, k: number): number {
-  let n = 0
-  for (let i = 1; i <= k; i++) n += capOf(st, cfg, i)
-  return n
-}
 
 export const kgPerTray = (cfg: DryerConfig, banh: number): number => (banh * cfg.loaiBanh) / cfg.soHoc
 export const checkCount = (banh: number): number => Math.ceil(banh / BANH_MOI_LAN_KIEM)
@@ -284,7 +286,10 @@ export function boxLabel(st: DryerState, k: number): string {
   return s ? `${s.ca}${no(k - s.base)}` : no(k)
 }
 
-/** Ca phả = ca đang trực lúc thùng vào lò. Lò rỗng khi khởi động (prevCa null) ⇒ ca đầu phiên tự phả. */
+/**
+ * Ca phả = ca đang trực lúc thùng vào lò — tự suy, không hỏi. VD ca A để lại 30 thùng, ca B hư máy chỉ ra 15 thùng rồi về,
+ * hôm sau ca A quay lại: 15 thùng đầu là của chính ca A, 15 thùng sau của ca B. Lò trống đầu mùa ⇒ ca đầu tự phả.
+ */
 export function caPhaOf(st: DryerState, cfg: DryerConfig, k: number): string {
   const j = k - cfg.soThung // thùng #k vào lò khi thùng #j ra
   if (j > st.base) return st.ca
@@ -294,35 +299,62 @@ export function caPhaOf(st: DryerState, cfg: DryerConfig, k: number): string {
 
 /* ── Phân bổ kiện ────────────────────────────────────────────────────────── */
 
-type PlacedSlice = BoxSlice & { pos: number }
+type PlacedSlice = BoxSlice & { pinned: boolean }
+type Layout = { kien: PlacedSlice[][]; box: Map<number, { i: number | null; banh: number }[]> }
 
-function place(kiens: DryerKien[], st: DryerState, cfg: DryerConfig): PlacedSlice[][] {
-  const gaps = [...st.gaps].sort((a, b) => a.from - b.from)
-  let box = 1
-  let boxEnd = capOf(st, cfg, 1)
-  let pos = 0
-  return kiens.map((k) => {
-    const slices: PlacedSlice[] = []
-    let need = k.banh
-    while (need > 0) {
-      const inGap = gaps.find((g) => pos >= g.from && pos < g.to)
-      if (inGap) pos = inGap.to
-      while (pos >= boxEnd) boxEnd += capOf(st, cfg, ++box)
-      const nextGap = gaps.find((g) => g.from > pos)
-      const n = Math.min(need, boxEnd - pos, (nextGap?.from ?? Infinity) - pos)
-      const last = slices[slices.length - 1]
-      if (last?.box === box) last.banh += n
-      else slices.push({ box, banh: n, pos })
-      need -= n
-      pos += n
+const sumBanh = (xs: { banh: number }[]) => xs.reduce((n, x) => n + x.banh, 0)
+
+/**
+ * Phần ghim trước, chỗ còn trống xếp lần lượt: kiện đã gửi đang thiếu bành (vừa bị đổi thùng) → kiện theo thứ tự quét.
+ * Kiện ca đã đóng và kiện ngoại lệ không tự xếp.
+ */
+function layout(kiens: DryerKien[], st: DryerState, cfg: DryerConfig): Layout {
+  const index = new Map(kiens.map((k, i) => [k.id, i]))
+  const kien: PlacedSlice[][] = kiens.map(() => [])
+  const box: Layout["box"] = new Map()
+  const put = (b: number, i: number | null, banh: number, pinned: boolean) => {
+    const list = box.get(b) ?? []
+    list.push({ i, banh })
+    box.set(b, list)
+    if (i == null) return
+    const same = kien[i].find((s) => s.box === b)
+    if (same) same.banh += banh
+    else kien[i].push({ box: b, banh, pinned })
+  }
+  for (const [b, pins] of Object.entries(st.pins)) {
+    for (const p of pins) {
+      const i = p.id == null ? null : index.get(p.id)
+      if (i !== undefined) put(Number(b), i, p.banh, true)
     }
-    return slices
-  })
+  }
+  const open = kiens
+    .map((k, i) => ({ i, sent: !!k.sentAt, need: k.shiftIdx < st.shiftIdx || k.manual ? 0 : k.banh - sumBanh(kien[i]) }))
+    .filter((x) => x.need > 0)
+    .sort((a, b) => Number(b.sent) - Number(a.sent) || a.i - b.i)
+  let b = Math.max(1, st.lockTo)
+  const free = (k: number) => capOf(st, cfg, k) - sumBanh(box.get(k) ?? [])
+  for (const x of open) {
+    while (x.need > 0) {
+      const n = Math.min(x.need, free(b))
+      if (n > 0) {
+        put(b, x.i, n, false)
+        x.need -= n
+      }
+      if (x.need > 0) b++
+    }
+  }
+  kien.forEach((sl) => sl.sort((p, q) => p.box - q.box))
+  return { kien, box }
 }
 
-/** Xếp kiện FIFO lên thùng nhỏ nhất còn chỗ; nhảy qua khoảng đã xác nhận bỏ trống. */
+/** Lát thùng của từng kiện. */
 export function allocate(kiens: DryerKien[], st: DryerState, cfg: DryerConfig): BoxSlice[][] {
-  return place(kiens, st, cfg).map((sl) => sl.map(({ box, banh }) => ({ box, banh })))
+  return layout(kiens, st, cfg).kien.map((sl) => sl.map(({ box, banh }) => ({ box, banh })))
+}
+
+/** Các kiện trong 1 thùng (để vẽ tấm Thùng). */
+export function kiensInBox(box: number, kiens: DryerKien[], st: DryerState, cfg: DryerConfig): DryerPin[] {
+  return (layout(kiens, st, cfg).box.get(box) ?? []).map((x) => ({ id: x.i == null ? null : kiens[x.i].id, banh: x.banh }))
 }
 
 const lastBoxOf = (sl: BoxSlice[]): number => sl[sl.length - 1]?.box ?? 0
@@ -334,7 +366,7 @@ const lastBoxOf = (sl: BoxSlice[]): number => sl[sl.length - 1]?.box ?? 0
 export function needsGate(kiens: DryerKien[]): boolean[] {
   const seen = new Set<string>()
   return kiens.map((k) => {
-    if (k.sentAt && !k.gateAt) return false
+    if (k.manual || (k.sentAt && !k.gateAt)) return false
     const key = `${k.lo}|${k.shiftIdx}`
     if (seen.has(key)) return false
     seen.add(key)
@@ -348,17 +380,48 @@ export function pendingGates(kiens: DryerKien[]): number[] {
   return kiens.flatMap((k, i) => (need[i] && !k.gateAt && !k.sentAt ? [i] : []))
 }
 
-function stateOf(k: DryerKien, need: boolean, last: number, exited: number, lockTo: number): KienState {
+/** Thùng cuối của kiện; Infinity khi chưa đủ bành (kiện ngoại lệ chưa gán hết). */
+const doneBox = (k: DryerKien, sl: BoxSlice[]): number => (sumBanh(sl) < k.banh ? Infinity : lastBoxOf(sl))
+
+function stateOf(k: DryerKien, need: boolean, done: number, exited: number, lockTo: number): KienState {
   if (k.sentAt) return "sent"
-  if (last > exited) return "wait"
+  if (done > exited) return "wait"
   if (need && !k.gateAt) return "gate"
-  if (last === exited && last > lockTo) return "grace" // chờ hết hạn sửa bành thùng cuối
+  if (done === exited && done > lockTo) return "grace" // chờ hết hạn sửa bành thùng cuối
   return "ready"
 }
 
 export function kienState(i: number, kiens: DryerKien[], st: DryerState, cfg: DryerConfig, now: number): KienState {
   const A = allocate(kiens, st, cfg)
-  return stateOf(kiens[i], needsGate(kiens)[i], lastBoxOf(A[i]), exitedCount(st, now), st.lockTo)
+  return stateOf(kiens[i], needsGate(kiens)[i], doneBox(kiens[i], A[i]), exitedCount(st, now), st.lockTo)
+}
+
+/** Ghim toàn bộ thùng của các kiện `ids` (kiện đã gửi không bao giờ tự xê dịch). */
+function pinAll(kiens: DryerKien[], st: DryerState, cfg: DryerConfig, ids: Set<string>): DryerState {
+  if (!ids.size) return st
+  const pins: DryerState["pins"] = {}
+  for (const [b, list] of Object.entries(st.pins)) pins[Number(b)] = list.filter((p) => p.id == null || !ids.has(p.id))
+  allocate(kiens, st, cfg).forEach((sl, i) => {
+    if (!ids.has(kiens[i].id)) return
+    for (const x of sl) (pins[x.box] ??= []).push({ id: kiens[i].id, banh: x.banh })
+  })
+  return { ...st, pins }
+}
+
+export type Retimed = { id: string; exitAt: number }[]
+
+/** Tính lại giờ ra lò các kiện đã gửi của ca đang chạy. */
+function retime(kiens: DryerKien[], st: DryerState, cfg: DryerConfig, now: number) {
+  const A = allocate(kiens, st, cfg)
+  const retimed: Retimed = []
+  const out = kiens.map((k, i) => {
+    if (!k.sentAt || k.shiftIdx !== st.shiftIdx) return k
+    const at = exitAt(st, lastBoxOf(A[i]), now)
+    if (at === k.sentExit) return k
+    retimed.push({ id: k.id, exitAt: at })
+    return { ...k, sentExit: at }
+  })
+  return { kiens: out, retimed }
 }
 
 /** Gửi mọi kiện đã sẵn sàng. `sent` = các kiện vừa gửi kèm giờ ra lò (⇒ quet_luc). */
@@ -368,39 +431,82 @@ export function autoSend(kiens: DryerKien[], st: DryerState, cfg: DryerConfig, n
   const ex = exitedCount(st, now)
   const sent: { id: string; exitAt: number }[] = []
   const next = kiens.map((k, i) => {
-    const last = lastBoxOf(A[i])
+    const last = doneBox(k, A[i])
     if (stateOf(k, need[i], last, ex, st.lockTo) !== "ready") return k
     const at = exitAt(st, last, now)
     sent.push({ id: k.id, exitAt: at })
     return { ...k, sentAt: now, sentExit: at }
   })
-  return { kiens: next, sent }
+  return { kiens: next, st: pinAll(kiens, st, cfg, new Set(sent.map((x) => x.id))), sent }
 }
 
-/** Thùng còn sửa được số bành: chưa ra hoặc vừa ra (tới khi thùng kế ra), và không làm xê dịch kiện đã gửi. */
+/** Thùng còn sửa được số bành: chưa ra hoặc vừa ra (tới khi thùng kế ra), không chứa kiện đã gửi. */
 export function editableBox(k: number, kiens: DryerKien[], st: DryerState, cfg: DryerConfig, now: number): boolean {
   if (k <= st.lockTo || k < exitedCount(st, now)) return false
-  const A = allocate(kiens, st, cfg)
-  return !kiens.some((x, i) => x.sentAt && lastBoxOf(A[i]) >= k)
+  return !(layout(kiens, st, cfg).box.get(k) ?? []).some((x) => x.i != null && kiens[x.i].sentAt)
 }
 
+/** Sửa số bành thùng. Bành bỏ ra phế phẩm = giảm số này (KL/vỉ giảm theo, kiện tự lấy bù từ thùng sau). */
 export function setBoxCap(
   st: DryerState, kiens: DryerKien[], cfg: DryerConfig, k: number, banh: number, now: number,
 ): { ok: true; st: DryerState } | Fail {
   if (!Number.isInteger(banh) || banh < 1 || banh > cfg.banhMax) return fail(`Số bành phải từ 1 đến ${cfg.banhMax}.`)
   if (!editableBox(k, kiens, st, cfg, now)) return fail("Thùng đã khoá, không sửa được số bành.")
-  return { ok: true, st: { ...st, caps: { ...st.caps, [k]: banh } } }
+  // Giảm bành dưới phần đã gán ⇒ bớt từ kiện gán sau cùng, không bắt trực ca gán lại
+  let left = banh
+  const pins = (st.pins[k] ?? []).flatMap((p) => {
+    const n = Math.min(p.banh, left)
+    left -= n
+    return n > 0 ? [{ ...p, banh: n }] : []
+  })
+  return { ok: true, st: { ...st, caps: { ...st.caps, [k]: banh }, pins: { ...st.pins, [k]: pins } } }
+}
+
+/**
+ * Gán bành trong thùng cho đúng kiện thực tế: 2 người vô 2 kiện song song, 1 bành sang lô ngoại lệ, quét nhầm kiện.
+ * `parts` = phần trực ca chọn; bành còn lại của thùng vẫn tự xếp. Làm được tới khi kết thúc ca, kể cả thùng của kiện
+ * đã gửi (kiện đó lấy bù thùng khác, chỉ đổi giờ ra lò ⇒ `retimed`).
+ */
+export function setBoxKiens(
+  st: DryerState, kiens: DryerKien[], cfg: DryerConfig, box: number, parts: { id: string; banh: number }[], now: number,
+): { ok: true; st: DryerState; kiens: DryerKien[]; retimed: Retimed } | Fail {
+  if (box <= st.lockTo) return fail("Thùng thuộc ca đã kết thúc.")
+  const cap = capOf(st, cfg, box)
+  if (parts.some((p) => !Number.isInteger(p.banh) || p.banh < 1)) return fail("Số bành phải từ 1.")
+  if (sumBanh(parts) > cap) return fail(`Thùng chỉ có ${cap} bành.`)
+  if (new Set(parts.map((p) => p.id)).size !== parts.length) return fail("Kiện bị chọn 2 lần.")
+  const pins = { ...st.pins, [box]: parts.map((p) => ({ id: p.id, banh: p.banh })) }
+  for (const p of parts) {
+    const k = kiens.find((x) => x.id === p.id)
+    if (!k || k.shiftIdx !== st.shiftIdx) return fail("Không tìm thấy kiện trong ca này.")
+    // Kiện nhận thêm bành ở thùng này thì nhả bớt phần đã ghim ở thùng khác, từ thùng sau cùng
+    let over = Object.values(pins).flat().reduce((n, x) => n + (x.id === p.id ? x.banh : 0), 0) - k.banh
+    if (p.banh > k.banh) return fail(`Kiện ${k.lo}-${k.kien} chỉ có ${k.banh} bành.`)
+    for (const b of Object.keys(pins).map(Number).filter((b) => b !== box && b > st.lockTo).sort((x, y) => y - x)) {
+      if (over <= 0) break
+      pins[b] = pins[b].flatMap((x) => {
+        if (x.id !== p.id) return [x]
+        const n = Math.min(over, x.banh)
+        over -= n
+        return x.banh > n ? [{ ...x, banh: x.banh - n }] : []
+      })
+    }
+    if (over > 0) return fail(`Kiện ${k.lo}-${k.kien} đã đủ bành ở ca trước.`)
+  }
+  const moved = { ...st, pins }
+  const next = pinAll(kiens, moved, cfg, new Set(kiens.filter((k) => k.sentAt && k.shiftIdx === st.shiftIdx).map((k) => k.id)))
+  return { ok: true, st: next, ...retime(kiens, next, cfg, now) }
 }
 
 /** Kiểm tra chất lượng thùng (cắt / cân / dò KL) sửa được từ khi ra lò tới khi kết thúc ca. */
 export const canEditQc = (k: number, st: DryerState, now: number): boolean => k > st.lockTo && k <= exitedCount(st, now)
 
-/** Xoá kiện quét dư: chưa ra bành nào, chưa gửi, do chính ca đang chạy quét, không có kiện đã gửi đứng sau. */
+/** Xoá kiện quét dư: chưa ra bành nào, chưa gửi, do chính ca đang chạy quét. */
 export function canDeleteKien(i: number, kiens: DryerKien[], st: DryerState, cfg: DryerConfig, now: number): boolean {
   const k = kiens[i]
   if (!k || k.sentAt || k.cont || k.scanShiftIdx !== st.shiftIdx) return false
-  if (kiens.some((x, j) => j > i && x.sentAt)) return false
-  return allocate(kiens, st, cfg)[i][0].box > exitedCount(st, now)
+  const first = allocate(kiens, st, cfg)[i][0]
+  return !first || first.box > exitedCount(st, now)
 }
 
 export type EmptyWarning = { kind: "out"; from: number; to: number } | { kind: "soon"; box: number; inMs: number }
@@ -410,11 +516,13 @@ export function emptyBoxWarning(
   kiens: DryerKien[], st: DryerState, cfg: DryerConfig, now: number,
 ): EmptyWarning | null {
   if (st.t0 == null) return null
-  const A = allocate(kiens, st, cfg)
-  const covered = Math.max(st.lockTo, A.length ? lastBoxOf(A[A.length - 1]) : 0)
+  const L = layout(kiens, st, cfg)
+  const empty = (b: number) => !L.box.get(b)?.length
   const ex = exitedCount(st, now)
-  if (ex > covered) return { kind: "out", from: covered + 1, to: ex }
-  if (!isStopped(st) && ex + 1 > covered) return { kind: "soon", box: ex + 1, inMs: exitAt(st, ex + 1, now) - now }
+  const out: number[] = []
+  for (let b = st.lockTo + 1; b <= ex; b++) if (empty(b)) out.push(b)
+  if (out.length) return { kind: "out", from: out[0], to: out[out.length - 1] }
+  if (!isStopped(st) && empty(ex + 1)) return { kind: "soon", box: ex + 1, inMs: exitAt(st, ex + 1, now) - now }
   return null
 }
 
@@ -467,22 +575,13 @@ export function lateStop(
 /** CHẠY TIẾP. `retimed` = kiện đã gửi đổi giờ ra lò (⇒ tính lại quet_luc). */
 export function resume(
   st: DryerState, kiens: DryerKien[], cfg: DryerConfig, now: number,
-): { ok: true; st: DryerState; kiens: DryerKien[]; retimed: { id: string; exitAt: number }[] } | Fail {
+): { ok: true; st: DryerState; kiens: DryerKien[]; retimed: Retimed } | Fail {
   const open = st.stops.find((s) => s.to == null)
   if (!open) return fail("Lò không dừng.")
   const c = checkStopReason(open)
   if (!c.ok) return c
   const next = { ...st, stops: st.stops.map((s) => (s === open ? { ...s, to: now } : s)) }
-  const A = allocate(kiens, next, cfg)
-  const retimed: { id: string; exitAt: number }[] = []
-  const out = kiens.map((k, i) => {
-    if (!k.sentAt) return k
-    const at = exitAt(next, lastBoxOf(A[i]))
-    if (at === k.sentExit) return k
-    retimed.push({ id: k.id, exitAt: at })
-    return { ...k, sentExit: at }
-  })
-  return { ok: true, st: next, kiens: out, retimed }
+  return { ok: true, st: next, ...retime(kiens, next, cfg, now) }
 }
 
 /* ── Kết thúc ca ─────────────────────────────────────────────────────────── */
@@ -499,32 +598,38 @@ export type EndShiftPlan = {
   missing: number
 }
 
-/** Mốc `p` = vị trí bành liên tục (hết `p` bành đầu thuộc ca này); xem `endShiftPos`. */
+/** Mốc: hết `banh` bành đầu của thùng `cut` thuộc ca này, phần còn lại và các thùng sau thuộc ca sau. */
 export function endShiftPlan(
-  p: number, kiens: DryerKien[], st: DryerState, cfg: DryerConfig, now: number,
+  cut: number, banh: number, kiens: DryerKien[], st: DryerState, cfg: DryerConfig, now: number,
 ): EndShiftPlan {
-  const out = cumTo(st, cfg, exitedCount(st, now))
+  const ex = exitedCount(st, now)
   const need = needsGate(kiens)
+  const L = layout(kiens, st, cfg)
   const plan: EndShiftPlan = { a: [], b: [], drop: [], gate: [], missing: 0 }
-  let covered = st.gaps.reduce((n, g) => n + Math.max(0, Math.min(g.to, p) - g.from), 0)
-  place(kiens, st, cfg).forEach((sl, i) => {
-    const k = kiens[i]
-    const na = sl.reduce((n, s) => n + Math.max(0, Math.min(s.pos + s.banh, p) - s.pos), 0)
-    const nb = k.banh - na
-    covered += na
-    if (k.sentAt && k.shiftIdx !== st.shiftIdx) return // ca cũ đã chốt
-    if (!k.sentAt && na > 0 && need[i] && !k.gateAt) plan.gate.push(i)
-    if (na > 0) plan.a.push({ i, banh: na })
+  const na = kiens.map(() => 0)
+  for (let b = Math.max(1, st.lockTo); b <= cut; b++) {
+    // Thùng chia đôi ở đầu ca: phần ca trước đã ghim trọn nên chỗ trống còn lại là của ca này
+    const list = L.box.get(b) ?? []
+    let left = b === cut ? banh : capOf(st, cfg, b)
+    for (const x of list) {
+      const n = Math.min(x.banh, left)
+      left -= n
+      if (x.i != null) na[x.i] += n
+    }
+    plan.missing += left
+  }
+  kiens.forEach((k, i) => {
+    if (k.shiftIdx !== st.shiftIdx) return // ca cũ đã chốt
+    const nb = k.banh - na[i]
+    if (!k.sentAt && na[i] > 0 && need[i] && !k.gateAt) plan.gate.push(i)
+    if (na[i] > 0) plan.a.push({ i, banh: na[i] })
     if (nb === 0) return
-    if (na > 0 || k.sentAt || sl[0].pos < out) plan.b.push({ i, banh: nb })
+    const first = L.kien[i][0]
+    if (na[i] > 0 || k.sentAt || (first && first.box <= ex)) plan.b.push({ i, banh: nb })
     else plan.drop.push(i)
   })
-  plan.missing = Math.max(0, p - covered)
   return plan
 }
-
-export const endShiftPos = (st: DryerState, cfg: DryerConfig, cut: number, banh: number): number =>
-  cumTo(st, cfg, cut - 1) + banh
 
 export type EndShiftResult = {
   ok: true
@@ -535,55 +640,115 @@ export type EndShiftResult = {
   dropped: string[]
 }
 
-/** Kết thúc ca (lò không dừng): thùng cuối `cut`, ca này lấy `banh` bành trong thùng đó, phần còn lại là ca sau. */
+/**
+ * Kết thúc ca (lò không dừng): thùng cuối `cut`, ca này lấy `banh` bành trong thùng đó, phần còn lại là ca sau.
+ * `nextCa: null` = TẮT LÒ hết mùa (đã ra hết thùng mủ): phần kiện chưa ra không giữ lại, mùa sau quét nối như lô dở dang.
+ */
 export function applyEndShift(
   st: DryerState, kiens: DryerKien[], cfg: DryerConfig,
-  p: { cut: number; banh: number; nextCa: string; now: number; confirmMissing?: boolean },
+  p: { cut: number; banh: number; nextCa: string | null; now: number; confirmMissing?: boolean },
 ): EndShiftResult | Fail {
   const cap = capOf(st, cfg, p.cut)
   if (p.cut <= st.lockTo || p.cut > exitedCount(st, p.now)) return fail("Thùng cuối của ca phải là thùng đã ra lò trong ca này.")
   if (!Number.isInteger(p.banh) || p.banh < 0 || p.banh > cap) return fail(`Số bành phải từ 0 đến ${cap}.`)
   if (p.nextCa === st.ca) return fail("Ca nhận phải khác ca đang kết thúc.")
-  const pos = endShiftPos(st, cfg, p.cut, p.banh)
-  const plan = endShiftPlan(pos, kiens, st, cfg, p.now)
+  const plan = endShiftPlan(p.cut, p.banh, kiens, st, cfg, p.now)
   if (plan.gate.length) {
     return fail(`Chưa KT thiết bị: ${plan.gate.map((i) => `${kiens[i].lo}-${kiens[i].kien}`).join(", ")}.`)
   }
   if (plan.missing > 0 && !p.confirmMissing) {
     return fail(`Còn ${plan.missing} bành đã ra lò chưa có kiện — quét bù, lùi mốc hoặc xác nhận bỏ trống.`)
   }
+  if (p.nextCa == null && plan.b.some((x) => kiens[x.i].sentAt)) return fail("Tắt lò: thùng cuối phải là thùng ra sau cùng.")
 
   const shiftIdx = st.shiftIdx + 1
-  const next: DryerState = {
-    ...st,
-    lockTo: p.cut,
-    base: p.banh === cap ? p.cut : p.cut - 1,
-    shiftIdx,
-    ca: p.nextCa,
-    splits: [...st.splits, { box: p.cut, a: p.banh, b: cap - p.banh, shiftIdx: st.shiftIdx, caA: st.ca, caB: p.nextCa }],
-    gaps: plan.missing > 0 ? [...st.gaps, { from: pos - plan.missing, to: pos }] : st.gaps,
-    closed: [...st.closed, { shiftIdx: st.shiftIdx, ca: st.ca, base: st.base, to: p.banh > 0 ? p.cut : p.cut - 1 }],
-  }
-
+  const nextCa = p.nextCa ?? st.ca
   const aN = new Map(plan.a.map((x) => [x.i, x.banh]))
   const bN = new Map(plan.b.map((x) => [x.i, x.banh]))
-  const drop = new Set(plan.drop)
+  const idB = (i: number) => (aN.has(i) ? `${kiens[i].id}~${shiftIdx}` : kiens[i].id)
+  const dropped = new Set(plan.drop.map((i) => kiens[i].id))
   const out: DryerKien[] = []
   kiens.forEach((k, i) => {
-    if (drop.has(i)) return
+    if (dropped.has(k.id)) return
     const na = aN.get(i) ?? 0
     const nb = bN.get(i) ?? 0
     if (!na && !nb) return void out.push(k)
     if (na > 0) out.push({ ...k, banh: na, sentAt: k.sentAt ?? p.now, part: nb > 0 || k.part })
-    if (nb > 0) {
-      const moved = { ...k, id: na > 0 ? `${k.id}~${shiftIdx}` : k.id, banh: nb, ca: p.nextCa, shiftIdx, gateAt: null, part: na > 0 || k.part }
+    if (nb > 0 && p.nextCa != null) {
+      const moved = { ...k, id: idB(i), banh: nb, ca: nextCa, shiftIdx, gateAt: null, part: na > 0 || k.part }
       out.push(k.sentAt ? { ...moved, reCa: true } : { ...moved, cont: na > 0 || k.cont })
     }
   })
+
+  // Ghim cứng mọi thùng tới mốc: phần ca này, bành bỏ trống, rồi phần ca sau trong thùng chia đôi
+  const L = layout(kiens, st, cfg)
+  const pins: DryerState["pins"] = {}
+  const byId = new Map(kiens.map((k, i) => [k.id, i]))
+  for (const [key, list] of Object.entries(st.pins)) {
+    const b = Number(key)
+    if (b < st.lockTo) pins[b] = list
+    else if (b > p.cut) {
+      const keep = list.filter((x) => x.id == null || !dropped.has(x.id))
+      if (keep.length && p.nextCa != null) pins[b] = keep.map((x) => (x.id == null ? x : { ...x, id: idB(byId.get(x.id)!) }))
+    }
+  }
+  for (let b = Math.max(1, st.lockTo); b <= p.cut; b++) {
+    let left = b === p.cut ? p.banh : capOf(st, cfg, b)
+    const mine: DryerPin[] = []
+    const theirs: DryerPin[] = []
+    for (const x of L.box.get(b) ?? []) {
+      const n = Math.min(x.banh, left)
+      left -= n
+      if (n > 0) mine.push({ id: x.i == null ? null : kiens[x.i].id, banh: n })
+      if (x.banh > n && x.i != null && bN.has(x.i) && p.nextCa != null) theirs.push({ id: idB(x.i), banh: x.banh - n })
+    }
+    if (left > 0) mine.push({ id: null, banh: left })
+    pins[b] = [...mine, ...theirs]
+  }
+
+  const next: DryerState = {
+    ...st,
+    pins,
+    lockTo: p.cut,
+    base: p.banh === cap ? p.cut : p.cut - 1,
+    shiftIdx,
+    ca: nextCa,
+    splits: [...st.splits, { box: p.cut, a: p.banh, b: cap - p.banh, shiftIdx: st.shiftIdx, caA: st.ca, caB: nextCa }],
+    closed: [...st.closed, { shiftIdx: st.shiftIdx, ca: st.ca, base: st.base, to: p.banh > 0 ? p.cut : p.cut - 1 }],
+  }
   // Giờ ra lò của phần thuộc ca này = thùng cuối của CHÍNH phần đó
   const A = allocate(out, next, cfg)
   const done = out.map((k, i) => (k.shiftIdx === st.shiftIdx ? { ...k, sentExit: exitAt(next, lastBoxOf(A[i]), p.now) } : k))
-  return { ok: true, st: next, kiens: done, plan, dropped: plan.drop.map((i) => kiens[i].id) }
+  return { ok: true, st: next, kiens: done, plan, dropped: [...dropped] }
+}
+
+/**
+ * Bỏ bớt lịch sử sau khi đã lưu F05 của ca vừa đóng, để phiên lò chạy cả mùa vẫn nhẹ. Giữ các ca đã phả thùng còn trong lò.
+ * Số thùng KHÔNG đổi, chỉ dời mốc tính giờ (`originBox`).
+ */
+export function compact(st: DryerState, kiens: DryerKien[], cfg: DryerConfig): { st: DryerState; kiens: DryerKien[] } {
+  const keep = st.closed.filter((s) => s.to > st.base - cfg.soThung)
+  const origin = keep[0]?.base ?? st.base
+  if (st.t0 == null || origin <= Math.max(0, st.originBox)) return { st, kiens }
+  const t0 = exitAt(st, origin)
+  if (t0 === Infinity) return { st, kiens }
+  const after = <T,>(r: Record<number, T>) =>
+    Object.fromEntries(Object.entries(r).filter(([b]) => Number(b) > origin)) as Record<number, T>
+  const dry = [...st.dry].sort((a, b) => a.from - b.from)
+  const cur = dry.filter((d) => d.from <= t0).pop() ?? dry[0]
+  const pins = after(st.pins)
+  const used = new Set(Object.values(pins).flat().map((p) => p.id))
+  return {
+    st: {
+      ...st, t0, originBox: origin, pins, caps: after(st.caps),
+      dry: [{ from: t0, dryMs: cur.dryMs }, ...dry.filter((d) => d.from > t0)],
+      stops: st.stops.filter((s) => s.to == null || s.to > t0),
+      splits: st.splits.filter((s) => s.box > origin),
+      closed: keep,
+      prevCa: st.closed.filter((s) => s.to <= origin).pop()?.ca ?? st.prevCa,
+    },
+    kiens: kiens.filter((k) => k.shiftIdx >= st.shiftIdx || used.has(k.id)),
+  }
 }
 
 /* ── Kiểm tra chất lượng ─────────────────────────────────────────────────── */
@@ -638,7 +803,8 @@ export type F05Row = {
   catLoi: number
   klLoi: number
   klMau: ("Fe" | "Non-Fe" | "SUS")[]
-  lots: string[]
+  /** Kiện của ca này trong thùng + số bành từng kiện */
+  lots: { lo: string; banh: number }[]
   stops: DryerStop[]
 }
 
@@ -672,7 +838,10 @@ export function f05Rows(
       catLoi: q.cut ? 0 : q.cutN,
       klLoi: klMau.length ? q.metN : 0,
       klMau,
-      lots: kiens.filter((k, i) => k.shiftIdx === shift.shiftIdx && A[i].some((s) => s.box === box)).map((k) => `${k.lo}-${k.kien}`),
+      lots: kiens.flatMap((k, i) => {
+        const x = k.shiftIdx === shift.shiftIdx ? A[i].find((s) => s.box === box) : undefined
+        return x ? [{ lo: `${k.lo}-${k.kien}`, banh: x.banh }] : []
+      }),
       stops: st.stops.filter((s) => s.from >= raTruoc && s.from < ra),
     })
   }
