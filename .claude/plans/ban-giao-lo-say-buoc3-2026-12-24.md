@@ -1,0 +1,132 @@
+# Bàn giao Lò sấy Mủ tạp + F05 / F13 — sang Bước 3 (2026-12-24)
+
+Nhánh: `feature/f05-lo-say` (chưa gộp `main`). Bản mẫu đã được người dùng duyệt qua 8 vòng thử trên điện thoại thật.
+Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurrent-chipmunk-of-e94f7fc7-cc72-49d1-9e16-063e880d6796.md`
+(đọc các mục "Đã chốt", "Bản mẫu vòng 3 → 8", "Kế hoạch code thật").
+
+## 1. Đã xong
+- **Bước 1 — Đợt 2 chặn ngày SX lùi** (commit 87a51e0): `getFactoryProductionDayISO` (đổi ngày 05:00) trong `src/lib/date-utils.ts`;
+  `backdateError` / `draftScanTime` trong `product/confirm/actions.ts`; ô Ngày SX khoá với người không phải admin.
+  Khoảng hở còn lại: RPC `submit_confirm_draft_batch` chưa kiểm lại ngày (chỉ chặn ở server action).
+- **Bước 2 — Bản mẫu** `ui-prototypes/dryer-realtime-sim/index.html` (1 file HTML tự chạy, không phụ thuộc mạng). Đây là ĐẶC TẢ
+  SỐNG của Bước 3–5: mọi quy tắc dưới đây đều có code JS chạy được trong file này (hàm `exitAt`, `phase`, `exited`, `allocate`,
+  `reds`, `stateOf`, `editable`, `endShiftPlan`, `qcOf`, `reweighOf`, `stopNow`/`resume`, `openF05`, `openF13`).
+
+## 2. Quy tắc nghiệp vụ đã chốt (nguồn sự thật cho engine)
+1. **Giờ ra lò**: thùng #k (đếm liên tục từ lúc lò chạy, không reset theo ca) ra khi thời gian chạy thật (bỏ các đoạn ngưng)
+   = k × thời gian sấy. `exitAt(k) = t0 + k·dry + Σ thời lượng các đoạn ngưng bắt đầu trước thời điểm đó`.
+   Giờ vào lò = giờ ra − số thùng trong lò (30) × thời gian sấy.
+2. **Thùng**: mặc định 14 bành, chuẩn 15 (> 15 tô cam), tối đa 18; KL/vỉ = bành × loại bành ÷ 28 hộc (14 × 35 ÷ 28 = 17,5 kg).
+3. **Kiện**: 1 nguồn = nháp `product_confirm_drafts` (Lưu tạm ở màn quét). Kiện tự xếp FIFO lên thùng nhỏ nhất còn chỗ
+   (không gán tay). Tối đa 8 kiện chờ. Giờ ra lò của kiện = giờ ra thùng cuối của kiện ⇒ ghi vào `lot_transactions.quet_luc`.
+4. **Sửa bành thùng đã ra**: được sửa tới khi THÙNG KẾ TIẾP ra (hạn sửa). Kiện tự gửi khi thùng cuối đã ra VÀ hết hạn sửa VÀ
+   không còn KT thiết bị chưa kiểm. Thùng thuộc kiện đã gửi khoá cứng (không phân bổ lại kiện đã gửi).
+5. **Dừng**: bấm DỪNG ⇒ lò ngưng NGAY, sau đó mới chọn lý do (Hư máy — bắt chọn thiết bị `maintenance_assets` theo dây chuyền,
+   tìm không dấu "Mã TB - Tên TB" · Mất điện · Chờ NL · Đổi ca — lưu xong mở Kết thúc ca · Khác — bắt nhập ghi chú). Thiếu lý do ⇒
+   CHẠY TIẾP bắt chọn trước. **Ngưng lùi** (quên bấm dừng): chạm thùng đã ngưng → "Lò ngưng từ thùng này" ⇒ thùng đó trở đi về
+   lò; kiện chưa gửi gán từ thùng đó về rỗng; kiện đã gửi chỉ tính lại giờ ra lò. Không lùi quá kiện KT thiết bị đã kiểm.
+6. **Cảnh báo thùng trống**: thùng ra lò mà chưa có kiện ⇒ dải đỏ + rung; thùng sắp ra chưa có kiện ⇒ dải vàng + đếm ngược.
+   Quét muộn vẫn gán đúng thùng đã ra.
+7. **Kiểm tra chất lượng từng thùng** (10 bành kiểm 1) — MẶC ĐỊNH ĐẠT, trực ca chạm thùng để sửa: Cắt kiểm tra (Đạt / số bành
+   lỗi), Cân lại (điền sẵn 35,02 / 35,04 / 35,06 cố định theo thùng = bành 35 + bọc 0,04 ±0,02; lệch ⇒ đỏ), Dò kim loại
+   Fe / Non-Fe / SUS (✗ ⇒ số bành có kim loại). Sửa được tới khi kết thúc ca. In F05.
+8. **KT thiết bị = 1 LÔ / 1 LẦN**: kiện ĐẦU TIÊN của mỗi lô (mã lô, vd 2300cs) trong ca. Lô vắt qua 2 ca ⇒ ca sau kiểm lại 1 lần.
+   Xoá kiện đầu lô ⇒ kiện kế tiếp của lô thành kiện cần kiểm. Chạy tiếp sau dừng KHÔNG bắt kiểm lại lô đã kiểm.
+   Nội dung (mặc định Đạt): máy dò mẫu chuẩn Fe 2.0 / Non-Fe 2.5 / SUS304 3.0 mm · cân quả cân 35,00 ±0,02 · T1 / T2 theo chế độ
+   mới nhất (Kiểm soát quá trình), lệch > ±2° ⇒ đỏ · MC2 (11–13) · MC5 (10–12). In **F13** (MC2/MC5 in F05). Nút KIỂM TRA nhấp nháy
+   nhẹ + số lô chưa kiểm góc phải trên.
+9. **Xoá kiện quét dư**: kiện chưa có bành nào ra lò + chưa gửi + do chính ca đang làm quét. CA NÀO QUÉT CA ĐÓ DÙNG.
+10. **Kết thúc ca** (lò không dừng), 3 bước: ① chạm thùng cuối của ca ② số bành của ca trong thùng đó (phần còn lại = ca sau)
+    ③ ca nhận (bản thật mặc định = Ca của trực ca nhận lò theo phân công điểm danh). Mốc = vị trí bành P liên tục qua các thùng:
+    kiện trước P ⇒ ca này (chưa gửi thì gửi), sau P ⇒ ca sau, vắt qua P ⇒ CHIA BÀNH (kể cả kiện đã gửi: tách giao dịch, ca chưa phê
+    duyệt), kiện quét trước chưa ra bành nào ⇒ xoá. Thùng chia đôi in ở F05 cả 2 ca với số bành từng ca. Ca sau đếm thùng từ #01.
+    Chặn khi phần gửi cho ca này còn kiện KT thiết bị chưa kiểm. Bản thật đi chung luồng Kết thúc ca của Hub (F09 + đóng điểm danh).
+11. **Bắt đầu chạy**: giờ ra #01 phải SAU giờ thùng cuối của ca trước (chống trùng giờ); ca trước báo hư ⇒ phải xác nhận
+    "Đã sửa xong".
+12. **F05** theo ca: Thùng · Vào · Ra · KL/vỉ · Bành · Số bành kiểm · Cân lại · Cắt · Dò KL · Lô TP (mã lô có hậu tố, không /26,
+    vd `2303cs-D`) · Ghi chú (ngưng: lý do + thiết bị + ghi chú).
+13. **F13** Sổ kiểm tra theo dõi thiết bị đo (`NMCB-QT01-F13`): 1 dòng / lần KT thiết bị: Ngày · Số lô · Fe 2.0 · Non-Fe 2.5 ·
+    SUS304 3.0 · Kiểm tra cân · T1 · T2 · t · Người kiểm tra. Tiêu đề song ngữ Khmer TRƯỚC, Việt SAU (Khmer máy dịch, cần duyệt).
+
+## 3. Bước 3 — việc cần làm
+Viết engine thuần `src/lib/dryer/pacing.ts` (TypeScript, KHÔNG import server / supabase / React — dùng được cả trình duyệt lẫn
+server action) + script kiểm `scripts/check-dryer-pacing.mjs`. Chuyển logic từ bản mẫu sang, KHÔNG phát minh lại quy tắc.
+
+### 3.1. Kiểu dữ liệu
+```ts
+type DryerConfig = { soThung:number; banhMacDinh:number; banhChuan:number; banhMax:number; maxCho:number; soHoc:number;
+  loaiBanh:number; bocKg:number; canDungSai:number; tempTol:number; mc2:[number,number]; mc5:[number,number];
+  mau:{ fe:string; nonfe:string; sus:string } }
+type DryerStop = { from:number; to:number|null; reason:string|null; assetId?:string|null; note?:string; atBox?:number|null; late?:boolean }
+type DryerState = { t0:number|null; dryMs:number; stops:DryerStop[]; caps:Record<number,number>; lockTo:number; base:number;
+  prevBase:number; ca:string; prevCa:string; split?:{ box:number; a:number; b:number; caA:string; caB:string } }
+type DryerKien = { id:string; lo:string; kien:"A"|"B"|"C"|"D"; banh:number; ca:string; caQuet:string;
+  gateAt?:number|null; sentAt?:number|null; sentExit?:number|null; part?:boolean; cont?:boolean }
+type BoxQc = { cut:boolean; cutN:number; kg:number; fe:boolean; nonfe:boolean; sus:boolean; metN:number }
+```
+(Giờ = ms epoch. Đổi thời gian sấy giữa ca: `dryMs` thành danh sách đoạn {from, dryMs} — engine phải hỗ trợ ngay từ đầu.)
+
+### 3.2. Hàm (thuần, có kiểm thử)
+`exitAt(st, k)`, `phase(st, now)`, `exitedCount(st, now)`, `capOf(st, cfg, k)`, `allocate(kiens, st, cfg)` ⇒ lát `{box, banh}[]`
+mỗi kiện, `needsGate(kiens)` (quy tắc 8), `kienState(i, …)` ⇒ `sent|wait|gate|grace|ready`, `editableBox(k, …)`,
+`emptyBoxWarning(…)`, `lateStop(st, atBox, …)` (không lùi quá KT đã kiểm), `resume(st, now)` (trả danh sách kiện đã gửi cần
+tính lại `quet_luc`), `endShiftPlan(P, …)` ⇒ `{a, b, drop, gate}` + `applyEndShift(…)`, `defaultReweigh(box, cfg)`
+(35,02 / 35,04 / 35,06 cố định theo thùng), `qcBad(qc, cfg)`, `kgPerTray`, `caPhaOf`, `inAt`, `f05Rows(…)`, `f13Rows(…)`.
+
+### 3.3. Ca kiểm bắt buộc (`scripts/check-dryer-pacing.mjs`, chạy `node --experimental-strip-types scripts/check-dryer-pacing.mjs`, cwd = gốc repo)
+Cấu hình chuẩn: 30 thùng, 14 bành/thùng, kiện 36 bành, sấy 9,5′.
+1. Phân bổ: 2299A = #01:14 #02:14 #03:8 · 2299B = #03:6 #04:14 #05:14 #06:2 · 2300A = #11:10 #12:14 #13:12.
+2. Sửa #03 xuống 6 trong hạn ⇒ 2299A kéo sang #04 (#04:2), chưa gửi; thùng kế ra ⇒ gửi, `quet_luc` = giờ ra thùng cuối.
+3. Ngưng 60′ ⇒ mọi thùng sau dời đúng 60′; đổi thời gian sấy giữa ca ⇒ thùng sau theo thời gian mới.
+4. Ngưng lùi về #30 khi đã ra #34 ⇒ số thùng đã ra = 29, kiện chưa gửi từ #30 về rỗng, kiện đã gửi chỉ đổi giờ; không lùi quá KT đã kiểm.
+5. KT thiết bị: quét 8 kiện (lô 2299 A–D, 2300 A–D) ⇒ cần kiểm đúng 2 kiện 2299A, 2300A; xoá 2300A ⇒ 2300B thành kiện cần kiểm;
+   lô 2300 vắt sang ca B ⇒ phần ca B kiểm lại 1 lần.
+6. Kết thúc ca tại #12, 10 bành ca A (7 kiện quét, đã ra #12): 2299A–D ca A trọn, 2300A 20b ca A / 16b ca B, 2300B + 2300C xoá,
+   base ca B = 11, F05 ca A #12 = 10/14, ca B #01 = 4/14.
+7. Kiện đã gửi vắt qua mốc ⇒ tách 2 phần đã gửi (ca A / ca B, `reCa`).
+8. Cân lại mặc định ∈ {35,02; 35,04; 35,06}, cố định theo thùng; 35,08 ⇒ `qcBad`.
+9. Ca phả: thùng #01–#30 của ca mới = ca trước; #31 = ca hiện tại. KL/vỉ 14 bành = 17,5 kg.
+10. Bắt đầu chạy: giờ ra #01 ≤ giờ thùng cuối ca trước ⇒ từ chối.
+Script tự kiểm bằng số cụ thể (không chỉ "không lỗi"); in PASS/FAIL từng ca; thoát mã 1 nếu có FAIL.
+
+### 3.4. Ràng buộc
+- Chỉ kiểm bằng `npx tsc --noEmit` + `npx eslint <file>` + script trên. KHÔNG `npm run build`.
+- Không sửa `src/app/` ở Bước 3 (màn lò là Bước 5). Không migration ở Bước 3 (Bước 4).
+- Commit riêng trên `feature/f05-lo-say`; không stage `cung_cap_dl/` đang xoá hay CLAUDE.md đang sửa dở.
+- Tiếng Việt có dấu trong chú thích; số hiển thị dùng dấu phẩy thập phân.
+
+## 4. Sau Bước 3
+Bước 4 migration (bảng `dryer_line_configs`, `dryer_sessions`, `dryer_events` insert-only, `dryer_box_qc`, `dryer_gates`, cột nháp /
+giao dịch, RPC; `submit_confirm_draft_batch` chép từ `20261270_fixes_after_test_f09.sql`) → Bước 5 màn Lò sấy trong
+`product/confirm/` → Bước 6 F05 + F13 PDF + bản cứng + Phiếu hệ thống ISO → Bước 7 tài liệu + test tay + gộp main.
+
+## 5. Prompt mở đầu phiên sau
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và file kế hoạch tổng nêu trong đó (mục "Bản mẫu vòng 3 → 8" và "Kế hoạch
+> code thật"). Đang ở nhánh `feature/f05-lo-say`. Làm **Bước 3**: viết engine thuần `src/lib/dryer/pacing.ts` theo đúng quy tắc
+> mục 2 và chuyển logic từ bản mẫu `ui-prototypes/dryer-realtime-sim/index.html` (đọc các hàm `exitAt`, `phase`, `allocate`,
+> `reds`, `stateOf`, `editable`, `endShiftPlan`, `qcOf`, `reweighOf`, `openF05`, `openF13`). Viết `scripts/check-dryer-pacing.mjs` với
+> đủ 10 ca kiểm mục 3.3 (so số cụ thể). Chạy script + `npx tsc --noEmit` + `npx eslint` cho file mới, báo PASS/FAIL. Không sửa
+> `src/app/`, không migration, không `npm run build`. Xong thì commit trên nhánh và cập nhật file bàn giao này cho Bước 4.
+
+## 6. Hướng dẫn test bản mẫu (trên điện thoại)
+Chạy: `npx serve ui-prototypes/dryer-realtime-sim` → điện thoại cùng Wi-Fi mở `http://<IP máy>:3000`. ⚙ chỉnh tốc độ ×60 / ×300,
+"Làm lại" để bắt đầu lại.
+
+| # | Thao tác | Kết quả mong đợi |
+|---|---|---|
+| 1 | ▶ CHẠY → để mặc định → CHẠY | Lò chạy, hơi nhiệt trôi, thùng trượt trái, bánh xe quay; dải đỏ "#01 ra lò chưa có kiện" + rung |
+| 2 | Bấm QR 8 lần | 8 kiện 2299cs·A…2300cs·D xếp FIFO; nút QR mờ khi đủ 8 |
+| 3 | Chờ 2299cs·A ra hết | Nút 🔴 KIỂM TRA 2299cs·A nhấp nháy, badge = 2 (2 lô chưa kiểm) |
+| 4 | Mở KT thiết bị, chạm Non-Fe, T1 + 3 lần | Non-Fe đỏ ✗, T1 118° đỏ, nút XONG đỏ; bấm XONG ⇒ badge còn 1 |
+| 5 | ⚙ → F13 | 1 dòng 2299cs-A: Non-Fe ✗, T1 118° đỏ; tiêu đề Khmer trên, Việt dưới |
+| 6 | Chạm thùng vừa ra (chip có "· N′") → − còn 6 → ✕ | Nhắc "Chưa lưu"; ✕ lần 2 bỏ; sửa lại → LƯU ⇒ kiện kéo bành sang thùng sau |
+| 7 | Chạm thùng đã ra → Cắt kiểm tra, SUS, cân + 3 lần → LƯU | Dòng đỏ đúng mục; ⚙ → F05: "1 lỗi", "1 lỗi (SUS)", cân 35,08 đỏ |
+| 8 | DỪNG | Lò ngưng NGAY, mở chọn lý do; ✕ ⇒ nhãn vàng "Chọn lý do"; CHẠY TIẾP bắt chọn |
+| 9 | Hư máy → gõ "mcc 2" → chọn MCC-2 → LƯU → CHẠY TIẾP | Nhãn ngưng ghi "Hư máy · MCC-2"; F05 cột Ghi chú có lý do |
+| 10 | Khác không ghi chú | Nút LƯU khoá tới khi nhập nội dung |
+| 11 | Chạm thùng đã ra (chưa qua KT) → "Lò ngưng từ thùng này" | Số thùng đã ra lùi về thùng đó; kiện gán từ thùng đó về chờ |
+| 12 | 🗑 trên kiện chưa ra bành nào | Xoá được; quét lại dùng lại đúng mã vừa xoá |
+| 13 | Chạm "Ca A ▾" → ① chọn thùng → ② − bớt bành | Cột Ca A / Ca B đổi theo; kiện vắt qua chia bành; kiện chưa ra 🗑 |
+| 14 | ③ chọn Ca B → KẾT THÚC CA A | Ca B đếm thùng từ #01; phần ca A của thùng chia hiện "A#12:10b"; kiện đầu lô của ca B cần KT |
+| 15 | Lý do dừng "Đổi ca" → LƯU | Tự mở Kết thúc ca |
+| 16 | KM | Chuyển chữ Khmer; không tràn ngang ở khổ 360 px |

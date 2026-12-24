@@ -88,6 +88,21 @@
   .tbl .none { padding:12px; color:var(--mute); text-align:center; }
   .note { width:100%; min-height:64px; border:2px solid var(--line); border-radius:12px; padding:8px 12px; font:inherit; font-size:16px; margin-top:10px; }
   .note.req { border-color:var(--red); }
+  .bstrip { display:flex; gap:6px; overflow-x:auto; padding-bottom:4px; scroll-snap-type:x proximity; }
+  .bstrip button { flex:0 0 66px; height:66px; border-radius:12px; border:1.5px solid var(--line); background:#fff;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; scroll-snap-align:end; }
+  .bstrip button b { font-size:15px; } .bstrip button span { font-size:12px; color:var(--mute); font-weight:700; }
+  .bstrip button small { font-size:10px; color:var(--mute); font-weight:700; }
+  .bstrip button.sel { border-color:var(--ink); background:var(--ink); color:#fff; } .bstrip button.sel span, .bstrip button.sel small { color:#cbd5e1; }
+  .split2 { display:grid; grid-template-columns:1.4fr 1fr; gap:8px; }
+  .split2 > div { display:flex; flex-direction:column; align-items:center; gap:4px; background:#f8fafc; border-radius:12px; padding:8px; }
+  .split2 .k { font-size:12px; color:var(--mute); font-weight:800; }
+  .stp.big button { width:44px; height:44px; font-size:22px; } .stp.big b { min-width:60px; font-size:26px; }
+  .nb { font-size:26px; line-height:50px; color:var(--mute); }
+  .cols2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; font-size:14px; font-weight:600; }
+  .cols2 > div { border-radius:12px; padding:8px 10px; display:flex; flex-direction:column; gap:3px; }
+  .cols2 .ca { background:#f0fdf4; border:1px solid #bbf7d0; } .cols2 .cb { background:#eff6ff; border:1px solid #bfdbfe; }
+  .cols2 .h { font-weight:800; font-size:13px; color:var(--mute); }
   .cuts { display:flex; flex-direction:column; gap:6px; }
   .cuts button { display:flex; justify-content:space-between; align-items:center; height:50px; padding:0 14px; border-radius:12px; border:2px solid var(--line); font-size:15px; }
   .cuts button.sel { border-color:var(--ink); background:#f1f5f9; }
@@ -128,7 +143,12 @@
   .dock .in { position:relative; max-width:560px; margin:0 auto; display:flex; gap:8px; }
   .main { flex:1; height:58px; border-radius:16px; color:#fff; font-size:19px; font-weight:900; }
   .main.go { background:var(--green); } .main.stop { background:var(--red); }
-  .main.check { background:var(--red); box-shadow:0 0 0 4px var(--red-bg); }
+  .main { position:relative; }
+  .main.check { background:var(--red); animation:pulseSoft 1.8s ease-in-out infinite; }
+  @keyframes pulseSoft { 0%,100% { box-shadow:0 0 0 0 rgba(220,38,38,.35); } 50% { box-shadow:0 0 0 9px rgba(220,38,38,0); } }
+  @media (prefers-reduced-motion:reduce) { .main.check { animation:none; box-shadow:0 0 0 4px var(--red-bg); } }
+  .badge { position:absolute; top:-9px; right:-6px; min-width:26px; height:26px; padding:0 6px; border-radius:13px; background:#fff;
+    color:var(--red); border:2px solid var(--red); font-size:14px; font-weight:900; line-height:22px; }
   .scan { flex:0 0 70px; height:58px; border-radius:16px; border:2px solid var(--ink); display:flex; align-items:center; justify-content:center; }
   .scan[disabled] { opacity:.35; }
   .stopinfo.need { background:#fbbf24; color:#111827; animation:blinkw 1s ease-in-out infinite; }
@@ -145,8 +165,8 @@
   .sh { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; font-size:19px; font-weight:900; }
   .x { width:38px; height:38px; border-radius:10px; background:#f1f5f9; font-size:18px; }
   .stepper { display:flex; align-items:center; justify-content:center; gap:16px; margin:8px 0 12px; }
-  .st { width:66px; height:66px; border-radius:18px; background:#f1f5f9; font-size:32px; font-weight:900; user-select:none; touch-action:manipulation; }
-  .val { min-width:110px; text-align:center; font-size:44px; font-weight:900; }
+  .st { width:58px; height:58px; border-radius:50%; background:#f1f5f9; color:#475569; font-size:28px; font-weight:500; user-select:none; touch-action:manipulation; }
+  .val { min-width:110px; text-align:center; font-size:42px; font-weight:800; }
   .val.amber { color:var(--amber); } .val.mid { font-size:30px; min-width:120px; } .val.bad { color:var(--red); }
   .mc { display:flex; align-items:center; gap:6px; margin-top:6px; }
   .mc .lbl { width:40px; font-size:13px; color:var(--mute); }
@@ -154,6 +174,27 @@
   .mc .n { min-width:44px; height:40px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:900; border:2px solid var(--green); color:var(--green); background:#fff; }
   .mc .n.bad { border-color:var(--red); color:var(--red); background:var(--red-bg); }
   .mc .rg { font-size:12px; color:var(--mute); font-weight:700; }
+  /* Dòng kiểm tra: nhãn trái · giá trị phải; nút −/+ tròn nhạt */
+  .cr { display:grid; grid-template-columns:26px 1fr auto; align-items:center; column-gap:8px; row-gap:8px; padding:10px 12px;
+    border:1px solid var(--line); border-radius:14px; background:#fff; margin-bottom:8px; }
+  .cr.bad { border-color:#fca5a5; background:#fff7f7; }
+  .cr .ci { font-size:19px; text-align:center; }
+  .cr .cl { font-weight:700; font-size:15px; line-height:1.2; } .cr .cl small { display:block; font-size:12px; color:var(--mute); font-weight:600; }
+  .cr .full { grid-column:1 / -1; }
+  .ok1 { color:var(--green); font-weight:800; font-size:18px; } .bad1 { color:var(--red); font-weight:800; font-size:18px; }
+  .stp { display:inline-flex; align-items:center; gap:2px; background:#f1f5f9; border-radius:999px; padding:3px; }
+  .stp button { width:32px; height:32px; border-radius:50%; background:#fff; color:#64748b; font-size:18px; font-weight:500; line-height:1;
+    box-shadow:0 1px 2px rgba(15,23,42,.1); touch-action:manipulation; user-select:none; }
+  .stp b { min-width:54px; text-align:center; font-size:16px; font-weight:700; } .stp b.bad { color:var(--red); }
+  .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .pair > div { display:flex; flex-direction:column; align-items:center; gap:4px; } .pair .k { font-size:12px; color:var(--mute); font-weight:700; }
+  .chk3 { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+  .chk3 button { height:50px; border-radius:12px; border:1.5px solid #bbf7d0; background:#f0fdf4; color:#15803d;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; line-height:1.15; min-width:0; }
+  .chk3 button b { font-size:14px; font-weight:700; white-space:nowrap; } .chk3 button small { font-size:11px; color:#64748b; font-weight:600; }
+  .chk3 button.bad { border-color:var(--red); background:var(--red); color:#fff; } .chk3 button.bad small { color:#fee2e2; }
+  .pill2 { height:34px; padding:0 14px; border-radius:999px; border:1.5px solid #bbf7d0; background:#f0fdf4; color:#15803d; font-weight:700; font-size:14px; }
+  .pill2.bad { border-color:var(--red); background:var(--red); color:#fff; }
   .qc { margin-top:4px; display:flex; flex-direction:column; gap:6px; }
   .qrow { display:flex; align-items:center; gap:6px; flex-wrap:nowrap; border:2px solid var(--green-bg); background:#f0fdf4; border-radius:12px; padding:6px 8px; }
   .qrow.bad { border-color:#fecaca; background:var(--red-bg); }
@@ -267,7 +308,7 @@ const T = {
     del:"Xoá kiện", delQ:"Xoá kiện quét dư? Kiện chưa có bành nào ra lò.", needReason:"Chọn lý do", whyStop:"Lý do",
     doiCaHint:"Lưu xong sẽ mở Kết thúc ca để chốt kiện của ca này.", saveToShift:"✓ LƯU → Kết thúc ca", dryRef:"Chế độ hiện hành",
     cutAt:"Kết thúc ca tại", cutKien:"Hết kiện {k}", cutNow:"Thùng vừa ra (chia kiện dở)", scanBy:"quét", dropUnused:"Xoá kiện quét trước chưa dùng",
-    ovenStopped:"Lò đang dừng", cutShort:"Cắt KT", metalBanh:"Bành có kim loại", f13:"📄 F13 thiết bị đo" },
+    ovenStopped:"Lò đang dừng", cutShort:"Cắt kiểm tra", metalBanh:"Bành có kim loại", reweighShort:"Cân lại", metalShort:"Dò kim loại", mauChuan:"Mẫu chuẩn", lastBoxOf:"Thùng cuối của", banhOfCa:"Bành thùng {b} thuộc", kienFull:"kiện trọn", f13:"📄 F13 thiết bị đo" },
   km:{ run:"▶ ដំណើរការ", stop:"⏸ ឈប់", resume:"▶ បន្ត", check:"🔴 ពិនិត្យ", out:"ចេញ", box:"ធុង",
     in_at:"ចូលឡ", out_at:"ចេញឡ", kg:"ទម្ងន់/ថាស", banh:"ដុំ", caPha:"វេនរៀប", caTruoc:"វេនមុន", cut:"✂ កាត់ពិនិត្យ", ok:"ឆ្លង",
     loi:"ដុំខូច", reweigh:"⚖ ថ្លឹងឡើងវិញ", save:"រក្សាទុក", stopHere:"⏸ ឡឈប់ពីធុងនេះ", lock:"🔒 មុនឡាំងក្រហមដែលបានពិនិត្យ",
@@ -283,7 +324,7 @@ const T = {
     del:"លុបឡាំង", delQ:"លុបឡាំងដែលស្កេនលើស? មិនទាន់មានដុំចេញឡ។", needReason:"ជ្រើសមូលហេតុ", whyStop:"មូលហេតុ",
     doiCaHint:"រក្សាទុករួចនឹងបើកការបញ្ចប់វេន។", saveToShift:"✓ រក្សាទុក → បញ្ចប់វេន", dryRef:"របៀបបច្ចុប្បន្ន",
     cutAt:"បញ្ចប់វេននៅ", cutKien:"អស់ឡាំង {k}", cutNow:"ធុងទើបចេញ (ចែកឡាំងមិនទាន់រួច)", scanBy:"ស្កេន", dropUnused:"លុបឡាំងស្កេនមុនមិនបានប្រើ",
-    ovenStopped:"ឡកំពុងឈប់", cutShort:"កាត់ពិនិត្យ", metalBanh:"ដុំមានលោហៈ", f13:"📄 F13 ឧបករណ៍វាស់" } };
+    ovenStopped:"ឡកំពុងឈប់", cutShort:"កាត់ពិនិត្យ", metalBanh:"ដុំមានលោហៈ", reweighShort:"ថ្លឹងឡើងវិញ", metalShort:"រកលោហៈ", mauChuan:"គំរូស្តង់ដារ", lastBoxOf:"ធុងចុងក្រោយរបស់", banhOfCa:"ដុំធុង {b} របស់", kienFull:"ឡាំងពេញ", f13:"📄 F13 ឧបករណ៍វាស់" } };
 /* Bản thật: maintenance_assets đang dùng, bo_phan = dây chuyền của lò (Mủ tạp). */
 const ASSETS = [["MBT-1","Máy băm thô 1"],["MBT-2","Máy băm thô 2"],["MBTN","Máy băm tinh"],["MCC-1","Máy cán crep 1"],
   ["MCC-2","Máy cán crep 2"],["MCC-3","Máy cán crep 3"],["MCC-4","Máy cán crep 4"],["BC-1","Băng chuyền cấp liệu"],
@@ -331,9 +372,11 @@ function allocate() {
   }
   return res;
 }
+/** KT thiết bị 1 LÔ / 1 LẦN: kiện ĐẦU TIÊN của mỗi lô trong ca (lô = mã lô, vd 2300cs; A–D cùng 1 lô).
+    Lô vắt qua 2 ca ⇒ ca sau kiểm lại 1 lần (đầu ca). Xoá kiện đầu lô ⇒ kiện kế tiếp của lô thành kiện cần kiểm. */
 function reds() {
-  let c = 0;
-  return S.kiens.map((k, i) => { if (i === 0 || k.forced) { c = 0; return true; } c++; if (c === CFG.chuKy) { c = 0; return true; } return false; });
+  const seen = new Set();
+  return S.kiens.map((k) => { const key = `${k.lo}|${k.ca}`; if (seen.has(key)) return false; seen.add(key); return true; });
 }
 const lastBox = (sl) => sl[sl.length - 1].box;
 function stateOf(i, A, R, ex) {
@@ -481,7 +524,8 @@ function render() {
       const out = s.box <= ex;
       c.className = "chip num" + (capOf(s.box) > CFG.banhChuan ? " over" : "") + (out && !(s.box === ex && editable(s.box, ex, A)) ? " out" : "") + (boxBad(s.box) ? " err" : "") + (fresh(s.box, ex) ? " fresh" : "");
       const grace = out && s.box === ex && editable(s.box, ex, A);
-      c.textContent = `${disp(s.box)}:${s.banh}b${boxBad(s.box) ? " ⚠" : ""}${grace ? ` · ${Math.ceil((exitAt(ex + 1) - simNow) / MIN)}′` : ""}`;
+      const lbl = k.ca && k.ca !== S.ca && s.box > S.base ? `${k.ca}${no(s.box - S.prevBase)}` : disp(s.box);   // phần ca trước của thùng chia đôi
+      c.textContent = `${lbl}:${s.banh}b${boxBad(s.box) ? " ⚠" : ""}${grace ? ` · ${Math.ceil((exitAt(ex + 1) - simNow) / MIN)}′` : ""}`;
       c.onclick = () => openBox(s.box);
       ch.appendChild(c);
     });
@@ -493,7 +537,11 @@ function render() {
   const gi = S.kiens.findIndex((k, i) => stateOf(i, A, R, ex) === "gate");
   const main = document.createElement("button"); main.className = "main";
   if (S.t0 == null) { main.classList.add("go"); main.textContent = t("run"); main.onclick = openStart; }
-  else if (gi >= 0) { main.classList.add("check"); main.textContent = `${t("check")} ${S.kiens[gi].code}`; main.onclick = () => openGate(gi); }
+  else if (gi >= 0) {
+    main.classList.add("check"); main.textContent = `${t("check")} ${S.kiens[gi].lo}·${S.kiens[gi].kien}`; main.onclick = () => openGate(gi);
+    const nCho = R.filter((r, i) => r && !S.kiens[i].gate && !S.kiens[i].sentAt).length;   // số lô chưa KT thiết bị
+    const bd = document.createElement("span"); bd.className = "badge num"; bd.textContent = nCho; main.appendChild(bd);
+  }
   else if (stopped()) {
     const st = S.stops.find((s) => s.to == null);
     main.classList.add("go"); main.textContent = t("resume");
@@ -531,8 +579,7 @@ function scan() {
 function resume() {
   const st = S.stops.find((s) => s.to == null); st.to = simNow;
   const A = allocate(), ex = exited();
-  const idx = S.kiens.findIndex((k, i) => !k.sentAt && lastBox(A[i]) > ex);
-  if (idx >= 0) S.kiens[idx].forced = true;   // kiện kế tiếp sau CHẠY TIẾP = kiện đỏ
+  // KT thiết bị theo lô (1 lô / 1 lần) — Chạy tiếp không bắt kiểm lại lô đã kiểm.
   S.kiens.forEach((k, i) => { if (k.sentAt) { const e = exitAt(lastBox(A[i])); if (e !== k.sentExit) { k.sentExit = e; k.retimed = true; } } });
   toast(t("paused", { d: Math.round((st.to - st.from) / MIN) }));
   render();
@@ -567,6 +614,8 @@ const qcBad = (q) => !q.cut || kgOff(q.kg) || !(q.fe && q.nonfe && q.sus);
 const boxBad = (i) => !!S.qc[i] && qcBad(S.qc[i]);
 
 /* Thùng: sửa số bành + kiểm tra chất lượng (mặc định Đạt) + ngưng lùi */
+const c2 = (v) => v.toFixed(2).replace(".", ",");
+const stp = (key, val, isBad) => `<span class="stp"><button data-k="${key}" data-s="-1" aria-label="giảm">−</button><b class="num ${isBad ? "bad" : ""}" id="${key}v">${val}</b><button data-k="${key}" data-s="1" aria-label="tăng">+</button></span>`;
 function openBox(i) {
   const ex = exited(), out = i <= ex, A = allocate();
   const pha = i - S.base <= CFG.soThung ? t("caTruoc") : "Ca " + S.ca;
@@ -575,30 +624,28 @@ function openBox(i) {
   const canBack = out && S.t0 != null && !stopped() && i > lastGateBox(A) && i > S.lockTo;
   let cap = capOf(i), q = { ...qcOf(i) };
   const q0 = JSON.stringify(qcOf(i));
-  const ks = []; A.forEach((sl, k) => sl.forEach((s) => { if (s.box === i) ks.push(`${S.kiens[k].code}:${s.banh}b`); }));
+  const ks = []; A.forEach((sl, k) => sl.forEach((s) => { if (s.box === i) ks.push(`${S.kiens[k].lo}·${S.kiens[k].kien} ${s.banh}b`); }));
   const overCss = "background:#ffedd5;color:#9a3412";
   let warned = false;
   const dirty = () => (canEdit && cap !== capOf(i)) || (canQc && JSON.stringify(q) !== q0);
   const save = () => { if (canEdit) S.cap[i] = cap; if (canQc && JSON.stringify(q) !== q0) S.qc[i] = q; closeSheet(true); toast(`✓ ${disp(i)} · ${cap}b`); };
-  const mark = (ok) => `<span class="mk ${ok ? "ok" : "bad"}">${ok ? "✓" : "✗"}</span>`;
-  const nStep = (id, n) => `<span class="sp1"><button data-n="${id}" data-s="-1">−</button><b class="num bad">${n}b</b><button data-n="${id}" data-s="1">+</button></span>`;
+  const mk = (ok) => `<span class="${ok ? "ok1" : "bad1"}">${ok ? "✓" : "✗"}</span>`;
   const draw = () => {
     const metOk = q.fe && q.nonfe && q.sus;
     openSheet(`${t("box")} ${disp(i)}${canEdit ? (out ? ` · ${Math.ceil((exitAt(ex + 1) - simNow) / MIN)}′` : "") : " 🔒"}`, `
       ${!canEdit ? "" : `<div class="stepper"><button class="st" id="m">−</button><span class="val num ${cap > CFG.banhChuan ? "amber" : ""}" id="v">${cap}</span><button class="st" id="p">+</button></div>`}
-      ${out ? `<div class="qc">
-        <div class="qrow ${q.cut ? "" : "bad"}"><span class="qi">✂</span>
-          <button class="tg ${q.cut ? "ok" : "bad"}" id="qcut">${mark(q.cut)} ${t("cutShort")}</button>
-          ${q.cut ? `<span class="hint">${kiemOf(i)}/${cap}b</span>` : nStep("cutN", q.cutN)}</div>
-        <div class="qrow ${kgOff(q.kg) ? "bad" : ""}"><span class="qi">⚖</span>
-          <span class="sp1"><button data-kg="-1">−</button><b class="num ${kgOff(q.kg) ? "bad" : ""}" id="kgv">${q.kg.toFixed(2)}</b><button data-kg="1">+</button></span>
-          <span id="kgm">${mark(!kgOff(q.kg))}</span></div>
-        <div class="qrow ${metOk ? "" : "bad"}"><span class="qi">🧲</span>
-          ${[["fe", "Fe"], ["nonfe", "Non-Fe"], ["sus", "SUS"]].map(([x, n]) => `<button class="tg ${q[x] ? "ok" : "bad"}" data-q="${x}">${mark(q[x])} ${n}</button>`).join("")}</div>
-        ${metOk ? "" : `<div class="qrow bad"><span class="qi">🧲</span><span class="hint">${t("metalBanh")}</span>${nStep("metN", q.metN)}</div>`}
-      </div>` : ""}
-      <div class="facts" style="margin-top:8px">
-        <div class="fact num"><span>${t("kg")}</span><b id="kg">${(cap * CFG.loaiBanh / CFG.soHoc).toFixed(1)}</b> kg</div>
+      ${out ? `
+        <div class="cr ${q.cut ? "" : "bad"}"><span class="ci">✂</span><span class="cl">${t("cutShort")}<small>${kiemOf(i)}/${cap} ${t("banh").toLowerCase()}</small></span>
+          <button class="pill2 ${q.cut ? "" : "bad"}" id="qcut">${q.cut ? "✓ " + t("ok") : "✗ " + t("loi")}</button>
+          ${q.cut ? "" : `<span class="cl full" style="display:flex;justify-content:space-between;align-items:center">${t("loi")}${stp("cutN", q.cutN + "b", true)}</span>`}</div>
+        <div class="cr ${kgOff(q.kg) ? "bad" : ""}"><span class="ci">⚖</span><span class="cl">${t("reweighShort")}<small>${c2(CFG.loaiBanh + CFG.boc)} ±${c2(CFG.canDungSai)}</small></span>
+          ${stp("kg", c2(q.kg), kgOff(q.kg))}</div>
+        <div class="cr ${metOk ? "" : "bad"}"><span class="ci">🧲</span><span class="cl">${t("metalShort")}</span>${mk(metOk)}
+          <div class="chk3 full">${[["fe", "Fe"], ["nonfe", "Non-Fe"], ["sus", "SUS"]].map(([x, n]) =>
+            `<button data-q="${x}" class="${q[x] ? "" : "bad"}"><b>${q[x] ? "✓" : "✗"} ${n}</b></button>`).join("")}</div>
+          ${metOk ? "" : `<span class="cl full" style="display:flex;justify-content:space-between;align-items:center">${t("metalBanh")}${stp("metN", q.metN + "b", true)}</span>`}</div>` : ""}
+      <div class="facts">
+        <div class="fact num"><span>${t("kg")}</span><b id="kg">${(cap * CFG.loaiBanh / CFG.soHoc).toFixed(1).replace(".", ",")}</b> kg</div>
         <div class="fact" id="phaBox" style="${cap > CFG.banhChuan ? overCss : ""}"><span>${t("caPha")}</span>${pha}</div>
         <div class="fact num"><span>${t("in_at")}</span>${S.t0 == null ? "—" : hm(exitAt(i) - CFG.soThung * S.dry)}</div>
         <div class="fact num"><span>${t("out_at")}</span>${S.t0 == null ? "—" : hm(exitAt(i))}</div>
@@ -608,24 +655,23 @@ function openBox(i) {
         <button class="act green" id="sv">${t("saveBtn")}</button>` : ""}
       ${canBack ? `<button class="act ghost" style="color:var(--red)" id="back">${t("stopHere")}</button>`
         : out && S.t0 != null && !stopped() ? `<button class="act ghost" disabled>${t("lock")}</button>` : ""}`);
-    const lock = !canQc;
     if (canEdit) {
       const upd = () => { warned = false; $("uw").style.display = "none"; $("v").textContent = cap; $("v").classList.toggle("amber", cap > CFG.banhChuan);
-        $("kg").textContent = (cap * CFG.loaiBanh / CFG.soHoc).toFixed(1); $("phaBox").style.cssText = cap > CFG.banhChuan ? overCss : ""; };
+        $("kg").textContent = (cap * CFG.loaiBanh / CFG.soHoc).toFixed(1).replace(".", ","); $("phaBox").style.cssText = cap > CFG.banhChuan ? overCss : ""; };
       hold($("m"), () => { cap = Math.max(1, cap - 1); upd(); });
       hold($("p"), () => { cap = Math.min(CFG.banhMax, cap + 1); upd(); });
     }
-    if (out && !lock) {
+    if (out && canQc) {
       $("qcut").onclick = () => { q.cut = !q.cut; draw(); };
       $("sheet").querySelectorAll("[data-q]").forEach((x) => (x.onclick = () => { q[x.dataset.q] = !q[x.dataset.q]; draw(); }));
-      $("sheet").querySelectorAll("[data-n]").forEach((x) => (x.onclick = () => {
-        const k = x.dataset.n; q[k] = Math.max(1, Math.min(cap, q[k] + Number(x.dataset.s))); draw(); }));
-      $("sheet").querySelectorAll("[data-kg]").forEach((x) => hold(x, () => {
-        q.kg = Math.round((q.kg + Number(x.dataset.kg) * 0.02) * 100) / 100;
-        $("kgv").textContent = q.kg.toFixed(2); $("kgv").classList.toggle("bad", kgOff(q.kg));
-        $("kgm").innerHTML = mark(!kgOff(q.kg)); x.closest(".qrow").classList.toggle("bad", kgOff(q.kg));
+      $("sheet").querySelectorAll("[data-k]").forEach((x) => hold(x, () => {
+        const k = x.dataset.k, d = Number(x.dataset.s);
+        if (k === "kg") {
+          q.kg = Math.round((q.kg + d * 0.02) * 100) / 100;
+          $("kgv").textContent = c2(q.kg); $("kgv").classList.toggle("bad", kgOff(q.kg)); x.closest(".cr").classList.toggle("bad", kgOff(q.kg));
+        } else { q[k] = Math.max(1, Math.min(cap, q[k] + d)); $(k + "v").textContent = q[k] + "b"; }
       }));
-    } else if (out) $("sheet").querySelectorAll(".qc button").forEach((x) => (x.disabled = true));
+    } else if (out) $("sheet").querySelectorAll(".cr button").forEach((x) => (x.disabled = true));
     if ($("sv")) $("sv").onclick = save;
     beforeClose = () => {   // ✕ khi còn thay đổi: nhắc 1 lần, bấm ✕ lần nữa mới bỏ
       if (!dirty() || warned) return true;
@@ -686,9 +732,9 @@ function openReason(st, after) {
 /** Chữ ngắn của 1 lần ngưng: "🔧 MCC-2" / "Khác: hết bao bì" */
 const stopText = (st) => `${t(st.reason)}${st.tb ? " · " + st.tb.ma : ""}${st.note ? ": " + st.note : ""}`;
 
-/* KT thiết bị — MẶC ĐỊNH ĐẠT, chỉ chạm khi sai:
-   máy dò 3 mẫu chuẩn Fe / Non-Fe / SUS (chạm = đổi Đạt ↔ Lỗi) · cân quả cân 35,00 ±0,02 ·
-   chế độ sấy T1 / T2 điền theo chế độ mới nhất, sửa được, lệch > ±2° ⇒ đỏ · MC2 / MC5 chỉ số (ngoài vùng ⇒ đỏ). */
+/* KT thiết bị — 1 LÔ / 1 LẦN (kiện đầu tiên của lô trong ca), MẶC ĐỊNH ĐẠT, chỉ chạm khi sai:
+   máy dò 3 mẫu chuẩn Fe 2.0 / Non-Fe 2.5 / SUS304 3.0 · cân quả cân 35,00 ±0,02 ·
+   chế độ sấy T1 / T2 theo chế độ mới nhất, lệch > ±2° ⇒ đỏ · MC2 / MC5 (ngoài vùng ⇒ đỏ). In lên F13 (MC in F05). */
 function openGate(idx) {
   const k = S.kiens[idx], prev = [...S.kiens].reverse().find((x) => x.gate)?.gate;
   const g = { fe:true, nonfe:true, sus:true, kg:CFG.loaiBanh, t1:CFG.t1, t2:CFG.t2,
@@ -698,31 +744,30 @@ function openGate(idx) {
   const inR = (v, r) => v >= r[0] && v <= r[1];
   const bad = () => ({ metal:!(g.fe && g.nonfe && g.sus), scale:offKg(g.kg), dry:offT(g.t1, CFG.t1) || offT(g.t2, CFG.t2),
     mc:!inR(g.mc2, CFG.mc2) || !inR(g.mc5, CFG.mc5) });
-  const sp = (id, val, isBad, fmt = (x) => x) => `<span class="sp1"><button data-k="${id}" data-s="-1">−</button><b class="num ${isBad ? "bad" : ""}" id="${id}v">${fmt(val)}</b><button data-k="${id}" data-s="1">+</button></span>`;
+  const fmt = { kg:(v) => c2(v), t1:(v) => v + "°", t2:(v) => v + "°", mc2:(v) => v, mc5:(v) => v };
+  const isBad = { kg:() => offKg(g.kg), t1:() => offT(g.t1, CFG.t1), t2:() => offT(g.t2, CFG.t2), mc2:() => !inR(g.mc2, CFG.mc2), mc5:() => !inR(g.mc5, CFG.mc5) };
+  const mk = (ok) => `<span class="${ok ? "ok1" : "bad1"}">${ok ? "✓" : "✗"}</span>`;
   const draw = () => {
     const b = bad();
-    openSheet(`🔴 ${k.lo}·${k.kien} · ${t("red")}`, `
-      <div class="g ${b.metal ? "bad" : "ok"}"><span class="ic">🧲</span><div class="t">${t("metal")}
-        <div class="smp">${[["fe", "Fe"], ["nonfe", "Non-Fe"], ["sus", "SUS304"]].map(([x, n]) =>
-          `<button data-m="${x}" class="${g[x] ? "ok" : "bad"}">${g[x] ? "✓" : "✗"} ${n} <small>${CFG.mau[x]}</small></button>`).join("")}</div></div></div>
-      <div class="g ${b.scale ? "bad" : "ok"}"><span class="ic">⚖️</span><div class="t">${t("scale")}
-        <div class="row1">${sp("kg", g.kg, b.scale, (x) => x.toFixed(2))}<span class="hint">35,00 ±0,02</span></div></div></div>
-      <div class="g ${b.dry ? "bad" : "ok"}"><span class="ic">🌡️</span><div class="t">${t("dry")} · ${String(CFG.say).replace(".", ",")}′
-        <div class="row1"><span class="lb">T1</span>${sp("t1", g.t1, offT(g.t1, CFG.t1), (x) => x + "°")}<span class="lb">T2</span>${sp("t2", g.t2, offT(g.t2, CFG.t2), (x) => x + "°")}</div>
-        <div class="hint">${t("dryRef")} T1 ${CFG.t1}° · T2 ${CFG.t2}° · ±${CFG.tempTol}°</div></div></div>
-      <div class="g ${b.mc ? "bad" : "ok"}"><span class="ic">📏</span><div class="t">
-        <div class="row1"><span class="lb">MC2</span>${sp("mc2", g.mc2, !inR(g.mc2, CFG.mc2))}<span class="lb">MC5</span>${sp("mc5", g.mc5, !inR(g.mc5, CFG.mc5))}</div></div></div>
+    openSheet(`${t("red")} · ${k.lo}·${k.kien}`, `
+      <div class="cr ${b.metal ? "bad" : ""}"><span class="ci">🧲</span><span class="cl">${t("metal")}<small>${t("mauChuan")}</small></span>${mk(!b.metal)}
+        <div class="chk3 full">${[["fe", "Fe"], ["nonfe", "Non-Fe"], ["sus", "SUS304"]].map(([x, n]) =>
+          `<button data-m="${x}" class="${g[x] ? "" : "bad"}"><b>${g[x] ? "✓" : "✗"} ${n}</b><small>${CFG.mau[x]} mm</small></button>`).join("")}</div></div>
+      <div class="cr ${b.scale ? "bad" : ""}"><span class="ci">⚖</span><span class="cl">${t("scale")}<small>${c2(CFG.loaiBanh)} ±${c2(CFG.canDungSai)}</small></span>
+        ${stp("kg", c2(g.kg), b.scale)}</div>
+      <div class="cr ${b.dry ? "bad" : ""}"><span class="ci">🌡</span><span class="cl">${t("dry")}<small>${CFG.t1}° · ${CFG.t2}° · ${String(CFG.say).replace(".", ",")}′ · ±${CFG.tempTol}°</small></span>${mk(!b.dry)}
+        <div class="pair full"><div><span class="k">T1</span>${stp("t1", g.t1 + "°", isBad.t1())}</div><div><span class="k">T2</span>${stp("t2", g.t2 + "°", isBad.t2())}</div></div></div>
+      <div class="cr ${b.mc ? "bad" : ""}"><span class="ci">📏</span><span class="cl">MC2 · MC5<small>${CFG.mc2.join("–")} · ${CFG.mc5.join("–")}</small></span>${mk(!b.mc)}
+        <div class="pair full"><div><span class="k">MC2</span>${stp("mc2", g.mc2, isBad.mc2())}</div><div><span class="k">MC5</span>${stp("mc5", g.mc5, isBad.mc5())}</div></div></div>
       <button class="act ${Object.values(b).some(Boolean) ? "red" : "green"}" id="dn">${t("done")}</button>`);
     $("sheet").querySelectorAll("[data-m]").forEach((x) => (x.onclick = () => { g[x.dataset.m] = !g[x.dataset.m]; draw(); }));
     const step = { kg:0.02, t1:1, t2:1, mc2:1, mc5:1 };
     $("sheet").querySelectorAll("[data-k]").forEach((x) => hold(x, () => {
       const key = x.dataset.k; g[key] = Math.round((g[key] + Number(x.dataset.s) * step[key]) * 100) / 100;
-      const v = $(key + "v"), f = key === "kg" ? g.kg.toFixed(2) : key[0] === "t" ? g[key] + "°" : g[key];
-      v.textContent = f;
-      const nb = key === "kg" ? offKg(g.kg) : key === "t1" ? offT(g.t1, CFG.t1) : key === "t2" ? offT(g.t2, CFG.t2) : !inR(g[key], CFG[key]);
-      v.classList.toggle("bad", nb);
-      const bb = bad(), box = v.closest(".g"), grp = key === "kg" ? "scale" : key[0] === "t" ? "dry" : "mc";
-      box.classList.toggle("bad", bb[grp]); box.classList.toggle("ok", !bb[grp]);
+      const v = $(key + "v"); v.textContent = fmt[key](g[key]); v.classList.toggle("bad", isBad[key]());
+      const bb = bad(), box = v.closest(".cr"), grp = key === "kg" ? "scale" : key[0] === "t" ? "dry" : "mc";
+      box.classList.toggle("bad", bb[grp]);
+      const m = box.querySelector(".ok1,.bad1"); if (m) { m.className = bb[grp] ? "bad1" : "ok1"; m.textContent = bb[grp] ? "✗" : "✓"; }
       $("dn").className = "act " + (Object.values(bb).some(Boolean) ? "red" : "green");
     }));
     $("dn").onclick = () => { k.gate = { ...g, bad:bad(), at:simNow, by:"Trực ca " + S.ca, dry:CFG.say }; closeSheet(true); };
@@ -759,81 +804,82 @@ function openStart() {
   draw();
 }
 
-/* Kết thúc ca (lò KHÔNG dừng). Chọn MỐC kết thúc = thùng cuối của ca này:
-   - mặc định = kiện vừa ra trọn gần nhất; thao tác chậm (lò đã ra thêm kiện) ⇒ chọn lại kiện trước đó.
-   - kiện ra trọn tới mốc ⇒ gửi cho ca này; kiện vắt qua mốc ⇒ chia: phần tới mốc ca này, phần sau ca sau.
-   - kiện sau mốc ĐÃ có bành ra ⇒ chuyển ca sau (ghi rõ "quét ca A"); kiện quét trước CHƯA ra bành nào ⇒ xoá
-     (ca nào quét ca đó dùng — ca sau tự quét).
-   Bản thật: gọi luồng Kết thúc ca của Hub (F09 + đóng điểm danh) rồi giao quyền điều khiển. */
-function endShiftPlan(cut, A, R, ex) {
-  // Quy tắc: kiện thuộc ca của THÙNG RA CUỐI (lúc ép kiện xong). Kiện đã gửi mà ra sau mốc ⇒ chuyển ca sau.
-  const p = { send:[], split:[], move:[], drop:[], recall:[], gate:-1 };
+/* Kết thúc ca (lò KHÔNG dừng) — 3 bước, mỗi bước 1 thao tác:
+   ① chạm thùng cuối của ca này (dải thùng đã ra) · ② số bành của ca này trong thùng đó (−/+; phần còn lại = ca sau) · ③ ca nhận.
+   Mốc = vị trí bành P (tính liên tục qua các thùng). Kiện thuộc ca theo bành: trước P ⇒ ca này, sau P ⇒ ca sau,
+   vắt qua P ⇒ chia bành (kể cả kiện đã gửi — bản thật tách giao dịch, ca chưa phê duyệt).
+   Kiện quét trước chưa ra bành nào ⇒ xoá (ca nào quét ca đó dùng). */
+const cumTo = (b) => { let n = 0; for (let j = 1; j <= b; j++) n += capOf(j); return n; };
+function endShiftPlan(P, O, R) {
+  const p = { a:[], b:[], drop:[], gate:-1 };
+  let pos = 0;
   S.kiens.forEach((k, i) => {
-    if (k.sentAt) { if (k.ca === S.ca && lastBox(A[i]) > cut) p.recall.push(i); return; }
-    const inA = A[i].filter((x) => x.box <= cut).reduce((a, x) => a + x.banh, 0);
-    if (inA >= k.banh) { if (R[i] && !k.gate) p.gate = i; else p.send.push(i); }
-    else if (inA > 0) p.split.push({ i, a:inA });
-    else if (A[i][0].box <= ex) p.move.push(i);
+    const s0 = pos, e = pos + k.banh; pos = e;
+    if (k.sentAt && k.ca !== S.ca) return;                      // kiện ca cũ đã chốt
+    const na = Math.max(0, Math.min(e, P) - s0), nb = k.banh - na;
+    if (!k.sentAt && na > 0 && R[i] && !k.gate) p.gate = i;     // phần gửi cho ca này cần KT thiết bị trước
+    if (nb === 0) p.a.push({ i, n:na });
+    else if (na > 0) { p.a.push({ i, n:na }); p.b.push({ i, n:nb }); }
+    else if (k.sentAt || s0 < O) p.b.push({ i, n:nb });
     else p.drop.push(i);
   });
   return p;
 }
 function openEndShift() {
   const ex = exited(), A = allocate(), R = reds();
-  // Ca nhận: bản mẫu gợi ý vòng A→B→C; bản thật = Ca/Tổ của trực ca NHẬN lò (phân công điểm danh), chọn lại được.
-  let next = { A:"B", B:"C", C:"A" }[S.ca], halt = false;
-  // Các mốc có thể chọn: thùng cuối của kiện đã ra trọn (mới nhất trước), + "thùng vừa ra" nếu đang giữa 1 kiện
-  const cuts = [];
-  S.kiens.forEach((k, i) => { const lb = lastBox(A[i]); if (lb <= ex && lb > S.lockTo && (!k.sentAt || k.ca === S.ca)) cuts.push({ box:lb, label:`${k.lo}·${k.kien}` }); });
-  cuts.reverse();
-  if (ex > S.lockTo && !cuts.some((c) => c.box === ex)) cuts.unshift({ box:ex, label:null });
-  let cut = (cuts.find((c) => c.label) ?? cuts[0])?.box ?? ex;
-  const sentN = S.kiens.filter((k) => k.sentAt && k.ca === S.ca).length;
+  const lo = Math.max(S.lockTo + 1, 1);
+  if (ex < lo) { toast("—"); return; }
+  let next = { A:"B", B:"C", C:"A" }[S.ca];
+  let cut = ex, n = capOf(ex);
+  const boxKien = {}; A.forEach((sl, k) => sl.forEach((x) => { (boxKien[x.box] ??= []).push(S.kiens[k]); }));
   const nm = (i) => `${S.kiens[i].lo}·${S.kiens[i].kien}`;
   const draw = () => {
-    const P = endShiftPlan(cut, A, R, ex);
-    openSheet(`■ ${t("endShift").replace("■ ", "")} ${S.ca} → ${next}`, `
-      <div class="sec" style="margin-top:0">${t("cutAt")}</div>
-      <div class="cuts">${cuts.slice(0, 5).map((c) => `<button data-cut="${c.box}" class="${c.box === cut ? "sel" : ""}">
-        <b>${c.label ? t("cutKien", { k:c.label }) : t("cutNow")}</b><span class="num">${disp(c.box)} · ${hm(exitAt(c.box))}</span></button>`).join("")
-        || `<div class="none">—</div>`}</div>
-      <div class="sum">
-        <div>✓ ${t("sentN")}: <b>${sentN + P.send.length - P.recall.length}</b>${P.send.length ? ` <span class="hint">(+${P.send.map(nm).join(", ")})</span>` : ""}</div>
-        ${P.split.map((x) => `<div>◐ ${nm(x.i)}: <b>${x.a}b</b> Ca ${S.ca} · <b>${S.kiens[x.i].banh - x.a}b</b> Ca ${next}</div>`).join("")}
-        ${P.move.length + P.recall.length ? `<div>→ Ca ${next}: ${[...P.recall, ...P.move].map(nm).join(", ")} <span class="hint">(${t("scanBy")} Ca ${S.ca})</span></div>` : ""}
-        ${P.drop.length ? `<div style="color:var(--red)">🗑 ${t("dropUnused")}: ${P.drop.map(nm).join(", ")}</div>` : ""}
+    const P = cumTo(cut - 1) + n, O = cumTo(ex), plan = endShiftPlan(P, O, R);
+    const strip = []; for (let b = Math.max(lo, ex - 9); b <= ex; b++) strip.push(b);
+    const aDone = plan.a.filter((x) => x.n === S.kiens[x.i].banh).length;
+    const tailA = plan.a.filter((x) => x.n < S.kiens[x.i].banh || x === plan.a[plan.a.length - 1]);
+    openSheet(`${t("endShift")} ${S.ca}`, `
+      <div class="sec" style="margin-top:0">① ${t("lastBoxOf")} Ca ${S.ca}</div>
+      <div class="bstrip" id="bs">${strip.map((b) => { const ks = boxKien[b] ?? [];
+        return `<button data-b="${b}" class="${b === cut ? "sel" : ""}"><b class="num">${disp(b)}</b><span class="num">${capOf(b)}b</span>
+          <small>${ks.length ? ks[ks.length - 1].lo.replace(/\D+$/, "") + "·" + ks.map((k) => k.kien).join("") : "—"}</small></button>`; }).join("")}</div>
+      <div class="sec">② ${t("banhOfCa", { b: disp(cut) })} Ca ${S.ca}</div>
+      <div class="split2"><div><span class="k">Ca ${S.ca}</span><span class="stp big"><button id="nm">−</button><b class="num" id="nv">${n}</b><button id="np">+</button></span></div>
+        <div><span class="k">Ca ${next}</span><b class="num nb" id="nb">${capOf(cut) - n}</b></div></div>
+      <div class="cols2">
+        <div class="ca"><div class="h">Ca ${S.ca}</div>
+          <div class="num">✓ ${aDone} ${t("kienFull")}</div>
+          ${tailA.filter((x) => x.n < S.kiens[x.i].banh).map((x) => `<div class="num">◐ ${nm(x.i)} <b>${x.n}b</b></div>`).join("")}</div>
+        <div class="cb"><div class="h">Ca ${next}</div>
+          ${plan.b.map((x) => `<div class="num">${x.n < S.kiens[x.i].banh ? "◐" : "→"} ${nm(x.i)} <b>${x.n}b</b></div>`).join("") || `<div class="hint">—</div>`}
+          ${plan.drop.length ? `<div style="color:var(--red)">🗑 ${plan.drop.map(nm).join(", ")}</div>` : ""}</div>
       </div>
-      ${P.gate >= 0 ? `<div class="warnline"><span>🔴 ${nm(P.gate)} · ${t("red")}</span></div>` : ""}
-      <div class="sec">${t("nextCa")}</div>
+      ${plan.gate >= 0 ? `<div class="warnline"><span>🔴 ${nm(plan.gate)} · ${t("red")}</span></div>` : ""}
+      <div class="sec">③ ${t("nextCa")}</div>
       <div class="cas">${["A", "B", "C"].map((c) => `<button data-c="${c}" class="${c === next ? "sel" : ""}" ${c === S.ca ? "disabled" : ""}>Ca ${c}</button>`).join("")}</div>
-      <button class="toggle ${halt || stopped() ? "on" : ""}" id="halt" ${S.t0 == null || stopped() ? "disabled" : ""}>${stopped() ? "⏸ " + t("ovenStopped") : t("stopWithShift")}</button>
-      <button class="act red" id="es" ${P.gate >= 0 ? "disabled" : ""}>${t("endShift")} ${S.ca}</button>`);
-    $("sheet").querySelectorAll("[data-cut]").forEach((b) => (b.onclick = () => { cut = Number(b.dataset.cut); draw(); }));
-    $("sheet").querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { next = b.dataset.c; draw(); }));
-    $("halt").onclick = () => { halt = !halt; draw(); };
+      <button class="act red" id="es" ${plan.gate >= 0 ? "disabled" : ""}>■ ${t("endShift").replace("■ ", "")} ${S.ca}</button>`);
+    $("bs").scrollLeft = 9999;
+    $("sheet").querySelectorAll("[data-b]").forEach((x) => (x.onclick = () => { cut = Number(x.dataset.b); n = capOf(cut); draw(); }));
+    $("sheet").querySelectorAll("[data-c]").forEach((x) => (x.onclick = () => { next = x.dataset.c; draw(); }));
+    $("nm").onclick = () => { if (n > 0) { n--; draw(); } };
+    $("np").onclick = () => { if (n < capOf(cut)) { n++; draw(); } };
     $("es").onclick = () => {
-      const P2 = endShiftPlan(cut, A, R, ex);
-      const exitOf = (i, upTo) => exitAt(A[i].filter((x) => x.box <= upTo).map((x) => x.box).pop());
-      P2.send.forEach((i) => { S.kiens[i].sentAt = simNow; S.kiens[i].sentExit = exitOf(i, cut); });
-      P2.move.forEach((i) => { S.kiens[i].ca = next; });
-      P2.recall.forEach((i) => { S.kiens[i].ca = next; S.kiens[i].reCa = true; });   // bản thật: sửa ca giao dịch (ca chưa phê duyệt)
-      // Tách / xoá từ cuối lên để chỉ số không lệch. Bành giữ nguyên ⇒ phân bổ thùng của kiện còn lại không đổi.
-      const ops = [...P2.split.map((x) => ({ i:x.i, a:x.a })), ...P2.drop.map((i) => ({ i, drop:true }))].sort((a, b) => b.i - a.i);
-      for (const o of ops) {
-        const k = S.kiens[o.i];
-        if (o.drop) { S.kiens.splice(o.i, 1); continue; }
-        const sentPart = { ...k, banh:o.a, sentAt:simNow, sentExit:exitOf(o.i, cut), part:true };
-        const rest = { ...k, banh:k.banh - o.a, sentAt:null, gate:null, forced:false, ca:next, cont:true };
-        S.kiens.splice(o.i, 1, sentPart, rest);
-      }
-      if (P2.drop.length) { const f = S.kiens.filter((k) => !k.sentAt).pop() ?? S.kiens[S.kiens.length - 1];
-        // lần quét kế tiếp nối mã sau kiện còn giữ cuối cùng
-        if (f) { const n = "ABCD".indexOf(f.kien) + 1; S.lot = Number(f.lo.replace(/\D/g, "")) + (n === 4 ? 1 : 0); S.k = n % 4; } }
-      const firstNew = S.kiens.findIndex((k) => !k.sentAt);   // kiện đầu ca mới = KT thiết bị
-      if (firstNew >= 0) S.kiens[firstNew].forced = true;
-      S.lockTo = cut;                      // thùng tới mốc khoá hết
-      S.prevBase = S.base; S.base = cut; S.prevCa = S.ca; S.ca = next;
-      if (halt && S.t0 != null && !stopped()) S.stops.push({ from:simNow, to:null, reason:"rDoiCa", tb:null, note:"", pressedAt:simNow });
+      const pl = endShiftPlan(P, O, R), aN = new Map(pl.a.map((x) => [x.i, x.n])), bN = new Map(pl.b.map((x) => [x.i, x.n]));
+      const drop = new Set(pl.drop), out = [];
+      S.kiens.forEach((k, i) => {
+        if (drop.has(i)) return;
+        const na = aN.get(i) ?? 0, nb = bN.get(i) ?? 0;
+        if (!aN.has(i) && !bN.has(i)) { out.push(k); return; }
+        if (na > 0) out.push({ ...k, banh:na, sentAt:k.sentAt ?? simNow, sentExit:k.sentAt ? k.sentExit : exitAt(cut), part:nb > 0 || k.part });
+        if (nb > 0) out.push(k.sentAt ? { ...k, banh:nb, ca:next, part:true, reCa:true }
+          : { ...k, banh:nb, sentAt:null, gate:null, forced:false, ca:next, cont:na > 0 || k.cont });
+      });
+      S.kiens.splice(0, S.kiens.length, ...out);
+      if (pl.drop.length) { const f = S.kiens[S.kiens.length - 1];
+        if (f) { const k2 = "ABCD".indexOf(f.kien) + 1; S.lot = Number(f.lo.replace(/\D/g, "")) + (k2 === 4 ? 1 : 0); S.k = k2 % 4; } }
+      S.split = { box:cut, a:n, b:capOf(cut) - n, caA:S.ca, caB:next };
+      S.lockTo = cut;
+      S.prevBase = S.base; S.base = n === capOf(cut) ? cut : cut - 1; S.prevCa = S.ca; S.ca = next;
       closeSheet(true); toast(`Ca ${S.ca} ▶`);
     };
   };
@@ -881,7 +927,7 @@ function openF05() {
     const bad = (n) => `<b style="color:#dc2626">${n} lỗi</b>`;
     const met = q.fe && q.nonfe && q.sus ? "Đạt" : `${bad(q.metN)} (${[["fe", "Fe"], ["nonfe", "Non-Fe"], ["sus", "SUS"]].filter(([x]) => !q[x]).map(([, n]) => n).join(", ")})`;
     rows.push(`<tr><td>${p2(i - S.base)}</td><td>${hm(exitAt(i) - CFG.soThung * S.dry)}</td><td>${hm(exitAt(i))}</td>
-      <td>${(capOf(i) * CFG.loaiBanh / CFG.soHoc).toFixed(1)}</td><td>${capOf(i)}</td><td>${kiemOf(i)}</td>
+      <td>${(capOf(i) * CFG.loaiBanh / CFG.soHoc).toFixed(1)}</td><td>${S.split?.box === i ? `${S.split.caB === S.ca ? S.split.b : S.split.a}/${capOf(i)}` : capOf(i)}</td><td>${kiemOf(i)}</td>
       <td${kgOff(q.kg) ? ' style="color:#dc2626;font-weight:800"' : ""}>${q.kg.toFixed(2)}</td><td>${q.cut ? "Đạt" : bad(q.cutN)}</td><td>${met}</td>
       <td>${lots.join(", ")}</td><td>${st ? "⏸ " + stopText(st) : ""}</td></tr>`);
   }
