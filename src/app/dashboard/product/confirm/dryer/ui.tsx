@@ -67,8 +67,8 @@ export function Stepper({ value, bad, big, disabled, noMinus, noPlus, onStep }: 
   );
 }
 
-/** Tấm trượt từ đáy. */
-export function Sheet({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
+/** Tấm trượt từ đáy — tiêu đề và nút chân tấm cố định, phần giữa cuộn. */
+export function Sheet({ title, onClose, footer, children }: { title: ReactNode; onClose: () => void; footer?: ReactNode; children: ReactNode }) {
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", esc);
@@ -79,7 +79,8 @@ export function Sheet({ title, onClose, children }: { title: ReactNode; onClose:
       <div className={cx("scrim", "on")} onClick={onClose} />
       <div className={cx("sheet", "on")} role="dialog" aria-modal="true">
         <div className={s.sh}><span>{title}</span><button type="button" className={s.x} onClick={onClose} aria-label="Đóng">✕</button></div>
-        {children}
+        <div className={s.sbody}>{children}</div>
+        {footer && <div className={s.sfoot}>{footer}</div>}
       </div>
     </>
   );

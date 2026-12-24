@@ -368,10 +368,10 @@ export async function runDryerOp(
   });
 }
 
-/** Hub: lò có đang chạy không, ca nào; `latexOnly` = người này khai chỉ làm dây chuyền Mủ nước. */
+/** Hub: lò có đang chạy không, ca nào; `staffLine` = dây chuyền mặc định trong hồ sơ Nhân sự. */
 export async function loadDryerBrief(
   token: string | null, factoryId: string,
-): Promise<{ running: { ca: string; ngaySx: string } | null; latexOnly: boolean }> {
+): Promise<{ running: { ca: string; ngaySx: string } | null; latexOnly: boolean; staffLine: string | null }> {
   const uid = await assertProductAccess(token, factoryId, PRODUCT_CREATE_PERMISSIONS, "xem lò sấy");
   const db = getSupabaseAdmin();
   const [r, staff] = await Promise.all([
@@ -379,5 +379,6 @@ export async function loadDryerBrief(
     db.from("maintenance_staff").select("day_chuyen_mac_dinh").eq("factory_id", factoryId).eq("profile_id", uid).eq("active", true).limit(1),
   ]);
   const s = check(r) as { state: DryerState; ngay_sx: string } | null;
-  return { running: s ? { ca: s.state.ca, ngaySx: s.ngay_sx } : null, latexOnly: staff.data?.[0]?.day_chuyen_mac_dinh === "Mủ nước" };
+  const staffLine = (staff.data?.[0]?.day_chuyen_mac_dinh as string | null | undefined) ?? null;
+  return { running: s ? { ca: s.state.ca, ngaySx: s.ngay_sx } : null, latexOnly: staffLine === "Mủ nước", staffLine };
 }

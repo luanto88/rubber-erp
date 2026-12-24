@@ -348,6 +348,7 @@ export default function ConfirmKienProductionPage() {
   const [dryerTask, setDryerTask] = useState<DryerTask | null>(null);
   const [dryerBrief, setDryerBrief] = useState<{ ca: string; ngaySx: string } | null>(null);
   const [latexOnly, setLatexOnly] = useState(false);
+  const [staffLine, setStaffLine] = useState<string | null>(null);
   const dryerScanRef = useRef<{ ca: string; box?: number } | null>(null);
   const openDryer = (task: DryerTask | null = null) => {
     setDryerTask(task);
@@ -564,7 +565,10 @@ export default function ConfirmKienProductionPage() {
       const brief = await loadDryerBrief((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
       if (!alive) return;
       setDryerBrief(brief?.running ?? null);
-      if (brief) setLatexOnly(brief.latexOnly);
+      if (brief) {
+        setLatexOnly(brief.latexOnly);
+        setStaffLine(brief.staffLine);
+      }
     })();
     return () => { alive = false; };
   }, [view, factoryId, isOnline, attTick]);
@@ -2005,7 +2009,11 @@ export default function ConfirmKienProductionPage() {
                 </div>
               </div>
             )}
-            {view === "hub" && factoryId && isOnline && (
+            {view === "hub" &&
+              factoryId &&
+              isOnline &&
+              staffLine !== "Mủ tạp" &&
+              (staffLine === "Mủ nước" || (attCheckedKey === attKey && !!attStatus?.dayChuyens?.includes("Mủ nước"))) && (
               <div className="mb-3"><LatexTankStrip factoryId={factoryId} user={currentUser} /></div>
             )}
             {view === "hub" ? (
