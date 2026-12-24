@@ -5,7 +5,8 @@
 
 import { randomUUID } from "node:crypto";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { assertProductAccess, PRODUCT_CREATE_PERMISSIONS } from "@/app/dashboard/product/confirm/report-access";
+import { assertProductAccess, assertProductAdmin, PRODUCT_CREATE_PERMISSIONS, resolveProductActor } from "@/app/dashboard/product/confirm/report-access";
+import { submitDraftsAs } from "@/app/dashboard/product/confirm/draft-submit";
 import { markLotPredictionRealized } from "@/app/dashboard/product/predict/prediction-server";
 import { getLoaiBanhConfig } from "@/lib/product-lot-config";
 import { loadGradeConfigServer } from "@/lib/product-grade-server";
@@ -28,6 +29,8 @@ const NEXT_SHIFT_DAY_LEAD_MS = 2 * 3600_000;
 const EARLY_SCAN_MS = 3 * 3600_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export type LooseDraft = { id: string; lo: string; kien: string; banh: number; csr: string; ca: string; ngaySx: string; by: string; mine: boolean; manual: boolean };
+
 export type DryerData = {
   serverNow: number;
   cfg: DryerConfig;
@@ -38,6 +41,8 @@ export type DryerData = {
   assets: { id: string; ma: string; ten: string }[];
   /** Từng chạy rồi tắt lò ⇒ lần chạy tới là lò trống */
   hadSession: boolean;
+  /** Kiện Mủ tạp đã Lưu tạm mà chưa vào lò (lò tắt, quét cho ca khác, lô khác chưa gán được), của mọi người */
+  loose: LooseDraft[];
   session: null | {
     id: string;
     ngaySx: string;
@@ -46,8 +51,6 @@ export type DryerData = {
     csr: Record<string, string>;
     qc: Record<number, BoxQc>;
     gates: DryerGate[];
-    /** Kiện quét cho ca khác, chờ tới ca đó mới vào lò */
-    waitingOther: number;
     sendErrors: Record<string, string>;
   };
 };
@@ -58,7 +61,9 @@ type Row = Record<string, unknown>;
 type DraftRow = {
   id: string; ma_lo: string; kien: DryerKien["kien"]; so_banh: number; loai_csr: string; loai_banh: number;
   ca: string; dryer_session_id: string | null; dryer_manual: boolean;
+  ngay_sx: string; created_by: string | null; created_at: string;
 };
+const DRAFT_COLS = "id, ma_lo, kien, so_banh, loai_csr, loai_banh, ca, dryer_session_id, dryer_manual, ngay_sx, created_by, created_at";
 type Ctx = {
   fid: string;
   userId: string;
@@ -92,7 +97,7 @@ function toConfig(r: Row | null): DryerConfig {
 
 async function load(fid: string, userId: string): Promise<Ctx> {
   const db = getSupabaseAdmin();
-  const [cfgR, sesR, oldR, asgR, assets, grade] = await Promise.all([
+  const [cfgR, sesR, oldR, asgR, assets, grade, freeR] = await Promise.all([
     db.from("dryer_line_configs").select("*").eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).maybeSingle(),
     db.from("dryer_sessions").select("id, version, state, ngay_sx, opened_at").eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN)
       .eq("trang_thai", "dang_chay").maybeSingle(),
@@ -102,28 +107,27 @@ async function load(fid: string, userId: string): Promise<Ctx> {
       db.from("maintenance_assets").select("id, ma_tb, ten_tb").eq("factory_id", fid).eq("bo_phan", DAY_CHUYEN).eq("trang_thai", "active")
         .order("ma_tb").order("id").range(from, to)),
     loadGradeConfigServer(fid),
+    db.from("product_confirm_drafts").select(DRAFT_COLS).eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).is("dryer_session_id", null)
+      .order("created_at", { ascending: false }).order("id").limit(200),
   ]);
   const cfg = toConfig(check(cfgR) as Row | null);
   const ses = check(sesR) as { id: string; version: number; state: DryerState; ngay_sx: string; opened_at: string } | null;
+  const free = (check(freeR) as DraftRow[]).reverse();
   const drafts = new Map<string, DraftRow>();
   let session: DryerData["session"] = null;
 
   if (ses) {
     const st = ses.state;
     const keepFrom = Math.min(st.shiftIdx, ...st.closed.map((s) => s.shiftIdx));
-    const since = new Date((ms(await lastShiftEnd(ses.id)) ?? ms(ses.opened_at)!) - EARLY_SCAN_MS).toISOString();
-    const cols = "id, ma_lo, kien, so_banh, loai_csr, loai_banh, ca, dryer_session_id, dryer_manual";
-    const [kR, qR, gR, inR, freeR] = await Promise.all([
+    const since = (ms(await lastShiftEnd(ses.id)) ?? ms(ses.opened_at)!) - EARLY_SCAN_MS;
+    const [kR, qR, gR, inR] = await Promise.all([
       db.from("dryer_kiens").select("*").eq("session_id", ses.id).gte("shift_idx", keepFrom).order("thu_tu").limit(1000),
       db.from("dryer_box_qc").select("*").eq("session_id", ses.id).gt("box", st.originBox).limit(1000),
       db.from("dryer_gates").select("data").eq("session_id", ses.id).gte("shift_idx", st.shiftIdx - 1).order("checked_at").limit(500),
-      db.from("product_confirm_drafts").select(cols).eq("dryer_session_id", ses.id).limit(500),
-      db.from("product_confirm_drafts").select(cols).eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).is("dryer_session_id", null)
-        .gte("created_at", since).order("created_at").order("id").limit(200),
+      db.from("product_confirm_drafts").select(DRAFT_COLS).eq("dryer_session_id", ses.id).limit(500),
     ]);
     const inOven = check(inR) as DraftRow[];
-    const free = check(freeR) as DraftRow[];
-    for (const d of [...inOven, ...free]) drafts.set(d.id, d);
+    for (const d of [...inOven, ...free.filter((x) => ms(x.created_at)! >= since)]) drafts.set(d.id, d);
     const pinned = new Set(Object.values(st.pins).flat().map((p) => p.id));
     session = {
       id: ses.id,
@@ -142,10 +146,14 @@ async function load(fid: string, userId: string): Promise<Ctx> {
         cut: !!r.cut_ok, cutN: num(r.cut_n), kg: num(r.reweigh_kg), kgManual: !!r.reweigh_manual, fe: !!r.fe_ok, nonfe: !!r.nonfe_ok, sus: !!r.sus_ok, metN: num(r.metal_n),
       }])),
       gates: (check(gR) as { data: DryerGate }[]).map((g) => g.data),
-      waitingOther: free.filter((d) => d.ca !== st.ca && !d.dryer_manual).length,
       sendErrors: {},
     };
   }
+
+  const owners = [...new Set(free.map((d) => d.created_by).filter((v): v is string => !!v))];
+  const names = new Map(owners.length
+    ? (check(await db.from("profiles").select("id, full_name, username").in("id", owners)) as Row[]).map((r) => [String(r.id), String(r.full_name || r.username || "")])
+    : []);
 
   const lastCsr = [...(session?.kiens ?? [])].reverse().map((k) => !k.manual && drafts.get(k.id)?.loai_csr).find(Boolean) || null;
   const p = await loadLatestProcessParam(db, fid, DAY_CHUYEN, lastCsr);
@@ -166,6 +174,10 @@ async function load(fid: string, userId: string): Promise<Ctx> {
       cas: [...new Set((check(asgR) as { ca: string }[]).map((r) => r.ca))].sort(),
       assets: assets.map((a) => ({ id: a.id, ma: a.ma_tb, ten: a.ten_tb })),
       hadSession: (check(oldR) as unknown[]).length > 0,
+      loose: free.map((d) => ({
+        id: d.id, lo: stripYear(d.ma_lo), kien: d.kien, banh: Number(d.so_banh), csr: d.loai_csr, ca: d.ca, ngaySx: d.ngay_sx,
+        by: names.get(d.created_by ?? "") ?? "", mine: d.created_by === userId, manual: d.dryer_manual,
+      })),
       session,
     },
   };
@@ -263,7 +275,7 @@ async function withRetry(fid: string, userId: string, fn: (ctx: Ctx) => Promise<
     const ctx = await load(fid, userId);
     try {
       await fn(ctx);
-      return { ...ctx.data, serverNow: Date.now() };
+      return { ...ctx.data, loose: ctx.data.loose.filter((x) => !ctx.drafts.get(x.id)?.dryer_session_id), serverNow: Date.now() };
     } catch (e) {
       if (!(e instanceof VersionError) || i >= 3) throw e;
     }
@@ -365,6 +377,31 @@ export async function runDryerOp(
       }
       await settle(ctx);
     });
+  });
+}
+
+/** Xoá kiện chưa vào lò: của mình, hoặc admin xoá của mọi người. */
+export async function deleteLooseDraft(token: string | null, factoryId: string, id: string): Promise<DryerResult> {
+  return guard(token, factoryId, async (uid) => {
+    const { isAdmin } = await resolveProductActor(token, factoryId);
+    let q = getSupabaseAdmin().from("product_confirm_drafts").delete()
+      .eq("id", id).eq("factory_id", factoryId).eq("day_chuyen", DAY_CHUYEN).is("dryer_session_id", null);
+    if (!isAdmin) q = q.eq("created_by", uid);
+    if (!(check(await q.select("id")) as unknown[]).length) throw new Error("Kiện đã vào lò, đã gửi hoặc không phải kiện của bạn.");
+    return withRetry(factoryId, uid, settle);
+  });
+}
+
+/** Admin nhập bù: gửi thẳng vào Thành phẩm, không qua lò, đứng tên người quét. */
+export async function sendLooseDraft(token: string | null, factoryId: string, id: string): Promise<DryerResult> {
+  return guard(token, factoryId, async (uid) => {
+    await assertProductAdmin(token, factoryId, "gửi thẳng kiện Mủ tạp");
+    const d = check(await getSupabaseAdmin().from("product_confirm_drafts").select("created_by").eq("id", id)
+      .eq("factory_id", factoryId).eq("day_chuyen", DAY_CHUYEN).is("dryer_session_id", null).maybeSingle()) as { created_by: string } | null;
+    if (!d) throw new Error("Kiện đã vào lò hoặc đã gửi.");
+    const r = await submitDraftsAs(factoryId, d.created_by, [id]);
+    if (!r.success) throw new Error(r.error);
+    return withRetry(factoryId, uid, settle);
   });
 }
 

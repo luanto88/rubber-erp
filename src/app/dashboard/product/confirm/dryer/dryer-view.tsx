@@ -9,20 +9,21 @@ import {
 import type { Lang } from "@/app/dashboard/product/confirm/i18n";
 import { dryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import { Oven } from "@/app/dashboard/product/confirm/dryer/oven";
-import { BoxSheet, EndShiftSheet, GateSheet, ReasonSheet, StartSheet } from "@/app/dashboard/product/confirm/dryer/sheets";
+import { BoxSheet, EndShiftSheet, GateSheet, LooseSheet, ReasonSheet, StartSheet } from "@/app/dashboard/product/confirm/dryer/sheets";
 import { cx, dur, hm, minutes, QrIcon, Sheet, stopText } from "@/app/dashboard/product/confirm/dryer/ui";
 import { useDryer } from "@/app/dashboard/product/confirm/dryer/use-dryer";
 import s from "./dryer.module.css";
 
 /** Việc trang quét giao cho màn lò khi quay lại (mỗi `key` chỉ làm 1 lần) */
-export type DryerTask = { key: string } & ({ t: "sync" } | { t: "end_shift" } | { t: "manual"; id: string; box: number });
+export type DryerTask = { key: string } & ({ t: "sync" } | { t: "manual"; id: string; box: number });
 
-type Panel = null | { t: "start" } | { t: "end" } | { t: "box"; box: number } | { t: "gate"; id: string } | { t: "reason"; then?: "resume" } | { t: "delete"; id: string };
+type Panel = null | { t: "start" } | { t: "loose" } | { t: "end" } | { t: "box"; box: number } | { t: "gate"; id: string } | { t: "reason"; then?: "resume" } | { t: "delete"; id: string };
 
 type Props = {
   factoryId: string;
   userId: string;
   userName: string;
+  isAdmin: boolean;
   defaultCa: string;
   lang: Lang;
   onLang: (l: Lang) => void;
@@ -37,7 +38,7 @@ type Props = {
 
 const SHOW_KIENS = 16;
 
-export function DryerView({ factoryId, userId, userName, defaultCa, lang, onLang, hidden, task, onBack, onScan, onShiftEnded }: Props) {
+export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lang, onLang, hidden, task, onBack, onScan, onShiftEnded }: Props) {
   const d = useDryer(factoryId, userId, hidden);
   const t = useMemo(() => dryerText(lang), [lang]);
   const [panel, setPanel] = useState<Panel>(null);
@@ -73,9 +74,7 @@ export function DryerView({ factoryId, userId, userName, defaultCa, lang, onLang
     doneTask.current = task.key;
     void (async () => {
       if (task.t === "sync") await sync();
-      else if (task.t === "manual") {
-        if (await act({ t: "manual", id: task.id, box: task.box })) setPanel({ t: "box", box: task.box });
-      } else setPanel({ t: "end" });
+      else if (await act({ t: "manual", id: task.id, box: task.box })) setPanel({ t: "box", box: task.box });
     })();
   }, [task, hasSession, sync, act]);
 
@@ -153,8 +152,8 @@ export function DryerView({ factoryId, userId, userName, defaultCa, lang, onLang
           </div>
         )}
 
+        {data.loose?.length > 0 && <button type="button" className={s.looseBtn} onClick={() => setPanel({ t: "loose" })}>📋 {t("loose", { n: data.loose.length })} ▾</button>}
         {session && <div className={s.qh}><span>📦</span><span className={s.num}>{waiting}/{cfg.maxCho}</span></div>}
-        {!!session?.waitingOther && <div className={s.hint} style={{ marginBottom: 8 }}>{t("waiting", { n: session.waitingOther })}</div>}
         {session && !list.length && <div className={s["empty-q"]}><QrIcon /></div>}
         {session && st && list.map(({ k, slices, red, state, del, exit, ex }) => (
           <div key={k.id} className={cx("kien", red && "red", state === "sent" && "sent")}>
@@ -203,6 +202,7 @@ export function DryerView({ factoryId, userId, userName, defaultCa, lang, onLang
           else close();
         }} />
       )}
+      {panel?.t === "loose" && data.loose?.length > 0 && <LooseSheet data={data} t={t} online={d.connected} isAdmin={isAdmin} onClose={close} onAct={d.loose} />}
       {session && st && panel?.t === "box" && (
         <BoxSheet key={panel.box} data={data} session={session} now={now} t={t} box={panel.box} online={d.connected} onClose={close}
           run={(op) => {

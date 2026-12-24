@@ -5,7 +5,7 @@ import { getFreshAuthSession } from "@/lib/auth";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import { kienState } from "@/lib/dryer/pacing";
 import { loadOps, loadSnap, putOp, removeOp, saveSnap, type PendingOp } from "@/lib/dryer/queue-store";
-import { runDryerOp, startDryer, syncDryer, type DryerData, type DryerResult } from "@/app/dashboard/product/confirm/dryer-actions";
+import { deleteLooseDraft, runDryerOp, sendLooseDraft, startDryer, syncDryer, type DryerData, type DryerResult } from "@/app/dashboard/product/confirm/dryer-actions";
 
 const POLL_MS = 20_000;
 const RETRY_MS = 5_000;
@@ -204,7 +204,15 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
     return r.ok ? null : r.error;
   }, [call, clock, factoryId, serial]);
 
-  return { data, session, now, clock, pending: pending.length, connected, error, clearError: useCallback(() => setError(null), []), run, start, sync };
+  /** Kiện chưa vào lò: xoá / gửi thẳng. Trả câu lỗi hoặc null. */
+  const loose = useCallback(async (act: "delete" | "send", id: string): Promise<string | null> => {
+    const fn = act === "delete" ? deleteLooseDraft : sendLooseDraft;
+    const r = await serial(() => call(async () => fn(await token(), factoryId, id)));
+    if (!r) return "Mất mạng — thử lại khi có mạng.";
+    return r.ok ? null : r.error;
+  }, [call, factoryId, serial]);
+
+  return { data, session, now, clock, pending: pending.length, connected, error, clearError: useCallback(() => setError(null), []), run, start, sync, loose };
 }
 
 export type Dryer = ReturnType<typeof useDryer>;

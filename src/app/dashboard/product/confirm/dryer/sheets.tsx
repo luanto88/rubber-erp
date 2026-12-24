@@ -343,6 +343,47 @@ export function GateSheet({ data, session, now, t, kienId, by, onClose, run }: W
   );
 }
 
+/* ── Kiện chưa vào lò ────────────────────────────────────────────────────── */
+
+export function LooseSheet({ data, t, online, isAdmin, onClose, onAct }: Omit<Base, "now"> & {
+  online: boolean; isAdmin: boolean; onAct: (act: "delete" | "send", id: string) => Promise<string | null>;
+}) {
+  const [ask, setAsk] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const press = (act: "delete" | "send", id: string) => {
+    if (ask !== act + id) return setAsk(act + id);
+    setBusy(true);
+    setMsg(null);
+    void onAct(act, id).then(setMsg).finally(() => { setBusy(false); setAsk(null); });
+  };
+  return (
+    <Sheet title={t("loose", { n: data.loose.length })} onClose={onClose}>
+      <div className={s.hint}>{t("looseHint")}</div>
+      {msg && <div className={s.warnline}><span>{msg}</span></div>}
+      {data.loose.map((x) => (
+        <div key={x.id} className={s.loose}>
+          <div className={s.krow} style={{ margin: 0 }}>
+            <span className={s.kcode}>{x.lo}·{x.kien}</span>
+            <span className={cx("kb", "num")}>{x.banh}b</span>
+            <span className={s.kb}>{t("ca")} {x.ca} · {x.ngaySx.slice(8)}/{x.ngaySx.slice(5, 7)}</span>
+            {x.manual && <span className={cx("bdg", "vio")}>{x.csr}</span>}
+            <span className={s.kt}>{x.by}</span>
+          </div>
+          {(x.mine || isAdmin) && (
+            <div className={s.looseAct}>
+              <button type="button" disabled={!online || busy} className={cx(ask === `delete${x.id}` && "hot")} onClick={() => press("delete", x.id)}>
+                🗑 {t(ask === `delete${x.id}` ? "delQ2" : "del")}</button>
+              {isAdmin && <button type="button" disabled={!online || busy} className={cx(ask === `send${x.id}` && "hot")} onClick={() => press("send", x.id)}>
+                {t(ask === `send${x.id}` ? "sendQ" : "sendNow")}</button>}
+            </div>
+          )}
+        </div>
+      ))}
+    </Sheet>
+  );
+}
+
 /* ── Lý do dừng ──────────────────────────────────────────────────────────── */
 
 export function ReasonSheet({ data, session, t, stop, onClose, onSave }: Omit<WithSession, "run"> & {

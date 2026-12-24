@@ -18,7 +18,7 @@ const T: Record<Lang, Record<string, string>> = {
     missing: "{n} bành đã ra lò chưa có kiện", missingOk: "✓ Đúng, bỏ trống {n} bành", noBox: "Ca này chưa có thùng nào ra lò.",
     closeOven: "Tắt lò (hết mùa)", closeOven2: "Bấm lần nữa để TẮT LÒ hết mùa",
     empty: "Lò trống (đầu mùa)", firstOut: "#01 ra lò lúc", firstIn: "#01 vào lò lúc", prevCa: "Mủ trong lò của", nowCa: "Ca đang trực",
-    offline: "Mất mạng", needNet: "Kết thúc ca cần có mạng", queued: "{n} thao tác chờ gửi", savedLocal: "Đã ghi trên máy, có mạng sẽ tự gửi.", waiting: "{n} kiện quét cho ca khác đang chờ",
+    offline: "Mất mạng", needNet: "Kết thúc ca cần có mạng", queued: "{n} thao tác chờ gửi", savedLocal: "Đã ghi trên máy, có mạng sẽ tự gửi.", loose: "{n} kiện chưa vào lò", looseHint: "Kiện của ca đang chạy tự vào lò. Kiện ca khác chờ tới ca đó. Lò tắt thì bấm CHẠY.", sendNow: "Gửi thẳng", sendQ: "Bấm lần nữa: gửi KHÔNG qua lò", delQ2: "Bấm lần nữa để xoá",
     sent: "Đã gửi", retry: "Tải lại", loading: "Đang tải lò…", back: "Về",
   },
   km: {
@@ -37,7 +37,7 @@ const T: Record<Lang, Record<string, string>> = {
     missing: "{n} ដុំចេញឡហើយគ្មានឡាំង", missingOk: "✓ ត្រូវហើយ ទុកទំនេរ {n} ដុំ", noBox: "វេននេះមិនទាន់មានធុងចេញឡទេ។",
     closeOven: "បិទឡ (ចប់រដូវ)", closeOven2: "ចុចម្តងទៀតដើម្បីបិទឡ",
     empty: "ឡទទេ (ដើមរដូវ)", firstOut: "#01 ចេញឡម៉ោង", firstIn: "#01 ចូលឡម៉ោង", prevCa: "ជ័រក្នុងឡរបស់", nowCa: "វេនកំពុងធ្វើការ",
-    offline: "ដាច់អ៊ីនធឺណិត", needNet: "បញ្ចប់វេនត្រូវការអ៊ីនធឺណិត", queued: "{n} ប្រតិបត្តិការរង់ចាំផ្ញើ", savedLocal: "បានកត់ត្រាលើទូរស័ព្ទ នឹងផ្ញើពេលមានអ៊ីនធឺណិត។", waiting: "{n} ឡាំងស្កេនសម្រាប់វេនផ្សេងកំពុងរង់ចាំ",
+    offline: "ដាច់អ៊ីនធឺណិត", needNet: "បញ្ចប់វេនត្រូវការអ៊ីនធឺណិត", queued: "{n} ប្រតិបត្តិការរង់ចាំផ្ញើ", savedLocal: "បានកត់ត្រាលើទូរស័ព្ទ នឹងផ្ញើពេលមានអ៊ីនធឺណិត។", loose: "{n} ឡាំងមិនទាន់ចូលឡ", looseHint: "ឡាំងរបស់វេនកំពុងធ្វើការចូលឡដោយស្វ័យប្រវត្តិ។ ឡាំងវេនផ្សេងរង់ចាំដល់វេននោះ។ បើឡបិទ សូមចុចដំណើរការ។", sendNow: "ផ្ញើផ្ទាល់", sendQ: "ចុចម្តងទៀត៖ ផ្ញើមិនឆ្លងឡ", delQ2: "ចុចម្តងទៀតដើម្បីលុប",
     sent: "បានផ្ញើ", retry: "ផ្ទុកឡើងវិញ", loading: "កំពុងផ្ទុកឡ…", back: "ត្រឡប់",
   },
 };
