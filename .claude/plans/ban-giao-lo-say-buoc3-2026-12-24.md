@@ -187,6 +187,17 @@ Ca C; dùng lô thử rồi xoá giao dịch sau.
 | 10 | Mở lại lò | Ca sau đang chạy, đếm từ #01, kiện chia dở cần KT thiết bị |
 | 11 | Ca ▾ → Tắt lò (hết mùa) 2 lần | Lò tắt; lần CHẠY sau tự chọn "Lò trống" |
 
+## 3f. Bước 6 — ĐANG LÀM: phần vẽ PDF xong, CHƯA gắn vào app (chờ người dùng chọn mẫu)
+- `src/lib/dryer/sheet-pdf.ts`: `buildF05PdfBytes(model, "chot" | "iso")`, `buildF13PdfBytes`. Chỉ đọc `dryer_shifts` + `dryer_gates`, không tính lại.
+- Biểu mẫu F05 đang hiệu lực (kho ISO, 03-01/08/2026) là khổ DỌC, 15 cột: có thêm Ngăn lưu, Tình trạng NL (T/TB/D), MC2, MC5, Tình trạng cốm (1–3),
+  CSR; Cắt kiểm tra theo thang 1–4; KHÔNG có Số bành kiểm, Dò kim loại. Khác danh sách cột đã chốt ở mục 2.12.
+- Biểu mẫu F13 đang hiệu lực tên "Sổ theo dõi dò kim loại", chỉ có Ngày, Lô, Non Fe, Fe, Sus304, Người kiểm tra (không cân, T1, T2, t).
+- ⇒ Chờ chốt: in theo mẫu ISO, hay in theo cột đã chốt và soát xét lại 2 biểu mẫu. App CHƯA có dữ liệu Tình trạng NL / Tình trạng cốm (bản "iso" để trống).
+- 20261281 ĐÃ CHẠY; DB có 2 ca thử ngày 24/12/2026 (Ca C 3 thùng, Ca A 2 thùng), phiên lò đã đóng.
+- Lỗ hổng CHƯA SỬA: kiện quét ở Hub khi không ai mở màn lò, bấm "Gửi tất cả" ⇒ vào thẳng Thành phẩm, lò không biết. Đề xuất: Mủ tạp bỏ hẳn
+  "Gửi tất cả" + "Kết thúc ca" ở Hub (máy chủ chặn khi lò chạy, Lưu tạm xong vào lò ngay); Mủ nước giữ tới khi có màn lò riêng. Chờ chốt.
+- Tấm Thùng: thêm dòng "Đổi cả thùng sang kiện:" trước các nút "→ lô·kiện" (chờ chốt cùng lúc).
+
 ## 4. Còn lại
 Bước 6: PDF F05 (NMCB-QT01-F05) + F13 từ `dryer_shifts.f05 / f13`, bản cứng, Phiếu hệ thống ISO → Bước 7 tài liệu + test tay + gộp main.
 Chưa có màn Cài đặt cho `dryer_line_configs` (đang dùng `DEFAULT_DRYER_CONFIG`).
