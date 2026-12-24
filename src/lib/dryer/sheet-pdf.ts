@@ -6,9 +6,8 @@
 import QRCode from "qrcode"
 import { FACTORY_TIME_ZONE } from "@/lib/date-utils"
 import { appAbsoluteUrl, buildSnapshotVerifyUrl, drawApprovalStampCanvas, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
+import { DRYER_DOC_CODE, dryerSheetPath } from "./sheet-doc"
 import { type DryerGate, type DryerStop, type F05Row, type F13Row } from "./pacing"
-
-export const DRYER_DOC_CODE = { F05: "NMCB-QT01-F05", F13: "NMCB-QT01-F13" } as const
 
 type SheetBase = {
   factoryName: string
@@ -22,8 +21,8 @@ type SheetBase = {
 export type F05Model = SheetBase & {
   rows: F05Row[]
   gates: DryerGate[]
-  /** "2303cs-D" ⇒ ngăn nguồn + chủng loại của kiện */
-  kiens: Record<string, { ngan: string; csr: string }>
+  /** "2303cs-D" ⇒ ngăn nguồn của kiện */
+  ngans: Record<string, string>
 }
 export type F13Model = SheetBase & { rows: F13Row[]; mau: { fe: string; nonfe: string; sus: string } }
 
@@ -173,7 +172,7 @@ function table<R>(p: Painter, cols: Col<R>[], rows: R[]) {
 }
 
 async function heading(p: Painter, m: SheetBase, form: "F05" | "F13", km: string, vi: string): Promise<string> {
-  const url = appAbsoluteUrl(`/dashboard/product/day/${m.ngaySx}?tab=${form}`)
+  const url = appAbsoluteUrl(dryerSheetPath(m.ngaySx, form, m.ca))
   const qr = new Image()
   qr.src = await QRCode.toDataURL(url, { width: 300, margin: 1 })
   await qr.decode()
@@ -250,15 +249,10 @@ const noteText = (r: F05Row) => [
 ].filter(Boolean).join("; ")
 const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].join(", ")
 
-/**
- * `layout: "chot"` = cột đã thống nhất với người dùng (khổ ngang) · `"iso"` = đủ 15 cột của biểu mẫu giấy đang hiệu lực (khổ dọc);
- * "Tình trạng nguyên liệu" và "Tình trạng cốm" app chưa có dữ liệu ⇒ để trống, không tự điền.
- */
-export async function buildF05PdfBytes(m: F05Model, layout: "chot" | "iso", verifyToken?: string | null): Promise<Uint8Array> {
+export async function buildF05PdfBytes(m: F05Model, verifyToken?: string | null): Promise<Uint8Array> {
   await ensureKhmerFont()
-  const p = new Painter(layout === "chot")
+  const p = new Painter(true)
   const url = await heading(p, m, "F05", "តាមដានអនុវត្តការងារកិននឹងសម្ងួត", "THEO DÕI CÁN SẤY CSR 10, 20")
-  const info = (r: F05Row, key: "ngan" | "csr") => uniq(r.lots.map((l) => m.kiens[l.lo]?.[key] ?? ""))
   const first = m.gates[0]
   infoRow(p, [
     ["ថ្ងៃផលិត/ Ngày SX", vnDate(m.ngaySx)],
@@ -270,64 +264,27 @@ export async function buildF05PdfBytes(m: F05Model, layout: "chot" | "iso", veri
     ["ធុង/ Số thùng", String(m.rows.length)],
     ["ដុំ/ Số bành", m.rows.reduce((n, r) => n + r.banh, 0).toLocaleString("vi-VN")],
   ])
-  if (layout === "chot") {
-    infoRow(p, [["កន្លែងរក្សាផ្ទុក/ Ngăn lưu", uniq(m.rows.flatMap((r) => r.lots.map((l) => m.kiens[l.lo]?.ngan ?? ""))) || "—"]])
-    const mc = m.gates.map((g) => `${g.lo}-${g.kien}: ${g.mc2} · ${g.mc5}`).join("   |   ")
-    for (const l of p.wrap(`កម្រាសជ័រ/ Bề dày tờ mủ MC2 · MC5 (mm):  ${mc || "—"}`, p.cw, 12)) { p.text(l, MX, p.y, 12); p.y += 17 }
-  }
+  infoRow(p, [["កន្លែងរក្សាផ្ទុក/ Ngăn lưu", uniq(m.rows.flatMap((r) => r.lots.map((l) => m.ngans[l.lo] ?? ""))) || "—"]])
+  const mc = m.gates.map((g) => `${g.lo}-${g.kien}: ${g.mc2} · ${g.mc5}`).join("   |   ")
+  for (const l of p.wrap(`កម្រាសជ័រ/ Bề dày tờ mủ MC2 · MC5 (mm):  ${mc || "—"}`, p.cw, 12)) { p.text(l, MX, p.y, 12); p.y += 17 }
   p.y += 2
 
-  // Lần KT thiết bị nằm ở thùng đầu tiên của kiện được kiểm
-  const gateOf = new Map<number, DryerGate>()
-  for (const g of m.gates) {
-    const r = m.rows.find((x) => x.lots.some((l) => l.lo === `${g.lo}-${g.kien}`))
-    if (r) gateOf.set(r.box, g)
-  }
   const kg: Col<F05Row>["get"] = (r) => ({ t: dec(r.canLai), color: r.canLech ? RED : r.canDienSan ? GREY : "#000", bold: !r.canDienSan })
-  const C = {
-    so: { w: 30, km: "ឡាំង លេខ", vi: "Thùng số", get: (r) => String(r.so).padStart(2, "0") },
-    vao: { w: 38, km: "ម៉ោង ចូលឡ", vi: "Giờ vào lò", get: (r) => hm(r.vao) },
-    ra: { w: 38, km: "ម៉ោង ចេញឡ", vi: "Giờ ra lò", get: (r) => ({ t: hm(r.ra), bold: true }) },
-    kgVi: { w: 40, km: "ទម្ងន់", vi: "Khối lượng /vỉ mủ", get: (r) => dec(r.kgVi, 1) },
-    banh: { w: 38, km: "ចំនួនដុំ/ធុង", vi: "SL bành/ thùng", get: (r) => (r.banh < r.banhThung ? `${r.banh}/${r.banhThung}` : String(r.banh)) },
-    can: { w: 40, km: "ថ្លឹងសាថ្មី", vi: "Cân lại bành mủ", get: kg },
-    lo: { w: 92, km: "ឡូ", vi: "Lô TP", align: "left", get: lotsText },
-    note: { w: 150, km: "កំណត់សម្គាល់", vi: "Ghi chú", align: "left", get: noteText },
-  } satisfies Record<string, Col<F05Row>>
   const loi = (n: number, extra = "") => ({ t: `${n} lỗi${extra}`, color: RED, bold: true })
-  const doKl = (r: F05Row) => (r.klLoi ? loi(r.klLoi, ` (${r.klMau.join(", ")})`) : "Đạt")
-
-  if (layout === "chot") {
-    table(p, [
-      C.so, C.vao, C.ra, C.kgVi, C.banh,
-      { w: 38, km: "ចំនួនពិនិត្យ", vi: "Số bành kiểm", get: (r) => String(r.soKiem) },
-      C.can,
-      { w: 42, km: "កាត់ត្រួតពិនិត្យ", vi: "Cắt kiểm tra", get: (r) => (r.catLoi ? loi(r.catLoi) : "Đạt") },
-      { w: 62, km: "រកលោហៈ", vi: "Dò kim loại", get: doKl },
-      { ...C.lo, w: 100 }, C.note,
-    ], m.rows)
-    notes(p, ["Cân lại: số IN ĐẬM là số trực ca nhập; số màu xám là số điền sẵn (trực ca không ghi nhận sai lệch); đỏ = ngoài dung sai."])
-  } else {
-    const day = { km: "កម្រាសជ័រម៉ាស៊ីនកិនទី", vi: "Bề dày tờ mủ" }
-    const hang = { km: "ទំនិញគ្រោងទុក", vi: "Hạng dự kiến" }
-    table(p, [
-      { w: 46, km: "កន្លែងរក្សាផ្ទុក", vi: "Ngăn lưu", get: (r) => info(r, "ngan") },
-      { w: 36, km: "ស្ថានភាពជ័រ", vi: "Tình trạng NL", get: () => "" },
-      { w: 28, km: "", vi: "MC2", group: day, get: (r) => String(gateOf.get(r.box)?.mc2 ?? "") },
-      { w: 28, km: "", vi: "MC5", group: day, get: (r) => String(gateOf.get(r.box)?.mc5 ?? "") },
-      { w: 34, km: "ស្ថានភាពជ័រជិញ្ច្រាំ", vi: "Tình trạng cốm", get: () => "" },
-      C.so, C.vao, C.ra, C.kgVi, C.banh, C.can,
-      { w: 40, km: "កាត់ត្រួតពិនិត្យ", vi: "Cắt kiểm tra", get: (r) => (r.catLoi ? loi(r.catLoi) : "1") },
-      { w: 40, km: "", vi: "CSR", group: hang, get: (r) => info(r, "csr") },
-      { ...C.lo, km: "", w: 76, group: hang },
-      { ...C.note, w: 104, get: (r) => [r.klLoi ? `Dò KL ${r.klLoi} bành (${r.klMau.join(", ")})` : "", noteText(r)].filter(Boolean).join("; ") },
-    ], m.rows)
-    notes(p, [
-      "- ស្ថានភាពជ័រ/ Tình trạng nguyên liệu: Tốt (T) / Trung bình (TB) / Dẻo (D)   - ស្ថានភាពជ័រជិញ្ច្រាំ/ Tình trạng cốm: 1 cứng, 2 vừa, 3 mềm",
-      "- កាត់ត្រួតពិនិត្យ/ Cắt bành mủ kiểm tra: 1 không sống, không tạp chất; 2 sống móc được, không tạp chất; 3 sống nhiều, không nhiễm tạp chất; 4 sống nhiều hoặc có nhiễm tạp chất (tách riêng)",
-      "- Cân lại: số IN ĐẬM là số trực ca nhập; số màu xám là số điền sẵn; đỏ = ngoài dung sai.",
-    ])
-  }
+  table<F05Row>(p, [
+    { w: 30, km: "ឡាំង លេខ", vi: "Thùng số", get: (r) => String(r.so).padStart(2, "0") },
+    { w: 38, km: "ម៉ោង ចូលឡ", vi: "Giờ vào lò", get: (r) => hm(r.vao) },
+    { w: 38, km: "ម៉ោង ចេញឡ", vi: "Giờ ra lò", get: (r) => ({ t: hm(r.ra), bold: true }) },
+    { w: 40, km: "ទម្ងន់", vi: "Khối lượng /vỉ mủ", get: (r) => dec(r.kgVi, 1) },
+    { w: 38, km: "ចំនួនដុំ/ធុង", vi: "SL bành/ thùng", get: (r) => (r.banh < r.banhThung ? `${r.banh}/${r.banhThung}` : String(r.banh)) },
+    { w: 38, km: "ចំនួនពិនិត្យ", vi: "Số bành kiểm", get: (r) => String(r.soKiem) },
+    { w: 40, km: "ថ្លឹងសាថ្មី", vi: "Cân lại bành mủ", get: kg },
+    { w: 42, km: "កាត់ត្រួតពិនិត្យ", vi: "Cắt kiểm tra", get: (r) => (r.catLoi ? loi(r.catLoi) : "Đạt") },
+    { w: 62, km: "រកលោហៈ", vi: "Dò kim loại", get: (r) => (r.klLoi ? loi(r.klLoi, ` (${r.klMau.join(", ")})`) : "Đạt") },
+    { w: 100, km: "ឡូ", vi: "Lô TP", align: "left", get: lotsText },
+    { w: 150, km: "កំណត់សម្គាល់", vi: "Ghi chú", align: "left", get: noteText },
+  ], m.rows)
+  notes(p, ["Cân lại: số IN ĐẬM là số trực ca nhập; số màu xám là số điền sẵn (trực ca không ghi nhận sai lệch); đỏ = ngoài dung sai."])
   return finish(p, m, "F05", url, verifyToken)
 }
 

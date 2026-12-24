@@ -10,6 +10,7 @@ import { mintSignedUrlForPath } from "@/lib/secure-file-url"
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access"
 import { computeApprovalKey, loadApprovalSourceState } from "@/lib/approval-snapshots/source"
 import { registerGeneratedRecord } from "@/lib/iso/generated-records"
+import { dryerSheetLine, parseDryerSheetId } from "@/lib/dryer/sheet-doc"
 import {
   APPROVAL_SNAPSHOT_BUCKET as BUCKET,
   APPROVAL_SNAPSHOT_TABLE as TABLE,
@@ -28,7 +29,12 @@ function isMissingTable(err: { code?: string; message?: string } | null | undefi
 
 function assertSource(loai: ApprovalSnapshotKind, nguonId: string) {
   if (!isApprovalSnapshotKind(loai)) throw new Error("Loại phiếu không hợp lệ.")
-  const ok = loai === "output_day" || loai === "latex_f04" ? /^\d{4}-\d{2}-\d{2}$/.test(nguonId) : UUID_RE.test(nguonId)
+  const ok =
+    loai === "output_day" || loai === "latex_f04"
+      ? /^\d{4}-\d{2}-\d{2}$/.test(nguonId)
+      : loai === "dryer_f05" || loai === "dryer_f13"
+        ? !!parseDryerSheetId(nguonId)
+        : UUID_RE.test(nguonId)
   if (!ok) throw new Error("Mã phiếu không hợp lệ.")
 }
 
@@ -179,21 +185,27 @@ export async function finalizeApprovalSnapshot(
     })
     .select("id, file_name, created_at, created_by, sha256, verify_token, approval_key")
     .single()
+  if (error?.code === "23514") throw new Error("chưa bật lưu bản cứng cho loại phiếu này (cần chạy migration 20261282)")
   if (error || !row) throw new Error(error?.message || "Không ghi được bản cứng.")
-  // Phiếu F04 (NMCB-QT01-F04): tự đẩy sang "Phiếu hệ thống" trong Thực hiện hồ sơ ISO (bản mới thay bản cũ cùng ngày).
-  if (loai === "latex_f04" && src.ngay) {
+  // Phiếu F04 / F05 / F13: tự đẩy sang "Phiếu hệ thống" trong Thực hiện hồ sơ ISO (bản mới thay bản cũ cùng ngày, cùng ca).
+  const dryer = parseDryerSheetId(nguonId)
+  const iso =
+    loai === "latex_f04"
+      ? ({ modun: "storage", loai: "F04", dayChuyen: "Mủ nước" } as const)
+      : dryer
+        ? ({ modun: "product", loai: loai === "dryer_f05" ? "F05" : "F13", dayChuyen: dryerSheetLine(dryer.ca) } as const)
+        : null
+  if (iso && src.ngay) {
     const lastEv = src.events[src.events.length - 1]
     await registerGeneratedRecord({
       factoryId,
-      modun: "storage",
-      loai: "F04",
+      ...iso,
       ngay: src.ngay,
-      dayChuyen: "Mủ nước",
       nguonTable: TABLE,
       nguonId: String((row as SnapshotRow).id),
       bucket: BUCKET,
       path,
-      fileName: (fileName || "F04.pdf").slice(0, 200),
+      fileName: (fileName || `${iso.loai}.pdf`).slice(0, 200),
       sha256,
       verifyToken: verifyToken && UUID_RE.test(verifyToken) ? verifyToken : null,
       nguoiLapId: userId,

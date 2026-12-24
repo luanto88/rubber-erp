@@ -5,8 +5,9 @@ import { SYSTEM_REPORTS } from "@/lib/system-report-sign/registry"
 import { F01_DOC_CODE } from "@/lib/attendance/f01-model"
 import { F04_DOC_CODE, F04_TITLE } from "@/lib/latex/f04-model"
 import { F14_DOC_CODE, F14_TITLE } from "@/lib/latex/f14-model"
+import { caOfDryerSheetLine, DRYER_DOC_CODE, DRYER_DOC_NAME, dryerSheetPath } from "@/lib/dryer/sheet-doc"
 
-export type GeneratedRecordLoai = "F09" | "F11" | "F12" | "F01" | "F02" | "F04" | "F14"
+export type GeneratedRecordLoai = "F09" | "F11" | "F12" | "F01" | "F02" | "F04" | "F14" | "F05" | "F13"
 export type GeneratedRecordModun = "product" | "attendance" | "storage"
 export type GeneratedRecordStatus = "chua_gui_ky" | "cho_ky" | "tra_ve" | "da_phe_duyet" | "het_hieu_luc"
 
@@ -58,6 +59,7 @@ export function generatedDocCode(loai: GeneratedRecordLoai): string {
   if (loai === "F09") return F09_DOC_CODE
   if (loai === "F04") return F04_DOC_CODE
   if (loai === "F14") return F14_DOC_CODE
+  if (loai === "F05" || loai === "F13") return DRYER_DOC_CODE[loai]
   if (loai === "F11") return SYSTEM_REPORTS.product_f11.maTaiLieu
   if (loai === "F12") return SYSTEM_REPORTS.product_f12.maTaiLieu
   return F01_DOC_CODE[loai].split(" ")[0]
@@ -67,10 +69,14 @@ export function generatedDocName(loai: GeneratedRecordLoai): string {
   if (loai === "F09") return F09_TITLE
   if (loai === "F04") return F04_TITLE
   if (loai === "F14") return F14_TITLE
+  if (loai === "F05" || loai === "F13") return DRYER_DOC_NAME[loai]
   if (loai === "F11") return SYSTEM_REPORTS.product_f11.tenPhieu
   if (loai === "F12") return SYSTEM_REPORTS.product_f12.tenPhieu
   return loai === "F01" ? "Thống kê sản xuất Mủ tạp (TKSXMT)" : "Thống kê sản xuất Mủ nước (TKSXMN)"
 }
+
+/** Loại phiếu có nhiều bản trong 1 ngày ⇒ tên phải kèm dây chuyền / ca. */
+const LINE_IN_NAME: GeneratedRecordLoai[] = ["F01", "F02", "F05", "F13"]
 
 /** Phòng ban = tiền tố mã tài liệu (NMCB-QT01-F11 ⇒ NMCB). */
 export function phongBanOfCode(ma: string): string | null {
@@ -87,7 +93,7 @@ export function generatedDefaultTitle(loai: GeneratedRecordLoai, ngay: string, d
   if (loai === "F14") {
     return dayChuyen ? `${generatedDocName(loai)} (${dayChuyen})` : `${generatedDocName(loai)} ngày ${formatIsoDayVN(ngay)}`
   }
-  const dc = dayChuyen && (loai === "F01" || loai === "F02") ? ` · ${dayChuyen}` : ""
+  const dc = dayChuyen && LINE_IN_NAME.includes(loai) ? ` · ${dayChuyen}` : ""
   return `${generatedDocName(loai)} ngày ${formatIsoDayVN(ngay)}${dc}`
 }
 
@@ -114,12 +120,13 @@ export const GENERATED_SOURCE_LABEL: Record<GeneratedRecordModun, string> = {
 }
 
 /** Trang nguồn trong app (xem / ký / sửa ở module gốc). */
-export function generatedSourceHref(r: Pick<GeneratedRecordRow, "modun" | "loai" | "ngay" | "nguon_id">, sheetId?: string | null): string {
+export function generatedSourceHref(r: Pick<GeneratedRecordRow, "modun" | "loai" | "ngay" | "nguon_id" | "day_chuyen">, sheetId?: string | null): string {
   if (r.modun === "storage") {
     if (r.loai === "F14") return "/dashboard/storage?line=mu_nuoc&tab=chemicals&subtab=f14"
     return `/dashboard/storage/f04/${r.ngay}`
   }
   if (r.modun === "product") {
+    if (r.loai === "F05" || r.loai === "F13") return dryerSheetPath(r.ngay, r.loai, caOfDryerSheetLine(r.day_chuyen))
     const tab = r.loai === "F09" ? "" : `?tab=${r.loai}`
     return `/dashboard/product/day/${r.ngay}${tab}`
   }
@@ -130,6 +137,6 @@ export function generatedFileBaseName(r: Pick<GeneratedRecordRow, "ma_tai_lieu" 
   if (r.loai === "F14" && r.day_chuyen) {
     return `${r.ma_tai_lieu} ${r.day_chuyen.replace(/\//g, "-").replace(/\s*[–-]\s*/g, " den ")}`
   }
-  const dc = r.day_chuyen && (r.loai === "F01" || r.loai === "F02") ? ` ${r.day_chuyen}` : ""
+  const dc = r.day_chuyen && LINE_IN_NAME.includes(r.loai) ? ` ${r.day_chuyen.replace(" · ", " ")}` : ""
   return `${r.ma_tai_lieu} ngày ${formatIsoDayVN(r.ngay).replace(/\//g, "-")}${dc}`
 }

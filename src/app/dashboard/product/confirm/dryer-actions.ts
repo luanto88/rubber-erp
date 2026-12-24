@@ -14,9 +14,10 @@ import { loadLatestProcessParam } from "@/lib/process-latest";
 import { getFactoryProductionDayISO } from "@/lib/date-utils";
 import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import { buildCommit, type DryerEventKind, type DryerSnapshot } from "@/lib/dryer/commit";
+import { toDryerConfig } from "@/lib/dryer/config";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
-  autoSend, checkStart, DEFAULT_DRYER_CONFIG, kienState, startEmptyState, startState,
+  autoSend, checkStart, kienState, startEmptyState, startState,
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState,
 } from "@/lib/dryer/pacing";
 
@@ -84,17 +85,6 @@ function check<T>(r: { data: T; error: { message: string } | null }): T {
   return r.data;
 }
 
-function toConfig(r: Row | null): DryerConfig {
-  if (!r) return DEFAULT_DRYER_CONFIG;
-  return {
-    soThung: num(r.so_thung), banhMacDinh: num(r.banh_mac_dinh), banhChuan: num(r.banh_chuan), banhMax: num(r.banh_max),
-    maxCho: num(r.max_cho), soHoc: num(r.so_hoc), loaiBanh: num(r.loai_banh), bocKg: num(r.boc_kg),
-    canDungSai: num(r.can_dung_sai), tempTol: num(r.temp_tol),
-    mc2: [num(r.mc2_min), num(r.mc2_max)], mc5: [num(r.mc5_min), num(r.mc5_max)],
-    mau: r.metal_samples as DryerConfig["mau"],
-  };
-}
-
 async function load(fid: string, userId: string): Promise<Ctx> {
   const db = getSupabaseAdmin();
   const [cfgR, sesR, oldR, asgR, assets, grade, freeR] = await Promise.all([
@@ -110,7 +100,7 @@ async function load(fid: string, userId: string): Promise<Ctx> {
     db.from("product_confirm_drafts").select(DRAFT_COLS).eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).is("dryer_session_id", null)
       .order("created_at", { ascending: false }).order("id").limit(200),
   ]);
-  const cfg = toConfig(check(cfgR) as Row | null);
+  const cfg = toDryerConfig(check(cfgR) as Row | null);
   const ses = check(sesR) as { id: string; version: number; state: DryerState; ngay_sx: string; opened_at: string } | null;
   const free = (check(freeR) as DraftRow[]).reverse();
   const drafts = new Map<string, DraftRow>();

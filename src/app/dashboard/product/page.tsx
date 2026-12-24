@@ -7464,7 +7464,7 @@ function ShiftLockModal({
         await authFetch("/api/product/report-sign/cancel-day", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ngay: date, lyDo: unlockReason.trim() }),
+          body: JSON.stringify({ ngay: date, ca, lyDo: unlockReason.trim() }),
         });
       } catch {
         /* bỏ qua — trang ngày vẫn chặn ký bản cứng không còn hiện hành */

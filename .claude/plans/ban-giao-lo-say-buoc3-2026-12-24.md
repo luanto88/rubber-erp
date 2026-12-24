@@ -1,4 +1,4 @@
-# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3 + 4 XONG, sang Bước 5 (2026-12-24)
+# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3–6 đã code, chờ test tay (2026-12-24)
 
 Nhánh: `feature/f05-lo-say` (chưa gộp `main`). Bản mẫu đã được người dùng duyệt qua 8 vòng thử trên điện thoại thật.
 Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurrent-chipmunk-of-e94f7fc7-cc72-49d1-9e16-063e880d6796.md`
@@ -13,7 +13,7 @@ Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurren
   `reds`, `stateOf`, `editable`, `endShiftPlan`, `qcOf`, `reweighOf`, `stopNow`/`resume`, `openF05`, `openF13`).
 - **Bước 3 — Engine thuần** `src/lib/dryer/pacing.ts` + `scripts/check-dryer-pacing.mjs` (28 ca PASS, tsc + eslint sạch). Chưa nơi nào
   trong `src/app/` dùng. Chi tiết + chỗ khác bản mẫu: mục 3b.
-- **Bước 4 — Migration + gói ghi**: `supabase/migrations/20261280_dryer_f05.sql` (**CHƯA CHẠY** trên DB thật) + `src/lib/dryer/commit.ts`. Mục 3d.
+- **Bước 4 — Migration + gói ghi**: `supabase/migrations/20261280_dryer_f05.sql` (đã chạy) + `src/lib/dryer/commit.ts`. Mục 3d.
 
 ## 2. Quy tắc nghiệp vụ đã chốt (nguồn sự thật cho engine)
 1. **Giờ ra lò**: thùng #k (đếm liên tục từ lúc lò chạy, không reset theo ca) ra khi thời gian chạy thật (bỏ các đoạn ngưng)
@@ -187,25 +187,48 @@ Ca C; dùng lô thử rồi xoá giao dịch sau.
 | 10 | Mở lại lò | Ca sau đang chạy, đếm từ #01, kiện chia dở cần KT thiết bị |
 | 11 | Ca ▾ → Tắt lò (hết mùa) 2 lần | Lò tắt; lần CHẠY sau tự chọn "Lò trống" |
 
-## 3f. Bước 6 — ĐANG LÀM: phần vẽ PDF xong, CHƯA gắn vào app (chờ người dùng chọn mẫu)
-- `src/lib/dryer/sheet-pdf.ts`: `buildF05PdfBytes(model, "chot" | "iso")`, `buildF13PdfBytes`. Chỉ đọc `dryer_shifts` + `dryer_gates`, không tính lại.
-- Biểu mẫu F05 đang hiệu lực (kho ISO, 03-01/08/2026) là khổ DỌC, 15 cột: có thêm Ngăn lưu, Tình trạng NL (T/TB/D), MC2, MC5, Tình trạng cốm (1–3),
-  CSR; Cắt kiểm tra theo thang 1–4; KHÔNG có Số bành kiểm, Dò kim loại. Khác danh sách cột đã chốt ở mục 2.12.
-- Biểu mẫu F13 đang hiệu lực tên "Sổ theo dõi dò kim loại", chỉ có Ngày, Lô, Non Fe, Fe, Sus304, Người kiểm tra (không cân, T1, T2, t).
-- ⇒ Chờ chốt: in theo mẫu ISO, hay in theo cột đã chốt và soát xét lại 2 biểu mẫu. App CHƯA có dữ liệu Tình trạng NL / Tình trạng cốm (bản "iso" để trống).
-- 20261281 ĐÃ CHẠY; DB có 2 ca thử ngày 24/12/2026 (Ca C 3 thùng, Ca A 2 thùng), phiên lò đã đóng.
-- Lỗ hổng CHƯA SỬA: kiện quét ở Hub khi không ai mở màn lò, bấm "Gửi tất cả" ⇒ vào thẳng Thành phẩm, lò không biết. Đề xuất: Mủ tạp bỏ hẳn
-  "Gửi tất cả" + "Kết thúc ca" ở Hub (máy chủ chặn khi lò chạy, Lưu tạm xong vào lò ngay); Mủ nước giữ tới khi có màn lò riêng. Chờ chốt.
-- Tấm Thùng: thêm dòng "Đổi cả thùng sang kiện:" trước các nút "→ lô·kiện" (chờ chốt cùng lúc).
+## 3f. Sau Bước 5 — ĐÃ CODE 2026-12-24, chờ test tay
+**Giao diện (`94db480`)**: dải Hồ Mủ nước ẩn khi đang ở Mủ tạp; tấm Thùng đổi tên "Thùng sấy", chia bành bằng "+ Chọn kiện" / "Cả thùng" (không gợi ý
+sẵn); chân tấm đáy cố định cho màn thấp 360 px.
+
+**Mủ tạp chỉ gửi kiện + chốt ca ở màn Lò sấy (`41e0452`)** — thay mọi câu nói Hub "Gửi tất cả" / "Kết thúc ca" Mủ tạp ở mục 3d, 3e. Mủ nước giữ 2 nút.
+- Máy chủ: `submitConfirmDraftBatch` từ chối nháp Mủ tạp của người không phải admin (kể cả điện thoại còn mở bản cũ). Lõi gửi: `confirm/draft-submit.ts`.
+- Hub: thẻ "N kiện chờ lò sấy" + "Mở Lò sấy". Lò đang chạy đúng ca ⇒ Hub tự đưa kiện vào lò (mỗi nháp thử 1 lần), không cần ai mở màn lò.
+- Màn lò: "N kiện chưa vào lò ▾" (cả khi lò tắt): chủ nháp / admin xoá; CHỈ admin "Gửi thẳng" (không qua lò ⇒ không có trong F05 / F13).
+- Chốt ca ở lò xong ⇒ về Hub tự chạy cảnh báo lô dở dang → F09. Còn kiện trong hàng đợi trên máy ⇒ không tự ra phiếu.
+
+**Bước 6 — F05 / F13 gắn vào app**. Người dùng chốt in theo CỘT ĐÃ CHỐT (mục 2.12, 2.13), tự soát xét lại 2 biểu mẫu ISO sau (bản hiện hành khác cột).
+- 1 phiếu = (ngày SX, ca). Dữ liệu `confirm/dryer-sheet-actions.ts` đọc `dryer_shifts` + `dryer_gates`; vẽ `src/lib/dryer/sheet-pdf.ts`; mã / tên / link
+  `src/lib/dryer/sheet-doc.ts`.
+- Trang ngày Thành phẩm: tab F05, F13 (chỉ hiện khi ngày có ca đã chốt ở lò), chọn ca khi ≥ 2 ca; QR trên phiếu mở `?tab=F05&ca=A`.
+- Ca chưa phê duyệt ⇒ "BẢN CHƯA DUYỆT". Đã phê duyệt ⇒ lần mở ĐẦU TIÊN lưu bản cứng (`approval_snapshots`, loại `dryer_f05` / `dryer_f13`) và đẩy
+  sang Phiếu hệ thống ISO — không ai mở tab thì chưa có bên ISO (như F09).
+- Hủy phê duyệt ca A ⇒ chỉ F05 / F13 ca A hết hiệu lực; duyệt lại + mở lại ⇒ bản mới.
+- Đã kiểm: engine, tsc, eslint, migration 2 lần trên PGlite, câu truy vấn trên DB thật (chỉ đọc), PDF 70 thùng giả lập + ca C thử. CHƯA kiểm: lưu bản cứng
+  thật, tab trong trình duyệt (2 ca thử 24/12 không còn trong DB, chưa có ca thật để dựng).
+
+⚠️ PHẢI chạy `20261282_dryer_sheets_snapshots.sql` (sau 20261281, chạy lại được) TRƯỚC deploy. Chưa chạy ⇒ vẫn xem được, có dải vàng, không lưu bản cứng.
+
+### Test tay (ghi PASS / lỗi)
+| # | Thao tác | Mong đợi |
+|---|---|---|
+| 1 | Lò chạy Ca X; điện thoại khác quét kiện Mủ tạp Ca X ở Hub → Lưu tạm, không ai mở màn lò | Kiện tự vào lò, thẻ "chờ lò sấy" hết kiện đó |
+| 2 | Lò tắt, quét kiện Mủ tạp → Lưu tạm | Thẻ cam "1 kiện chờ lò sấy"; không có "Gửi tất cả", "Kết thúc ca" cho Mủ tạp |
+| 3 | Màn lò → "N kiện chưa vào lò ▾" bằng tài khoản thường, rồi admin | Thường: chỉ xoá kiện mình quét. Admin: thêm "Gửi thẳng" |
+| 4 | Quét kiện Mủ nước | "Gửi tất cả" + "Kết thúc ca" vẫn như cũ |
+| 5 | Kết thúc ca ở màn lò | Về Hub, cảnh báo lô dở dang (nếu có) rồi F09 Mủ tạp tự hiện, không hỏi lần 2 |
+| 6 | Thành phẩm → trang ngày đó → F05, F13 | "BẢN CHƯA DUYỆT"; số thùng, bành, ngăn, giờ ra khớp màn lò |
+| 7 | Phê duyệt ca → mở lại F05, F13 | Dấu ✓ tên + giờ, dải xanh "Bản cứng đã lưu"; bấm dấu ⇒ trang xác thực "hiện hành" (link trỏ production ⇒ chỉ mở được sau deploy) |
+| 8 | ISO → Thực hiện hồ sơ → phiếu hệ thống | Có F05, F13 "Mủ tạp · Ca X", Đã phê duyệt; bấm nguồn về đúng tab + ca |
+| 9 | Ngày có 2 ca đã duyệt: hủy phê duyệt ca A | F05 / F13 ca A hết hiệu lực, ca B còn |
 
 ## 4. Còn lại
-Bước 6: PDF F05 (NMCB-QT01-F05) + F13 từ `dryer_shifts.f05 / f13`, bản cứng, Phiếu hệ thống ISO → Bước 7 tài liệu + test tay + gộp main.
-Chưa có màn Cài đặt cho `dryer_line_configs` (đang dùng `DEFAULT_DRYER_CONFIG`).
+Test tay Bước 5 + 3f → Bước 7: tài liệu (rule 06), gộp main. Người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch).
+Chưa có: màn Cài đặt cho `dryer_line_configs` (đang dùng `DEFAULT_DRYER_CONFIG`), màn lò Mủ nước, cột Tình trạng NL / cốm.
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 2, 3b–3e) và mục "Bước 6" của file kế hoạch tổng. Nhánh `feature/f05-lo-say`.
-> Kết quả test tay Bước 5: … (ghi PASS / lỗi). Sửa lỗi trước, rồi làm **Bước 6**: PDF F05 + F13 (dựng từ `dryer_shifts`, F13 song ngữ Khmer – Việt), bản cứng
-> có dấu bảo chứng, đẩy sang Phiếu hệ thống ISO như F09. Gửi tôi PDF mẫu trước khi gắn. Không `npm run build`.
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 2, 3b–3f). Nhánh `feature/f05-lo-say`. Đã chạy 20261282.
+> Kết quả test tay mục 3e + 3f: … (ghi PASS / lỗi). Sửa lỗi trước, rồi Bước 7: cập nhật rule 06, gộp main. Không `npm run build`.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
 Chạy: `npx serve ui-prototypes/dryer-realtime-sim` → điện thoại cùng Wi-Fi mở `http://<IP máy>:3000`. ⚙ chỉnh tốc độ ×60 / ×300,

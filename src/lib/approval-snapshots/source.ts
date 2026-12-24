@@ -3,6 +3,7 @@
 import { createHash } from "crypto"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import type { ApprovalEvent, ApprovalSnapshotKind } from "@/lib/approval-snapshots/types"
+import { parseDryerSheetId } from "@/lib/dryer/sheet-doc"
 
 export type ApprovalSourceState = {
   /** Phiếu tồn tại và thuộc nhà máy. */
@@ -148,6 +149,32 @@ export async function loadApprovalSourceState(
       ngay: nguonId,
       // Sửa hồ / hóa chất / phát sinh thành phẩm sau duyệt ⇒ dấu vân tay đổi ⇒ báo tạo bản cứng mới / duyệt lại.
       version: fingerprint([tanks, chemRes.data || [], lpRes.data || [], txRes.data || []]),
+    }
+  }
+
+  // Phiếu lò sấy: 1 (ngày SX, ca); dấu duyệt = lần phê duyệt ca ở Thành phẩm.
+  if (loai === "dryer_f05" || loai === "dryer_f13") {
+    const id = parseDryerSheetId(nguonId)
+    if (!id) return EMPTY
+    const [shifts, lock] = await Promise.all([
+      sb.from("dryer_shifts").select("id, f05, f13").eq("factory_id", factoryId).eq("day_chuyen", "Mủ tạp")
+        .eq("ngay_sx", id.ngay).eq("ca", id.ca).order("closed_at").order("id"),
+      sb.from("product_shift_locks").select("locked_by, locked_at").eq("factory_id", factoryId)
+        .eq("ngay_sx", id.ngay).eq("ca", id.ca).eq("is_active", true).maybeSingle(),
+    ])
+    if (shifts.error) throw new Error(shifts.error.message)
+    if (lock.error) throw new Error(lock.error.message)
+    if (!shifts.data?.length) return EMPTY
+    const [y, m, d] = id.ngay.split("-")
+    return {
+      exists: true,
+      eligible: !!lock.data,
+      events: lock.data
+        ? [{ kind: "duyet", ten: (await profileName(lock.data.locked_by as string)) || "Người duyệt", luc: lock.data.locked_at as string }]
+        : [],
+      maPhieu: `${loai === "dryer_f05" ? "F05" : "F13"}-${d}${m}${y.slice(-2)}/${id.ca}`,
+      ngay: id.ngay,
+      version: fingerprint(shifts.data),
     }
   }
 
