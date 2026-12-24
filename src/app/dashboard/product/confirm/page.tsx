@@ -53,6 +53,8 @@ import { logoutWithConfirmQueueCheck } from "@/lib/confirm-logout";
 import { getFactoryProductionDayISO, getTodayISODate } from "@/lib/date-utils";
 import { getBocsForLoaiCSR, getLoaiBanhConfig, getLoaiBanhOptions, getLoaiCSRByDayChuyen } from "@/lib/product-lot-config";
 import { mergeWithLegacy, resolvePalletOptions } from "@/lib/product-packaging";
+import { loadDryerBrief } from "@/app/dashboard/product/confirm/dryer-actions";
+import type { DryerTask } from "@/app/dashboard/product/confirm/dryer/dryer-view";
 import { usePackaging } from "@/app/dashboard/product/confirm/use-packaging";
 import { useGradeConfig } from "@/app/dashboard/product/confirm/use-grade";
 import type { PalletComponentsConfig } from "@/lib/pallet-components";
@@ -170,6 +172,11 @@ const QrScanner = dynamic(
   { ssr: false },
 );
 
+const DryerView = dynamic(
+  () => import("@/app/dashboard/product/confirm/dryer/dryer-view").then((m) => m.DryerView),
+  { ssr: false },
+);
+
 const CA_OPTS = ["A", "B", "C"] as const;
 
 // Style dùng chung cho các trường cần "nổi bật hơn" (Ngày SX, Ca SX, Số chỉ thị, Bọc): cỡ chữ
@@ -180,7 +187,7 @@ const highlightFieldClass =
 const highlightFieldClassAmber =
   "w-full rounded-xl border-2 border-amber-400 bg-amber-50 px-3.5 py-3 text-[15.4px] font-semibold text-slate-800 outline-none transition-colors focus:border-amber-500 focus:bg-white";
 
-type ViewMode = "hub" | "scanning" | "form";
+type ViewMode = "hub" | "scanning" | "form" | "dryer";
 
 function pad2(n: number) {
   return n.toString().padStart(2, "0");
@@ -335,6 +342,21 @@ export default function ConfirmKienProductionPage() {
   const getDefaultCa = useCallback((): string => assignedCa || loadStoredCa() || "A", [assignedCa]);
 
   const [view, setView] = useState<ViewMode>("hub");
+  // Lò sấy (Mủ tạp): màn lò mở rồi thì giữ nguyên phía sau màn quét / form Lưu tạm; `dryerScanRef` = đang quét cho lò
+  // (`box` = bành lô khác vào thùng đó) ⇒ lưu xong quay lại lò.
+  const [dryerOpen, setDryerOpen] = useState(false);
+  const [dryerTask, setDryerTask] = useState<DryerTask | null>(null);
+  const [dryerBrief, setDryerBrief] = useState<{ ca: string; ngaySx: string } | null>(null);
+  const dryerScanRef = useRef<{ ca: string; box?: number } | null>(null);
+  const openDryer = (task: DryerTask | null = null) => {
+    setDryerTask(task);
+    setDryerOpen(true);
+    setView("dryer");
+  };
+  const leaveScan = () => {
+    setView(dryerScanRef.current ? "dryer" : "hub");
+    dryerScanRef.current = null;
+  };
   const [endShiftConfirmOpen, setEndShiftConfirmOpen] = useState(false);
   // Mục 3: "confirm" (xác nhận ban đầu) -> "warning" (nếu phát hiện lô dở dang thiếu kiện, chờ
   // xác nhận rõ ràng) -> "preview" (PDF đã dựng xong, chờ người dùng Chia sẻ/Tải/Hoàn tất).
@@ -534,6 +556,15 @@ export default function ConfirmKienProductionPage() {
       setAttCheckedKey(`${historyNgay}|${historyCa}`);
     })();
   }, [factoryId, isOnline, historyNgay, historyCa, attTick]);
+  useEffect(() => {
+    if (view !== "hub" || !factoryId || !isOnline) return;
+    let alive = true;
+    void (async () => {
+      const brief = await loadDryerBrief((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
+      if (alive) setDryerBrief(brief);
+    })();
+    return () => { alive = false; };
+  }, [view, factoryId, isOnline, attTick]);
   const attendanceMissingNow = isOnline && attCheckedKey === attKey && !!attStatus?.applies && !attStatus.taken;
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -674,7 +705,10 @@ export default function ConfirmKienProductionPage() {
     let cancelled = false;
     const run = async () => {
       try {
-        await import("@/app/dashboard/product/confirm/qr-scanner");
+        await Promise.all([
+          import("@/app/dashboard/product/confirm/qr-scanner"),
+          import("@/app/dashboard/product/confirm/dryer/dryer-view"),
+        ]);
       } catch {
         /* chunk máy quét không tải được — vẫn lưu phần còn lại */
       }
@@ -912,9 +946,11 @@ export default function ConfirmKienProductionPage() {
           const initialMax = result.latexConstraint?.isLatex && result.nganId
             ? result.latexConstraint.maxBanhForTank
             : baseRem;
-          setSoBanh(initialMax > 0 ? initialMax : 0);
+          // Quét cho lò: ca = ca đang chạy ở lò; bành lô khác trong thùng thường chỉ 1
+          const forDryer = dryerScanRef.current;
+          setSoBanh(initialMax <= 0 ? 0 : forDryer?.box ? 1 : initialMax);
           setNgaySx(getDefaultNgaySx(new Date()));
-          setCa(getDefaultCa());
+          setCa(forDryer?.ca ?? getDefaultCa());
           setBoc(result.existingLotBoc || result.boc || "");
           setPallet(result.pallet || []);
           setNap("");
@@ -1164,12 +1200,18 @@ export default function ConfirmKienProductionPage() {
       if (splitEnabled && !splitDraftKeyRef.current) splitDraftKeyRef.current = crypto.randomUUID();
 
       const finishSaved = (message: string) => {
+        const forDryer = dryerScanRef.current;
+        const savedId = draftKeyRef.current;
+        if (forDryer) {
+          const key = crypto.randomUUID();
+          setDryerTask(forDryer.box && savedId ? { key, t: "manual", id: savedId, box: forDryer.box } : { key, t: "sync" });
+        }
         draftKeyRef.current = null;
         splitDraftKeyRef.current = null;
         setToast({ message, variant: "success" });
         if (trimmedNoteQuet) rememberNote(trimmedNoteQuet);
         if (!assignedCa) storeCa(ca);
-        setView("hub");
+        leaveScan();
       };
 
       const manualNgan = activeNgans.find((n) => n.id === effectiveNganId);
@@ -1691,6 +1733,12 @@ export default function ConfirmKienProductionPage() {
     setEndShiftGenerating(true);
     const line = await resolveEndShiftLine();
     setEndShiftGenerating(false);
+    // Lò đang chạy đúng ca này: phải chốt thùng cuối ở màn lò trước, kiện dở mới chia đúng 2 ca
+    if (line === "Mủ tạp" && dryerBrief?.ca === historyCa && dryerBrief.ngaySx === historyNgay) {
+      setEndShiftConfirmOpen(false);
+      openDryer({ key: crypto.randomUUID(), t: "end_shift" });
+      return;
+    }
     if (pendingDrafts.some((d) => draftLineOf(d) === line)) {
       setEndShiftPhase("pendingDrafts");
       return;
@@ -1764,12 +1812,44 @@ export default function ConfirmKienProductionPage() {
         </div>
       )}
 
-      {view === "scanning" ? (
+      {dryerOpen && factoryId && currentUser && (
+        <DryerView
+          factoryId={factoryId}
+          userId={currentUser.id}
+          userName={userDisplayName}
+          defaultCa={getDefaultCa()}
+          lang={lang}
+          onLang={switchLang}
+          hidden={view !== "dryer"}
+          task={dryerTask}
+          onBack={() => {
+            setDryerOpen(false);
+            setView("hub");
+          }}
+          onScan={(target) => {
+            dryerScanRef.current = target;
+            setScanError(null);
+            setView("scanning");
+          }}
+          onShiftEnded={({ ca: endedCa, ngaySx: endedNgay }) => {
+            // Chốt xong ở lò ⇒ về Hub, mở luôn phần phiếu F09 của đúng ca vừa đóng
+            setDryerOpen(false);
+            setDryerBrief(null);
+            setHistoryNgay(endedNgay);
+            setHistoryCa(endedCa);
+            setView("hub");
+            openEndShiftModal();
+            setEndShiftLine("Mủ tạp");
+          }}
+        />
+      )}
+
+      {view === "dryer" ? null : view === "scanning" ? (
         <QrScanner
           onDecoded={handleDecoded}
           onCancel={() => {
             setScanError(null);
-            setView("hub");
+            leaveScan();
           }}
           hintText={tt("scanningHint")}
           cancelText={tt("scanCancel")}
@@ -1790,7 +1870,7 @@ export default function ConfirmKienProductionPage() {
               {view === "form" && (
                 <button
                   type="button"
-                  onClick={() => setView("hub")}
+                  onClick={leaveScan}
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-emerald-700 hover:bg-emerald-50"
                 >
                   <ChevronLeft size={22} />
@@ -1977,6 +2057,18 @@ export default function ConfirmKienProductionPage() {
                 sendBlockedReason={sendBlockedReason}
                 queueSlot={
                   <>
+                  <button
+                    type="button"
+                    onClick={() => openDryer()}
+                    className="mb-3 flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-orange-300 bg-orange-50 py-3.5 text-base font-extrabold text-orange-900 hover:bg-orange-100"
+                  >
+                    🔥 {tt("dryerButton")}
+                    {dryerBrief && (
+                      <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-bold text-white">
+                        {tt("dryerRunning", { ca: dryerBrief.ca })}
+                      </span>
+                    )}
+                  </button>
                   {offline.nganNotices.length > 0 && (
                     <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
                       <div className="mb-1 flex items-center justify-between gap-2 font-bold">

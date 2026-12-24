@@ -1,0 +1,153 @@
+"use client";
+
+import { useEffect, useMemo, useRef } from "react";
+import {
+  boxLabel, capOf, defaultQc, exitAt, exitedCount, isStopped, kiensInBox, needsGate, phase, qcBad, allocate,
+  type DryerConfig,
+} from "@/lib/dryer/pacing";
+import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
+import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
+import { cx, dur, hm } from "@/app/dashboard/product/confirm/dryer/ui";
+import s from "./dryer.module.css";
+
+const PITCH = 96;
+const WHEEL = 20;
+/** Buông tay bao lâu thì khung nhìn tự về thùng đang ra */
+const RETURN_MS = 4000;
+
+type Props = {
+  session: DryerData["session"];
+  cfg: DryerConfig;
+  mode: DryerData["mode"];
+  now: number;
+  clock: () => number;
+  t: DryerText;
+  onBox: (box: number) => void;
+};
+
+/** Hình lò: thùng trôi liên tục theo đúng nhịp thật; kéo tay để xem trước, chạm để mở thùng. */
+export function Oven({ session, cfg, mode, now, clock, t, onBox }: Props) {
+  const st = session?.st ?? null;
+  const viewRef = useRef<HTMLDivElement>(null);
+  const peekRef = useRef<HTMLSpanElement>(null);
+  const live = useRef({ st, clock });
+  const drag = useRef<{ x: number; off: number; moved: boolean } | null>(null);
+  const off = useRef(0);
+  const touched = useRef(0);
+  useEffect(() => { live.current = { st, clock }; }, [st, clock]);
+
+  const ex = st ? exitedCount(st, now) : 0;
+  const stopped = !!st && isStopped(st);
+
+  const cars = useMemo(() => {
+    const kiens = session?.kiens ?? [];
+    const cur = session?.st;
+    const byId = new Map(kiens.map((k) => [k.id, k]));
+    const red = new Set<number>();
+    if (cur) {
+      const need = needsGate(kiens);
+      allocate(kiens, cur, cfg).forEach((sl, i) => { if (need[i] && !kiens[i].gateAt && !kiens[i].sentAt && sl.length) red.add(sl[sl.length - 1].box); });
+    }
+    return Array.from({ length: cfg.soThung + 2 }, (_, n) => Math.max(1, ex) + n).map((box) => {
+      const names = cur ? kiensInBox(box, kiens, cur, cfg).flatMap((p) => (p.id ? [byId.get(p.id)!] : [])) : [];
+      const last = names[names.length - 1];
+      return {
+        box,
+        label: cur ? boxLabel(cur, box) : `#${String(box).padStart(2, "0")}`,
+        name: last ? last.lo + last.kien : "",
+        cls: cx("car", cur && capOf(cur, cfg, box) > cfg.banhChuan && "over", red.has(box) && "red",
+          qcBad(session?.qc[box] ?? defaultQc(box, cfg), cfg) && "err", !last && "nok"),
+      };
+    });
+  }, [session, cfg, ex]);
+
+  useEffect(() => {
+    let raf = 0;
+    const frame = () => {
+      raf = requestAnimationFrame(frame);
+      const el = viewRef.current;
+      const w = el?.clientWidth ?? 0;
+      if (!el || !w) return; // đang ẩn
+      const { st: cur, clock: at } = live.current;
+      const t1 = at();
+      const p = cur ? phase(cur, t1) : 0;
+      if (!drag.current && off.current !== 0 && performance.now() - touched.current > RETURN_MS) {
+        off.current = Math.abs(off.current) < 1 ? 0 : off.current * 0.85;
+      }
+      const first = Math.max(0, Math.floor(p)) + 1;
+      for (const car of el.querySelectorAll<HTMLElement>("[data-box]")) {
+        const box = Number(car.dataset.box);
+        const x = 8 + (box - Math.max(p, 0)) * PITCH + off.current;
+        car.style.transform = `translateX(${x}px)`;
+        car.style.visibility = x < -PITCH || x > w + PITCH ? "hidden" : "visible";
+        car.classList.toggle(s.first, !!cur && box === first);
+        car.classList.toggle(s.fresh, !!cur && box < first && box === first - 1);
+        for (const wheel of car.querySelectorAll<HTMLElement>("[data-wheel]")) wheel.style.transform = `rotate(${(x / (Math.PI * WHEEL)) * 360}deg)`;
+      }
+      const pk = peekRef.current;
+      if (pk) {
+        const on = off.current < -PITCH / 2;
+        pk.classList.toggle(s.on, on);
+        if (on) {
+          const box = Math.round(Math.max(p, 0) - off.current / PITCH);
+          pk.textContent = `👁 ${cur ? boxLabel(cur, Math.max(1, box)) : `#${box}`}`;
+        }
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const next = ex + 1;
+  const left = st ? exitAt(st, next, now) - now : 0;
+  const pos = st ? phase(st, now) : 0;
+  const dryMs = st ? [...st.dry].sort((a, b) => b.from - a.from)[0].dryMs : 1;
+
+  return (
+    <section className={cx("oven", stopped && "stopped")}>
+      <div className={s.ohead}>
+        <span className={s.nx}>{t("out")} {st ? boxLabel(st, next) : "#01"}</span>
+        <span className={cx("cd", "num")}>{!st ? "" : stopped ? "⏸" : `${dur(left)} · ${hm(now + left)}`}</span>
+        <div className={s.prog}><i style={{ width: !st ? 0 : `${Math.max(0, Math.min(100, pos >= 0 ? (pos - ex) * 100 : 100 - (left / (dryMs * cfg.soThung)) * 100))}%` }} /></div>
+      </div>
+      <div className={s.flow}><b>T2 {mode.t2 ?? "—"}°</b><span className={s.arw}>← ← ← ← ← ← ← ←</span><b>T1 {mode.t1 ?? "—"}°</b></div>
+      <div
+        ref={viewRef} className={s.view}
+        onPointerDown={(e) => {
+          drag.current = { x: e.clientX, off: off.current, moved: false };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d) return;
+          const dx = e.clientX - d.x;
+          if (Math.abs(dx) > 6) d.moved = true;
+          off.current = Math.max(-(cfg.soThung - 3) * PITCH, Math.min(0, d.off + dx));
+          touched.current = performance.now();
+        }}
+        onPointerUp={(e) => {
+          const d = drag.current;
+          drag.current = null;
+          touched.current = performance.now();
+          if (!d || d.moved) return;
+          const car = document.elementsFromPoint(e.clientX, e.clientY).map((n) => n.closest<HTMLElement>("[data-box]")).find(Boolean);
+          if (car && st) onBox(Number(car.dataset.box));
+        }}
+        onPointerCancel={() => { drag.current = null; }}
+      >
+        <div className={s.rail} /><div className={cx("haze", "top")} /><div className={cx("haze", "bot")} />
+        <span ref={peekRef} className={cx("peek", "num")} />
+        {cars.map((c) => (
+          <div key={c.box} data-box={c.box} className={c.cls}>
+            <span className={cx("tag", "num")}>{c.label}</span>
+            <div className={s.bin}>
+              <div className={s.cell}><i className={s.lx} /></div><div className={s.cell}><i className={s.lx} /></div>
+              {c.name && <em>{c.name}</em>}
+            </div>
+            <div className={s.axle}><i data-wheel /><i data-wheel /></div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}

@@ -142,17 +142,47 @@ Tôi (Claude) tự quyết, người dùng chưa xác nhận: kiện lô ngoại
 - Đã chạy thử trên Postgres nhúng (PGlite, bảng giả, hàm submit + sync thật): chạy migration 2 lần, quét 2 người, ngoại lệ, tự gửi, chia kiện
   chưa gửi / đã gửi, ca đã phê duyệt chặn + hoàn tác, gửi trùng, tắt lò, RLS. CHƯA thử trên DB thật (trigger thật của `lots`…).
 
-## 4. Sau Bước 3
-Bước 4 migration (bảng `dryer_line_configs`, `dryer_sessions`, `dryer_events` insert-only, `dryer_box_qc`, `dryer_gates`, cột nháp /
-giao dịch, RPC; `submit_confirm_draft_batch` chép từ `20261270_fixes_after_test_f09.sql`) → Bước 5 màn Lò sấy trong
-`product/confirm/` → Bước 6 F05 + F13 PDF + bản cứng + Phiếu hệ thống ISO → Bước 7 tài liệu + test tay + gộp main.
+## 3e. Bước 5 — màn Lò sấy (ĐÃ CODE 2026-12-24, chờ test tay)
+Tất cả trong `src/app/dashboard/product/confirm/`:
+- `dryer-actions.ts` (máy chủ): `syncDryer`, `startDryer`, `runDryerOp`, `loadDryerBrief`. Client chỉ gửi "ý định" (`DryerOp`), máy chủ tính lại bằng
+  `src/lib/dryer/ops.ts` trên dữ liệu mới nhất. Mỗi lần gọi còn: nhận nháp Mủ tạp cùng ca (mọi người quét), theo thời gian sấy của Kiểm soát
+  quá trình, tự gửi kiện đủ điều kiện (kiện lỗi hiện câu lỗi ngay trên kiện, không giữ kiện khác).
+- `dryer/use-dryer.ts` + `src/lib/dryer/queue-store.ts`: bấm là áp ngay trên máy; mất mạng giữ ở IndexedDB, có mạng gửi lại theo giờ bấm; bù giờ máy
+  chủ; đồng bộ 20 giây. Bắt đầu lò và "Lô khác" cần có mạng.
+- `dryer/dryer-view.tsx` · `oven.tsx` · `sheets.tsx` · `ui.tsx` · `i18n.ts` (Khmer máy dịch) · `dryer.module.css`.
+- `page.tsx`: nút "🔥 Lò sấy" ở Hub; quét từ lò mở đúng form Lưu tạm rồi quay lại lò; chốt ca ở lò xong về Hub mở phần phiếu F09 của ca vừa đóng;
+  Kết thúc ca ở Hub (Mủ tạp, lò đang chạy đúng ca + ngày) ⇒ chuyển sang màn lò chốt thùng trước.
+- `actions.ts`: `loadDrafts` + `submitConfirmDraftBatch` bỏ nháp đã vào lò; `saveDraftKien` — ca đêm quét sau 05:00 mà lò còn chạy ca đó ⇒ lấy
+  ngày SX của ca ở lò (không nhảy ngày mới, không bị chặn "chưa điểm danh").
+- ⚠️ Production phải chạy `20261280_dryer_f05.sql` TRƯỚC deploy (thiếu cột `dryer_session_id` ⇒ "Đang chờ gửi" lỗi).
+- Đã kiểm: engine 28 ca, `tsc`, `eslint`, bấm tự động trên Edge với máy chủ giả lập (bắt đầu, KT, thùng, lô khác, dừng / chạy tiếp, mất mạng, ngưng
+  lùi, kết thúc ca, thiếu kiện, tắt lò, Khmer, 360 px), các truy vấn đọc trên DB thật. CHƯA kiểm: ghi thật vào DB, luồng qua camera quét QR.
+
+### Test tay Bước 5
+⚠️ Localhost dùng CHUNG DB thật: lò chạy Ca X sẽ kéo mọi kiện Mủ tạp đang "Lưu tạm" của Ca X vào lò. Test lúc không ai quét Mủ tạp, tốt nhất chọn
+Ca C; dùng lô thử rồi xoá giao dịch sau.
+| # | Thao tác | Mong đợi |
+|---|---|---|
+| 1 | Hub → 🔥 Lò sấy → CHẠY → giữ mặc định → CHẠY | Lò trôi, đếm ngược tới giờ ra #01; về Hub thấy nhãn "Ca … đang chạy" |
+| 2 | Nút QR → quét tem → Lưu tạm | Quay lại lò, kiện hiện với các chip thùng; Hub "Đang chờ gửi" KHÔNG có kiện này |
+| 3 | Người thứ 2 quét + Lưu tạm từ Hub, cùng ca | ≤ 20 giây kiện hiện ở lò của người 1 |
+| 4 | Chạm chip thùng → bớt bành, "→ kiện", −/+, chạm Fe → LƯU | Chip đổi ngay; mở lại đúng số đã lưu |
+| 5 | Trong tấm Thùng → Lô khác → quét tem lô khác → Lưu tạm | Form sẵn 1 bành; quay lại thùng thấy vạch tím 1 bành |
+| 6 | Kiện đầu lô ra hết → KIỂM TRA → XONG; chờ thùng kế ra | Kiện có ✓, có trong Lịch sử ca với giờ ra lò |
+| 7 | DỪNG → Hư máy → tìm "mcc 2" → LƯU → CHẠY TIẾP | Giờ các thùng sau lùi đúng số phút dừng |
+| 8 | Tắt Wi-Fi → DỪNG / chọn lý do / CHẠY TIẾP → bật lại | Dải "Mất mạng · N thao tác chờ gửi" rồi tự hết |
+| 9 | Ca ▾ → chọn thùng cuối, bớt bành → KẾT THÚC CA | Về Hub, đúng ngày + ca vừa đóng, hộp Kết thúc ca mở; phiếu F09 có phần kiện chia |
+| 10 | Mở lại lò | Ca sau đang chạy, đếm từ #01, kiện chia dở cần KT thiết bị |
+| 11 | Ca ▾ → Tắt lò (hết mùa) 2 lần | Lò tắt; lần CHẠY sau tự chọn "Lò trống" |
+
+## 4. Còn lại
+Bước 6: PDF F05 (NMCB-QT01-F05) + F13 từ `dryer_shifts.f05 / f13`, bản cứng, Phiếu hệ thống ISO → Bước 7 tài liệu + test tay + gộp main.
+Chưa có màn Cài đặt cho `dryer_line_configs` (đang dùng `DEFAULT_DRYER_CONFIG`).
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (nhất là mục 2, 3b, 3c, 3d) và mục "Bước 5" của file kế hoạch tổng. Đang ở nhánh
-> `feature/f05-lo-say`; migration `20261280_dryer_f05.sql` tôi đã chạy trên localhost (nếu chưa thì nhắc tôi). Làm **Bước 5**: server action lò sấy
-> (đọc phiên → engine `pacing.ts` → `buildCommit` → RPC `dryer_commit`) + màn Lò sấy trong `product/confirm/` theo bản mẫu
-> `ui-prototypes/dryer-realtime-sim/index.html`. Thêm vào bản mẫu: tấm Thùng gán được bành cho kiện khác / lô ngoại lệ. Công nhân ít thao tác,
-> không hỏi thêm gì ngoài những gì đã có. Trình tôi wireframe tấm Thùng mới trước khi code. Không `npm run build`.
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 2, 3b–3e) và mục "Bước 6" của file kế hoạch tổng. Nhánh `feature/f05-lo-say`.
+> Kết quả test tay Bước 5: … (ghi PASS / lỗi). Sửa lỗi trước, rồi làm **Bước 6**: PDF F05 + F13 (dựng từ `dryer_shifts`, F13 song ngữ Khmer – Việt), bản cứng
+> có dấu bảo chứng, đẩy sang Phiếu hệ thống ISO như F09. Gửi tôi PDF mẫu trước khi gắn. Không `npm run build`.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
 Chạy: `npx serve ui-prototypes/dryer-realtime-sim` → điện thoại cùng Wi-Fi mở `http://<IP máy>:3000`. ⚙ chỉnh tốc độ ×60 / ×300,

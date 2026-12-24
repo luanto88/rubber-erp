@@ -1,0 +1,141 @@
+/**
+ * Thao tác của trực ca trên màn Lò sấy. Thuần: điện thoại áp ngay để màn hình phản hồi tức thì (kể cả mất mạng), máy chủ
+ * áp lại đúng hàm này trên dữ liệu mới nhất rồi mới ghi DB — kết quả máy chủ là kết quả đúng.
+ */
+import {
+  applyEndShift, canDeleteKien, canEditQc, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop,
+  previousShift, resume, setBoxCap, setBoxKiens, setStopReason, stopNow,
+  type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerStopReason, type F05Row, type F13Row,
+} from "./pacing"
+import type { DryerEventKind, DryerSnapshot } from "./commit"
+
+export type DryerOp =
+  | { t: "stop" }
+  | { t: "stop_reason"; reason: DryerStopReason; assetId: string | null; assetName: string | null; note: string }
+  | { t: "resume" }
+  | { t: "late_stop"; box: number }
+  /** LƯU tấm Thùng: chỉ gửi phần có đổi */
+  | { t: "box"; box: number; cap?: number; parts?: { id: string; banh: number }[]; qc?: BoxQc }
+  | { t: "gate"; kienId: string; gate: Omit<DryerGate, "lo" | "kien" | "shiftIdx" | "at"> }
+  | { t: "delete_kien"; id: string }
+  /** Kiện lô ngoại lệ vừa quét (id nháp) nhận `banh` bành của thùng */
+  | { t: "manual"; id: string; box: number }
+  | { t: "end_shift"; cut: number; banh: number; nextCa: string | null; confirmMissing: boolean }
+  | { t: "change_dry"; dryMs: number }
+
+export type DryerOpContext = {
+  cfg: DryerConfig
+  qc: Record<number, BoxQc>
+  /** KT thiết bị của ca đang chạy */
+  gates: DryerGate[]
+  /** Máy chủ nạp: nháp chưa vào lò (cho thao tác `manual`) */
+  drafts?: Record<string, Pick<DryerKien, "lo" | "kien" | "banh">>
+}
+
+export type DryerOpResult =
+  | {
+      ok: true
+      kind: DryerEventKind
+      after: DryerSnapshot
+      qc: (BoxQc & { box: number })[]
+      gates: (DryerGate & { id: string })[]
+      shift: { shiftIdx: number; ca: string; base: number; to: number; f05: F05Row[]; f13: F13Row[] } | null
+      close: boolean
+    }
+  | { ok: false; error: string }
+
+const no = (error: string): DryerOpResult => ({ ok: false, error })
+
+export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now: number): DryerOpResult {
+  const { st, kiens } = s
+  const { cfg } = ctx
+  const done = (kind: DryerEventKind, after: Partial<DryerSnapshot>, extra: Partial<Extract<DryerOpResult, { ok: true }>> = {}): DryerOpResult =>
+    ({ ok: true, kind, after: { st, kiens, ...after }, qc: [], gates: [], shift: null, close: false, ...extra })
+
+  switch (op.t) {
+    case "stop": {
+      const r = stopNow(st, now)
+      return r.ok ? done("stop", { st: r.st }) : r
+    }
+    case "stop_reason": {
+      const r = setStopReason(st, { reason: op.reason, assetId: op.assetId, assetName: op.assetName, note: op.note.trim() })
+      return r.ok ? done("stop_reason", { st: r.st }) : r
+    }
+    case "resume": {
+      const r = resume(st, kiens, cfg, now)
+      return r.ok ? done("resume", { st: r.st, kiens: r.kiens }) : r
+    }
+    case "late_stop": {
+      const r = lateStop(st, kiens, cfg, op.box, now)
+      return r.ok ? done("late_stop", { st: r.st }) : r
+    }
+    case "box": {
+      let cur: DryerSnapshot = s
+      if (op.cap != null && op.cap !== capOf(st, cfg, op.box)) {
+        const r = setBoxCap(cur.st, cur.kiens, cfg, op.box, op.cap, now)
+        if (!r.ok) return r
+        cur = { ...cur, st: r.st }
+      }
+      if (op.parts) {
+        const r = setBoxKiens(cur.st, cur.kiens, cfg, op.box, op.parts, now)
+        if (!r.ok) return r
+        cur = { st: r.st, kiens: r.kiens }
+      }
+      if (op.qc && !canEditQc(op.box, st, now)) return no("Thùng chưa ra lò hoặc thuộc ca đã kết thúc.")
+      return done(op.parts ? "set_kiens" : op.cap != null ? "set_cap" : "qc", cur, { qc: op.qc ? [{ ...op.qc, box: op.box }] : [] })
+    }
+    case "gate": {
+      const i = kiens.findIndex((k) => k.id === op.kienId)
+      if (i < 0 || kienState(i, kiens, st, cfg, now) !== "gate") return no("Kiện này không còn chờ KT thiết bị.")
+      const k = kiens[i]
+      return done(
+        "gate",
+        { kiens: kiens.map((x) => (x === k ? { ...x, gateAt: now } : x)) },
+        { gates: [{ ...op.gate, id: k.id, lo: k.lo, kien: k.kien, shiftIdx: k.shiftIdx, at: now }] },
+      )
+    }
+    case "delete_kien": {
+      const i = kiens.findIndex((k) => k.id === op.id)
+      if (i < 0) return no("Kiện không còn ở lò.")
+      if (!canDeleteKien(i, kiens, st, cfg, now)) return no("Kiện đã có bành ra lò, không xoá được.")
+      const pins = Object.fromEntries(Object.entries(st.pins).map(([b, l]) => [b, l.filter((p) => p.id !== op.id)]))
+      return done("delete_kien", { st: { ...st, pins }, kiens: kiens.filter((k) => k.id !== op.id) })
+    }
+    case "manual": {
+      const had = kiens.find((k) => k.id === op.id)
+      const d = ctx.drafts?.[op.id]
+      if (!had && !d) return no("Kiện lô khác chưa lưu xong — thử lại.")
+      if (had?.sentAt) return no("Kiện này đã gửi.")
+      const list: DryerKien[] = had
+        ? kiens.map((k) => (k === had ? { ...k, manual: true } : k))
+        : [...kiens, { id: op.id, ...d!, ca: st.ca, shiftIdx: st.shiftIdx, scanShiftIdx: st.shiftIdx, manual: true }]
+      const base = had ? { ...st, manualIds: [...(st.manualIds ?? []), op.id] } : st
+      const cap = capOf(st, cfg, op.box)
+      const take = Math.min(had?.banh ?? d!.banh, cap)
+      // Lấy bành từ kiện đang chiếm nhiều nhất trong thùng
+      const parts = kiensInBox(op.box, list, base, cfg).flatMap((p) => (p.id && p.id !== op.id ? [{ id: p.id, banh: p.banh }] : []))
+      let over = parts.reduce((n, p) => n + p.banh, 0) + take - cap
+      for (const p of [...parts].sort((a, b) => b.banh - a.banh)) {
+        const n = Math.min(p.banh, Math.max(0, over))
+        p.banh -= n
+        over -= n
+      }
+      const r = setBoxKiens(base, list, cfg, op.box, [...parts.filter((p) => p.banh > 0), { id: op.id, banh: take }], now)
+      return r.ok ? done("manual", { st: r.st, kiens: r.kiens }) : r
+    }
+    case "end_shift": {
+      const r = applyEndShift(st, kiens, cfg, { ...op, now })
+      if (!r.ok) return r
+      const sh = previousShift(r.st)!
+      return done("end_shift", { st: r.st, kiens: r.kiens }, {
+        kind: op.nextCa == null ? "close" : "end_shift",
+        close: op.nextCa == null,
+        shift: { ...sh, f05: f05Rows(r.st, r.kiens, cfg, ctx.qc, sh, now), f13: f13Rows(ctx.gates.filter((g) => g.shiftIdx === sh.shiftIdx), cfg) },
+      })
+    }
+    case "change_dry":
+      return op.dryMs > 0 ? done("change_dry", { st: changeDry(st, op.dryMs, now) }) : no("Thời gian sấy không hợp lệ.")
+  }
+}
+
+export const qcOf = (qc: Record<number, BoxQc>, box: number, cfg: DryerConfig): BoxQc => qc[box] ?? defaultQc(box, cfg)

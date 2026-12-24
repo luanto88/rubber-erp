@@ -1,0 +1,379 @@
+"use server";
+
+// Màn Lò sấy (Mủ tạp) — đọc phiên lò, chạy engine src/lib/dryer/*, ghi bằng RPC dryer_commit (migration 20261280).
+// Không tin client: thao tác gửi lên chỉ là "ý định" (DryerOp), máy chủ tự tính lại trên dữ liệu mới nhất.
+
+import { randomUUID } from "node:crypto";
+import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { assertProductAccess, PRODUCT_CREATE_PERMISSIONS } from "@/app/dashboard/product/confirm/report-access";
+import { markLotPredictionRealized } from "@/app/dashboard/product/predict/prediction-server";
+import { getLoaiBanhConfig } from "@/lib/product-lot-config";
+import { loadGradeConfigServer } from "@/lib/product-grade-server";
+import { loadLatestProcessParam } from "@/lib/process-latest";
+import { getFactoryProductionDayISO } from "@/lib/date-utils";
+import { fetchAllPaginated } from "@/lib/supabase-helpers";
+import { buildCommit, type DryerEventKind, type DryerSnapshot } from "@/lib/dryer/commit";
+import { applyOp, type DryerOp } from "@/lib/dryer/ops";
+import {
+  autoSend, checkStart, DEFAULT_DRYER_CONFIG, kienState, startEmptyState, startState,
+  type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState,
+} from "@/lib/dryer/pacing";
+
+const DAY_CHUYEN = "Mủ tạp";
+const MIN = 60_000;
+const DEFAULT_DRY_MIN = 9.5;
+/** Ca kết thúc sát 05:00 ⇒ ca sau vẫn thuộc ngày SX mới */
+const NEXT_SHIFT_DAY_LEAD_MS = 2 * 3600_000;
+/** Kiện ca sau quét trước lúc giao ca vẫn nhận */
+const EARLY_SCAN_MS = 3 * 3600_000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type DryerData = {
+  serverNow: number;
+  cfg: DryerConfig;
+  /** Chế độ sấy hiện hành (Kiểm soát quá trình) */
+  mode: { t1: number | null; t2: number | null; dryMs: number };
+  /** Ca A/B/C đang có người được phân công */
+  cas: string[];
+  assets: { id: string; ma: string; ten: string }[];
+  /** Từng chạy rồi tắt lò ⇒ lần chạy tới là lò trống */
+  hadSession: boolean;
+  session: null | {
+    id: string;
+    ngaySx: string;
+    st: DryerState;
+    kiens: DryerKien[];
+    csr: Record<string, string>;
+    qc: Record<number, BoxQc>;
+    gates: DryerGate[];
+    /** Kiện quét cho ca khác, chờ tới ca đó mới vào lò */
+    waitingOther: number;
+    sendErrors: Record<string, string>;
+  };
+};
+
+export type DryerResult = { ok: true; data: DryerData } | { ok: false; error: string; auth?: boolean; data?: DryerData };
+
+type Row = Record<string, unknown>;
+type DraftRow = {
+  id: string; ma_lo: string; kien: DryerKien["kien"]; so_banh: number; loai_csr: string; loai_banh: number;
+  ca: string; dryer_session_id: string | null;
+};
+type Ctx = {
+  fid: string;
+  userId: string;
+  data: DryerData;
+  version: number;
+  drafts: Map<string, DraftRow>;
+  maxPerKien: (k: DryerKien) => number;
+};
+
+class VersionError extends Error {}
+
+const ms = (v: unknown): number | null => (v ? Math.round(Date.parse(String(v))) : null);
+const stripYear = (maLo: string) => maLo.replace(/\/\d+$/, "");
+const num = (v: unknown) => Number(v);
+
+function check<T>(r: { data: T; error: { message: string } | null }): T {
+  if (r.error) throw new Error(r.error.message);
+  return r.data;
+}
+
+function toConfig(r: Row | null): DryerConfig {
+  if (!r) return DEFAULT_DRYER_CONFIG;
+  return {
+    soThung: num(r.so_thung), banhMacDinh: num(r.banh_mac_dinh), banhChuan: num(r.banh_chuan), banhMax: num(r.banh_max),
+    maxCho: num(r.max_cho), soHoc: num(r.so_hoc), loaiBanh: num(r.loai_banh), bocKg: num(r.boc_kg),
+    canDungSai: num(r.can_dung_sai), tempTol: num(r.temp_tol),
+    mc2: [num(r.mc2_min), num(r.mc2_max)], mc5: [num(r.mc5_min), num(r.mc5_max)],
+    mau: r.metal_samples as DryerConfig["mau"],
+  };
+}
+
+async function load(fid: string, userId: string): Promise<Ctx> {
+  const db = getSupabaseAdmin();
+  const [cfgR, sesR, oldR, asgR, assets, grade] = await Promise.all([
+    db.from("dryer_line_configs").select("*").eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).maybeSingle(),
+    db.from("dryer_sessions").select("id, version, state, ngay_sx, opened_at").eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN)
+      .eq("trang_thai", "dang_chay").maybeSingle(),
+    db.from("dryer_sessions").select("id").eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).eq("trang_thai", "da_dong").limit(1),
+    db.from("production_shift_assignments").select("ca").eq("factory_id", fid).eq("is_active", true).in("ca", ["A", "B", "C"]),
+    fetchAllPaginated<{ id: string; ma_tb: string; ten_tb: string }>((from, to) =>
+      db.from("maintenance_assets").select("id, ma_tb, ten_tb").eq("factory_id", fid).eq("bo_phan", DAY_CHUYEN).eq("trang_thai", "active")
+        .order("ma_tb").order("id").range(from, to)),
+    loadGradeConfigServer(fid),
+  ]);
+  const cfg = toConfig(check(cfgR) as Row | null);
+  const ses = check(sesR) as { id: string; version: number; state: DryerState; ngay_sx: string; opened_at: string } | null;
+  const drafts = new Map<string, DraftRow>();
+  let session: DryerData["session"] = null;
+
+  if (ses) {
+    const st = ses.state;
+    const keepFrom = Math.min(st.shiftIdx, ...st.closed.map((s) => s.shiftIdx));
+    const since = new Date((ms(await lastShiftEnd(ses.id)) ?? ms(ses.opened_at)!) - EARLY_SCAN_MS).toISOString();
+    const cols = "id, ma_lo, kien, so_banh, loai_csr, loai_banh, ca, dryer_session_id";
+    const [kR, qR, gR, inR, freeR] = await Promise.all([
+      db.from("dryer_kiens").select("*").eq("session_id", ses.id).gte("shift_idx", keepFrom).order("thu_tu").limit(1000),
+      db.from("dryer_box_qc").select("*").eq("session_id", ses.id).gt("box", st.originBox).limit(1000),
+      db.from("dryer_gates").select("data").eq("session_id", ses.id).gte("shift_idx", st.shiftIdx - 1).order("checked_at").limit(500),
+      db.from("product_confirm_drafts").select(cols).eq("dryer_session_id", ses.id).limit(500),
+      db.from("product_confirm_drafts").select(cols).eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).is("dryer_session_id", null)
+        .gte("created_at", since).order("created_at").order("id").limit(200),
+    ]);
+    const inOven = check(inR) as DraftRow[];
+    const free = check(freeR) as DraftRow[];
+    for (const d of [...inOven, ...free]) drafts.set(d.id, d);
+    const pinned = new Set(Object.values(st.pins).flat().map((p) => p.id));
+    const manual = new Set(st.manualIds ?? []);
+    session = {
+      id: ses.id,
+      ngaySx: ses.ngay_sx,
+      st,
+      kiens: (check(kR) as Row[])
+        .filter((r) => num(r.shift_idx) >= st.shiftIdx || pinned.has(String(r.id)))
+        .map((r) => ({
+          id: String(r.id), lo: String(r.lo), kien: r.kien as DryerKien["kien"], banh: num(r.banh), ca: String(r.ca),
+          shiftIdx: num(r.shift_idx), scanShiftIdx: num(r.scan_shift_idx),
+          gateAt: ms(r.gate_at), sentAt: ms(r.sent_at), sentExit: ms(r.sent_exit),
+          part: !!r.part, cont: !!r.cont, reCa: !!r.re_ca, manual: !!r.manual || manual.has(String(r.id)),
+        })),
+      csr: Object.fromEntries(inOven.map((d) => [d.id, d.loai_csr])),
+      qc: Object.fromEntries((check(qR) as Row[]).map((r) => [num(r.box), {
+        cut: !!r.cut_ok, cutN: num(r.cut_n), kg: num(r.reweigh_kg), fe: !!r.fe_ok, nonfe: !!r.nonfe_ok, sus: !!r.sus_ok, metN: num(r.metal_n),
+      }])),
+      gates: (check(gR) as { data: DryerGate }[]).map((g) => g.data),
+      waitingOther: free.filter((d) => d.ca !== st.ca).length,
+      sendErrors: {},
+    };
+  }
+
+  const lastCsr = [...(session?.kiens ?? [])].reverse().map((k) => !k.manual && drafts.get(k.id)?.loai_csr).find(Boolean) || null;
+  const p = await loadLatestProcessParam(db, fid, DAY_CHUYEN, lastCsr);
+  return {
+    fid,
+    userId,
+    version: ses?.version ?? 0,
+    drafts,
+    maxPerKien: (k) => {
+      const d = drafts.get(k.id);
+      if (!d) throw new Error(`Không còn nháp của kiện ${k.lo}-${k.kien}.`);
+      return getLoaiBanhConfig(d.loai_csr, Number(d.loai_banh), grade).max_per_kien;
+    },
+    data: {
+      serverNow: Date.now(),
+      cfg,
+      mode: { t1: p?.nhiet_do_dau_1 ?? null, t2: p?.nhiet_do_dau_2 ?? null, dryMs: Math.round((p?.thoi_gian_say || DEFAULT_DRY_MIN) * MIN) },
+      cas: [...new Set((check(asgR) as { ca: string }[]).map((r) => r.ca))].sort(),
+      assets: assets.map((a) => ({ id: a.id, ma: a.ma_tb, ten: a.ten_tb })),
+      hadSession: (check(oldR) as unknown[]).length > 0,
+      session,
+    },
+  };
+}
+
+async function lastShiftEnd(sessionId: string): Promise<string | null> {
+  const r = await getSupabaseAdmin().from("dryer_shifts").select("closed_at").eq("session_id", sessionId)
+    .order("shift_idx", { ascending: false }).limit(1);
+  return (check(r) as { closed_at: string }[])[0]?.closed_at ?? null;
+}
+
+/** Ghi 1 bước (trước → sau) và cập nhật ctx theo kết quả. */
+async function write(
+  ctx: Ctx,
+  after: DryerSnapshot,
+  p: Pick<Parameters<typeof buildCommit>[0], "kind" | "clientId" | "clientAt" | "detail" | "qc" | "gates" | "shift" | "close" | "nextNgaySx">,
+): Promise<void> {
+  const s = ctx.data.session!;
+  const { commit, after: light } = buildCommit({
+    before: { st: s.st, kiens: s.kiens }, after, cfg: ctx.data.cfg, ngaySx: s.ngaySx, newId: randomUUID, maxPerKien: ctx.maxPerKien, ...p,
+  });
+  const { data, error } = await getSupabaseAdmin().rpc("dryer_commit", {
+    p_session_id: s.id, p_version: ctx.version, p_actor: ctx.userId, p: commit,
+  });
+  if (error) {
+    if (error.message.includes("DRYER_VERSION")) throw new VersionError(error.message);
+    throw new Error(error.message);
+  }
+  const r = data as { version: number; sent: { maLo: string; lotId: string; loaiCsr: string | null; isNewLot: boolean }[] };
+  ctx.version = r.version;
+  Object.assign(s, { st: light.st, kiens: light.kiens, ngaySx: commit.ngaySx });
+  // Phần kiện vừa chia là nháp mới, cùng chủng loại với kiện gốc
+  for (const x of commit.sends) {
+    const d = ctx.drafts.get(x.id);
+    if (x.restId && d) {
+      ctx.drafts.set(x.restId, { ...d, id: x.restId });
+      s.csr[x.restId] = d.loai_csr;
+    }
+  }
+  await Promise.allSettled(r.sent.filter((x) => x.isNewLot).map((x) => markLotPredictionRealized(ctx.fid, x.maLo, x.lotId, x.loaiCsr)));
+}
+
+/** Tự gửi các kiện đã đủ điều kiện tại `at`. Kiện lỗi (vd ngăn vượt 110%) không giữ các kiện khác lại. */
+async function sendReady(ctx: Ctx, at: number): Promise<void> {
+  const s = ctx.data.session!;
+  const ready = s.kiens.filter((_, i) => kienState(i, s.kiens, s.st, ctx.data.cfg, at) === "ready");
+  for (const k of ready) {
+    try {
+      const r = autoSend(s.kiens, s.st, ctx.data.cfg, at, new Set([k.id]));
+      if (r.sent.length) await write(ctx, r, { kind: "auto_send", clientId: randomUUID(), clientAt: at });
+      delete s.sendErrors[k.id];
+    } catch (e) {
+      if (e instanceof VersionError) throw e;
+      s.sendErrors[k.id] = e instanceof Error ? e.message : "Không gửi được kiện.";
+    }
+  }
+}
+
+/** Kiện "Lưu tạm" của ca đang chạy tự vào hàng chờ lò, theo thứ tự quét, bất kể ai quét. */
+async function attachScanned(ctx: Ctx): Promise<void> {
+  const s = ctx.data.session!;
+  const known = new Set(s.kiens.map((k) => k.id));
+  const fresh = [...ctx.drafts.values()].filter((d) => !d.dryer_session_id && d.ca === s.st.ca && !known.has(d.id));
+  if (!fresh.length) return;
+  const add: DryerKien[] = fresh.map((d) => ({
+    id: d.id, lo: stripYear(d.ma_lo), kien: d.kien, banh: Number(d.so_banh), ca: s.st.ca, shiftIdx: s.st.shiftIdx, scanShiftIdx: s.st.shiftIdx,
+  }));
+  await write(ctx, { st: s.st, kiens: [...s.kiens, ...add] }, { kind: "scan", clientId: randomUUID(), clientAt: Date.now() });
+  for (const d of fresh) {
+    d.dryer_session_id = s.id;
+    s.csr[d.id] = d.loai_csr;
+  }
+}
+
+/** Kiểm soát quá trình vừa đổi thời gian sấy ⇒ lò đổi tốc độ theo, không hỏi trực ca. */
+async function followMode(ctx: Ctx): Promise<void> {
+  const s = ctx.data.session!;
+  const cur = [...s.st.dry].sort((a, b) => a.from - b.from).pop()!.dryMs;
+  if (cur === ctx.data.mode.dryMs) return;
+  const now = Date.now();
+  const r = applyOp({ st: s.st, kiens: s.kiens }, { t: "change_dry", dryMs: ctx.data.mode.dryMs }, { cfg: ctx.data.cfg, qc: s.qc, gates: s.gates }, now);
+  if (r.ok) await write(ctx, r.after, { kind: r.kind, clientId: randomUUID(), clientAt: now, detail: { tu: cur, sang: ctx.data.mode.dryMs } });
+}
+
+async function settle(ctx: Ctx): Promise<void> {
+  if (!ctx.data.session) return;
+  await attachScanned(ctx);
+  await followMode(ctx);
+  await sendReady(ctx, Date.now());
+}
+
+/** Người khác ghi xen vào ⇒ tải lại, tính lại. */
+async function withRetry(fid: string, userId: string, fn: (ctx: Ctx) => Promise<void>): Promise<DryerData> {
+  for (let i = 0; ; i++) {
+    const ctx = await load(fid, userId);
+    try {
+      await fn(ctx);
+      return { ...ctx.data, serverNow: Date.now() };
+    } catch (e) {
+      if (!(e instanceof VersionError) || i >= 3) throw e;
+    }
+  }
+}
+
+async function guard(token: string | null, fid: string, fn: (userId: string) => Promise<DryerData>): Promise<DryerResult> {
+  let userId: string;
+  try {
+    userId = await assertProductAccess(token, fid, PRODUCT_CREATE_PERMISSIONS, "vận hành lò sấy");
+  } catch (e) {
+    return { ok: false, auth: true, error: e instanceof Error ? e.message : "Phiên đăng nhập không hợp lệ." };
+  }
+  try {
+    return { ok: true, data: await fn(userId) };
+  } catch (e) {
+    const error = e instanceof VersionError ? "Nhiều người đang thao tác cùng lúc, thử lại." : e instanceof Error ? e.message : "Lỗi không xác định.";
+    // Trả kèm trạng thái đúng để điện thoại bỏ phần đã áp tạm
+    const data = await load(fid, userId).then((c) => c.data).catch(() => undefined);
+    return { ok: false, error, data };
+  }
+}
+
+/** Đọc trạng thái lò; nhân tiện nhận kiện mới quét + tự gửi kiện đã đủ. */
+export async function syncDryer(token: string | null, factoryId: string): Promise<DryerResult> {
+  return guard(token, factoryId, (uid) => withRetry(factoryId, uid, settle));
+}
+
+export async function startDryer(
+  token: string | null,
+  factoryId: string,
+  p: { clientId: string; clientAt: number; ca: string; empty: boolean; prevCa: string; at: number },
+): Promise<DryerResult> {
+  return guard(token, factoryId, async (uid) => {
+    if (!UUID_RE.test(p.clientId)) throw new Error("Yêu cầu không hợp lệ.");
+    if (!["A", "B", "C"].includes(p.ca)) throw new Error("Chọn ca.");
+    const { data } = await load(factoryId, uid);
+    if (data.session) throw new Error("Lò đang chạy.");
+    if (!Number.isFinite(p.at) || Math.abs(p.at - Date.now()) > 12 * 3600_000) throw new Error("Giờ chạy lò không hợp lệ.");
+    const dryMs = data.mode.dryMs;
+    if (!p.empty) {
+      if (p.prevCa === p.ca) throw new Error("Ca trước phải khác ca đang chạy.");
+      const c = checkStart({ firstExit: p.at });
+      if (!c.ok) throw new Error(c.error);
+    }
+    const st = p.empty
+      ? startEmptyState({ loadAt: p.at, dryMs, ca: p.ca }, data.cfg)
+      : startState({ firstExit: p.at, dryMs, ca: p.ca, prevCa: p.prevCa });
+    const { error } = await getSupabaseAdmin().rpc("dryer_open", {
+      p_factory_id: factoryId, p_day_chuyen: DAY_CHUYEN, p_actor: uid, p_state: st,
+      p_ngay_sx: getFactoryProductionDayISO(new Date()), p_client_id: p.clientId, p_client_at: new Date(p.clientAt).toISOString(),
+    });
+    if (error) throw new Error(error.message);
+    return withRetry(factoryId, uid, settle);
+  });
+}
+
+/** Chạy 1 thao tác. `clientAt` = lúc bấm (đã bù lệch giờ); gửi lại cùng `clientId` không ghi 2 lần. */
+export async function runDryerOp(
+  token: string | null,
+  factoryId: string,
+  p: { sessionId: string; clientId: string; clientAt: number; op: DryerOp },
+): Promise<DryerResult> {
+  return guard(token, factoryId, async (uid) => {
+    if (!UUID_RE.test(p.clientId) || !Number.isFinite(p.clientAt)) throw new Error("Yêu cầu không hợp lệ.");
+    const at = Math.min(p.clientAt, Date.now());
+    if (p.clientAt > Date.now() + MIN) throw new Error("Giờ thao tác ở tương lai — kiểm tra đồng hồ thiết bị.");
+    return withRetry(factoryId, uid, async (ctx) => {
+      const s = ctx.data.session;
+      const seen = check(await getSupabaseAdmin().from("dryer_events").select("id").eq("session_id", p.sessionId).eq("client_id", p.clientId).limit(1));
+      if ((seen as unknown[]).length) return settle(ctx);
+      if (!s || s.id !== p.sessionId) throw new Error("Phiên lò này đã tắt.");
+
+      // Kiện đã đủ điều kiện TRƯỚC lúc bấm phải gửi trước (vd rồi mới kết thúc ca)
+      if (p.op.t !== "manual") await attachScanned(ctx);
+      await sendReady(ctx, at);
+      const drafts = Object.fromEntries([...ctx.drafts.values()].filter((d) => !d.dryer_session_id)
+        .map((d) => [d.id, { lo: stripYear(d.ma_lo), kien: d.kien, banh: Number(d.so_banh) }]));
+      const r = applyOp({ st: s.st, kiens: s.kiens }, p.op, { cfg: ctx.data.cfg, qc: s.qc, gates: s.gates, drafts }, at);
+      if (!r.ok) throw new Error(r.error);
+      const nextNgaySx = r.shift ? getFactoryProductionDayISO(new Date(at + NEXT_SHIFT_DAY_LEAD_MS)) : undefined;
+      await write(ctx, r.after, {
+        kind: r.kind as DryerEventKind, clientId: p.clientId, clientAt: at, detail: { ...p.op },
+        qc: r.qc, gates: r.gates, shift: r.shift, close: r.close, nextNgaySx,
+      });
+      if (r.close) {
+        ctx.data.session = null;
+        ctx.data.hadSession = true;
+        return;
+      }
+      for (const q of r.qc) s.qc[q.box] = q;
+      s.gates.push(...r.gates);
+      if (p.op.t === "manual") {
+        const d = ctx.drafts.get(p.op.id);
+        if (d) {
+          d.dryer_session_id = s.id;
+          s.csr[d.id] = d.loai_csr;
+        }
+      }
+      await settle(ctx);
+    });
+  });
+}
+
+/** Hub: lò có đang chạy không, ca nào. */
+export async function loadDryerBrief(token: string | null, factoryId: string): Promise<{ ca: string; ngaySx: string } | null> {
+  await assertProductAccess(token, factoryId, PRODUCT_CREATE_PERMISSIONS, "xem lò sấy");
+  const r = await getSupabaseAdmin().from("dryer_sessions").select("state, ngay_sx").eq("factory_id", factoryId)
+    .eq("day_chuyen", DAY_CHUYEN).eq("trang_thai", "dang_chay").maybeSingle();
+  const s = check(r) as { state: DryerState; ngay_sx: string } | null;
+  return s ? { ca: s.state.ca, ngaySx: s.ngay_sx } : null;
+}

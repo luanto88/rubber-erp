@@ -55,6 +55,8 @@ export type DryerStop = {
   to: number | null
   reason: DryerStopReason | null
   assetId?: string | null
+  /** Bản chụp "Mã - Tên" thiết bị hư, in F05 */
+  assetName?: string | null
   note?: string
   atBox?: number | null
   late?: boolean
@@ -89,6 +91,8 @@ export type DryerState = {
   /** Ca đã nạp thùng TRƯỚC khi phiên lò này chạy; null = lò rỗng, không có ca trước */
   prevCa: string | null
   splits: DryerSplit[]
+  /** Kiện đã vào lò như kiện thường rồi mới được chỉ định là lô ngoại lệ (cột manual trong DB chỉ ghi lúc thêm) */
+  manualIds?: string[]
   /** Thùng ⇒ các phần đã ghim (trực ca chọn, kiện đã gửi, ca đã đóng); phần còn lại tự xếp */
   pins: Record<number, DryerPin[]>
   closed: DryerShift[]
@@ -424,15 +428,15 @@ function retime(kiens: DryerKien[], st: DryerState, cfg: DryerConfig, now: numbe
   return { kiens: out, retimed }
 }
 
-/** Gửi mọi kiện đã sẵn sàng. `sent` = các kiện vừa gửi kèm giờ ra lò (⇒ quet_luc). */
-export function autoSend(kiens: DryerKien[], st: DryerState, cfg: DryerConfig, now: number) {
+/** Gửi mọi kiện đã sẵn sàng (hoặc chỉ các kiện `only`). `sent` = các kiện vừa gửi kèm giờ ra lò (⇒ quet_luc). */
+export function autoSend(kiens: DryerKien[], st: DryerState, cfg: DryerConfig, now: number, only?: Set<string>) {
   const A = allocate(kiens, st, cfg)
   const need = needsGate(kiens)
   const ex = exitedCount(st, now)
   const sent: { id: string; exitAt: number }[] = []
   const next = kiens.map((k, i) => {
     const last = doneBox(k, A[i])
-    if (stateOf(k, need[i], last, ex, st.lockTo) !== "ready") return k
+    if ((only && !only.has(k.id)) || stateOf(k, need[i], last, ex, st.lockTo) !== "ready") return k
     const at = exitAt(st, last, now)
     sent.push({ id: k.id, exitAt: at })
     return { ...k, sentAt: now, sentExit: at }
@@ -544,7 +548,7 @@ export function stopNow(st: DryerState, now: number): { ok: true; st: DryerState
 
 /** Ghi lý do cho lần dừng đang mở. */
 export function setStopReason(
-  st: DryerState, r: Pick<DryerStop, "reason" | "assetId" | "note">,
+  st: DryerState, r: Pick<DryerStop, "reason" | "assetId" | "assetName" | "note">,
 ): { ok: true; st: DryerState } | Fail {
   if (!isStopped(st)) return fail("Lò không dừng.")
   const c = checkStopReason(r)

@@ -2264,6 +2264,20 @@ async function backdateError(
   return `Ngày sản xuất phải là ${vn(expected)} (ngày sản xuất hiện tại, đổi ngày lúc 05:00). Nhập bù ngày ${vn(ngaySx)} cần admin.`;
 }
 
+/** Ngày SX của ca đang chạy ở lò, khi nó là HÔM TRƯỚC của ngày trên form; ngoài ra null. */
+async function runningOvenDay(input: { factoryId: string; dayChuyen: string | null; ca: string; ngaySx: string }): Promise<string | null> {
+  if (input.dayChuyen !== "Mủ tạp") return null;
+  const { data } = await getSupabaseAdmin()
+    .from("dryer_sessions")
+    .select("ngay_sx, ca:state->>ca")
+    .eq("factory_id", input.factoryId)
+    .eq("day_chuyen", "Mủ tạp")
+    .eq("trang_thai", "dang_chay")
+    .maybeSingle();
+  if (!data || data.ca !== input.ca) return null;
+  return Date.parse(input.ngaySx) - Date.parse(data.ngay_sx) === 86_400_000 ? data.ngay_sx : null;
+}
+
 function draftScanTime(input: { savedOffline?: boolean; queuedAt?: string | null; ngaySx: string }): Date {
   if (trustOfflineFlag(input) && input.queuedAt) return new Date(Date.parse(input.queuedAt));
   return new Date();
@@ -2303,12 +2317,16 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
       }
     }
 
+    // Ca đêm quét sau 05:00 trong khi lò vẫn chạy ca đó ⇒ kiện thuộc ngày SX của ca ở lò, không nhảy sang ngày mới.
+    const ovenDay = await runningOvenDay(input);
+    if (ovenDay) input = { ...input, ngaySx: ovenDay };
+
     // Ca đã phê duyệt (khoá) ⇒ chặn ngay khi lưu tạm, không đợi tới lúc "Gửi tất cả" (admin vẫn qua).
     // Đặt SAU nhánh alreadySaved: nháp đã lưu trước khi khoá vẫn được xác nhận lại bình thường.
     await assertShiftNotLocked({ factoryId: input.factoryId, ngaySx: input.ngaySx, ca: input.ca, actorUserId: userId });
 
     // Đợt 2: chặn ngày SX lùi (chỉ admin nhập bù).
-    {
+    if (!ovenDay) {
       const err = await backdateError(input.factoryId, userId, input.ngaySx, draftScanTime(input));
       if (err) return { success: false, error: err };
     }
@@ -2637,6 +2655,7 @@ export async function loadDrafts(accessToken: string | null, factoryId: string):
     )
     .eq("factory_id", factoryId)
     .eq("created_by", userId)
+    .is("dryer_session_id", null) // kiện đã vào lò: màn Lò sấy tự gửi
     .order("created_at", { ascending: true });
   if (error && /ghi_chu_quet|is_tank_split/i.test(error.message)) {
     const legacy = await supabase
@@ -2646,6 +2665,7 @@ export async function loadDrafts(accessToken: string | null, factoryId: string):
       )
       .eq("factory_id", factoryId)
       .eq("created_by", userId)
+      .is("dryer_session_id", null)
       .order("created_at", { ascending: true });
     data = legacy.data as typeof data;
     error = legacy.error;
@@ -2966,7 +2986,8 @@ export async function submitConfirmDraftBatch(
       .select("id, ma_lo, loai_csr, loai_banh, is_new_lot")
       .in("id", draftIds)
       .eq("created_by", userId)
-      .eq("factory_id", factoryId);
+      .eq("factory_id", factoryId)
+      .is("dryer_session_id", null);
     if (draftError) return { success: false, error: draftError.message };
     if (!draftRows || draftRows.length !== draftIds.length) {
       return { success: false, error: "Một số nháp không còn tồn tại — vui lòng tải lại danh sách." };
