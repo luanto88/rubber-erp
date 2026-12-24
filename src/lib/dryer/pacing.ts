@@ -91,8 +91,6 @@ export type DryerState = {
   /** Ca đã nạp thùng TRƯỚC khi phiên lò này chạy; null = lò rỗng, không có ca trước */
   prevCa: string | null
   splits: DryerSplit[]
-  /** Kiện đã vào lò như kiện thường rồi mới được chỉ định là lô ngoại lệ (cột manual trong DB chỉ ghi lúc thêm) */
-  manualIds?: string[]
   /** Thùng ⇒ các phần đã ghim (trực ca chọn, kiện đã gửi, ca đã đóng); phần còn lại tự xếp */
   pins: Record<number, DryerPin[]>
   closed: DryerShift[]
@@ -122,7 +120,8 @@ export type DryerKien = {
   reCa?: boolean
 }
 
-export type BoxQc = { cut: boolean; cutN: number; kg: number; fe: boolean; nonfe: boolean; sus: boolean; metN: number }
+/** `kgManual`: trực ca đã chỉnh số cân; không có ⇒ `kg` chỉ là số điền sẵn */
+export type BoxQc = { cut: boolean; cutN: number; kg: number; kgManual?: boolean; fe: boolean; nonfe: boolean; sus: boolean; metN: number }
 
 export type DryerGate = {
   lo: string
@@ -645,7 +644,7 @@ export type EndShiftResult = {
 }
 
 /**
- * Kết thúc ca (lò không dừng): thùng cuối `cut`, ca này lấy `banh` bành trong thùng đó, phần còn lại là ca sau.
+ * Kết thúc ca (lò không dừng): thùng cuối `cut`, ca này lấy `banh` (≥ 1) bành trong thùng đó, phần còn lại là ca sau.
  * `nextCa: null` = TẮT LÒ hết mùa (đã ra hết thùng mủ): phần kiện chưa ra không giữ lại, mùa sau quét nối như lô dở dang.
  */
 export function applyEndShift(
@@ -654,7 +653,7 @@ export function applyEndShift(
 ): EndShiftResult | Fail {
   const cap = capOf(st, cfg, p.cut)
   if (p.cut <= st.lockTo || p.cut > exitedCount(st, p.now)) return fail("Thùng cuối của ca phải là thùng đã ra lò trong ca này.")
-  if (!Number.isInteger(p.banh) || p.banh < 0 || p.banh > cap) return fail(`Số bành phải từ 0 đến ${cap}.`)
+  if (!Number.isInteger(p.banh) || p.banh < 1 || p.banh > cap) return fail(`Số bành phải từ 1 đến ${cap}.`)
   if (p.nextCa === st.ca) return fail("Ca nhận phải khác ca đang kết thúc.")
   const plan = endShiftPlan(p.cut, p.banh, kiens, st, cfg, p.now)
   if (plan.gate.length) {
@@ -718,7 +717,7 @@ export function applyEndShift(
     shiftIdx,
     ca: nextCa,
     splits: [...st.splits, { box: p.cut, a: p.banh, b: cap - p.banh, shiftIdx: st.shiftIdx, caA: st.ca, caB: nextCa }],
-    closed: [...st.closed, { shiftIdx: st.shiftIdx, ca: st.ca, base: st.base, to: p.banh > 0 ? p.cut : p.cut - 1 }],
+    closed: [...st.closed, { shiftIdx: st.shiftIdx, ca: st.ca, base: st.base, to: p.cut }],
   }
   // Giờ ra lò của phần thuộc ca này = thùng cuối của CHÍNH phần đó
   const A = allocate(out, next, cfg)
@@ -837,7 +836,7 @@ export function f05Rows(
       banhThung: cap,
       soKiem: checkCount(cap),
       canLai: q.kg,
-      canDienSan: !qc[box],
+      canDienSan: !q.kgManual,
       canLech: reweighOff(q.kg, cfg),
       catLoi: q.cut ? 0 : q.cutN,
       klLoi: klMau.length ? q.metN : 0,

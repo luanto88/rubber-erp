@@ -34,6 +34,8 @@ export function Hold({ onStep, disabled, className, label, children }: {
     timer.current = null;
   };
   useEffect(() => end, []);
+  // Nút mờ đi giữa lúc đang giữ thì trình duyệt không báo nhả tay
+  useEffect(() => { if (disabled) end(); }, [disabled]);
   const loop = (wait: number) => {
     timer.current = setTimeout(() => {
       fn.current();
@@ -53,14 +55,14 @@ export function Hold({ onStep, disabled, className, label, children }: {
   );
 }
 
-export function Stepper({ value, bad, big, disabled, onStep }: {
-  value: ReactNode; bad?: boolean; big?: boolean; disabled?: boolean; onStep: (d: 1 | -1) => void;
+export function Stepper({ value, bad, big, disabled, noMinus, noPlus, onStep }: {
+  value: ReactNode; bad?: boolean; big?: boolean; disabled?: boolean; noMinus?: boolean; noPlus?: boolean; onStep: (d: 1 | -1) => void;
 }) {
   return (
     <span className={cx("stp", big && "big")}>
-      <Hold label="−" disabled={disabled} onStep={() => onStep(-1)}>−</Hold>
+      <Hold label="−" disabled={disabled || noMinus} onStep={() => onStep(-1)}>−</Hold>
       <b className={cx("num", bad && "bad")}>{value}</b>
-      <Hold label="+" disabled={disabled} onStep={() => onStep(1)}>+</Hold>
+      <Hold label="+" disabled={disabled || noPlus} onStep={() => onStep(1)}>+</Hold>
     </span>
   );
 }

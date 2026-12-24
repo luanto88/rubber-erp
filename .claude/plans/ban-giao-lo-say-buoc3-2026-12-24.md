@@ -158,6 +158,18 @@ Tất cả trong `src/app/dashboard/product/confirm/`:
 - Đã kiểm: engine 28 ca, `tsc`, `eslint`, bấm tự động trên Edge với máy chủ giả lập (bắt đầu, KT, thùng, lô khác, dừng / chạy tiếp, mất mạng, ngưng
   lùi, kết thúc ca, thiếu kiện, tắt lò, Khmer, 360 px), các truy vấn đọc trên DB thật. CHƯA kiểm: ghi thật vào DB, luồng qua camera quét QR.
 
+### Sửa sau rà soát (2026-12-24) — PHẢI chạy `20261281_dryer_fixes_after_review.sql` (sau 20261280) trước khi test tay
+Mọi `CREATE OR REPLACE dryer_commit` về sau chép từ 20261281.
+- Kết thúc ca: thùng cuối có 1…số bành thùng của ca này (0 ⇒ từ chối; muốn chốt trước #12 thì chọn trọn #11).
+- "Lô khác": nháp mang cờ `product_confirm_drafts.dryer_manual`, lò không tự nhận như kiện thường; lưu thẳng lên máy chủ, cần có mạng. Lưu
+  xong mà chưa gán được vào thùng ⇒ nháp nằm ở Hub "Đang chờ gửi", gửi / xoá được. Đã bỏ `manualIds`.
+- Kiện chia 2 ca: nắp chỉ ghi ở phần ca trước (tồn nắp vốn đếm theo kiện nên trước đó không bị đếm đôi, chỉ hiện 2 lần).
+- `BoxQc.kgManual` / `dryer_box_qc.reweigh_manual`: chỉ bật khi trực ca bấm −/+ ở Cân lại ⇒ F05 `canDienSan` đúng.
+- Tấm Thùng: −/+ bù trừ được với lô khác; nút không đổi được gì thì mờ. Bành cuối của lô khác chỉ bỏ ở chính dòng đó.
+- Mất mạng hiện ngay; Kết thúc ca / Tắt lò cần có mạng, rớt mạng giữa chừng ⇒ báo thử lại, không giữ hàng đợi. Ngừng tự đồng bộ khi ở màn quét.
+- Quét từ lò ra tem Mủ nước ⇒ báo lỗi + nút Quét QR lại. Lò trống đầu mùa: xe trống nét đứt chạy thật.
+- Nút Lò sấy ở Hub thu nhỏ với người có "Dây chuyền mặc định" = Mủ nước trong hồ sơ Nhân sự.
+
 ### Test tay Bước 5
 ⚠️ Localhost dùng CHUNG DB thật: lò chạy Ca X sẽ kéo mọi kiện Mủ tạp đang "Lưu tạm" của Ca X vào lò. Test lúc không ai quét Mủ tạp, tốt nhất chọn
 Ca C; dùng lô thử rồi xoá giao dịch sau.
@@ -167,10 +179,10 @@ Ca C; dùng lô thử rồi xoá giao dịch sau.
 | 2 | Nút QR → quét tem → Lưu tạm | Quay lại lò, kiện hiện với các chip thùng; Hub "Đang chờ gửi" KHÔNG có kiện này |
 | 3 | Người thứ 2 quét + Lưu tạm từ Hub, cùng ca | ≤ 20 giây kiện hiện ở lò của người 1 |
 | 4 | Chạm chip thùng → bớt bành, "→ kiện", −/+, chạm Fe → LƯU | Chip đổi ngay; mở lại đúng số đã lưu |
-| 5 | Trong tấm Thùng → Lô khác → quét tem lô khác → Lưu tạm | Form sẵn 1 bành; quay lại thùng thấy vạch tím 1 bành |
+| 5 | Trong tấm Thùng → Lô khác (điện thoại khác mở lò cùng lúc) → quét tem lô khác → Lưu tạm | Form sẵn 1 bành; quay lại thùng thấy vạch tím 1 bành |
 | 6 | Kiện đầu lô ra hết → KIỂM TRA → XONG; chờ thùng kế ra | Kiện có ✓, có trong Lịch sử ca với giờ ra lò |
 | 7 | DỪNG → Hư máy → tìm "mcc 2" → LƯU → CHẠY TIẾP | Giờ các thùng sau lùi đúng số phút dừng |
-| 8 | Tắt Wi-Fi → DỪNG / chọn lý do / CHẠY TIẾP → bật lại | Dải "Mất mạng · N thao tác chờ gửi" rồi tự hết |
+| 8 | Tắt Wi-Fi → DỪNG / chọn lý do / CHẠY TIẾP → bật lại | "Mất mạng" hiện ngay, Lô khác + Kết thúc ca mờ; dải "Mất mạng · N thao tác chờ gửi" rồi tự hết |
 | 9 | Ca ▾ → chọn thùng cuối, bớt bành → KẾT THÚC CA | Về Hub, đúng ngày + ca vừa đóng, hộp Kết thúc ca mở; phiếu F09 có phần kiện chia |
 | 10 | Mở lại lò | Ca sau đang chạy, đếm từ #01, kiện chia dở cần KT thiết bị |
 | 11 | Ca ▾ → Tắt lò (hết mùa) 2 lần | Lò tắt; lần CHẠY sau tự chọn "Lò trống" |

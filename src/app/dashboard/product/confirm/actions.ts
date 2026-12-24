@@ -2183,6 +2183,8 @@ export type SaveDraftKienInput = {
   ghiChuQuet?: string | null;
   /** true khi nháp là phần tách sang hồ thứ 2 của 1 kiện Mủ nước. */
   isTankSplit?: boolean;
+  /** Quét bằng nút "Lô khác" ở màn Lò sấy ⇒ lò không tự nhận như kiện thường. */
+  dryerManual?: boolean;
   /** GĐ3B: mã nắp của kiện (pallet cần nắp). Rỗng = không nắp. */
   nap?: string | null;
   /** Access token của phiên — server tự xác thực người lưu, không tin userId client gửi. */
@@ -2585,6 +2587,7 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
       chi_thi: input.chiThi,
       tham: input.tham,
       ghi_chu: ghiChuToSave,
+      ...(input.dryerManual ? { dryer_manual: true } : {}),
     };
 
     let { data, error } = await supabase

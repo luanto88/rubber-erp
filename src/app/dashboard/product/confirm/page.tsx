@@ -347,6 +347,7 @@ export default function ConfirmKienProductionPage() {
   const [dryerOpen, setDryerOpen] = useState(false);
   const [dryerTask, setDryerTask] = useState<DryerTask | null>(null);
   const [dryerBrief, setDryerBrief] = useState<{ ca: string; ngaySx: string } | null>(null);
+  const [latexOnly, setLatexOnly] = useState(false);
   const dryerScanRef = useRef<{ ca: string; box?: number } | null>(null);
   const openDryer = (task: DryerTask | null = null) => {
     setDryerTask(task);
@@ -561,7 +562,9 @@ export default function ConfirmKienProductionPage() {
     let alive = true;
     void (async () => {
       const brief = await loadDryerBrief((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
-      if (alive) setDryerBrief(brief);
+      if (!alive) return;
+      setDryerBrief(brief?.running ?? null);
+      if (brief) setLatexOnly(brief.latexOnly);
     })();
     return () => { alive = false; };
   }, [view, factoryId, isOnline, attTick]);
@@ -934,6 +937,11 @@ export default function ConfirmKienProductionPage() {
           fromPack = true;
         }
         if (!alive) return;
+        // Quét cho lò sấy Mủ tạp mà ra tem Mủ nước ⇒ báo ngay, không cho lưu
+        if (dryerScanRef.current && result.loaiCsr && (result.dayChuyen || dayChuyenForCsr(result.loaiCsr, grade)) !== "Mủ tạp") {
+          setLookupError(tt("dryerWrongLine", { lo: `${maLo} · ${result.loaiCsr}` }));
+          return;
+        }
         setLookup(result);
         setLookupFromPack(fromPack);
         if (
@@ -1178,6 +1186,12 @@ export default function ConfirmKienProductionPage() {
   // liên tục nhiều kiện rồi mới "Gửi tất cả" 1 lần từ Hub (xem saveDraftKien, submitConfirmDraftBatch).
   const handleSaveDraft = async () => {
     if (!factoryId || !lookup || !currentUser) return;
+    // Bành lô khác: lò phải nhận nháp ngay để gán vào thùng ⇒ gửi thẳng, không qua hàng đợi trên máy
+    const dryerManual = !!dryerScanRef.current?.box;
+    if (dryerManual && !navigator.onLine) {
+      setDraftSaveError(tt("dryerOtherNeedNet"));
+      return;
+    }
     // Mất mạng: kiểm khoá ca theo gói tải sẵn (server kiểm lại khi đồng bộ; admin vẫn được lưu).
     if (!isOnline && !isAdmin && offline.pack?.lockedShifts.includes(`${ngaySx}|${ca}`)) {
       setDraftSaveError(tt("offlineShiftLocked", { ngay: ngaySx, ca }));
@@ -1257,7 +1271,7 @@ export default function ConfirmKienProductionPage() {
       }
 
       // Ghi vào hàng đợi trên máy TRƯỚC (tab chết giữa chừng cũng không mất), rồi có mạng thì gửi ngay.
-      if (offline.available) {
+      if (offline.available && !dryerManual) {
         let allAlreadySaved = true;
         let savedAnyOffline = false;
         for (const entry of entriesToSave) {
@@ -1342,6 +1356,7 @@ export default function ConfirmKienProductionPage() {
           ghiChu: originToSave,
           ghiChuQuet: trimmedNoteQuet,
           isTankSplit: entry.isTankSplit,
+          dryerManual,
           nap: entry.nap,
         });
         if (!result.success) {
@@ -2060,7 +2075,9 @@ export default function ConfirmKienProductionPage() {
                   <button
                     type="button"
                     onClick={() => openDryer()}
-                    className="mb-3 flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-orange-300 bg-orange-50 py-3.5 text-base font-extrabold text-orange-900 hover:bg-orange-100"
+                    className={`mb-3 flex items-center justify-center gap-2 border-orange-300 bg-orange-50 font-extrabold text-orange-900 hover:bg-orange-100 ${
+                      latexOnly ? "ml-auto rounded-full border px-3 py-1.5 text-xs" : "w-full rounded-2xl border-2 py-3.5 text-base"
+                    }`}
                   >
                     🔥 {tt("dryerButton")}
                     {dryerBrief && (
@@ -2104,7 +2121,18 @@ export default function ConfirmKienProductionPage() {
                 {tt("dangTai")}
               </div>
             ) : lookupError || !lookup ? (
-              <CardMessage icon={<AlertTriangle size={24} className="text-amber-500" />} text={lookupError || "—"} />
+              <>
+                <CardMessage icon={<AlertTriangle size={24} className="text-amber-500" />} text={lookupError || "—"} />
+                {view === "form" && (
+                  <button
+                    type="button"
+                    onClick={() => setView("scanning")}
+                    className="mt-3 w-full rounded-2xl bg-brand-600 py-3.5 text-base font-extrabold text-white"
+                  >
+                    {tt("scanQr")}
+                  </button>
+                )}
+              </>
             ) : lookup.status === "ambiguous" ? (
               <div className="space-y-4 rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
                 <div className="flex items-start gap-2.5">

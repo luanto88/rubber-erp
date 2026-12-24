@@ -102,25 +102,21 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
       return done("delete_kien", { st: { ...st, pins }, kiens: kiens.filter((k) => k.id !== op.id) })
     }
     case "manual": {
-      const had = kiens.find((k) => k.id === op.id)
+      if (kiens.some((k) => k.id === op.id)) return no("Kiện này đã ở lò.")
       const d = ctx.drafts?.[op.id]
-      if (!had && !d) return no("Kiện lô khác chưa lưu xong — thử lại.")
-      if (had?.sentAt) return no("Kiện này đã gửi.")
-      const list: DryerKien[] = had
-        ? kiens.map((k) => (k === had ? { ...k, manual: true } : k))
-        : [...kiens, { id: op.id, ...d!, ca: st.ca, shiftIdx: st.shiftIdx, scanShiftIdx: st.shiftIdx, manual: true }]
-      const base = had ? { ...st, manualIds: [...(st.manualIds ?? []), op.id] } : st
+      if (!d) return no("Kiện lô khác chưa lưu xong — thử lại.")
+      const list: DryerKien[] = [...kiens, { id: op.id, ...d, ca: st.ca, shiftIdx: st.shiftIdx, scanShiftIdx: st.shiftIdx, manual: true }]
       const cap = capOf(st, cfg, op.box)
-      const take = Math.min(had?.banh ?? d!.banh, cap)
+      const take = Math.min(d.banh, cap)
       // Lấy bành từ kiện đang chiếm nhiều nhất trong thùng
-      const parts = kiensInBox(op.box, list, base, cfg).flatMap((p) => (p.id && p.id !== op.id ? [{ id: p.id, banh: p.banh }] : []))
+      const parts = kiensInBox(op.box, list, st, cfg).flatMap((p) => (p.id && p.id !== op.id ? [{ id: p.id, banh: p.banh }] : []))
       let over = parts.reduce((n, p) => n + p.banh, 0) + take - cap
       for (const p of [...parts].sort((a, b) => b.banh - a.banh)) {
         const n = Math.min(p.banh, Math.max(0, over))
         p.banh -= n
         over -= n
       }
-      const r = setBoxKiens(base, list, cfg, op.box, [...parts.filter((p) => p.banh > 0), { id: op.id, banh: take }], now)
+      const r = setBoxKiens(st, list, cfg, op.box, [...parts.filter((p) => p.banh > 0), { id: op.id, banh: take }], now)
       return r.ok ? done("manual", { st: r.st, kiens: r.kiens }) : r
     }
     case "end_shift": {

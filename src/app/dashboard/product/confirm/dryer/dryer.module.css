@@ -206,6 +206,9 @@
 .kadd button.qr { border-color:#c4b5fd; color:#6d28d9; background:#f5f3ff; display:flex; align-items:center; gap:6px; }
 .fline { display:flex; justify-content:space-between; gap:6px; font-size:13px; font-weight:700; color:var(--mute); padding:4px 2px 0; } .fline b { color:var(--ink); }
 /* Thêm khi dựng thật */
+.stp button:disabled { opacity:.3; }
+.car.void .bin { opacity:.35; border-style:dashed; }
+.car.void .lx { display:none; }
 .net { background:var(--amber-bg); color:#9a3412; border-radius:10px; padding:7px 10px; font-size:13px; font-weight:800; margin-bottom:8px; }
 .kerr { margin:0 0 8px; padding:7px 10px; border-radius:10px; background:var(--red-bg); color:var(--red); font-size:13px; font-weight:700; }
 .kbar i.free { background:#e2e8f0; }

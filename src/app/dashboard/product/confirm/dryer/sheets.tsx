@@ -136,22 +136,28 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
     }).reverse().filter((x) => x.banh > 0);
     apply(c, next);
   };
-  const move = (id: string, d: 1 | -1) => {
+  /** Thêm / bớt 1 bành của kiện `id`, bù trừ với kiện khác trong thùng (kiện thường trước, lô khác sau). null = không đổi được gì. */
+  const moved = (id: string, d: 1 | -1): { id: string; banh: number }[] | null => {
     const next = list.map((x) => ({ ...x }));
     const me = next.find((x) => x.id === id)!;
-    const other = next.filter((x) => x.id !== id && !isManual(x.id)).sort((a, b) => b.banh - a.banh)[0];
-    if (d > 0) {
-      if (free <= 0) {
-        if (!other) return;
-        other.banh--;
-      }
-      me.banh++;
-    } else {
-      if (!other) return;
-      me.banh--;
-      other.banh++;
+    const others = next.filter((x) => x !== me).sort((a, b) => Number(isManual(a.id)) - Number(isManual(b.id)) || b.banh - a.banh);
+    if (d > 0 && free <= 0) {
+      // Bành cuối của lô khác chỉ bỏ ở chính dòng đó, tránh mất vì bấm nhầm kiện bên cạnh
+      const from = others.find((x) => !isManual(x.id) || x.banh > 1);
+      if (!from) return null;
+      from.banh--;
     }
-    apply(n, next.filter((x) => x.banh > 0));
+    if (d < 0) {
+      const to = others.find((x) => x.banh < byId.get(x.id)!.k.banh);
+      if (to) to.banh++;
+    }
+    me.banh += d;
+    const parts = next.filter((x) => x.banh > 0);
+    const r = preview(n, parts);
+    if (!r.ok) return null;
+    const now2 = new Map<string | null, number>();
+    for (const x of kiensInBox(box, r.after.kiens, r.after.st, cfg)) now2.set(x.id, (now2.get(x.id) ?? 0) + x.banh);
+    return (now2.get(id) ?? 0) === me.banh ? parts : null;
   };
   const whole = (k: DryerKien) => {
     const keep = list.filter((x) => isManual(x.id));
@@ -196,12 +202,15 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
         </div>
         {list.map((x) => {
           const k = byId.get(x.id)!.k;
+          const canMove = canKien && (list.length > 1 || free > 0);
+          const less = canMove ? moved(x.id, -1) : null;
+          const more = canMove ? moved(x.id, 1) : null;
           return (
             <div key={x.id} className={s.kr}>
               <span className={s.dot} style={{ background: color(x.id) }} /><b className={s.nm}>{nameOf(k)}</b>
               {k.manual && <span className={s.csr}>{session.csr[k.id] ?? t("other")}</span>}
-              {canKien && list.length > 1
-                ? <Stepper value={`${x.banh}b`} onStep={(d) => move(x.id, d)} />
+              {canMove
+                ? <Stepper value={`${x.banh}b`} noMinus={!less} noPlus={!more} onStep={(d) => { const p = d > 0 ? more : less; if (p) apply(n, p); }} />
                 : <b className={s.num} style={{ marginLeft: "auto", fontSize: 16 }}>{x.banh}b</b>}
             </div>
           );
@@ -222,7 +231,7 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
             <button type="button" disabled={!canQc} className={cx("pill2", !q.cut && "bad")} onClick={() => edit({ cut: !q.cut })}>{q.cut ? `✓ ${t("ok")}` : `✗ ${t("loi")}`}</button>
           )}>{!q.cut && count("cutN", t("loi"))}</Row>
           <Row icon="⚖" label={t("reweigh")} note={`${dec(cfg.loaiBanh + cfg.bocKg)} ±${dec(cfg.canDungSai)}`} bad={reweighOff(q.kg, cfg)} right={(
-            <Stepper value={dec(q.kg)} bad={reweighOff(q.kg, cfg)} disabled={!canQc} onStep={(d) => edit({ kg: r2(q.kg + d * 0.02) })} />
+            <Stepper value={dec(q.kg)} bad={reweighOff(q.kg, cfg)} disabled={!canQc} onStep={(d) => edit({ kg: r2(q.kg + d * 0.02), kgManual: true })} />
           )} />
           <Row icon="🧲" label={t("metalBox")} bad={!metOk} right={<Mark ok={metOk} />}>
             <div className={cx("chk3", "full")}>
@@ -327,7 +336,8 @@ export function ReasonSheet({ data, session, t, stop, onClose, onSave }: Omit<Wi
 
 /* ── Kết thúc ca ─────────────────────────────────────────────────────────── */
 
-export function EndShiftSheet({ data, session, now, t, onClose, onEnd }: Omit<WithSession, "run"> & {
+export function EndShiftSheet({ data, session, now, t, online, onClose, onEnd }: Omit<WithSession, "run"> & {
+  online: boolean;
   onEnd: (op: Extract<DryerOp, { t: "end_shift" }>) => Promise<void>;
 }) {
   const { cfg } = data;
@@ -357,7 +367,7 @@ export function EndShiftSheet({ data, session, now, t, onClose, onEnd }: Omit<Wi
   const inBox = (b: number) => kiensInBox(b, kiens, st, cfg).flatMap((p) => (p.id ? [byId.get(p.id)!] : []));
   const whole = plan.a.filter((x) => x.banh === kiens[x.i].banh).length;
   const part = (x: { i: number; banh: number }) => x.banh < kiens[x.i].banh;
-  const blocked = plan.gate.length > 0 || (plan.missing > 0 && okMissing !== plan.missing);
+  const blocked = !online || plan.gate.length > 0 || (plan.missing > 0 && okMissing !== plan.missing);
   const end = (nextCa: string | null) => {
     setBusy(true);
     void onEnd({ t: "end_shift", cut, banh: n, nextCa, confirmMissing: plan.missing > 0 }).finally(() => setBusy(false));
@@ -378,7 +388,7 @@ export function EndShiftSheet({ data, session, now, t, onClose, onEnd }: Omit<Wi
       </div>
       <div className={s.sec}>② {t("banhOfCa", { b: boxLabel(st, cut) })} {t("ca")} {st.ca}</div>
       <div className={s.split2}>
-        <div><span className={s.k}>{t("ca")} {st.ca}</span><Stepper big value={n} onStep={(d) => { setPick(cut); setBanh(Math.max(0, Math.min(cap, n + d))); }} /></div>
+        <div><span className={s.k}>{t("ca")} {st.ca}</span><Stepper big value={n} noMinus={n <= 1} noPlus={n >= cap} onStep={(d) => { setPick(cut); setBanh(Math.max(1, Math.min(cap, n + d))); }} /></div>
         <div><span className={s.k}>{t("ca")} {next}</span><b className={cx("num", "nb")}>{cap - n}</b></div>
       </div>
       <div className={s.cols2}>
@@ -399,6 +409,7 @@ export function EndShiftSheet({ data, session, now, t, onClose, onEnd }: Omit<Wi
       )}
       <div className={s.sec}>③ {t("nextCa")}</div>
       <div className={s.cas}>{CAS.map((c) => <button key={c} type="button" className={cx(c === next && "sel")} disabled={c === st.ca} onClick={() => setNext(c)}>{t("ca")} {c}</button>)}</div>
+      {!online && <div className={s.warnline}><span>⚠ {t("needNet")}</span></div>}
       <button type="button" className={cx("act", "red")} disabled={blocked || busy} onClick={() => end(next)}>■ {t("endShift")} {st.ca}</button>
       <button type="button" className={cx("link", closing && "hot")} disabled={blocked || busy} onClick={() => (closing ? end(null) : setClosing(true))}>{t(closing ? "closeOven2" : "closeOven")}</button>
     </Sheet>

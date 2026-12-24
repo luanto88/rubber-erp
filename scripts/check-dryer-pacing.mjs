@@ -185,6 +185,19 @@ test("6. Kết thúc ca tại #12, 10 bành ca A", () => {
   bad(E.applyEndShift(start(), scan(7), cfg, { cut: 13, banh: 10, nextCa: "B", now }), /đã ra lò/)
 })
 
+test("6b. Thùng cuối của ca phải có ≥ 1 bành ca này; chốt trọn #11 thì #12 của ca sau sửa được", () => {
+  const now = at(12) + MIN
+  const s = E.autoSend(gate(scan(7), ["2299csA", "2300csA"]), start(), cfg, now)
+  const end = (cut, banh) => E.applyEndShift(s.st, s.kiens, cfg, { cut, banh, nextCa: "B", now })
+  bad(end(12, 0), /từ 1 đến 14/)
+  bad(end(12, 15), /từ 1 đến 14/)
+  good(end(12, 1))
+  const r = good(end(11, 14))
+  eq([r.st.base, r.st.lockTo, E.boxLabel(r.st, 12), E.canEditQc(12, r.st, now)], [11, 11, "#01", true])
+  good(E.setBoxKiens(r.st, r.kiens, cfg, 12, [{ id: "2300csA~2", banh: 5 }], now))
+  eq(E.f05Rows(r.st, r.kiens, cfg, {}, E.previousShift(r.st), now).length, 11)
+})
+
 test("7. Kiện đã gửi vắt qua mốc ⇒ tách 2 phần đã gửi", () => {
   const now = at(14) + MIN
   const { st, kiens } = E.autoSend(gate(scan(5), ["2299csA", "2300csA"]), start(), cfg, now)
@@ -269,11 +282,12 @@ test("11. Lý do dừng", () => {
 test("12. Dòng F05: giờ, cân điền sẵn / đã nhập, lỗi, ngưng", () => {
   const st = pause(start(), [], at(2) + MIN, at(2) + 11 * MIN).st
   const now = at(3) + 11 * MIN
-  const qc = { 2: { ...E.defaultQc(2, cfg), kg: 35.08, cut: false, cutN: 2, sus: false, metN: 3 } }
+  // #1 chỉ báo lỗi cắt, không chỉnh cân ⇒ số cân vẫn là điền sẵn
+  const qc = { 1: { ...E.defaultQc(1, cfg), cut: false }, 2: { ...E.defaultQc(2, cfg), kg: 35.08, kgManual: true, cut: false, cutN: 2, sus: false, metN: 3 } }
   const rows = E.f05Rows(st, scan(1), cfg, qc, E.currentShift(st, now), now)
   eq(rows.map((r) => (r.ra - T0) / MIN), [9.5, 19, 38.5])
   eq(rows.map((r) => [r.canDienSan, r.canLech, r.catLoi, r.klLoi, r.klMau]), [
-    [true, false, 0, 0, []], [false, true, 2, 3, ["SUS"]], [true, false, 0, 0, []],
+    [true, false, 1, 0, []], [false, true, 2, 3, ["SUS"]], [true, false, 0, 0, []],
   ])
   eq(rows.map((r) => r.stops.map((s) => s.reason)), [[], [], ["mat_dien"]])
   eq(rows.map((r) => [r.kgVi, r.banh, r.soKiem, r.lots]), [14, 14, 8].map((banh) => [17.5, 14, 2, [{ lo: "2299cs-A", banh }]]))

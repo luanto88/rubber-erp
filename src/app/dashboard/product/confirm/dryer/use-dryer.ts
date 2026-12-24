@@ -19,7 +19,8 @@ function project(data: DryerData | null, pending: PendingOp[]): Session {
   if (!data?.session) return null;
   let cur = data.session;
   for (const p of pending) {
-    if (p.sessionId !== cur.id) continue;
+    // Kết thúc ca / tắt lò chỉ hiện khi máy chủ đã chốt
+    if (p.sessionId !== cur.id || p.op.t === "end_shift") continue;
     const r = applyOp({ st: cur.st, kiens: cur.kiens }, p.op, { cfg: data.cfg, qc: cur.qc, gates: cur.gates }, p.clientAt);
     if (!r.ok) continue; // máy chủ sẽ báo lý do
     cur = {
@@ -34,9 +35,9 @@ export type RunResult = { ok: true; sent: boolean } | { ok: false; error: string
 
 /**
  * Trạng thái lò trên điện thoại = bản máy chủ + các thao tác chưa gửi xong (áp tạm bằng cùng engine). Mất mạng vẫn bấm
- * được; có mạng lại thì gửi lần lượt theo đúng giờ đã bấm.
+ * được; có mạng lại thì gửi lần lượt theo đúng giờ đã bấm. `hidden` = đang ở màn quét / form ⇒ ngừng tự đồng bộ.
  */
-export function useDryer(factoryId: string, userId: string) {
+export function useDryer(factoryId: string, userId: string, hidden: boolean) {
   const owner = `${factoryId}:${userId}`;
   const [data, setData] = useState<DryerData | null>(null);
   const [pending, setPending] = useState<PendingOp[]>([]);
@@ -129,11 +130,25 @@ export function useDryer(factoryId: string, userId: string) {
     return () => { alive.current = false; };
   }, [owner, setQueue, sync]);
 
+  // Vừa mở lại màn lò ⇒ lấy bản mới nhất
+  const wasHidden = useRef(hidden);
+  useEffect(() => {
+    if (wasHidden.current && !hidden) void sync();
+    wasHidden.current = hidden;
+  }, [hidden, sync]);
+
+  useEffect(() => {
+    const offline = () => setConnected(false);
+    if (!navigator.onLine) offline();
+    window.addEventListener("offline", offline);
+    return () => window.removeEventListener("offline", offline);
+  }, []);
+
   useEffect(() => {
     const tick = setInterval(() => setNow(clock()), 500);
-    const poll = setInterval(() => { if (!document.hidden) void sync(); }, POLL_MS);
+    const poll = setInterval(() => { if (!document.hidden && !hidden) void sync(); }, POLL_MS);
     const retry = setInterval(() => { if (pendingRef.current.length) void flush(); }, RETRY_MS);
-    const wake = () => { if (!document.hidden) void sync(); };
+    const wake = () => { if (!document.hidden && !hidden) void sync(); };
     window.addEventListener("online", wake);
     document.addEventListener("visibilitychange", wake);
     return () => {
@@ -143,7 +158,7 @@ export function useDryer(factoryId: string, userId: string) {
       window.removeEventListener("online", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [clock, flush, sync]);
+  }, [clock, flush, sync, hidden]);
 
   const session = useMemo(() => project(data, pending), [data, pending]);
 
@@ -153,8 +168,8 @@ export function useDryer(factoryId: string, userId: string) {
     [session, data, now],
   );
   useEffect(() => {
-    if (readyKey) void sync();
-  }, [readyKey, sync]);
+    if (readyKey && !hidden) void sync();
+  }, [readyKey, hidden, sync]);
 
   /** Áp ngay trên máy rồi gửi. `sent: false` = đang mất mạng, đã giữ trên máy. */
   const run = useCallback(async (op: DryerOp): Promise<RunResult> => {
@@ -170,10 +185,17 @@ export function useDryer(factoryId: string, userId: string) {
     const item: PendingOp = { id: crypto.randomUUID(), owner, sessionId: session.id, clientAt: at, op };
     setError(null);
     setQueue([...pendingRef.current, item]);
-    await putOp(item);
+    // Kết thúc ca / tắt lò phải có mạng (chốt F05, mở F09 ngay sau đó) ⇒ không giữ lại gửi sau
+    const online = op.t === "end_shift";
+    if (!online) await putOp(item);
     const error = (await flush())[item.id];
     if (error) return { ok: false, error };
-    return { ok: true, sent: !pendingRef.current.some((p) => p.id === item.id) };
+    const sent = !pendingRef.current.some((p) => p.id === item.id);
+    if (!sent && online) {
+      setQueue(pendingRef.current.filter((p) => p.id !== item.id));
+      return { ok: false, error: "Chưa chốt được ca — cần có mạng, thử lại." };
+    }
+    return { ok: true, sent };
   }, [clock, flush, owner, setQueue]);
 
   const start = useCallback(async (p: { ca: string; empty: boolean; prevCa: string; at: number }): Promise<string | null> => {

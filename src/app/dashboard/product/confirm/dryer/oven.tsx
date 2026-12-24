@@ -38,6 +38,9 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox }: Props) {
 
   const ex = st ? exitedCount(st, now) : 0;
   const stopped = !!st && isStopped(st);
+  const pos = st ? phase(st, now) : 0;
+  /** Thùng đầu tiên cần vẽ. Lò trống đầu mùa: vị trí âm ⇒ vẽ cả các thùng trống đang bị đẩy ra */
+  const from = pos < 0 ? Math.floor(pos) : Math.max(1, ex);
 
   const cars = useMemo(() => {
     const kiens = session?.kiens ?? [];
@@ -48,7 +51,8 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox }: Props) {
       const need = needsGate(kiens);
       allocate(kiens, cur, cfg).forEach((sl, i) => { if (need[i] && !kiens[i].gateAt && !kiens[i].sentAt && sl.length) red.add(sl[sl.length - 1].box); });
     }
-    return Array.from({ length: cfg.soThung + 2 }, (_, n) => Math.max(1, ex) + n).map((box) => {
+    return Array.from({ length: cfg.soThung + 2 }, (_, n) => from + n).map((box) => {
+      if (box < 1) return { box, label: "—", name: "", cls: cx("car", "void") };
       const names = cur ? kiensInBox(box, kiens, cur, cfg).flatMap((p) => (p.id ? [byId.get(p.id)!] : [])) : [];
       const last = names[names.length - 1];
       return {
@@ -59,7 +63,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox }: Props) {
           qcBad(session?.qc[box] ?? defaultQc(box, cfg), cfg) && "err", !last && "nok"),
       };
     });
-  }, [session, cfg, ex]);
+  }, [session, cfg, from]);
 
   useEffect(() => {
     let raf = 0;
@@ -77,7 +81,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox }: Props) {
       const first = Math.max(0, Math.floor(p)) + 1;
       for (const car of el.querySelectorAll<HTMLElement>("[data-box]")) {
         const box = Number(car.dataset.box);
-        const x = 8 + (box - Math.max(p, 0)) * PITCH + off.current;
+        const x = 8 + (box - p) * PITCH + off.current;
         car.style.transform = `translateX(${x}px)`;
         car.style.visibility = x < -PITCH || x > w + PITCH ? "hidden" : "visible";
         car.classList.toggle(s.first, !!cur && box === first);
@@ -89,8 +93,8 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox }: Props) {
         const on = off.current < -PITCH / 2;
         pk.classList.toggle(s.on, on);
         if (on) {
-          const box = Math.round(Math.max(p, 0) - off.current / PITCH);
-          pk.textContent = `👁 ${cur ? boxLabel(cur, Math.max(1, box)) : `#${box}`}`;
+          const box = Math.round(p - off.current / PITCH);
+          pk.textContent = `👁 ${box < 1 ? "—" : cur ? boxLabel(cur, box) : `#${box}`}`;
         }
       }
     };
@@ -100,7 +104,6 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox }: Props) {
 
   const next = ex + 1;
   const left = st ? exitAt(st, next, now) - now : 0;
-  const pos = st ? phase(st, now) : 0;
   const dryMs = st ? [...st.dry].sort((a, b) => b.from - a.from)[0].dryMs : 1;
 
   return (
@@ -131,7 +134,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox }: Props) {
           touched.current = performance.now();
           if (!d || d.moved) return;
           const car = document.elementsFromPoint(e.clientX, e.clientY).map((n) => n.closest<HTMLElement>("[data-box]")).find(Boolean);
-          if (car && st) onBox(Number(car.dataset.box));
+          if (car && st && Number(car.dataset.box) > 0) onBox(Number(car.dataset.box));
         }}
         onPointerCancel={() => { drag.current = null; }}
       >

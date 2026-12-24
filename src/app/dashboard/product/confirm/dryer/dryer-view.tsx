@@ -38,7 +38,7 @@ type Props = {
 const SHOW_KIENS = 16;
 
 export function DryerView({ factoryId, userId, userName, defaultCa, lang, onLang, hidden, task, onBack, onScan, onShiftEnded }: Props) {
-  const d = useDryer(factoryId, userId);
+  const d = useDryer(factoryId, userId, hidden);
   const t = useMemo(() => dryerText(lang), [lang]);
   const [panel, setPanel] = useState<Panel>(null);
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
@@ -220,11 +220,11 @@ export function DryerView({ factoryId, userId, userName, defaultCa, lang, onLang
         }} />
       )}
       {session && st && panel?.t === "end" && (
-        <EndShiftSheet key={st.shiftIdx} data={data} session={session} now={now} t={t} onClose={close} onEnd={async (op) => {
+        <EndShiftSheet key={st.shiftIdx} online={d.connected} data={data} session={session} now={now} t={t} onClose={close} onEnd={async (op) => {
           const ended = { ca: st.ca, ngaySx: session.ngaySx };
-          const done = await act(op);
-          if (done) close();
-          if (done === "sent") onShiftEnded(ended);
+          if (!(await act(op))) return;
+          close();
+          onShiftEnded(ended);
         }} />
       )}
       {session && panel?.t === "delete" && (

@@ -57,7 +57,7 @@ export type DryerResult = { ok: true; data: DryerData } | { ok: false; error: st
 type Row = Record<string, unknown>;
 type DraftRow = {
   id: string; ma_lo: string; kien: DryerKien["kien"]; so_banh: number; loai_csr: string; loai_banh: number;
-  ca: string; dryer_session_id: string | null;
+  ca: string; dryer_session_id: string | null; dryer_manual: boolean;
 };
 type Ctx = {
   fid: string;
@@ -112,7 +112,7 @@ async function load(fid: string, userId: string): Promise<Ctx> {
     const st = ses.state;
     const keepFrom = Math.min(st.shiftIdx, ...st.closed.map((s) => s.shiftIdx));
     const since = new Date((ms(await lastShiftEnd(ses.id)) ?? ms(ses.opened_at)!) - EARLY_SCAN_MS).toISOString();
-    const cols = "id, ma_lo, kien, so_banh, loai_csr, loai_banh, ca, dryer_session_id";
+    const cols = "id, ma_lo, kien, so_banh, loai_csr, loai_banh, ca, dryer_session_id, dryer_manual";
     const [kR, qR, gR, inR, freeR] = await Promise.all([
       db.from("dryer_kiens").select("*").eq("session_id", ses.id).gte("shift_idx", keepFrom).order("thu_tu").limit(1000),
       db.from("dryer_box_qc").select("*").eq("session_id", ses.id).gt("box", st.originBox).limit(1000),
@@ -125,7 +125,6 @@ async function load(fid: string, userId: string): Promise<Ctx> {
     const free = check(freeR) as DraftRow[];
     for (const d of [...inOven, ...free]) drafts.set(d.id, d);
     const pinned = new Set(Object.values(st.pins).flat().map((p) => p.id));
-    const manual = new Set(st.manualIds ?? []);
     session = {
       id: ses.id,
       ngaySx: ses.ngay_sx,
@@ -136,14 +135,14 @@ async function load(fid: string, userId: string): Promise<Ctx> {
           id: String(r.id), lo: String(r.lo), kien: r.kien as DryerKien["kien"], banh: num(r.banh), ca: String(r.ca),
           shiftIdx: num(r.shift_idx), scanShiftIdx: num(r.scan_shift_idx),
           gateAt: ms(r.gate_at), sentAt: ms(r.sent_at), sentExit: ms(r.sent_exit),
-          part: !!r.part, cont: !!r.cont, reCa: !!r.re_ca, manual: !!r.manual || manual.has(String(r.id)),
+          part: !!r.part, cont: !!r.cont, reCa: !!r.re_ca, manual: !!r.manual,
         })),
       csr: Object.fromEntries(inOven.map((d) => [d.id, d.loai_csr])),
       qc: Object.fromEntries((check(qR) as Row[]).map((r) => [num(r.box), {
-        cut: !!r.cut_ok, cutN: num(r.cut_n), kg: num(r.reweigh_kg), fe: !!r.fe_ok, nonfe: !!r.nonfe_ok, sus: !!r.sus_ok, metN: num(r.metal_n),
+        cut: !!r.cut_ok, cutN: num(r.cut_n), kg: num(r.reweigh_kg), kgManual: !!r.reweigh_manual, fe: !!r.fe_ok, nonfe: !!r.nonfe_ok, sus: !!r.sus_ok, metN: num(r.metal_n),
       }])),
       gates: (check(gR) as { data: DryerGate }[]).map((g) => g.data),
-      waitingOther: free.filter((d) => d.ca !== st.ca).length,
+      waitingOther: free.filter((d) => d.ca !== st.ca && !d.dryer_manual).length,
       sendErrors: {},
     };
   }
@@ -225,11 +224,11 @@ async function sendReady(ctx: Ctx, at: number): Promise<void> {
   }
 }
 
-/** Kiện "Lưu tạm" của ca đang chạy tự vào hàng chờ lò, theo thứ tự quét, bất kể ai quét. */
+/** Kiện "Lưu tạm" của ca đang chạy tự vào hàng chờ lò, theo thứ tự quét, bất kể ai quét. Nháp "Lô khác" chờ thao tác `manual`. */
 async function attachScanned(ctx: Ctx): Promise<void> {
   const s = ctx.data.session!;
   const known = new Set(s.kiens.map((k) => k.id));
-  const fresh = [...ctx.drafts.values()].filter((d) => !d.dryer_session_id && d.ca === s.st.ca && !known.has(d.id));
+  const fresh = [...ctx.drafts.values()].filter((d) => !d.dryer_session_id && !d.dryer_manual && d.ca === s.st.ca && !known.has(d.id));
   if (!fresh.length) return;
   const add: DryerKien[] = fresh.map((d) => ({
     id: d.id, lo: stripYear(d.ma_lo), kien: d.kien, banh: Number(d.so_banh), ca: s.st.ca, shiftIdx: s.st.shiftIdx, scanShiftIdx: s.st.shiftIdx,
@@ -339,7 +338,7 @@ export async function runDryerOp(
       if (!s || s.id !== p.sessionId) throw new Error("Phiên lò này đã tắt.");
 
       // Kiện đã đủ điều kiện TRƯỚC lúc bấm phải gửi trước (vd rồi mới kết thúc ca)
-      if (p.op.t !== "manual") await attachScanned(ctx);
+      await attachScanned(ctx);
       await sendReady(ctx, at);
       const drafts = Object.fromEntries([...ctx.drafts.values()].filter((d) => !d.dryer_session_id)
         .map((d) => [d.id, { lo: stripYear(d.ma_lo), kien: d.kien, banh: Number(d.so_banh) }]));
@@ -369,11 +368,16 @@ export async function runDryerOp(
   });
 }
 
-/** Hub: lò có đang chạy không, ca nào. */
-export async function loadDryerBrief(token: string | null, factoryId: string): Promise<{ ca: string; ngaySx: string } | null> {
-  await assertProductAccess(token, factoryId, PRODUCT_CREATE_PERMISSIONS, "xem lò sấy");
-  const r = await getSupabaseAdmin().from("dryer_sessions").select("state, ngay_sx").eq("factory_id", factoryId)
-    .eq("day_chuyen", DAY_CHUYEN).eq("trang_thai", "dang_chay").maybeSingle();
+/** Hub: lò có đang chạy không, ca nào; `latexOnly` = người này khai chỉ làm dây chuyền Mủ nước. */
+export async function loadDryerBrief(
+  token: string | null, factoryId: string,
+): Promise<{ running: { ca: string; ngaySx: string } | null; latexOnly: boolean }> {
+  const uid = await assertProductAccess(token, factoryId, PRODUCT_CREATE_PERMISSIONS, "xem lò sấy");
+  const db = getSupabaseAdmin();
+  const [r, staff] = await Promise.all([
+    db.from("dryer_sessions").select("state, ngay_sx").eq("factory_id", factoryId).eq("day_chuyen", DAY_CHUYEN).eq("trang_thai", "dang_chay").maybeSingle(),
+    db.from("maintenance_staff").select("day_chuyen_mac_dinh").eq("factory_id", factoryId).eq("profile_id", uid).eq("active", true).limit(1),
+  ]);
   const s = check(r) as { state: DryerState; ngay_sx: string } | null;
-  return s ? { ca: s.state.ca, ngaySx: s.ngay_sx } : null;
+  return { running: s ? { ca: s.state.ca, ngaySx: s.ngay_sx } : null, latexOnly: staff.data?.[0]?.day_chuyen_mac_dinh === "Mủ nước" };
 }
