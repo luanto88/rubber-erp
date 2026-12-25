@@ -1080,6 +1080,8 @@ type ShiftTxRow = {
   created_by: string | null;
   lots: ShiftTxLotInfo | ShiftTxLotInfo[];
 };
+/** Giờ hoàn thành của giao dịch: giờ ra lò / giờ quét; phiếu nhập tay và dữ liệu cũ ⇒ giờ lưu. */
+const txAt = (r: Pick<ShiftTxRow, "quet_luc" | "created_at">): string | null => r.quet_luc || r.created_at;
 
 // boc/pallet/chi_thi CỦA LÔ (lot-level, snapshot mới nhất suy bởi sync_lot_master_snapshot) — dùng
 // làm fallback khi CHÍNH giao dịch (lot_transactions.boc/pallet/chi_thi) là null, trường hợp luôn
@@ -1143,7 +1145,7 @@ async function loadDayTransactions(factoryId: string, ngaySx: string): Promise<S
       supabase
         .from("lot_transactions")
         .select(
-          "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ngan_id,created_at,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,factory_id)",
+          "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ngan_id,created_at,quet_luc,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,factory_id)",
         )
         .eq("lots.factory_id", factoryId)
         .eq("ngay_nhap", ngaySx)
@@ -1151,7 +1153,7 @@ async function loadDayTransactions(factoryId: string, ngaySx: string): Promise<S
         .order("id", { ascending: true })
         .range(from, to),
     );
-    return rows as unknown as ShiftTxRow[];
+    return (rows as unknown as ShiftTxRow[]).sort((a, b) => (txAt(a) || "").localeCompare(txAt(b) || ""));
   } catch (err) {
     throw new Error(err instanceof Error ? err.message : (err as { message?: string })?.message || String(err));
   }
@@ -1334,7 +1336,7 @@ export type ShiftHistoryEntry = {
   canDelete: boolean;
   /** Kiện đã qua lò sấy ⇒ số bành khoá (chốt theo thùng ở lò). */
   isOven: boolean;
-  // Sửa dữ liệu quét sai — người quét sửa thông tin kiện qua lò của mình khi ca chưa phê duyệt; admin được sửa ở
+  // Sửa dữ liệu quét sai — người quét / ban giám đốc nhà máy sửa thông tin kiện qua lò của mình khi ca chưa phê duyệt; admin được sửa ở
   // MỌI trạng thái TRỪ KHI lô đồng thời đã "Xuất hàng" VÀ đã có qc_results gắn vào (cả 2 điều
   // kiện phải CÙNG đúng mới chặn admin). Xem editShiftHistoryEntry() — server luôn re-check lại,
   // giá trị này chỉ để quyết định hiện/ẩn nút Sửa trên UI.
@@ -1386,6 +1388,13 @@ async function loadOvenTransactionIds(txIds: string[]): Promise<Set<string>> {
   );
 }
 
+/** Giám đốc / Phó giám đốc nhà máy (không gồm Tổng giám đốc) — migration 20261284. */
+async function isPlantDirector(factoryId: string, userId: string): Promise<boolean> {
+  const { data, error } = await getSupabaseAdmin().rpc("product_is_plant_director", { p_factory_id: factoryId, p_user_id: userId });
+  if (error) throw new Error(error.message);
+  return !!data;
+}
+
 export async function loadShiftHistory(
   accessToken: string | null,
   factoryId: string,
@@ -1395,9 +1404,10 @@ export async function loadShiftHistory(
   // P1: quyền sửa / xoá tính từ chủ token, không tin cờ isAdmin trình duyệt gửi.
   const { isAdmin, userId } = await resolveProductActor(accessToken, factoryId);
   const rows = await loadShiftTransactions(factoryId, ngaySx, ca);
-  const [nameMap, ovenTxIds] = await Promise.all([
+  const [nameMap, ovenTxIds, isDirector] = await Promise.all([
     resolveProfileNames(rows.map((r) => r.created_by || "")),
     loadOvenTransactionIds(rows.map((r) => r.id)),
+    isAdmin ? false : isPlantDirector(factoryId, userId),
   ]);
 
   // "Khóa ca sản xuất" — scope của hàm này luôn đúng 1 (ngaySx, ca), chỉ cần 1 query duy nhất
@@ -1443,8 +1453,8 @@ export async function loadShiftHistory(
         return Number(row[key] || 0) > 0;
       }).join("");
       const lotStatus = normalizeLotStatus(lotInfo?.trang_thai);
-      // GĐ4: giao dịch ĐÃ GỬI chỉ admin sửa/xóa. Riêng kiện qua lò sấy (tự gửi, không có lúc xem lại nháp): người quét
-      // sửa được thông tin kiện, trừ số bành / ngăn / ngày, tới khi ca được phê duyệt.
+      // GĐ4: giao dịch ĐÃ GỬI chỉ admin sửa/xóa. Riêng kiện qua lò sấy (tự gửi, không có lúc xem lại nháp): người quét,
+      // Giám đốc / Phó giám đốc nhà máy sửa được thông tin kiện, trừ số bành / ngăn / ngày, tới khi ca được phê duyệt.
       // Cờ này chỉ để hiện nút — server (editShiftHistoryEntry/deleteShiftHistoryEntry) tự xác
       // thực token và kiểm lại.
       const canDelete = isAdmin && !isShiftLocked && lotStatus === "Dở dang";
@@ -1452,7 +1462,7 @@ export async function loadShiftHistory(
         !isShiftLocked &&
         (isAdmin
           ? !(lotStatus === "Xuất hàng" && lotIdsWithQc.has(row.lot_id))
-          : ovenTxIds.has(row.id) && row.created_by === userId && lotStatus !== "Xuất hàng");
+          : ovenTxIds.has(row.id) && (row.created_by === userId || isDirector) && lotStatus !== "Xuất hàng");
       const maLo = lotInfo?.ma_lo || "";
       const num = Number(maLo.match(/^(\d+)/)?.[1] || 0);
       return {
@@ -1464,7 +1474,7 @@ export async function loadShiftHistory(
         soBanh: Number(row.so_banh || 0),
         soKg: Number(row.so_kg || 0),
         nguoiNhap: row.created_by ? nameMap.get(row.created_by) || "—" : "—",
-        createdAt: row.quet_luc ?? row.created_at,
+        createdAt: txAt(row),
         isOven: ovenTxIds.has(row.id),
         canDelete,
         canEdit,
@@ -1575,7 +1585,7 @@ export type EditShiftHistoryInput = {
   chiThi: string | null;
   tham: string | null;
   ghiChuQuet: string | null;
-  /** Admin bắt buộc; người quét kiện để trống. */
+  /** Admin bắt buộc; người khác để trống. */
   lyDo: string;
   /** GĐ3B: nắp của kiện (dòng 1 kiện). undefined = giữ nguyên; null/"" = bỏ nắp. */
   nap?: string | null;
@@ -1585,7 +1595,7 @@ export type EditShiftHistoryResult = { success: true } | { success: false; error
 
 // Sửa 1 dòng giao dịch đã gửi trong Hub.
 // - Số bành / ngăn / ngày: chỉ admin, qua adminUpdateLotTransaction (chung với trang Thành phẩm); kiện qua lò khoá số bành.
-// - Ca / bọc / pallet / chỉ thị / thảm / ghi chú / nắp: admin hoặc người quét kiện qua lò, qua RPC
+// - Ca / bọc / pallet / chỉ thị / thảm / ghi chú / nắp: admin, người quét, ban giám đốc nhà máy (kiện qua lò), qua RPC
 //   shift_update_lot_transaction_info (tự kiểm người sửa + ca đã phê duyệt, ghi lot_admin_edits).
 export async function editShiftHistoryEntry(input: EditShiftHistoryInput): Promise<EditShiftHistoryResult> {
   try {
@@ -2001,20 +2011,21 @@ export async function loadShiftReportData(
   >();
   const nganIdSet = new Set<string>();
   const chiThiSet = new Set<string>();
-  // created_at SỚM NHẤT của mỗi ca trong ngày — dùng để suy ra "Ca 1"/"Ca 2" theo đúng thứ tự
+  // Giờ ra lò / giờ quét (txAt) SỚM NHẤT của mỗi ca trong ngày — dùng để suy ra "Ca 1"/"Ca 2" theo đúng thứ tự
   // sản xuất thật, thay vì hard-code A→B→C (xem CA_ORDER ở trên). `rows` đã được loadDayTransactions
-  // sort sẵn theo created_at tăng dần, nên dòng đầu tiên gặp của mỗi ca chính là dòng sớm nhất —
+  // sort sẵn theo txAt tăng dần, nên dòng đầu tiên gặp của mỗi ca chính là dòng sớm nhất —
   // không cần query/sort thêm.
-  const earliestCreatedAtByCa = new Map<string, string>();
+  const firstAtByCa = new Map<string, string>();
 
   for (const row of rows) {
     const lotInfo = Array.isArray(row.lots) ? row.lots[0] : row.lots;
     const maLo = lotInfo?.ma_lo || "";
     if (!maLo) continue;
     if (row.ngan_id) nganIdSet.add(row.ngan_id);
-    // Bỏ qua created_at null: nếu lưu "" thì so sánh chuỗi không bao giờ thay được, ca đó luôn
+    // Bỏ qua giờ null: nếu lưu "" thì so sánh chuỗi không bao giờ thay được, ca đó luôn
     // bị xếp đầu dù thực tế sản xuất sau.
-    if (row.created_at && !earliestCreatedAtByCa.has(row.ca)) earliestCreatedAtByCa.set(row.ca, row.created_at);
+    const at = txAt(row);
+    if (at && !firstAtByCa.has(row.ca)) firstAtByCa.set(row.ca, at);
     // Fallback lot-level khi giao dịch không tự mang boc/pallet/chi_thi riêng — luôn đúng với dòng
     // nhập tay qua product/page.tsx (xem ghi chú ở ShiftTxLotInfo) — nếu không, phiếu báo thành
     // phẩm hiện trống Bọc/Pallet/Số chỉ thị cho mọi lô có ít nhất 1 giao dịch nhập tay.
@@ -2050,9 +2061,9 @@ export async function loadShiftReportData(
     entry.soBanh += Number(row.so_banh || 0);
     entry.soKg += Number(row.so_kg || 0);
     if (row.ngan_id) entry.nganMas.add(row.ngan_id);
-    if (row.created_at && (!entry.firstAt || row.created_at < entry.firstAt)) entry.firstAt = row.created_at;
-    if (!entry.hoanThanhAt || (row.created_at && row.created_at > entry.hoanThanhAt)) {
-      entry.hoanThanhAt = row.created_at;
+    if (at && (!entry.firstAt || at < entry.firstAt)) entry.firstAt = at;
+    if (!entry.hoanThanhAt || (at && at > entry.hoanThanhAt)) {
+      entry.hoanThanhAt = at;
       entry.nguoiNhap = row.created_by ? nameMap.get(row.created_by) || "—" : "—";
     }
     byGroupKey.set(key, entry);
@@ -2103,8 +2114,8 @@ export async function loadShiftReportData(
 
   const sections: ShiftReportCaSection[] = [...bySection.keys()]
     .sort((a, b) => {
-      const ta = earliestCreatedAtByCa.get(a) || "";
-      const tb = earliestCreatedAtByCa.get(b) || "";
+      const ta = firstAtByCa.get(a) || "";
+      const tb = firstAtByCa.get(b) || "";
       return ta.localeCompare(tb) || compareCaCode(a, b);
     })
     .map((ca, idx) => {

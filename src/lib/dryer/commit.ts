@@ -2,7 +2,7 @@
  * Dựng gói ghi DB cho RPC `dryer_commit` từ trạng thái TRƯỚC / SAU một thao tác của engine (`pacing.ts`). Thuần, không import server.
  * SQL không tính lại phân bổ hay giờ ra lò — chỉ ghi đúng gói này trong 1 giao dịch.
  *
- * Quy ước: id kiện chưa gửi = id nháp `product_confirm_drafts`; phần kiện bị chia có id mới, nháp của phần đó mang đúng id này.
+ * Quy ước: id kiện chưa gửi = id nháp `product_confirm_drafts`; kiện ĐÃ GỬI bị chia 2 ca thì phần ca sau có id mới.
  */
 import { allocate, compact, type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState, type F05Row, type F13Row } from "./pacing"
 
@@ -23,7 +23,7 @@ export type DryerCommit = {
   attach: string[]
   kiens: (DryerKien & { thuTu: number; firstBox: number | null; lastBox: number | null })[]
   deleted: string[]
-  sends: { id: string; banh: number; ca: string; ngaySx: string; exitAt: number; maxPerKien: number; restId: string | null }[]
+  sends: { id: string; banh: number; ca: string; ngaySx: string; exitAt: number; maxPerKien: number }[]
   retimes: { id: string; exitAt: number }[]
   moves: { id: string; restId: string | null; keepBanh: number; ca: string; ngaySx: string }[]
   qc: (BoxQc & { box: number })[]
@@ -89,7 +89,7 @@ export function buildCommit(p: {
     }
     const restId = restOf.get(k.id) ?? null
     if (k.sentAt && !o.sentAt) {
-      sends.push({ id: k.id, banh: k.banh, ca: k.ca, ngaySx: p.ngaySx, exitAt: k.sentExit ?? k.sentAt, maxPerKien: p.maxPerKien(k), restId })
+      sends.push({ id: k.id, banh: k.banh, ca: k.ca, ngaySx: p.ngaySx, exitAt: k.sentExit ?? k.sentAt, maxPerKien: p.maxPerKien(k) })
     } else if (k.sentAt) {
       if (restId) moves.push({ id: k.id, restId, keepBanh: k.banh, ca: st.ca, ngaySx: nextNgaySx })
       else if (k.shiftIdx !== o.shiftIdx) moves.push({ id: k.id, restId: null, keepBanh: 0, ca: k.ca, ngaySx: nextNgaySx })

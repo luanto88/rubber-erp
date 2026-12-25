@@ -1,4 +1,4 @@
-# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3–7 đã code, chờ test tay mục 3g rồi gộp main (2026-12-25)
+# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3–8 đã code, chờ test tay mục 3g + 3h rồi gộp main (2026-12-25)
 
 Nhánh: `feature/f05-lo-say` (chưa gộp `main`). Bản mẫu đã được người dùng duyệt qua 8 vòng thử trên điện thoại thật.
 Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurrent-chipmunk-of-e94f7fc7-cc72-49d1-9e16-063e880d6796.md`
@@ -35,7 +35,8 @@ Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurren
    lỗi), Cân lại (điền sẵn 35,02 / 35,04 / 35,06 cố định theo thùng = bành 35 + bọc 0,04 ±0,02; lệch ⇒ đỏ), Dò kim loại
    Fe / Non-Fe / SUS (✗ ⇒ số bành có kim loại). Sửa được tới khi kết thúc ca. In F05.
 8. **KT thiết bị = ĐÚNG 1 LẦN / 1 LÔ, XUYÊN CA** (chốt 2026-12-25): kiện ĐẦU TIÊN của mỗi lô (mã lô, vd 2300cs), trừ kiện lô ngoại lệ. Lô đã kiểm ⇒ ca sau
-   KHÔNG kiểm lại, kể cả lô / kiện vắt 2 ca (`DryerState.gated` + `dryer_gates` 30 ngày gần nhất).
+   KHÔNG kiểm lại, kể cả lô / kiện vắt 2 ca (`DryerState.gated` + tra `dryer_gates.lo_key`, không giới hạn ngày).
+   Kiện đầu lô vắt 2 ca mà chưa kiểm: ca ra NHIỀU bành hơn kiểm, bằng nhau ⇒ ca trước (mục 3h).
    Xoá kiện đầu lô ⇒ kiện kế tiếp của lô thành kiện cần kiểm. Chạy tiếp sau dừng KHÔNG bắt kiểm lại lô đã kiểm.
    Nội dung (mặc định Đạt): máy dò mẫu chuẩn Fe 2.0 / Non-Fe 2.5 / SUS304 3.0 mm · cân quả cân 35,00 ±0,02 · T1 / T2 theo chế độ
    mới nhất (Kiểm soát quá trình), lệch > ±2° ⇒ đỏ · MC2 (11–13) · MC5 (10–12). In **F13** (MC2/MC5 in F05). Nút KIỂM TRA có gợn sóng
@@ -43,8 +44,9 @@ Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurren
 9. **Xoá kiện quét dư**: kiện chưa có bành nào ra lò + chưa gửi + do chính ca đang làm quét. CA NÀO QUÉT CA ĐÓ DÙNG.
 10. **Kết thúc ca** (lò không dừng), 3 bước: ① chạm thùng cuối của ca ② số bành của ca trong thùng đó (phần còn lại = ca sau)
     ③ ca nhận (bản thật mặc định = Ca của trực ca nhận lò theo phân công điểm danh). Mốc = vị trí bành P liên tục qua các thùng:
-    kiện trước P ⇒ ca này (chưa gửi thì gửi), sau P ⇒ ca sau, vắt qua P ⇒ CHIA BÀNH (kể cả kiện đã gửi: tách giao dịch, ca chưa phê
-    duyệt), kiện quét trước chưa ra bành nào ⇒ xoá. Thùng chia đôi in ở F05 cả 2 ca với số bành từng ca. Ca sau đếm thùng từ #01.
+    kiện trước P ⇒ ca này (chưa gửi thì gửi). Vắt qua P, chưa gửi ⇒ CA NÀO CHỐT PHẦN CA ĐÓ: phần còn lại không tự chuyển, ca sau quét
+    lại tem (mục 3h). Chốt muộn: kiện đã gửi vắt qua P ⇒ tách giao dịch, kiện đã ra lò trọn sau P ⇒ chuyển sang ca sau. Kiện quét trước
+    chưa ra bành nào ⇒ xoá. Thùng chia đôi in ở F05 cả 2 ca với số bành từng ca. Ca sau đếm thùng từ #01.
     Chặn khi phần gửi cho ca này còn kiện KT thiết bị chưa kiểm. Bản thật đi chung luồng Kết thúc ca của Hub (F09 + đóng điểm danh).
 11. **Bắt đầu chạy**: giờ ra #01 phải SAU giờ thùng cuối của ca trước (chống trùng giờ); ca trước báo hư ⇒ phải xác nhận
     "Đã sửa xong".
@@ -240,7 +242,6 @@ sẵn); chân tấm đáy cố định cho màn thấp 360 px.
 - Lỗi nhỏ: hủy phê duyệt ⇒ dải "đã phê duyệt đủ" mất ngay; trang ngày ghi `?tab=&ca=` lên URL; Lịch sử ca hiện giờ ra lò (`quet_luc`).
 - Đã kiểm: engine 35 ca, tsc, eslint, PGlite (migration 2 lần + 2 RPC mới + bộ cũ), Edge 360 px VI + KM, PDF F05. CHƯA kiểm trên trình duyệt thật:
   hộp Sửa kiện, URL trang ngày, dải phê duyệt.
-- Hạn chế: mã lô ở lò không kèm chủng loại / năm ⇒ 2 lô CÙNG số + hậu tố khác chủng loại trong 30 ngày coi là 1 lô khi xét KT thiết bị.
 
 ### Test tay
 | # | Thao tác | Mong đợi |
@@ -256,17 +257,42 @@ sẵn); chân tấm đáy cố định cho màn thấp 360 px.
 | 9 | Trang ngày → F13 → ca B → F5 | Vẫn ở F13 ca B |
 | 10 | F05 của ca có bù giờ | Ghi chú "Bù giờ +30″" đúng thùng |
 
-## 4. Còn lại — kế hoạch đã duyệt 2026-12-25: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
-Người dùng đã chạy 20261283; CHƯA báo kết quả test tay mục 3g. Các quyết định mới THAY quy tắc 8, 10 ở mục 2 (code hiện tại CHƯA theo):
-- Chốt ca: ca nào chốt phần ca đó; phần bành còn lại của kiện vắt KHÔNG tự chuyển, ca sau quét lại tem rồi app tự gán vào đúng thùng.
-- KT thiết bị kiện đầu lô mới vắt 2 ca: ca ra nhiều bành hơn kiểm (bằng nhau ⇒ ca trước); ca trước ra ít hơn ⇒ về luôn.
-- F09 theo giờ ra lò; Giám đốc / Phó giám đốc nhà máy sửa được kiện đã gửi; nhận lô bằng chủng loại + mã lô + năm.
-Thứ tự: Phần 1 (sửa trên) + bản mẫu màn máy tính → test, duyệt → gộp `main` → Phần 2 mẫu nóng quét tem → màn máy tính thật → Mủ nước.
-Còn: người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch); màn Cài đặt cho `dryer_line_configs`; cột Tình trạng NL / cốm.
+## 3h. Bước 8 — Phần 1 của kế hoạch 2026-12-25 (ĐÃ CODE, chờ test tay)
+⚠️ PHẢI chạy `20261284_dryer_lot_key.sql` (sau 20261283, chạy lại được) TRƯỚC khi test / deploy. Chưa chạy ⇒ quét kiện vào lò, KT thiết bị, F05 / F13 và
+Lịch sử ca (tài khoản thường) báo lỗi. Mọi `CREATE OR REPLACE dryer_commit` / `shift_update_lot_transaction_info` về sau chép từ file này.
+- **Chỗ giữ**: `DryerPin` có `id: null` + `due` = "<khoá lô>|<kiện>". Kiện ca sau quét đúng lô-kiện đó tự nhận chỗ (kể cả quét muộn), kiện khác không chiếm.
+  Màn lò: dải vàng "2300cs·A còn 13 bành — quét lại tem" (bấm = mở quét), thùng có nhãn vàng ⟳, tấm Thùng ghi "chờ quét lại". Tới lúc chốt ca sau mà chưa
+  quét ⇒ tính vào "N bành đã ra lò chưa có kiện"; xác nhận ⇒ bỏ trống, phần ở các thùng SAU mốc vẫn giữ cho ca kế. Trực ca chia tay thùng đó thì
+  chỗ giữ nhường chỗ. Không còn kiện chia chưa gửi (`cont`, `restId` ở `sends` đã bỏ).
+- **KT theo số nhiều**: `endShiftPlan.gate` chỉ chặn khi ca này ra ≥ nửa kiện. Tấm Kết thúc ca có nút KIỂM TRA cho đúng kiện đó, kiểm xong quay lại, giữ
+  nguyên mốc đã chọn; `canGateEarly` cho kiểm khi kiện chưa ra hết.
+- **Khoá lô** `DryerKien.key` / `lo_key` = "csr10|2299cs/26" (`lotKey`). `lo` chỉ để hiển thị. F05 `lots[].key`.
+- **F09**: giờ Hoàn thành, thứ tự lô, thứ tự Ca 1 / Ca 2 theo `quet_luc ?? created_at`. Mủ nước ⇒ giờ quét. Bản cứng cũ giữ nguyên.
+- **Sửa kiện đã gửi**: thêm Giám đốc / Phó giám đốc nhà máy (`product_is_plant_director`: chức vụ chính quyền, trống thì chức vụ; không gồm Tổng giám đốc),
+  cùng giới hạn như người quét, không phải nhập lý do.
+- Đã kiểm: engine 34 nhóm ca, tsc, eslint, PGlite (migration 2 lần, chốt ca / quét lại / tách kiện đã gửi / ban giám đốc), Edge 360 px VI + KM. CHƯA kiểm: DB
+  thật, camera thật, F09 trên trình duyệt.
+
+### Test tay
+| # | Thao tác | Mong đợi |
+|---|---|---|
+| 1 | Ca A: Ca ▾ → thùng vừa ra → bớt còn 12 bành → KẾT THÚC CA | Cột ca sau ghi "◐ … · quét lại"; F09 ca A chỉ có phần ca A; Hub KHÔNG có nháp phần còn lại |
+| 2 | Mở lò (ca B) | Dải vàng "… còn N bành — quét lại tem · #01"; thùng có nhãn ⟳ |
+| 3 | Ca B quét 1 kiện KHÁC trước, rồi mới bấm dải vàng, quét lại tem kiện dở | Form ghi sẵn đúng số bành còn thiếu; Lưu tạm xong kiện vào đúng thùng cũ, dải vàng mất |
+| 4 | Lặp lại 1–2, không quét lại, chốt ca B | Báo "N bành đã ra lò chưa có kiện", phải bấm xác nhận bỏ trống |
+| 5 | Lô mới, kiện A đã ra hơn nửa, chưa KT → Kết thúc ca | Nút đỏ KIỂM TRA ngay trong tấm, chưa chốt được; kiểm xong quay lại đúng thùng + số bành đã chọn |
+| 6 | Như 5 nhưng ca A chỉ có dưới nửa kiện | Chốt được ngay; ca B quét lại ⇒ nút KIỂM TRA hiện ở ca B |
+| 7 | Phiếu F09 của ngày chưa phê duyệt | Cột Hoàn thành = giờ kiện ra lò, trùng Lịch sử ca |
+| 8 | Đăng nhập Giám đốc / Phó giám đốc nhà máy → Lịch sử ca → bút ở kiện người khác quét | Sửa được Ca, Bọc, Pallet, Chỉ thị, Thảm, Ghi chú; Số bành, Ngày, Ngăn xám; ca đã phê duyệt ⇒ không còn bút |
+
+## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
+Người dùng CHƯA gửi kết quả test tay mục 3g (tin nhắn để "…"). Thứ tự: test 3g + 3h, duyệt bản mẫu màn máy tính → gộp `main` (production chạy 20261280 → 20261284
+TRƯỚC deploy) → Phần 2 mẫu nóng quét tem → Phần 3 bước b màn máy tính thật → Phần 4 Mủ nước.
+Còn: người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch, thêm 3 câu "quét lại"); màn Cài đặt cho `dryer_line_configs`; cột Tình trạng NL / cốm.
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md` (đã duyệt). Nhánh `feature/f05-lo-say`, đã chạy 20261283. Làm **Phần 1**, commit trên nhánh, cập nhật bàn
-> giao và rule 06, báo tôi SQL cần chạy + bảng test tay. Sau đó làm **bản mẫu màn máy tính** (Phần 3 bước a), chụp ảnh gửi tôi duyệt. Không `npm run build`, không push.
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`. Nhánh `feature/f05-lo-say`, đã chạy 20261284. Kết quả test 3g: [ghi vào]. Kết quả
+> test 3h: [ghi vào]. Góp ý bản mẫu màn máy tính: [ghi vào]. Sửa lỗi test trước; tôi xác nhận đạt thì gộp `main`, rồi làm Phần 2 (mẫu nóng quét tem). Không `npm run build`.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
 Chạy: `npx serve ui-prototypes/dryer-realtime-sim` → điện thoại cùng Wi-Fi mở `http://<IP máy>:3000`. ⚙ chỉnh tốc độ ×60 / ×300,

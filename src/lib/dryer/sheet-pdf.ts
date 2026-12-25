@@ -21,7 +21,7 @@ type SheetBase = {
 export type F05Model = SheetBase & {
   rows: F05Row[]
   gates: DryerGate[]
-  /** "2303cs-D" ⇒ ngăn nguồn của kiện */
+  /** `lots[].key` + "-" + kiện ⇒ ngăn nguồn */
   ngans: Record<string, string>
 }
 export type F13Model = SheetBase & { rows: F13Row[]; mau: { fe: string; nonfe: string; sus: string } }
@@ -265,7 +265,7 @@ export async function buildF05PdfBytes(m: F05Model, verifyToken?: string | null)
     ["ធុង/ Số thùng", String(m.rows.length)],
     ["ដុំ/ Số bành", m.rows.reduce((n, r) => n + r.banh, 0).toLocaleString("vi-VN")],
   ])
-  infoRow(p, [["កន្លែងរក្សាផ្ទុក/ Ngăn lưu", uniq(m.rows.flatMap((r) => r.lots.map((l) => m.ngans[l.lo] ?? ""))) || "—"]])
+  infoRow(p, [["កន្លែងរក្សាផ្ទុក/ Ngăn lưu", uniq(m.rows.flatMap((r) => r.lots.map((l) => m.ngans[l.key + l.lo.slice(l.lo.lastIndexOf("-"))] ?? ""))) || "—"]])
   const mc = m.gates.map((g) => `${g.lo}-${g.kien}: ${g.mc2} · ${g.mc5}`).join("   |   ")
   for (const l of p.wrap(`កម្រាសជ័រ/ Bề dày tờ mủ MC2 · MC5 (mm):  ${mc || "—"}`, p.cw, 12)) { p.text(l, MX, p.y, 12); p.y += 17 }
   p.y += 2

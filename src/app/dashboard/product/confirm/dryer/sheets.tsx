@@ -4,7 +4,7 @@ import { useState } from "react";
 import { getFactoryTodayISO } from "@/lib/date-utils";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
-  boxLabel, canCancelShift, canEditQc, caPhaOf, capOf, checkCount, defaultQc, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
+  boxLabel, canCancelShift, canEditQc, caPhaOf, capOf, checkCount, defaultQc, dueKien, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
   isStopped, kgPerTray, kiensInBox, lateStop, reweighOff, checkStopReason,
   type BoxQc, type DryerGate, type DryerKien, type DryerStop, type DryerStopReason,
 } from "@/lib/dryer/pacing";
@@ -117,6 +117,8 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
       else xs.push({ id: p.id, banh: p.banh });
       return xs;
     }, []);
+  const held = kiensInBox(box, after.kiens, after.st, cfg).filter((p) => p.due);
+  const heldN = held.reduce((a, x) => a + x.banh, 0);
   const free = n - list.reduce((a, x) => a + x.banh, 0);
   const isManual = (id: string) => !!byId.get(id)?.k.manual;
   const others = list.filter((x) => isManual(x.id));
@@ -249,8 +251,12 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
             </div>
           );
         })}
-        {free > 0 && <div className={cx("kr", "zero")}><span className={s.dot} style={{ background: "#e2e8f0" }} /><b className={s.nm}>{t("free")}</b>
-          <b className={s.num} style={{ marginLeft: "auto", fontSize: 16 }}>{free}b</b></div>}
+        {held.map((p) => (
+          <div key={p.due} className={s.kr}><span className={s.dot} style={{ background: "#fbbf24" }} /><b className={s.nm}>{dueKien(p.due!).lo}·{dueKien(p.due!).kien}</b>
+            <span className={s.wait}>{t("waitScan")}</span><b className={s.num} style={{ marginLeft: "auto", fontSize: 16 }}>{p.banh}b</b></div>
+        ))}
+        {free > heldN && <div className={cx("kr", "zero")}><span className={s.dot} style={{ background: "#e2e8f0" }} /><b className={s.nm}>{t("free")}</b>
+          <b className={s.num} style={{ marginLeft: "auto", fontSize: 16 }}>{free - heldN}b</b></div>}
         {canKien && (
           <>
             <div className={s.kadd}>
@@ -360,12 +366,12 @@ export function AdjustSheet({ data, session, now, t, onClose, run }: WithSession
 
 /* ── KT thiết bị ─────────────────────────────────────────────────────────── */
 
-export function GateSheet({ data, session, now, t, kienId, by, onClose, run }: WithSession & { kienId: string; by: string }) {
+export function GateSheet({ data, session, t, kienId, by, onClose, run }: WithSession & { kienId: string; by: string }) {
   const { cfg, mode } = data;
   const k = session.kiens.find((x) => x.id === kienId);
   const prev = session.gates[session.gates.length - 1];
   const dryMs = [...session.st.dry].sort((a, b) => b.from - a.from)[0].dryMs;
-  const [g, setG] = useState<Omit<DryerGate, "lo" | "kien" | "shiftIdx" | "at">>(() => {
+  const [g, setG] = useState<Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at">>(() => {
     const refT1 = mode.t1 ?? prev?.t1 ?? 115;
     const refT2 = mode.t2 ?? prev?.t2 ?? 112;
     return {
@@ -374,7 +380,7 @@ export function GateSheet({ data, session, now, t, kienId, by, onClose, run }: W
     };
   });
   if (!k) return null;
-  const bad = gateBad({ ...g, lo: k.lo, kien: k.kien, shiftIdx: k.shiftIdx, at: now }, cfg);
+  const bad = gateBad(g, cfg);
   const step = (key: "kg" | "t1" | "t2" | "mc2" | "mc5", by1: number) => (d: 1 | -1) => setG((x) => ({ ...x, [key]: r2(x[key] + d * by1) }));
   const pair = (a: "t1" | "mc2", b: "t2" | "mc5", unit: string) => (
     <div className={cx("pair", "full")}>
@@ -487,8 +493,11 @@ export function ReasonSheet({ data, session, t, stop, onClose, onSave }: Omit<Wi
 
 /* ── Kết thúc ca ─────────────────────────────────────────────────────────── */
 
-export function EndShiftSheet({ data, session, now, t, online, onClose, onEnd, onCancel }: Omit<WithSession, "run"> & {
+export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, onClose, onEnd, onCancel }: Omit<WithSession, "run"> & {
   online: boolean;
+  /** Đang mở tấm KT thiết bị từ đây: ẩn đi nhưng giữ mốc đã chọn */
+  hidden: boolean;
+  onGate: (kienId: string) => void;
   onCancel: () => Promise<void>;
   onEnd: (op: Extract<DryerOp, { t: "end_shift" }>) => Promise<void>;
 }) {
@@ -508,6 +517,7 @@ export function EndShiftSheet({ data, session, now, t, online, onClose, onEnd, o
   const [okMissing, setOkMissing] = useState<number | null>(null);
   const [closing, setClosing] = useState(false);
   const [busy, setBusy] = useState(false);
+  if (hidden) return null;
   if (ex < lo) {
     return (
       <Sheet
@@ -573,11 +583,14 @@ export function EndShiftSheet({ data, session, now, t, online, onClose, onEnd, o
           <div className={s.num}>✓ {whole} {t("kienFull")}</div>
           {plan.a.filter(part).map((x) => <div key={x.i} className={s.num}>◐ {nameOf(kiens[x.i])} <b>{x.banh}b</b></div>)}</div>
         <div className={s.cb}><div className={s.h}>{t("ca")} {next}</div>
-          {plan.b.map((x) => <div key={x.i} className={s.num}>{part(x) ? "◐" : "→"} {nameOf(kiens[x.i])} <b>{x.banh}b</b></div>)}
+          {plan.b.map((x) => <div key={x.i} className={s.num}>{part(x) ? "◐" : "→"} {nameOf(kiens[x.i])} <b>{x.banh}b</b>{x.rescan && <small> · {t("rescan")}</small>}</div>)}
           {!plan.b.length && <div className={s.hint}>—</div>}
           {plan.drop.length > 0 && <div style={{ color: "var(--red)" }}>🗑 {plan.drop.map((i) => nameOf(kiens[i])).join(", ")}</div>}</div>
       </div>
-      {plan.gate.length > 0 && <div className={s.warnline}><span>🔴 {plan.gate.map((i) => nameOf(kiens[i])).join(", ")} · {t("gate")}</span></div>}
+      {plan.gate.map((i) => (
+        // Giữ nguyên mốc đang chọn: lúc kiểm lò vẫn đẩy thùng ra
+        <button key={kiens[i].id} type="button" className={cx("act", "red")} onClick={() => { setPick(cut); setBanh(n); onGate(kiens[i].id); }}>{t("check")} {nameOf(kiens[i])}</button>
+      ))}
       {plan.missing > 0 && (
         <>
           <div className={s.warnline}><span>⚠ {t("missing", { n: plan.missing })}</span></div>

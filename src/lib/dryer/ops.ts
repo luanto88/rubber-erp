@@ -3,7 +3,7 @@
  * áp lại đúng hàm này trên dữ liệu mới nhất rồi mới ghi DB — kết quả máy chủ là kết quả đúng.
  */
 import {
-  adjustTime, applyEndShift, canDeleteKien, canEditQc, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop,
+  adjustTime, applyEndShift, canDeleteKien, canGateEarly, canEditQc, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop,
   previousShift, resume, setBoxCap, setBoxKiens, setStopReason, stopNow,
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerStopReason, type F05Row, type F13Row,
 } from "./pacing"
@@ -16,7 +16,7 @@ export type DryerOp =
   | { t: "late_stop"; box: number }
   /** LƯU tấm Thùng: chỉ gửi phần có đổi */
   | { t: "box"; box: number; cap?: number; parts?: { id: string; banh: number }[]; qc?: BoxQc }
-  | { t: "gate"; kienId: string; gate: Omit<DryerGate, "lo" | "kien" | "shiftIdx" | "at"> }
+  | { t: "gate"; kienId: string; gate: Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at"> }
   | { t: "delete_kien"; id: string }
   /** Kiện lô ngoại lệ vừa quét (id nháp) nhận `banh` bành của thùng */
   | { t: "manual"; id: string; box: number }
@@ -31,7 +31,7 @@ export type DryerOpContext = {
   /** KT thiết bị của ca đang chạy */
   gates: DryerGate[]
   /** Máy chủ nạp: nháp chưa vào lò (cho thao tác `manual`) */
-  drafts?: Record<string, Pick<DryerKien, "lo" | "kien" | "banh">>
+  drafts?: Record<string, Pick<DryerKien, "key" | "lo" | "kien" | "banh">>
 }
 
 export type DryerOpResult =
@@ -88,12 +88,12 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
     }
     case "gate": {
       const i = kiens.findIndex((k) => k.id === op.kienId)
-      if (i < 0 || kienState(i, kiens, st, cfg, now) !== "gate") return no("Kiện này không còn chờ KT thiết bị.")
+      if (i < 0 || (kienState(i, kiens, st, cfg, now) !== "gate" && !canGateEarly(i, kiens, st, cfg, now))) return no("Kiện này không còn chờ KT thiết bị.")
       const k = kiens[i]
       return done(
         "gate",
-        { st: { ...st, gated: [...new Set([...(st.gated ?? []), k.lo])] }, kiens: kiens.map((x) => (x === k ? { ...x, gateAt: now } : x)) },
-        { gates: [{ ...op.gate, id: k.id, lo: k.lo, kien: k.kien, shiftIdx: k.shiftIdx, at: now }] },
+        { st: { ...st, gated: [...new Set([...(st.gated ?? []), k.key])] }, kiens: kiens.map((x) => (x === k ? { ...x, gateAt: now } : x)) },
+        { gates: [{ ...op.gate, id: k.id, key: k.key, lo: k.lo, kien: k.kien, shiftIdx: k.shiftIdx, at: now }] },
       )
     }
     case "delete_kien": {

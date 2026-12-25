@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import {
-  boxLabel, capOf, defaultQc, exitAt, exitedCount, isStopped, kiensInBox, needsGate, phase, qcBad, allocate,
+  boxLabel, capOf, defaultQc, dueKien, exitAt, exitedCount, isStopped, kiensInBox, needsGate, phase, qcBad, allocate,
   type DryerConfig,
 } from "@/lib/dryer/pacing";
 import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
@@ -54,14 +54,16 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
     }
     return Array.from({ length: cfg.soThung + 2 }, (_, n) => from + n).map((box) => {
       if (box < 1) return { box, label: "—", name: "", cls: cx("car", "void") };
-      const names = cur ? kiensInBox(box, kiens, cur, cfg).flatMap((p) => (p.id ? [byId.get(p.id)!] : [])) : [];
-      const last = names[names.length - 1];
+      const inBox = cur ? kiensInBox(box, kiens, cur, cfg) : [];
+      const last = inBox.flatMap((p) => (p.id ? [byId.get(p.id)!] : [])).pop();
+      const due = inBox.find((p) => p.due)?.due;
+      const wait = due ? dueKien(due) : null;
       return {
         box,
         label: cur ? boxLabel(cur, box) : `#${String(box).padStart(2, "0")}`,
-        name: last ? last.lo + last.kien : "",
+        name: wait ? `⟳ ${wait.lo}${wait.kien}` : last ? last.lo + last.kien : "",
         cls: cx("car", cur && capOf(cur, cfg, box) > cfg.banhChuan && "over", red.has(box) && "red",
-          qcBad(session?.qc[box] ?? defaultQc(box, cfg), cfg) && "err", !last && "nok"),
+          qcBad(session?.qc[box] ?? defaultQc(box, cfg), cfg) && "err", !last && "nok", wait && "held"),
       };
     });
   }, [session, cfg, from]);

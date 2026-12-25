@@ -1058,17 +1058,21 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 - CHƯA LÀM (đã chốt với người dùng): Đợt 2 chặn ngày SX lùi (chỉ admin nhập bù, mốc 05:00) và Đợt 3 gửi kiện theo công suất
   — `.claude/plans/ban-giao-man-quet-dot2-3-2026-12-16.md`.
 
-## 4.37. Lò sấy Mủ tạp + F05 / F13 (2026-12-25, chờ test tay; migration 20261280 → 20261283)
+## 4.37. Lò sấy Mủ tạp + F05 / F13 (2026-12-25, chờ test tay; migration 20261280 → 20261284)
 Đặc tả đầy đủ + test tay: `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md`. Màn quét → 🔥 Lò sấy.
 - Engine THUẦN `src/lib/dryer/` (`pacing.ts` giờ ra lò / phân bổ / chốt ca, `ops.ts` thao tác, `commit.ts` gói ghi); máy chủ `confirm/dryer-actions.ts` áp lại
   đúng engine rồi ghi bằng RPC `dryer_commit` (chống ghi đè bằng `version`). Sửa quy tắc thì sửa engine + `scripts/check-dryer-pacing.mjs`, không viết lại ở
-  UI / SQL. Mọi `CREATE OR REPLACE dryer_commit` về sau chép từ `20261281_dryer_fixes_after_review.sql`.
+  UI / SQL. Mọi `CREATE OR REPLACE dryer_commit` / `shift_update_lot_transaction_info` về sau chép từ `20261284_dryer_lot_key.sql`.
 - Mủ tạp CHỈ gửi kiện và chốt ca ở lò (máy chủ từ chối đường cũ, trừ admin). Kiện "Lưu tạm" của ca đang chạy tự vào lò, tự gửi khi thùng cuối đã ra + thùng kế
   đã ra + lô đã KT thiết bị; `lot_transactions.quet_luc` = giờ ra lò. Mủ nước giữ "Gửi tất cả" + "Kết thúc ca".
 - 1 thùng chứa nhiều lô / chủng loại, mỗi kiện chỉ tính đúng số bành của nó (10 CSR10 + 2 CSR20 + 2 ngoại lệ = 14, KL/vỉ theo 14; dư tự sang thùng kế).
-- KT thiết bị đúng 1 lần / 1 lô, xuyên ca (`DryerState.gated` + `dryer_gates` 30 ngày; mã lô không kèm chủng loại / năm).
+- Chốt ca: ca nào chốt phần ca đó. Kiện chưa gửi bị vắt chỉ gửi phần ca này, phần còn lại là CHỖ GIỮ (`DryerPin.due`), ca sau quét lại tem thì tự vào đúng
+  thùng; chưa quét mà chốt ca ⇒ "bành chưa có kiện". Chỉ kiện đã gửi / đã ra lò trọn sau mốc (chốt muộn) mới tự chuyển sang ca sau.
+- Nhận lô bằng `key` / `lo_key` = chủng loại + mã lô có năm (`lotKey`); `lo` chỉ để hiển thị. KT thiết bị đúng 1 lần / 1 lô, xuyên ca, không giới hạn ngày. Kiện
+  đầu lô vắt 2 ca: ca ra nhiều bành hơn kiểm (bằng nhau ⇒ ca trước), kiểm ngay trong tấm Kết thúc ca.
+- F09: giờ Hoàn thành + thứ tự lô / ca theo `quet_luc ?? created_at` (giờ ra lò; Mủ nước = giờ quét).
 - Bù giờ ± giây từ thùng vừa ra / sắp ra trở đi (`DryerState.adjusts`), in Ghi chú F05. Huỷ ca khi chưa có thùng ra lò: RPC `dryer_cancel`, nháp không mất.
-- Kiện đã gửi qua lò: người quét sửa được Ca, Bọc, Pallet, Nắp, Chỉ thị, Thảm, Ghi chú tới khi ca phê duyệt (RPC `shift_update_lot_transaction_info`, ghi
+- Kiện đã gửi qua lò: người quét, Giám đốc / Phó giám đốc nhà máy (`product_is_plant_director`) sửa được Ca, Bọc, Pallet, Nắp, Chỉ thị, Thảm, Ghi chú tới khi ca phê duyệt (RPC `shift_update_lot_transaction_info`, ghi
   `lot_admin_edits`) — ngoại lệ DUY NHẤT của quy tắc "đã gửi chỉ admin sửa" (mục 4.12); số bành khoá, Ngày / Ngăn chỉ admin.
 - F05 / F13: 1 phiếu = (ngày SX, ca), đọc bản chụp `dryer_shifts` lúc chốt ca; tab ở trang ngày (`?tab=F05&ca=A`); ca phê duyệt ⇒ bản cứng
   (`approval_snapshots`) + Phiếu hệ thống ISO.

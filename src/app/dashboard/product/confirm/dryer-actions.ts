@@ -17,7 +17,7 @@ import { buildCommit, type DryerEventKind, type DryerSnapshot } from "@/lib/drye
 import { toDryerConfig } from "@/lib/dryer/config";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
-  autoSend, canCancelShift, checkStart, kienState, startEmptyState, startState,
+  autoSend, canCancelShift, checkStart, kienState, lotKey, startEmptyState, startState, stripYear,
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState,
 } from "@/lib/dryer/pacing";
 
@@ -28,8 +28,6 @@ const DEFAULT_DRY_MIN = 9.5;
 const NEXT_SHIFT_DAY_LEAD_MS = 2 * 3600_000;
 /** Kiện ca sau quét trước lúc giao ca vẫn nhận */
 const EARLY_SCAN_MS = 3 * 3600_000;
-/** 1 lô KT thiết bị 1 lần: tìm lần KT cũ trong chừng này (mã lô ở lò không kèm năm nên không tìm xa hơn) */
-const GATE_LOOKBACK_MS = 30 * 86_400_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type LooseDraft = { id: string; lo: string; kien: string; banh: number; csr: string; ca: string; ngaySx: string; by: string; mine: boolean; manual: boolean };
@@ -79,7 +77,7 @@ type Ctx = {
 class VersionError extends Error {}
 
 const ms = (v: unknown): number | null => (v ? Math.round(Date.parse(String(v))) : null);
-const stripYear = (maLo: string) => maLo.replace(/\/\d+$/, "");
+const lotOf = (d: DraftRow) => ({ key: lotKey(d.loai_csr, d.ma_lo), lo: stripYear(d.ma_lo), kien: d.kien, banh: Number(d.so_banh) });
 const num = (v: unknown) => Number(v);
 
 function check<T>(r: { data: T; error: { message: string } | null }): T {
@@ -89,7 +87,7 @@ function check<T>(r: { data: T; error: { message: string } | null }): T {
 
 async function load(fid: string, userId: string): Promise<Ctx> {
   const db = getSupabaseAdmin();
-  const [cfgR, sesR, oldR, asgR, assets, grade, freeR, oldGateR] = await Promise.all([
+  const [cfgR, sesR, oldR, asgR, assets, grade, freeR] = await Promise.all([
     db.from("dryer_line_configs").select("*").eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).maybeSingle(),
     db.from("dryer_sessions").select("id, version, state, ngay_sx, opened_at").eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN)
       .eq("trang_thai", "dang_chay").maybeSingle(),
@@ -101,8 +99,6 @@ async function load(fid: string, userId: string): Promise<Ctx> {
     loadGradeConfigServer(fid),
     db.from("product_confirm_drafts").select(DRAFT_COLS).eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).is("dryer_session_id", null)
       .order("created_at", { ascending: false }).order("id").limit(200),
-    db.from("dryer_gates").select("lo:data->>lo").eq("factory_id", fid).gte("checked_at", new Date(Date.now() - GATE_LOOKBACK_MS).toISOString())
-      .order("checked_at", { ascending: false }).limit(1000),
   ]);
   const cfg = toDryerConfig(check(cfgR) as Row | null);
   const ses = check(sesR) as { id: string; version: number; state: DryerState; ngay_sx: string; opened_at: string } | null;
@@ -130,10 +126,10 @@ async function load(fid: string, userId: string): Promise<Ctx> {
       kiens: (check(kR) as Row[])
         .filter((r) => num(r.shift_idx) >= st.shiftIdx || pinned.has(String(r.id)))
         .map((r) => ({
-          id: String(r.id), lo: String(r.lo), kien: r.kien as DryerKien["kien"], banh: num(r.banh), ca: String(r.ca),
+          id: String(r.id), key: String(r.lo_key), lo: String(r.lo), kien: r.kien as DryerKien["kien"], banh: num(r.banh), ca: String(r.ca),
           shiftIdx: num(r.shift_idx), scanShiftIdx: num(r.scan_shift_idx),
           gateAt: ms(r.gate_at), sentAt: ms(r.sent_at), sentExit: ms(r.sent_exit),
-          part: !!r.part, cont: !!r.cont, reCa: !!r.re_ca, manual: !!r.manual,
+          part: !!r.part, reCa: !!r.re_ca, manual: !!r.manual,
         })),
       csr: Object.fromEntries(inOven.map((d) => [d.id, d.loai_csr])),
       qc: Object.fromEntries((check(qR) as Row[]).map((r) => [num(r.box), {
@@ -142,10 +138,9 @@ async function load(fid: string, userId: string): Promise<Ctx> {
       gates: (check(gR) as { data: DryerGate }[]).map((g) => g.data),
       sendErrors: {},
     };
-    // Lô đã KT ở ca / phiên trước không kiểm lại; chỉ giữ các lô đang có mặt cho gọn
-    const here = new Set([...session.kiens.map((k) => k.lo), ...[...drafts.values()].map((d) => stripYear(d.ma_lo))]);
-    const checked = [...(check(oldGateR) as { lo: string }[]).map((g) => g.lo), ...(st.gated ?? [])];
-    st.gated = [...new Set(checked)].filter((lo) => here.has(lo));
+    // Chỉ giữ lô đang có mặt cho gọn; kiện mới vào lò thì attachScanned tra lại lần KT cũ
+    const here = new Set(session.kiens.map((k) => k.key));
+    st.gated = (st.gated ?? []).filter((key) => here.has(key));
   }
 
   const owners = [...new Set(free.map((d) => d.created_by).filter((v): v is string => !!v))];
@@ -207,14 +202,6 @@ async function write(
   const r = data as { version: number; sent: { maLo: string; lotId: string; loaiCsr: string | null; isNewLot: boolean }[] };
   ctx.version = r.version;
   Object.assign(s, { st: light.st, kiens: light.kiens, ngaySx: commit.ngaySx });
-  // Phần kiện vừa chia là nháp mới, cùng chủng loại với kiện gốc
-  for (const x of commit.sends) {
-    const d = ctx.drafts.get(x.id);
-    if (x.restId && d) {
-      ctx.drafts.set(x.restId, { ...d, id: x.restId });
-      s.csr[x.restId] = d.loai_csr;
-    }
-  }
   await Promise.allSettled(r.sent.filter((x) => x.isNewLot).map((x) => markLotPredictionRealized(ctx.fid, x.maLo, x.lotId, x.loaiCsr)));
 }
 
@@ -241,9 +228,16 @@ async function attachScanned(ctx: Ctx): Promise<void> {
   const fresh = [...ctx.drafts.values()].filter((d) => !d.dryer_session_id && !d.dryer_manual && d.ca === s.st.ca && !known.has(d.id));
   if (!fresh.length) return;
   const add: DryerKien[] = fresh.map((d) => ({
-    id: d.id, lo: stripYear(d.ma_lo), kien: d.kien, banh: Number(d.so_banh), ca: s.st.ca, shiftIdx: s.st.shiftIdx, scanShiftIdx: s.st.shiftIdx,
+    id: d.id, ...lotOf(d), ca: s.st.ca, shiftIdx: s.st.shiftIdx, scanShiftIdx: s.st.shiftIdx,
   }));
-  await write(ctx, { st: s.st, kiens: [...s.kiens, ...add] }, { kind: "scan", clientId: randomUUID(), clientAt: Date.now() });
+  // Lô đã KT thiết bị ở bất kỳ ca / phiên nào trước đây thì không kiểm lại
+  const gated = new Set(s.st.gated);
+  const ask = [...new Set(add.map((k) => k.key))].filter((key) => !gated.has(key));
+  const old = ask.length
+    ? check(await getSupabaseAdmin().from("dryer_gates").select("lo_key").eq("factory_id", ctx.fid).in("lo_key", ask).limit(1000)) as { lo_key: string }[]
+    : [];
+  const st = { ...s.st, gated: [...new Set([...gated, ...old.map((g) => g.lo_key)])] };
+  await write(ctx, { st, kiens: [...s.kiens, ...add] }, { kind: "scan", clientId: randomUUID(), clientAt: Date.now() });
   for (const d of fresh) {
     d.dryer_session_id = s.id;
     s.csr[d.id] = d.loai_csr;
@@ -351,7 +345,7 @@ export async function runDryerOp(
       await attachScanned(ctx);
       await sendReady(ctx, at);
       const drafts = Object.fromEntries([...ctx.drafts.values()].filter((d) => !d.dryer_session_id)
-        .map((d) => [d.id, { lo: stripYear(d.ma_lo), kien: d.kien, banh: Number(d.so_banh) }]));
+        .map((d) => [d.id, lotOf(d)]));
       const r = applyOp({ st: s.st, kiens: s.kiens }, p.op, { cfg: ctx.data.cfg, qc: s.qc, gates: s.gates, drafts }, at);
       if (!r.ok) throw new Error(r.error);
       const nextNgaySx = r.shift ? getFactoryProductionDayISO(new Date(at + NEXT_SHIFT_DAY_LEAD_MS)) : undefined;

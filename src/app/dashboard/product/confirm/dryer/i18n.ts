@@ -5,7 +5,7 @@ const T: Record<Lang, Record<string, string>> = {
   vi: {
     run: "▶ CHẠY", stop: "⏸ DỪNG", resume: "▶ CHẠY TIẾP", check: "🔴 KIỂM TRA", out: "Ra", box: "Thùng sấy", ca: "Ca",
     kg: "KL/vỉ", banh: "bành", caPha: "Phả", ok: "Đạt", loi: "Bành lỗi", stopHere: "⏸ Lò ngưng từ thùng này", save: "✓ LƯU",
-    hu_may: "Hư máy", mat_dien: "Mất điện", cho_nl: "Chờ NL", doi_ca: "Đổi ca", khac: "Khác", why: "Lý do dừng", needReason: "Chọn lý do",
+    hu_may: "Hư máy", mat_dien: "Mất điện", cho_nl: "Chờ NL", doi_ca: "Đổi ca", khac: "Khác", held: "{k} còn {n} bành — quét lại tem", waitScan: "chờ quét lại", rescan: "quét lại", why: "Lý do dừng", needReason: "Chọn lý do",
     note: "Ghi chú", noteReq: "Nhập nội dung *", findTb: "Tìm mã / tên thiết bị", pickTb: "Chọn thiết bị hư *", noTb: "Không tìm thấy",
     doiCaHint: "Lưu xong sẽ mở Kết thúc ca.", saveToShift: "✓ LƯU → Kết thúc ca",
     metal: "Máy dò", mauChuan: "Mẫu chuẩn", scale: "Cân", dry: "Chế độ sấy", done: "✓ XONG", gate: "KT thiết bị",
@@ -26,7 +26,7 @@ const T: Record<Lang, Record<string, string>> = {
   km: {
     run: "▶ ដំណើរការ", stop: "⏸ ឈប់", resume: "▶ បន្ត", check: "🔴 ពិនិត្យ", out: "ចេញ", box: "ធុងសម្ងួត", ca: "វេន",
     kg: "ទម្ងន់/ថាស", banh: "ដុំ", caPha: "វេនរៀប", ok: "ឆ្លង", loi: "ដុំខូច", stopHere: "⏸ ឡឈប់ពីធុងនេះ", save: "✓ រក្សាទុក",
-    hu_may: "ម៉ាស៊ីនខូច", mat_dien: "ដាច់ភ្លើង", cho_nl: "រង់ចាំវត្ថុធាតុ", doi_ca: "ប្តូរវេន", khac: "ផ្សេងៗ", why: "មូលហេតុឈប់", needReason: "ជ្រើសមូលហេតុ",
+    hu_may: "ម៉ាស៊ីនខូច", mat_dien: "ដាច់ភ្លើង", cho_nl: "រង់ចាំវត្ថុធាតុ", doi_ca: "ប្តូរវេន", khac: "ផ្សេងៗ", held: "{k} នៅសល់ {n} ដុំ — ស្កេនស្លាកម្តងទៀត", waitScan: "រង់ចាំស្កេនម្តងទៀត", rescan: "ស្កេនម្តងទៀត", why: "មូលហេតុឈប់", needReason: "ជ្រើសមូលហេតុ",
     note: "កំណត់ចំណាំ", noteReq: "សូមបញ្ចូលខ្លឹមសារ *", findTb: "ស្វែងរកលេខ / ឈ្មោះឧបករណ៍", pickTb: "ជ្រើសឧបករណ៍ខូច *", noTb: "រកមិនឃើញ",
     doiCaHint: "រក្សាទុករួចនឹងបើកការបញ្ចប់វេន។", saveToShift: "✓ រក្សាទុក → បញ្ចប់វេន",
     metal: "ម៉ាស៊ីនរកដែក", mauChuan: "គំរូស្តង់ដារ", scale: "ជញ្ជីង", dry: "របៀបសម្ងួត", done: "✓ រួចរាល់", gate: "ត្រួតពិនិត្យឧបករណ៍",
