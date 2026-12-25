@@ -256,15 +256,17 @@ sẵn); chân tấm đáy cố định cho màn thấp 360 px.
 | 9 | Trang ngày → F13 → ca B → F5 | Vẫn ở F13 ca B |
 | 10 | F05 của ca có bù giờ | Ghi chú "Bù giờ +30″" đúng thùng |
 
-## 4. Còn lại
-Test tay 3g → gộp `main` (production chạy 20261280 → 20261283 TRƯỚC deploy). Người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch).
-Chờ người dùng quyết: (a) kiện đầu của lô MỚI đang ra dở lúc kết thúc ca hiện vẫn chặn chốt ca tới khi kiểm được — có cho chuyển sang ca sau kiểm không;
-(b) giờ "Hoàn thành" trên F09 đang là lúc GỬI, lệch vài phút so với giờ ra lò ở F05 — có đổi theo giờ ra lò không.
-Chưa có: màn Cài đặt cho `dryer_line_configs` (đang dùng `DEFAULT_DRYER_CONFIG`), màn lò Mủ nước, cột Tình trạng NL / cốm.
+## 4. Còn lại — kế hoạch đã duyệt 2026-12-25: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
+Người dùng đã chạy 20261283; CHƯA báo kết quả test tay mục 3g. Các quyết định mới THAY quy tắc 8, 10 ở mục 2 (code hiện tại CHƯA theo):
+- Chốt ca: ca nào chốt phần ca đó; phần bành còn lại của kiện vắt KHÔNG tự chuyển, ca sau quét lại tem rồi app tự gán vào đúng thùng.
+- KT thiết bị kiện đầu lô mới vắt 2 ca: ca ra nhiều bành hơn kiểm (bằng nhau ⇒ ca trước); ca trước ra ít hơn ⇒ về luôn.
+- F09 theo giờ ra lò; Giám đốc / Phó giám đốc nhà máy sửa được kiện đã gửi; nhận lô bằng chủng loại + mã lô + năm.
+Thứ tự: Phần 1 (sửa trên) + bản mẫu màn máy tính → test, duyệt → gộp `main` → Phần 2 mẫu nóng quét tem → màn máy tính thật → Mủ nước.
+Còn: người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch); màn Cài đặt cho `dryer_line_configs`; cột Tình trạng NL / cốm.
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 2, 3c, 3g, 4). Nhánh `feature/f05-lo-say`. Đã chạy 20261283.
-> Kết quả test tay mục 3g: … (ghi PASS / lỗi). Quyết định (a), (b) mục 4: … Sửa lỗi trước, rồi gộp main. Không `npm run build`.
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md` (đã duyệt). Nhánh `feature/f05-lo-say`, đã chạy 20261283. Làm **Phần 1**, commit trên nhánh, cập nhật bàn
+> giao và rule 06, báo tôi SQL cần chạy + bảng test tay. Sau đó làm **bản mẫu màn máy tính** (Phần 3 bước a), chụp ảnh gửi tôi duyệt. Không `npm run build`, không push.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
 Chạy: `npx serve ui-prototypes/dryer-realtime-sim` → điện thoại cùng Wi-Fi mở `http://<IP máy>:3000`. ⚙ chỉnh tốc độ ×60 / ×300,
