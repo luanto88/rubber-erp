@@ -285,6 +285,11 @@ Lịch sử ca (tài khoản thường) báo lỗi. Mọi `CREATE OR REPLACE dry
 | 7 | Phiếu F09 của ngày chưa phê duyệt | Cột Hoàn thành = giờ kiện ra lò, trùng Lịch sử ca |
 | 8 | Đăng nhập Giám đốc / Phó giám đốc nhà máy → Lịch sử ca → bút ở kiện người khác quét | Sửa được Ca, Bọc, Pallet, Chỉ thị, Thảm, Ghi chú; Số bành, Ngày, Ngăn xám; ca đã phê duyệt ⇒ không còn bút |
 
+## 3i. Bản mẫu màn máy tính (Phần 3 bước a) — CHỜ NGƯỜI DÙNG DUYỆT, chưa code vào app
+`ui-prototypes/dryer-desktop/index.html` (mở thẳng bằng trình duyệt, không cần mạng), ảnh ở `ui-prototypes/dryer-desktop/anh/`. Số liệu là giả. Thanh "Giả lập" (Chạy / Dừng / Lò
+trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí quạt, buồng T1 / T2, ống khói nằm trong bảng `GEO` (đo từ `lo_say.png`); chiều cao vẽ phóng đại so với bản vẽ.
+Đã đo trên Edge: 30 hình/giây, 1–2 ms mỗi hình ở 1366 và 1920 px, không cuộn ngang; dưới 1024 px hiện câu mời mở màn điện thoại.
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
 Người dùng CHƯA gửi kết quả test tay mục 3g (tin nhắn để "…"). Thứ tự: test 3g + 3h, duyệt bản mẫu màn máy tính → gộp `main` (production chạy 20261280 → 20261284
 TRƯỚC deploy) → Phần 2 mẫu nóng quét tem → Phần 3 bước b màn máy tính thật → Phần 4 Mủ nước.
