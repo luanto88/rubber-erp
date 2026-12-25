@@ -10,6 +10,8 @@ export const cx = (...xs: (string | false | null | undefined)[]) => xs.filter(Bo
 const p2 = (n: number) => String(n).padStart(2, "0");
 const HM = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" });
 export const hm = (ms: number) => (Number.isFinite(ms) ? HM.format(ms) : "—");
+const HMS = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+export const hms = (ms: number) => HMS.format(ms);
 export const dur = (ms: number) => {
   const sec = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(sec / 60)}:${p2(sec % 60)}`;

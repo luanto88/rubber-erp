@@ -4,14 +4,14 @@ import { useState } from "react";
 import { getFactoryTodayISO } from "@/lib/date-utils";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
-  boxLabel, canEditQc, caPhaOf, capOf, checkCount, defaultQc, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
+  boxLabel, canCancelShift, canEditQc, caPhaOf, capOf, checkCount, defaultQc, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
   isStopped, kgPerTray, kiensInBox, lateStop, reweighOff, checkStopReason,
   type BoxQc, type DryerGate, type DryerKien, type DryerStop, type DryerStopReason,
 } from "@/lib/dryer/pacing";
 import { matchesSearchQuery } from "@/lib/text-normalize";
 import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
-import { cx, dec, hm, Hold, Mark, minutes, QrIcon, Row, Sheet, Stepper, stopIcon } from "@/app/dashboard/product/confirm/dryer/ui";
+import { cx, dec, hm, hms, Hold, Mark, minutes, QrIcon, Row, Sheet, Stepper, stopIcon } from "@/app/dashboard/product/confirm/dryer/ui";
 import s from "./dryer.module.css";
 
 type Session = NonNullable<DryerData["session"]>;
@@ -77,7 +77,8 @@ export function StartSheet({ data, now, t, onClose, defaultCa, onStart }: Base &
 /* ── Thùng ───────────────────────────────────────────────────────────────── */
 
 const COLORS = ["#16a34a", "#0284c7", "#ea580c", "#db2777"];
-const VIOLET = "#7c3aed";
+/** Mỗi lô khác trong thùng một sắc tím riêng */
+const VIOLETS = ["#7c3aed", "#c026d3", "#4f46e5", "#a855f7"];
 
 export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, online }: WithSession & {
   box: number; onOther: () => void; online: boolean;
@@ -118,7 +119,8 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
     }, []);
   const free = n - list.reduce((a, x) => a + x.banh, 0);
   const isManual = (id: string) => !!byId.get(id)?.k.manual;
-  const color = (id: string) => (isManual(id) ? VIOLET : COLORS[(byId.get(id)?.i ?? 0) % 4]);
+  const others = list.filter((x) => isManual(x.id));
+  const color = (id: string) => (isManual(id) ? VIOLETS[others.findIndex((x) => x.id === id) % VIOLETS.length] : COLORS[(byId.get(id)?.i ?? 0) % 4]);
   const dirty = (canCap && n !== cap0) || parts != null || (canQc && qc != null);
 
   const touch = () => { setWarned(false); setMsg(null); };
@@ -301,6 +303,61 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
   );
 }
 
+/* ── Bù giờ ──────────────────────────────────────────────────────────────── */
+
+/** Lò đẩy thùng nhanh / chậm hơn giờ cài: dời giờ từ thùng vừa ra hoặc sắp ra trở đi. */
+export function AdjustSheet({ data, session, now, t, onClose, run }: WithSession) {
+  const { cfg } = data;
+  const { st, kiens } = session;
+  const ex = exitedCount(st, now);
+  const [pick, setPick] = useState(ex + 1);
+  const [sec, setSec] = useState(0);
+  const boxes = [ex, ex + 1].filter((b) => !isStopped(st) && editableBox(b, kiens, st, cfg, now));
+  const box = boxes.includes(pick) ? pick : null;
+  const tryMs = (ms: number) => (box == null || !ms ? null : applyOp({ st, kiens }, { t: "adjust", box, ms }, { cfg, qc: session.qc, gates: session.gates }, now));
+  const r = tryMs(sec * 1000);
+  /** Bù đúng bằng chênh giữa giờ máy tính và lúc thùng ra thật */
+  const nowMs = box == null ? 0 : Math.floor((now - exitAt(st, box, now)) / 1000) * 1000;
+  const save = (ms: number) => {
+    if (box != null) run({ t: "adjust", box, ms });
+    onClose();
+  };
+  const total = st.adjusts?.find((a) => a.box === box)?.ms ?? 0;
+  const sign = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}″`;
+  return (
+    <Sheet
+      title={`⏱ ${t("adjust")}`} onClose={onClose}
+      footer={(
+        <>
+          {r && !r.ok && <div className={s.warnline}><span>{r.error}</span></div>}
+          <button type="button" className={cx("act", "green")} disabled={!r?.ok} onClick={() => save(sec * 1000)}>{t("save")}</button>
+        </>
+      )}
+    >
+      <div className={s.sec} style={{ marginTop: 0 }}>{t("adjBox")}</div>
+      <div className={cx("cas", "adjPick")}>
+        {boxes.map((b) => (
+          <button key={b} type="button" className={cx(b === box && "sel")} onClick={() => { setPick(b); setSec(0); }}>{boxLabel(st, b)} <small>{t(b <= ex ? "adjJustOut" : "adjNext")}</small></button>
+        ))}
+      </div>
+      {box != null && (
+        <>
+          <div className={cx("adjVal", "num")}>
+            <b>{sign(sec)}</b>
+            <span>{hms(exitAt(st, box, now))}{r?.ok && <> → <strong>{hms(exitAt(r.after.st, box, now))}</strong></>}</span>
+            {total !== 0 && <small>{boxLabel(st, box)}: {sign(total / 1000)}</small>}
+          </div>
+          <div className={s.adjBtns}>
+            {[-30, -10, -5, 5, 10, 30].map((d) => <button key={d} type="button" className={s.num} onClick={() => setSec(sec + d)}>{sign(d)}</button>)}
+          </div>
+          <button type="button" className={cx("act", "ghost", "num")} disabled={!tryMs(nowMs)?.ok} onClick={() => save(nowMs)}>{t("adjNow", { n: boxLabel(st, box) })} ({sign(nowMs / 1000)})</button>
+        </>
+      )}
+      <div className={s.hint}>{t("adjHint")}</div>
+    </Sheet>
+  );
+}
+
 /* ── KT thiết bị ─────────────────────────────────────────────────────────── */
 
 export function GateSheet({ data, session, now, t, kienId, by, onClose, run }: WithSession & { kienId: string; by: string }) {
@@ -430,8 +487,9 @@ export function ReasonSheet({ data, session, t, stop, onClose, onSave }: Omit<Wi
 
 /* ── Kết thúc ca ─────────────────────────────────────────────────────────── */
 
-export function EndShiftSheet({ data, session, now, t, online, onClose, onEnd }: Omit<WithSession, "run"> & {
+export function EndShiftSheet({ data, session, now, t, online, onClose, onEnd, onCancel }: Omit<WithSession, "run"> & {
   online: boolean;
+  onCancel: () => Promise<void>;
   onEnd: (op: Extract<DryerOp, { t: "end_shift" }>) => Promise<void>;
 }) {
   const { cfg } = data;
@@ -450,7 +508,23 @@ export function EndShiftSheet({ data, session, now, t, online, onClose, onEnd }:
   const [okMissing, setOkMissing] = useState<number | null>(null);
   const [closing, setClosing] = useState(false);
   const [busy, setBusy] = useState(false);
-  if (ex < lo) return <Sheet title={`${t("endShift")} ${st.ca}`} onClose={onClose}><div className={s.off}>{t("noBox")}</div></Sheet>;
+  if (ex < lo) {
+    return (
+      <Sheet
+        title={`${t("endShift")} ${st.ca}`} onClose={onClose}
+        footer={canCancelShift(kiens, st, now).ok ? (
+          <button type="button" className={cx("act", closing ? "red" : "ghost")} disabled={!online || busy} onClick={() => {
+            if (!closing) return setClosing(true);
+            setBusy(true);
+            void onCancel().finally(() => setBusy(false));
+          }}>{t(closing ? "cancelCa2" : "cancelCa", { c: st.ca })}</button>
+        ) : undefined}
+      >
+        <div className={s.off}>{t("noBox")}</div>
+        {canCancelShift(kiens, st, now).ok && <div className={s.hint}>{t("cancelHint")}</div>}
+      </Sheet>
+    );
+  }
 
   const cut = pick ?? ex;
   const cap = capOf(st, cfg, cut);

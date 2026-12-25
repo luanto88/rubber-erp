@@ -17,7 +17,7 @@ import { buildCommit, type DryerEventKind, type DryerSnapshot } from "@/lib/drye
 import { toDryerConfig } from "@/lib/dryer/config";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
-  autoSend, checkStart, kienState, startEmptyState, startState,
+  autoSend, canCancelShift, checkStart, kienState, startEmptyState, startState,
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState,
 } from "@/lib/dryer/pacing";
 
@@ -28,6 +28,8 @@ const DEFAULT_DRY_MIN = 9.5;
 const NEXT_SHIFT_DAY_LEAD_MS = 2 * 3600_000;
 /** Kiện ca sau quét trước lúc giao ca vẫn nhận */
 const EARLY_SCAN_MS = 3 * 3600_000;
+/** 1 lô KT thiết bị 1 lần: tìm lần KT cũ trong chừng này (mã lô ở lò không kèm năm nên không tìm xa hơn) */
+const GATE_LOOKBACK_MS = 30 * 86_400_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type LooseDraft = { id: string; lo: string; kien: string; banh: number; csr: string; ca: string; ngaySx: string; by: string; mine: boolean; manual: boolean };
@@ -40,7 +42,7 @@ export type DryerData = {
   /** Ca A/B/C đang có người được phân công */
   cas: string[];
   assets: { id: string; ma: string; ten: string }[];
-  /** Từng chạy rồi tắt lò ⇒ lần chạy tới là lò trống */
+  /** Từng có ca chốt xong rồi tắt lò ⇒ lần chạy tới là lò trống */
   hadSession: boolean;
   /** Kiện Mủ tạp đã Lưu tạm mà chưa vào lò (lò tắt, quét cho ca khác, lô khác chưa gán được), của mọi người */
   loose: LooseDraft[];
@@ -87,11 +89,11 @@ function check<T>(r: { data: T; error: { message: string } | null }): T {
 
 async function load(fid: string, userId: string): Promise<Ctx> {
   const db = getSupabaseAdmin();
-  const [cfgR, sesR, oldR, asgR, assets, grade, freeR] = await Promise.all([
+  const [cfgR, sesR, oldR, asgR, assets, grade, freeR, oldGateR] = await Promise.all([
     db.from("dryer_line_configs").select("*").eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).maybeSingle(),
     db.from("dryer_sessions").select("id, version, state, ngay_sx, opened_at").eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN)
       .eq("trang_thai", "dang_chay").maybeSingle(),
-    db.from("dryer_sessions").select("id").eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).eq("trang_thai", "da_dong").limit(1),
+    db.from("dryer_shifts").select("id").eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).limit(1),
     db.from("production_shift_assignments").select("ca").eq("factory_id", fid).eq("is_active", true).in("ca", ["A", "B", "C"]),
     fetchAllPaginated<{ id: string; ma_tb: string; ten_tb: string }>((from, to) =>
       db.from("maintenance_assets").select("id, ma_tb, ten_tb").eq("factory_id", fid).eq("bo_phan", DAY_CHUYEN).eq("trang_thai", "active")
@@ -99,6 +101,8 @@ async function load(fid: string, userId: string): Promise<Ctx> {
     loadGradeConfigServer(fid),
     db.from("product_confirm_drafts").select(DRAFT_COLS).eq("factory_id", fid).eq("day_chuyen", DAY_CHUYEN).is("dryer_session_id", null)
       .order("created_at", { ascending: false }).order("id").limit(200),
+    db.from("dryer_gates").select("lo:data->>lo").eq("factory_id", fid).gte("checked_at", new Date(Date.now() - GATE_LOOKBACK_MS).toISOString())
+      .order("checked_at", { ascending: false }).limit(1000),
   ]);
   const cfg = toDryerConfig(check(cfgR) as Row | null);
   const ses = check(sesR) as { id: string; version: number; state: DryerState; ngay_sx: string; opened_at: string } | null;
@@ -138,6 +142,10 @@ async function load(fid: string, userId: string): Promise<Ctx> {
       gates: (check(gR) as { data: DryerGate }[]).map((g) => g.data),
       sendErrors: {},
     };
+    // Lô đã KT ở ca / phiên trước không kiểm lại; chỉ giữ các lô đang có mặt cho gọn
+    const here = new Set([...session.kiens.map((k) => k.lo), ...[...drafts.values()].map((d) => stripYear(d.ma_lo))]);
+    const checked = [...(check(oldGateR) as { lo: string }[]).map((g) => g.lo), ...(st.gated ?? [])];
+    st.gated = [...new Set(checked)].filter((lo) => here.has(lo));
   }
 
   const owners = [...new Set(free.map((d) => d.created_by).filter((v): v is string => !!v))];
@@ -367,6 +375,26 @@ export async function runDryerOp(
       }
       await settle(ctx);
     });
+  });
+}
+
+/** Huỷ ca bật nhầm (chưa có thùng nào ra lò): tắt lò, kiện đã quét trở lại danh sách chưa vào lò. */
+export async function cancelDryer(
+  token: string | null, factoryId: string, p: { sessionId: string; clientId: string; clientAt: number },
+): Promise<DryerResult> {
+  return guard(token, factoryId, async (uid) => {
+    if (!UUID_RE.test(p.clientId) || !Number.isFinite(p.clientAt)) throw new Error("Yêu cầu không hợp lệ.");
+    const { data, version } = await load(factoryId, uid);
+    const s = data.session;
+    if (s?.id === p.sessionId) {
+      const c = canCancelShift(s.kiens, s.st, Date.now());
+      if (!c.ok) throw new Error(c.error);
+      const { error } = await getSupabaseAdmin().rpc("dryer_cancel", {
+        p_session_id: s.id, p_version: version, p_actor: uid, p_client_id: p.clientId, p_client_at: new Date(p.clientAt).toISOString(),
+      });
+      if (error) throw error.message.includes("DRYER_VERSION") ? new VersionError(error.message) : new Error(error.message);
+    }
+    return (await load(factoryId, uid)).data;
   });
 }
 

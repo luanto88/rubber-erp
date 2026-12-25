@@ -7459,6 +7459,8 @@ function ShiftLockModal({
         p_reason: unlockReason.trim(),
       });
       if (rpcError) throw rpcError;
+      setDayState(null);
+      onChanged();
       // Bản cứng của ngày hết hiệu lực ⇒ huỷ yêu cầu ký F11/F12 đang chạy (GĐ4, 2026-12-06). Lỗi không chặn mở khoá.
       try {
         await authFetch("/api/product/report-sign/cancel-day", {
@@ -7471,7 +7473,6 @@ function ShiftLockModal({
       }
       setUnlockCa(null);
       setUnlockReason("");
-      onChanged();
     } catch (err) {
       setError(getErrorMessage(err, "Không hủy phê duyệt được ca sản xuất này."));
     } finally {
@@ -7566,7 +7567,7 @@ function ShiftLockModal({
             </div>
           );
         })}
-        {dayState?.fullyLocked && (
+        {dayState?.fullyLocked && cas.every((ca) => lockedShiftKeys.has(`${date}|${ca}`)) && (
           <div className="p-3 border border-emerald-200 bg-emerald-50 rounded-xl space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-bold text-emerald-800">

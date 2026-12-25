@@ -3,7 +3,7 @@
  * áp lại đúng hàm này trên dữ liệu mới nhất rồi mới ghi DB — kết quả máy chủ là kết quả đúng.
  */
 import {
-  applyEndShift, canDeleteKien, canEditQc, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop,
+  adjustTime, applyEndShift, canDeleteKien, canEditQc, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop,
   previousShift, resume, setBoxCap, setBoxKiens, setStopReason, stopNow,
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerStopReason, type F05Row, type F13Row,
 } from "./pacing"
@@ -22,6 +22,8 @@ export type DryerOp =
   | { t: "manual"; id: string; box: number }
   | { t: "end_shift"; cut: number; banh: number; nextCa: string | null; confirmMissing: boolean }
   | { t: "change_dry"; dryMs: number }
+  /** Bù giờ từ thùng `box` trở đi, ms âm = ra sớm hơn */
+  | { t: "adjust"; box: number; ms: number }
 
 export type DryerOpContext = {
   cfg: DryerConfig
@@ -90,7 +92,7 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
       const k = kiens[i]
       return done(
         "gate",
-        { kiens: kiens.map((x) => (x === k ? { ...x, gateAt: now } : x)) },
+        { st: { ...st, gated: [...new Set([...(st.gated ?? []), k.lo])] }, kiens: kiens.map((x) => (x === k ? { ...x, gateAt: now } : x)) },
         { gates: [{ ...op.gate, id: k.id, lo: k.lo, kien: k.kien, shiftIdx: k.shiftIdx, at: now }] },
       )
     }
@@ -108,10 +110,11 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
       const list: DryerKien[] = [...kiens, { id: op.id, ...d, ca: st.ca, shiftIdx: st.shiftIdx, scanShiftIdx: st.shiftIdx, manual: true }]
       const cap = capOf(st, cfg, op.box)
       const take = Math.min(d.banh, cap)
-      // Lấy bành từ kiện đang chiếm nhiều nhất trong thùng
+      // Lấy bành từ kiện chính trước (nhiều bành nhất), lô khác đã gán chỉ bớt khi không còn kiện nào khác
+      const isManual = (id: string) => Number(!!kiens.find((k) => k.id === id)?.manual)
       const parts = kiensInBox(op.box, list, st, cfg).flatMap((p) => (p.id && p.id !== op.id ? [{ id: p.id, banh: p.banh }] : []))
       let over = parts.reduce((n, p) => n + p.banh, 0) + take - cap
-      for (const p of [...parts].sort((a, b) => b.banh - a.banh)) {
+      for (const p of [...parts].sort((a, b) => isManual(a.id) - isManual(b.id) || b.banh - a.banh)) {
         const n = Math.min(p.banh, Math.max(0, over))
         p.banh -= n
         over -= n
@@ -128,6 +131,10 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
         close: op.nextCa == null,
         shift: { ...sh, f05: f05Rows(r.st, r.kiens, cfg, ctx.qc, sh, now), f13: f13Rows(ctx.gates.filter((g) => g.shiftIdx === sh.shiftIdx), cfg) },
       })
+    }
+    case "adjust": {
+      const r = adjustTime(st, kiens, cfg, op.box, op.ms, now)
+      return r.ok ? done("adjust", { st: r.st, kiens: r.kiens }) : r
     }
     case "change_dry":
       return op.dryMs > 0 ? done("change_dry", { st: changeDry(st, op.dryMs, now) }) : no("Thời gian sấy không hợp lệ.")

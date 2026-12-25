@@ -23,10 +23,11 @@ type Props = {
   clock: () => number;
   t: DryerText;
   onBox: (box: number) => void;
+  onAdjust: () => void;
 };
 
 /** Hình lò: thùng trôi liên tục theo đúng nhịp thật; kéo tay để xem trước, chạm để mở thùng. */
-export function Oven({ session, cfg, mode, now, clock, t, onBox }: Props) {
+export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Props) {
   const st = session?.st ?? null;
   const viewRef = useRef<HTMLDivElement>(null);
   const peekRef = useRef<HTMLSpanElement>(null);
@@ -48,7 +49,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox }: Props) {
     const byId = new Map(kiens.map((k) => [k.id, k]));
     const red = new Set<number>();
     if (cur) {
-      const need = needsGate(kiens);
+      const need = needsGate(kiens, cur);
       allocate(kiens, cur, cfg).forEach((sl, i) => { if (need[i] && !kiens[i].gateAt && !kiens[i].sentAt && sl.length) red.add(sl[sl.length - 1].box); });
     }
     return Array.from({ length: cfg.soThung + 2 }, (_, n) => from + n).map((box) => {
@@ -111,6 +112,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox }: Props) {
       <div className={s.ohead}>
         <span className={s.nx}>{t("out")} {st ? boxLabel(st, next) : "#01"}</span>
         <span className={cx("cd", "num")}>{!st ? "" : stopped ? "⏸" : `${dur(left)} · ${hm(now + left)}`}</span>
+        {st && !stopped && <button type="button" className={s.adjBtn} aria-label={t("adjust")} title={t("adjust")} onClick={onAdjust}>±s</button>}
         <div className={s.prog}><i style={{ width: !st ? 0 : `${Math.max(0, Math.min(100, pos >= 0 ? (pos - ex) * 100 : 100 - (left / (dryMs * cfg.soThung)) * 100))}%` }} /></div>
       </div>
       <div className={s.flow}><b>T2 {mode.t2 ?? "—"}°</b><span className={s.arw}>← ← ← ← ← ← ← ←</span><b>T1 {mode.t1 ?? "—"}°</b></div>

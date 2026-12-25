@@ -9,7 +9,7 @@ import {
 import type { Lang } from "@/app/dashboard/product/confirm/i18n";
 import { dryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import { Oven } from "@/app/dashboard/product/confirm/dryer/oven";
-import { BoxSheet, EndShiftSheet, GateSheet, LooseSheet, ReasonSheet, StartSheet } from "@/app/dashboard/product/confirm/dryer/sheets";
+import { AdjustSheet, BoxSheet, EndShiftSheet, GateSheet, LooseSheet, ReasonSheet, StartSheet } from "@/app/dashboard/product/confirm/dryer/sheets";
 import { cx, dur, hm, minutes, QrIcon, Sheet, stopText } from "@/app/dashboard/product/confirm/dryer/ui";
 import { useDryer } from "@/app/dashboard/product/confirm/dryer/use-dryer";
 import s from "./dryer.module.css";
@@ -17,7 +17,7 @@ import s from "./dryer.module.css";
 /** Việc trang quét giao cho màn lò khi quay lại (mỗi `key` chỉ làm 1 lần) */
 export type DryerTask = { key: string } & ({ t: "sync" } | { t: "manual"; id: string; box: number });
 
-type Panel = null | { t: "start" } | { t: "loose" } | { t: "end" } | { t: "box"; box: number } | { t: "gate"; id: string } | { t: "reason"; then?: "resume" } | { t: "delete"; id: string };
+type Panel = null | { t: "start" } | { t: "loose" } | { t: "adjust" } | { t: "end" } | { t: "box"; box: number } | { t: "gate"; id: string } | { t: "reason"; then?: "resume" } | { t: "delete"; id: string };
 
 type Props = {
   factoryId: string;
@@ -90,7 +90,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
   const list = useMemo(() => {
     if (!session || !cfg) return [];
     const { kiens, st: cur } = session;
-    const need = needsGate(kiens);
+    const need = needsGate(kiens, cur);
     const ex = exitedCount(cur, now);
     return allocate(kiens, cur, cfg).map((slices, i) => {
       const k = kiens[i];
@@ -114,7 +114,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
 
   const waiting = session ? session.kiens.filter((k) => !k.sentAt && !k.manual).length : 0;
   const openStop = st?.stops.find((x) => x.to == null) ?? null;
-  const gates = session ? pendingGates(session.kiens) : [];
+  const gates = session ? pendingGates(session.kiens, session.st) : [];
   const gateNow = session ? gates.find((i) => kienState(i, session.kiens, session.st, cfg, now) === "gate") : undefined;
   const message = toast ?? (d.error ? { text: d.error, bad: true } : null);
 
@@ -143,7 +143,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
           <div className={s.net}>{[!d.connected && `⚠ ${t("offline")}`, d.pending > 0 && t("queued", { n: d.pending })].filter(Boolean).join(" · ")}</div>
         )}
 
-        <Oven session={session} cfg={cfg} mode={data.mode} now={now} clock={d.clock} t={t} onBox={(box) => setPanel({ t: "box", box })} />
+        <Oven session={session} cfg={cfg} mode={data.mode} now={now} clock={d.clock} t={t} onBox={(box) => setPanel({ t: "box", box })} onAdjust={() => setPanel({ t: "adjust" })} />
         {warn && st && (
           <div className={cx("owarn", "on", "num", warn.kind === "out" ? "red" : "amber")} style={{ marginInline: 0 }}>
             {warn.kind === "out"
@@ -211,6 +211,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
           }}
           onOther={() => { close(); onScan({ ca: st.ca, box: panel.box }); }} />
       )}
+      {session && panel?.t === "adjust" && <AdjustSheet data={data} session={session} now={now} t={t} onClose={close} run={(op) => void act(op)} />}
       {session && panel?.t === "gate" && <GateSheet key={panel.id} data={data} session={session} now={now} t={t} kienId={panel.id} by={userName} onClose={close} run={(op) => void act(op)} />}
       {session && panel?.t === "reason" && openStop && (
         <ReasonSheet key={openStop.from} data={data} session={session} now={now} t={t} stop={openStop} onClose={close} onSave={(op) => {
@@ -220,7 +221,11 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
         }} />
       )}
       {session && st && panel?.t === "end" && (
-        <EndShiftSheet key={st.shiftIdx} online={d.connected} data={data} session={session} now={now} t={t} onClose={close} onEnd={async (op) => {
+        <EndShiftSheet key={st.shiftIdx} online={d.connected} data={data} session={session} now={now} t={t} onClose={close} onCancel={async () => {
+          const error = await d.cancel(session.id);
+          setToast(error ? { text: error, bad: true } : { text: t("canceled") });
+          if (!error) close();
+        }} onEnd={async (op) => {
           const ended = { ca: st.ca, ngaySx: session.ngaySx };
           if (!(await act(op))) return;
           close();

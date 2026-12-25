@@ -1075,6 +1075,8 @@ type ShiftTxRow = {
   ghi_chu_quet?: string | null;
   ngan_id: string | null;
   created_at: string | null;
+  /** Giờ quét kiện; kiện qua lò sấy = giờ thùng cuối của kiện ra lò */
+  quet_luc?: string | null;
   created_by: string | null;
   lots: ShiftTxLotInfo | ShiftTxLotInfo[];
 };
@@ -1094,6 +1096,7 @@ type ShiftTxLotInfo = {
   boc: string | null;
   pallet: string[] | null;
   chi_thi: string | null;
+  tham?: string | null;
 };
 
 // Toàn bộ giao dịch của MỘT ngày sản xuất + ca — KHÔNG lọc theo người nhập, vì 1 ca có thể có
@@ -1105,7 +1108,7 @@ async function loadShiftTransactions(factoryId: string, ngaySx: string, ca: stri
   let { data, error } = await supabase
     .from("lot_transactions")
     .select(
-      "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ghi_chu_quet,ngan_id,created_at,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,factory_id)",
+      "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ghi_chu_quet,ngan_id,created_at,quet_luc,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,tham,factory_id)",
     )
     .eq("lots.factory_id", factoryId)
     .eq("ngay_nhap", ngaySx)
@@ -1329,7 +1332,9 @@ export type ShiftHistoryEntry = {
   nguoiNhap: string;
   createdAt: string | null;
   canDelete: boolean;
-  // Sửa dữ liệu quét sai — mirror canDelete cho user thường (chỉ "Dở dang"); admin được sửa ở
+  /** Kiện đã qua lò sấy ⇒ số bành khoá (chốt theo thùng ở lò). */
+  isOven: boolean;
+  // Sửa dữ liệu quét sai — người quét sửa thông tin kiện qua lò của mình khi ca chưa phê duyệt; admin được sửa ở
   // MỌI trạng thái TRỪ KHI lô đồng thời đã "Xuất hàng" VÀ đã có qc_results gắn vào (cả 2 điều
   // kiện phải CÙNG đúng mới chặn admin). Xem editShiftHistoryEntry() — server luôn re-check lại,
   // giá trị này chỉ để quyết định hiện/ẩn nút Sửa trên UI.
@@ -1347,6 +1352,8 @@ export type ShiftHistoryEntry = {
   nap: NapMap;
   /** Ghi chú văn bản tự do lúc quét thành phẩm. */
   ghiChuQuet?: string | null;
+  /** Thảm của LÔ. */
+  tham: string | null;
   loaiCsr: string;
   loaiBanh: number;
   dayChuyen: string | null;
@@ -1365,6 +1372,20 @@ async function getLotIdsWithQcResults(lotIds: string[]): Promise<Set<string>> {
 // trong Hub, kèm quyền xóa/sửa từng dòng. Sắp xếp theo SỐ LÔ tăng dần rồi theo kiện A→D (không
 // còn theo thời gian quét — nếu quét kiện D trước A/B/C, D không còn bị đẩy xuống cuối danh sách,
 // dễ theo dõi tiến độ theo lô hơn — mục 4). `isAdmin` cần truyền vào để tính đúng canEdit.
+/** Giao dịch nào do lò sấy gửi. */
+async function loadOvenTransactionIds(txIds: string[]): Promise<Set<string>> {
+  const chunks = Array.from({ length: Math.ceil(txIds.length / 200) }, (_, i) => txIds.slice(i * 200, i * 200 + 200));
+  const res = await Promise.all(
+    chunks.map((ids) => getSupabaseAdmin().from("dryer_kiens").select("transaction_id").in("transaction_id", ids)),
+  );
+  return new Set(
+    res.flatMap((r) => {
+      if (r.error) throw new Error(r.error.message);
+      return (r.data || []).map((x) => x.transaction_id as string);
+    }),
+  );
+}
+
 export async function loadShiftHistory(
   accessToken: string | null,
   factoryId: string,
@@ -1372,9 +1393,12 @@ export async function loadShiftHistory(
   ca: string,
 ): Promise<ShiftHistoryEntry[]> {
   // P1: quyền sửa / xoá tính từ chủ token, không tin cờ isAdmin trình duyệt gửi.
-  const { isAdmin } = await resolveProductActor(accessToken, factoryId);
+  const { isAdmin, userId } = await resolveProductActor(accessToken, factoryId);
   const rows = await loadShiftTransactions(factoryId, ngaySx, ca);
-  const nameMap = await resolveProfileNames(rows.map((r) => r.created_by || ""));
+  const [nameMap, ovenTxIds] = await Promise.all([
+    resolveProfileNames(rows.map((r) => r.created_by || "")),
+    loadOvenTransactionIds(rows.map((r) => r.id)),
+  ]);
 
   // "Khóa ca sản xuất" — scope của hàm này luôn đúng 1 (ngaySx, ca), chỉ cần 1 query duy nhất
   // (không cần Set/Map theo dòng). Admin bypass, giữ đúng nguyên tắc bypass khóa toàn hệ thống.
@@ -1419,12 +1443,16 @@ export async function loadShiftHistory(
         return Number(row[key] || 0) > 0;
       }).join("");
       const lotStatus = normalizeLotStatus(lotInfo?.trang_thai);
-      // GĐ4: giao dịch ĐÃ GỬI chỉ admin sửa/xóa (người quét chỉ tự sửa nháp trước "Gửi tất cả").
+      // GĐ4: giao dịch ĐÃ GỬI chỉ admin sửa/xóa. Riêng kiện qua lò sấy (tự gửi, không có lúc xem lại nháp): người quét
+      // sửa được thông tin kiện, trừ số bành / ngăn / ngày, tới khi ca được phê duyệt.
       // Cờ này chỉ để hiện nút — server (editShiftHistoryEntry/deleteShiftHistoryEntry) tự xác
       // thực token và kiểm lại.
       const canDelete = isAdmin && !isShiftLocked && lotStatus === "Dở dang";
       const canEdit =
-        isAdmin && !isShiftLocked && !(lotStatus === "Xuất hàng" && lotIdsWithQc.has(row.lot_id));
+        !isShiftLocked &&
+        (isAdmin
+          ? !(lotStatus === "Xuất hàng" && lotIdsWithQc.has(row.lot_id))
+          : ovenTxIds.has(row.id) && row.created_by === userId && lotStatus !== "Xuất hàng");
       const maLo = lotInfo?.ma_lo || "";
       const num = Number(maLo.match(/^(\d+)/)?.[1] || 0);
       return {
@@ -1436,7 +1464,8 @@ export async function loadShiftHistory(
         soBanh: Number(row.so_banh || 0),
         soKg: Number(row.so_kg || 0),
         nguoiNhap: row.created_by ? nameMap.get(row.created_by) || "—" : "—",
-        createdAt: row.created_at,
+        createdAt: row.quet_luc ?? row.created_at,
+        isOven: ovenTxIds.has(row.id),
         canDelete,
         canEdit,
         nganId: row.ngan_id,
@@ -1451,6 +1480,7 @@ export async function loadShiftHistory(
         chiThi: row.chi_thi ?? lotInfo?.chi_thi ?? null,
         nap: parseNapMap(row.nap),
         ghiChuQuet: row.ghi_chu_quet ?? null,
+        tham: lotInfo?.tham ?? null,
         loaiCsr: lotInfo?.loai_csr || "",
         loaiBanh: Number(lotInfo?.loai_banh) || 35,
         dayChuyen: lotInfo?.day_chuyen ?? null,
@@ -1543,6 +1573,9 @@ export type EditShiftHistoryInput = {
   boc: string | null;
   pallet: string[] | null;
   chiThi: string | null;
+  tham: string | null;
+  ghiChuQuet: string | null;
+  /** Admin bắt buộc; người quét kiện để trống. */
   lyDo: string;
   /** GĐ3B: nắp của kiện (dòng 1 kiện). undefined = giữ nguyên; null/"" = bỏ nắp. */
   nap?: string | null;
@@ -1550,15 +1583,17 @@ export type EditShiftHistoryInput = {
 
 export type EditShiftHistoryResult = { success: true } | { success: false; error: string };
 
-// Sửa 1 dòng giao dịch đã gửi trong Hub (đổi bọc/pallet/số bành/ngăn/ca/ngày/số chỉ thị).
-// GĐ4: chỉ admin; dùng CHUNG adminUpdateLotTransaction với trang Thành phẩm để 2 đường sửa không
-// lệch nhau (RPC atomic: kiểm khóa ca nguồn+đích, đồng bộ dự đoán/nháp/ngăn, ghi lot_admin_edits).
+// Sửa 1 dòng giao dịch đã gửi trong Hub.
+// - Số bành / ngăn / ngày: chỉ admin, qua adminUpdateLotTransaction (chung với trang Thành phẩm); kiện qua lò khoá số bành.
+// - Ca / bọc / pallet / chỉ thị / thảm / ghi chú / nắp: admin hoặc người quét kiện qua lò, qua RPC
+//   shift_update_lot_transaction_info (tự kiểm người sửa + ca đã phê duyệt, ghi lot_admin_edits).
 export async function editShiftHistoryEntry(input: EditShiftHistoryInput): Promise<EditShiftHistoryResult> {
   try {
+    const userId = await assertProductAccess(input.accessToken, input.factoryId, PRODUCT_CREATE_PERMISSIONS, "sửa kiện đã gửi");
     const supabase = getSupabaseAdmin();
     const { data: tx, error: txError } = await supabase
       .from("lot_transactions")
-      .select("id, kien_a, kien_b, kien_c, kien_d")
+      .select("id, kien_a, kien_b, kien_c, kien_d, ngan_id, ca, ngay_nhap, boc, pallet, chi_thi")
       .eq("id", input.transactionId)
       .maybeSingle();
     if (txError || !tx) return { success: false, error: "Không tìm thấy giao dịch cần sửa." };
@@ -1584,24 +1619,40 @@ export async function editShiftHistoryEntry(input: EditShiftHistoryInput): Promi
       };
     }
 
-    const result = await adminUpdateLotTransaction({
-      accessToken: input.accessToken,
-      factoryId: input.factoryId,
-      transactionId: input.transactionId,
-      kien,
-      nganId: input.nganId,
-      ca: input.ca,
-      ngayNhap: input.ngaySx,
-      boc: input.boc,
-      pallet: input.pallet,
-      chiThi: input.chiThi,
-      lyDo: input.lyDo,
+    const banhChanged = withBales.some((k) => kien[k] !== cur[k]);
+    if (banhChanged && (await loadOvenTransactionIds([tx.id])).size > 0) {
+      return { success: false, error: "Kiện này đã chốt số bành ở lò sấy, không sửa số bành ở đây." };
+    }
+    if (banhChanged || input.nganId !== tx.ngan_id || input.ngaySx !== tx.ngay_nhap) {
+      const result = await adminUpdateLotTransaction({
+        accessToken: input.accessToken,
+        factoryId: input.factoryId,
+        transactionId: input.transactionId,
+        kien,
+        nganId: input.nganId,
+        ca: tx.ca,
+        ngayNhap: input.ngaySx,
+        boc: tx.boc,
+        pallet: tx.pallet,
+        chiThi: tx.chi_thi,
+        lyDo: input.lyDo,
+      });
+      if (!result.success) return { success: false, error: result.error };
+    }
+    const { error } = await supabase.rpc("shift_update_lot_transaction_info", {
+      p_tx_id: input.transactionId,
+      p_actor_id: userId,
+      p_ca: input.ca,
+      p_boc: input.boc,
+      p_pallet: input.pallet ?? [],
+      p_chi_thi: input.chiThi,
+      p_tham: input.tham,
+      p_ghi_chu_quet: input.ghiChuQuet,
       // Dòng nhiều kiện: màn này chỉ có 1 ô nắp ⇒ giữ nguyên nắp (sửa ở trang Thành phẩm).
-      ...(input.nap !== undefined && withBales.length === 1
-        ? { nap: input.nap ? ({ [withBales[0]]: input.nap } as NapMap) : {} }
-        : {}),
+      p_nap: input.nap !== undefined && withBales.length === 1 ? (input.nap ? { [withBales[0]]: input.nap } : {}) : null,
+      p_ly_do: input.lyDo,
     });
-    if (!result.success) return { success: false, error: result.error };
+    if (error) return { success: false, error: error.message };
     return { success: true };
   } catch (error) {
     return {

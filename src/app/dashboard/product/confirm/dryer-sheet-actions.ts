@@ -10,6 +10,9 @@ import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import { toDryerConfig } from "@/lib/dryer/config";
 import type { DryerConfig, DryerGate, F05Row, F13Row } from "@/lib/dryer/pacing";
 
+const DAY_MS = 86_400_000;
+type GateRow = { session_id: string; shift_idx: number; data: DryerGate };
+
 export type DryerSheet = {
   factoryName: string;
   factoryKhmer: string | null;
@@ -40,12 +43,18 @@ export async function loadDryerSheets(accessToken: string | null, factoryId: str
   const sessions = [...new Set(shifts.map((s) => s.session_id))];
   const kienKeys = new Set(shifts.flatMap((s) => s.f05.flatMap((r) => r.lots.map((l) => l.lo))));
   const los = [...new Set([...kienKeys].map((k) => k.slice(0, k.lastIndexOf("-"))))];
-  const [names, fac, cfg, gates, ...kienChunks] = await Promise.all([
+  const day = Date.parse(`${ngay}T00:00:00+07:00`);
+  const [names, fac, cfg, gates, oldGates, ...kienChunks] = await Promise.all([
     resolveShiftNamesAt(factoryId, ngay),
     db.from("factories").select("name, ten_khmer").eq("id", factoryId).maybeSingle(),
     db.from("dryer_line_configs").select("*").eq("factory_id", factoryId).eq("day_chuyen", "Mủ tạp").maybeSingle(),
-    fetchAllPaginated<{ session_id: string; shift_idx: number; data: DryerGate }>((from, to) =>
+    fetchAllPaginated<GateRow>((from, to) =>
       db.from("dryer_gates").select("session_id, shift_idx, data").eq("factory_id", factoryId).in("session_id", sessions)
+        .order("checked_at").order("id").range(from, to)),
+    // Mỗi lô KT 1 lần: lô chuyển từ ca / phiên trước mang theo lần KT cũ
+    fetchAllPaginated<GateRow>((from, to) =>
+      db.from("dryer_gates").select("session_id, shift_idx, data").eq("factory_id", factoryId).in("data->>lo", los.slice(0, 200))
+        .gte("checked_at", new Date(day - 30 * DAY_MS).toISOString()).lt("checked_at", new Date(day + 2 * DAY_MS).toISOString())
         .order("checked_at").order("id").range(from, to)),
     ...Array.from({ length: Math.ceil(los.length / 200) }, (_, i) =>
       fetchAllPaginated<KienRow>((from, to) =>
@@ -63,6 +72,10 @@ export async function loadDryerSheets(accessToken: string | null, factoryId: str
 
   return [...new Set(shifts.map((s) => s.ca))].sort().map((ca) => {
     const own = shifts.filter((s) => s.ca === ca);
+    const ownGates = gates.filter((g) => own.some((s) => s.session_id === g.session_id && s.shift_idx === g.shift_idx)).map((g) => g.data);
+    const lots = new Set(own.flatMap((s) => s.f05.flatMap((r) => r.lots.map((l) => l.lo.slice(0, l.lo.lastIndexOf("-"))))));
+    const until = Math.max(...own.flatMap((s) => s.f05.map((r) => r.ra)));
+    for (const g of oldGates) if (lots.has(g.data.lo) && g.data.at <= until && !ownGates.some((x) => x.lo === g.data.lo)) ownGates.push(g.data);
     return {
       factoryName: (fac.data?.name as string) || "",
       factoryKhmer: (fac.data?.ten_khmer as string) || null,
@@ -71,7 +84,7 @@ export async function loadDryerSheets(accessToken: string | null, factoryId: str
       caTruong: (names as Record<string, string>)[ca] || null,
       f05: own.flatMap((s) => s.f05),
       f13: own.flatMap((s) => s.f13),
-      gates: gates.filter((g) => own.some((s) => s.session_id === g.session_id && s.shift_idx === g.shift_idx)).map((g) => g.data),
+      gates: ownGates.sort((a, b) => a.at - b.at),
       ngans,
       mau: toDryerConfig(cfg.data).mau,
     };

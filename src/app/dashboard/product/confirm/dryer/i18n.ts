@@ -19,6 +19,8 @@ const T: Record<Lang, Record<string, string>> = {
     closeOven: "Tắt lò (hết mùa)", closeOven2: "Bấm lần nữa để TẮT LÒ hết mùa",
     empty: "Lò trống (đầu mùa)", firstOut: "#01 ra lò lúc", firstIn: "#01 vào lò lúc", prevCa: "Mủ trong lò của", nowCa: "Ca đang trực",
     offline: "Mất mạng", needNet: "Kết thúc ca cần có mạng", queued: "{n} thao tác chờ gửi", savedLocal: "Đã ghi trên máy, có mạng sẽ tự gửi.", loose: "{n} kiện chưa vào lò", looseHint: "Kiện của ca đang chạy tự vào lò. Kiện ca khác chờ tới ca đó. Lò tắt thì bấm CHẠY.", sendNow: "Gửi thẳng", sendQ: "Bấm lần nữa: gửi KHÔNG qua lò", delQ2: "Bấm lần nữa để xoá",
+    adjust: "Bù giờ", adjBox: "Bắt đầu bù từ thùng", adjJustOut: "vừa ra", adjNext: "sắp ra", adjNow: "{n} vừa ra NGAY BÂY GIỜ", adjHint: "Thùng này và các thùng sau dời theo. Thùng trước giữ nguyên.",
+    cancelCa: "Huỷ ca, tắt lò", cancelCa2: "Bấm lần nữa để HUỶ CA {c}", cancelHint: "Bật nhầm ca / nhầm giờ: huỷ rồi bấm CHẠY lại. Kiện đã quét không mất, trở lại danh sách chưa vào lò.", canceled: "Đã huỷ ca, lò tắt.",
     sent: "Đã gửi", retry: "Tải lại", loading: "Đang tải lò…", back: "Về",
   },
   km: {
@@ -38,6 +40,8 @@ const T: Record<Lang, Record<string, string>> = {
     closeOven: "បិទឡ (ចប់រដូវ)", closeOven2: "ចុចម្តងទៀតដើម្បីបិទឡ",
     empty: "ឡទទេ (ដើមរដូវ)", firstOut: "#01 ចេញឡម៉ោង", firstIn: "#01 ចូលឡម៉ោង", prevCa: "ជ័រក្នុងឡរបស់", nowCa: "វេនកំពុងធ្វើការ",
     offline: "ដាច់អ៊ីនធឺណិត", needNet: "បញ្ចប់វេនត្រូវការអ៊ីនធឺណិត", queued: "{n} ប្រតិបត្តិការរង់ចាំផ្ញើ", savedLocal: "បានកត់ត្រាលើទូរស័ព្ទ នឹងផ្ញើពេលមានអ៊ីនធឺណិត។", loose: "{n} ឡាំងមិនទាន់ចូលឡ", looseHint: "ឡាំងរបស់វេនកំពុងធ្វើការចូលឡដោយស្វ័យប្រវត្តិ។ ឡាំងវេនផ្សេងរង់ចាំដល់វេននោះ។ បើឡបិទ សូមចុចដំណើរការ។", sendNow: "ផ្ញើផ្ទាល់", sendQ: "ចុចម្តងទៀត៖ ផ្ញើមិនឆ្លងឡ", delQ2: "ចុចម្តងទៀតដើម្បីលុប",
+    adjust: "កែម៉ោង", adjBox: "ចាប់ផ្តើមកែពីធុង", adjJustOut: "ទើបចេញ", adjNext: "ជិតចេញ", adjNow: "{n} ទើបចេញឥឡូវនេះ", adjHint: "ធុងនេះ និងធុងបន្ទាប់ប្តូរម៉ោងតាម។ ធុងមុននៅដដែល។",
+    cancelCa: "បោះបង់វេន បិទឡ", cancelCa2: "ចុចម្តងទៀតដើម្បីបោះបង់វេន {c}", cancelHint: "បើកខុសវេន / ខុសម៉ោង៖ បោះបង់រួចចុចដំណើរការម្តងទៀត។ ឡាំងដែលស្កេនហើយមិនបាត់ទេ ត្រឡប់ទៅបញ្ជីមិនទាន់ចូលឡ។", canceled: "បានបោះបង់វេន ឡបិទ។",
     sent: "បានផ្ញើ", retry: "ផ្ទុកឡើងវិញ", loading: "កំពុងផ្ទុកឡ…", back: "ត្រឡប់",
   },
 };

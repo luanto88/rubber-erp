@@ -396,6 +396,18 @@ export default function ProductDayDetailPage() {
     return b
   }
 
+  /** Đổi tab / ca và ghi vào URL để F5, chép link vẫn mở đúng phiếu */
+  const openTab = (tab: typeof docTab, ca?: string) => {
+    setDocTab(tab)
+    if (ca) setDryerCa(ca)
+    const q = new URLSearchParams(window.location.search)
+    q.delete("ca")
+    if (tab === "file") q.delete("tab")
+    else q.set("tab", tab)
+    const c = ca ?? dryerSheet?.ca
+    if ((tab === "F05" || tab === "F13") && c) q.set("ca", c)
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}?${q}`.replace(/\?$/, ""))
+  }
   const isDryerTab = docTab === "F05" || docTab === "F13"
   const dryerSheet = dryerSheets?.find((s) => s.ca === dryerCa) ?? dryerSheets?.[0] ?? null
 
@@ -692,7 +704,7 @@ export default function ProductDayDetailPage() {
             <SegmentedTabs
               ariaLabel="Chọn nội dung cột tài liệu"
               value={docTab}
-              onChange={setDocTab}
+              onChange={(tab) => openTab(tab)}
               items={[
                 { key: "file", label: "F09 Phiếu TP", icon: FileText },
                 { key: "F11", label: "F11 Báo cáo lô", icon: FileText },
@@ -751,7 +763,7 @@ export default function ProductDayDetailPage() {
                   form={docTab}
                   sheets={dryerSheets}
                   ca={dryerSheet.ca}
-                  onCa={setDryerCa}
+                  onCa={(ca) => openTab(docTab, ca)}
                   active={isDesktop || mobileTab === "doc"}
                 />
               ) : dryerSheets === null ? (

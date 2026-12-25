@@ -52,7 +52,7 @@ import {
 import { logoutWithConfirmQueueCheck } from "@/lib/confirm-logout";
 import { getFactoryProductionDayISO, getTodayISODate } from "@/lib/date-utils";
 import { getBocsForLoaiCSR, getLoaiBanhConfig, getLoaiBanhOptions, getLoaiCSRByDayChuyen } from "@/lib/product-lot-config";
-import { mergeWithLegacy, resolvePalletOptions } from "@/lib/product-packaging";
+import { mergeWithLegacy, normalizeTham, resolvePalletOptions, resolveThamOptions } from "@/lib/product-packaging";
 import { loadDryerBrief, syncDryer } from "@/app/dashboard/product/confirm/dryer-actions";
 import type { DryerTask } from "@/app/dashboard/product/confirm/dryer/dryer-view";
 import { usePackaging } from "@/app/dashboard/product/confirm/use-packaging";
@@ -1542,6 +1542,8 @@ export default function ConfirmKienProductionPage() {
     boc: string;
     pallet: string[];
     chiThi: string;
+    tham: string;
+    ghiChuQuet: string;
     lyDo: string;
     nap?: string;
   }) => {
@@ -1561,6 +1563,8 @@ export default function ConfirmKienProductionPage() {
         boc: input.boc || null,
         pallet: input.pallet,
         chiThi: input.chiThi || null,
+        tham: input.tham || null,
+        ghiChuQuet: input.ghiChuQuet.trim() || null,
         lyDo: input.lyDo,
         ...(input.nap !== undefined ? { nap: input.nap || null } : {}),
       });
@@ -2783,6 +2787,7 @@ export default function ConfirmKienProductionPage() {
           caLabel={caLabel}
           factoryId={factoryId}
           entry={editingEntry}
+          isAdmin={isAdmin}
           saving={editSaving}
           error={editError}
           onCancel={() => {
@@ -3725,6 +3730,7 @@ function EditEntryModal({
   caLabel,
   factoryId,
   entry,
+  isAdmin,
   saving,
   error,
   onCancel,
@@ -3735,6 +3741,8 @@ function EditEntryModal({
   caLabel: (c: string) => string;
   factoryId: string;
   entry: ShiftHistoryEntry;
+  /** Không phải admin: khoá ngày / ngăn / số bành, không hỏi lý do */
+  isAdmin: boolean;
   saving: boolean;
   error: string | null;
   onCancel: () => void;
@@ -3746,6 +3754,8 @@ function EditEntryModal({
     boc: string;
     pallet: string[];
     chiThi: string;
+    tham: string;
+    ghiChuQuet: string;
     lyDo: string;
     nap?: string;
   }) => void;
@@ -3761,6 +3771,8 @@ function EditEntryModal({
   const singleKien = entryKiens.length === 1 ? entryKiens[0] : null;
   const [nap, setNap] = useState<string>(singleKien ? entry.nap?.[singleKien] || "" : "");
   const [chiThi, setChiThi] = useState(entry.chiThi || "");
+  const [tham, setTham] = useState(normalizeTham(entry.tham));
+  const [ghiChuQuet, setGhiChuQuet] = useState(entry.ghiChuQuet || "");
   const [lyDo, setLyDo] = useState("");
   const [reasonOpen, setReasonOpen] = useState(false);
   // Danh sách ngăn đang hoạt động để đổi ngăn nguồn — ngăn hiện tại của giao dịch (entry.nganId)
@@ -3805,7 +3817,23 @@ function EditEntryModal({
     [entry.loaiCsr, entry.loaiBanh, grade],
   );
 
-  const canSave = !!nganId && soBanh > 0 && soBanh <= maxPerKien;
+  const canSave = !!nganId && soBanh > 0 && (soBanh <= maxPerKien || soBanh === entry.soBanh);
+  const lockBanh = entry.isOven || !isAdmin;
+  const save = () =>
+    onSave({
+      nganId,
+      ca,
+      ngaySx,
+      soBanh,
+      boc,
+      pallet,
+      chiThi,
+      tham,
+      ghiChuQuet,
+      lyDo,
+      ...(singleKien ? { nap: palletNeedsNap(packaging, palletComps, pallet) ? nap : "" } : {}),
+    });
+  const lockedCls = "disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 py-6">
@@ -3819,8 +3847,9 @@ function EditEntryModal({
             <input
               type="date"
               value={ngaySx}
+              disabled={!isAdmin}
               onChange={(e) => setNgaySx(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
+              className={`${lockedCls} w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500`}
             />
           </Field>
           <div className="grid grid-cols-5 gap-3">
@@ -3857,13 +3886,15 @@ function EditEntryModal({
               min={1}
               max={maxPerKien}
               value={soBanh}
+              disabled={lockBanh}
               onChange={(e) => {
                 const parsed = Math.floor(Number(e.target.value));
                 if (Number.isFinite(parsed)) setSoBanh(Math.max(0, Math.min(maxPerKien, parsed)));
               }}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
+              className={`${lockedCls} w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500`}
             />
           </Field>
+          {entry.isOven && <p className="-mt-1 text-[11px] font-semibold text-slate-500">{tt(ca !== entry.ca ? "ovenCaHint" : "ovenBanhHint")}</p>}
           <Field label={tt("boc")} icon={<Layers size={13} />}>
             <select
               value={boc}
@@ -3908,11 +3939,34 @@ function EditEntryModal({
               hint={tt("napHint")}
             />
           )}
+          <Field label={tt("tham")} icon={<Layers size={13} />}>
+            <select
+              value={tham}
+              onChange={(e) => setTham(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
+            >
+              {!tham && <option value="">—</option>}
+              {mergeWithLegacy(resolveThamOptions(packaging, entry.dayChuyen, entry.loaiCsr), tham).map((x) => (
+                <option key={x} value={x}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label={tt("ghiChu")} icon={<Pencil size={13} />}>
+            <input
+              type="text"
+              value={ghiChuQuet}
+              onChange={(e) => setGhiChuQuet(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
+            />
+          </Field>
           <Field label={tUnit(lang, "nganNguon", isTankLine)} icon={<Warehouse size={13} />}>
             <select
               value={nganId}
+              disabled={!isAdmin}
               onChange={(e) => setNganId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
+              className={`${lockedCls} w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500`}
             >
               <option value="">{tUnit(lang, "chonNgan", isTankLine)}</option>
               {nganOptions.map((n) => (
@@ -3935,19 +3989,7 @@ function EditEntryModal({
             <ReasonConfirmBanner
               value={lyDo}
               onChange={setLyDo}
-              onConfirm={() =>
-                onSave({
-                  nganId,
-                  ca,
-                  ngaySx,
-                  soBanh,
-                  boc,
-                  pallet,
-                  chiThi,
-                  lyDo,
-                  ...(singleKien ? { nap: palletNeedsNap(packaging, palletComps, pallet) ? nap : "" } : {}),
-                })
-              }
+              onConfirm={save}
               onBack={() => setReasonOpen(false)}
               saving={saving}
               labels={{
@@ -3972,10 +4014,10 @@ function EditEntryModal({
             <button
               type="button"
               disabled={!canSave || saving}
-              onClick={() => setReasonOpen(true)}
+              onClick={() => (isAdmin ? setReasonOpen(true) : save())}
               className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
             >
-              {tt("editSave")}
+              {tt(saving ? "editSaving" : "editSave")}
             </button>
           </div>
         )}

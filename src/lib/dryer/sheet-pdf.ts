@@ -246,6 +246,7 @@ const lotsText = (r: F05Row) => (r.lots.length === 1 ? r.lots[0].lo : r.lots.map
 const noteText = (r: F05Row) => [
   r.banh < r.banhThung ? `Thùng ${r.banhThung} bành, ca này ${r.banh}` : "",
   ...r.stops.map(stopNote),
+  r.buGiay ? `Bù giờ ${r.buGiay > 0 ? "+" : "−"}${Math.abs(r.buGiay)}″` : "",
 ].filter(Boolean).join("; ")
 const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].join(", ")
 
