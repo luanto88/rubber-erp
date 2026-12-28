@@ -1,0 +1,313 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronLeft, CircleAlert, Clock, Eye, Flame, Inbox, Package, Pause, Pencil, Play, Trash2, Wrench, Zap } from "lucide-react";
+import { canDelete, canOperate, canStop, NO_ACCESS } from "@/lib/dryer/access";
+import type { DryerOp } from "@/lib/dryer/ops";
+import {
+  allocate, boxLabel, canDeleteKien, capOf, editableBox, emptyBoxWarning, exitAt, exitedCount, heldKiens, kienState, needsGate, pendingGates,
+  powerBack, previousShift, pushByHand, qcBad, type DryerKien, type DryerState,
+} from "@/lib/dryer/pacing";
+import type { Lang } from "@/app/dashboard/product/confirm/i18n";
+import { dryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
+import { Oven } from "@/app/dashboard/product/confirm/dryer/oven";
+import { AdjustSheet, BoxSheet, EndShiftSheet, GateSheet, LooseSheet, PowerSheet, ReasonSheet, ReceiveSheet, StartSheet } from "@/app/dashboard/product/confirm/dryer/sheets";
+import { KienSheet } from "@/app/dashboard/product/confirm/dryer/kien-sheet";
+import { cx, dur, hm, minutes, QrIcon, Sheet, stopText } from "@/app/dashboard/product/confirm/dryer/ui";
+import { useDryer } from "@/app/dashboard/product/confirm/dryer/use-dryer";
+import s from "./dryer.module.css";
+
+/** Việc trang quét giao cho màn lò khi quay lại (mỗi `key` chỉ làm 1 lần) */
+export type DryerTask = { key: string } & ({ t: "sync" } | { t: "manual"; id: string; box: number });
+
+type Panel = null | { t: "start" } | { t: "loose" } | { t: "adjust" } | { t: "end" } | { t: "box"; box: number } | { t: "gate"; id: string; back?: boolean } | { t: "reason"; then?: "resume" } | { t: "delete"; id: string } | { t: "receive" } | { t: "power" } | { t: "kien"; id: string };
+
+type Props = {
+  factoryId: string;
+  userId: string;
+  userName: string;
+  isAdmin: boolean;
+  defaultCa: string;
+  lang: Lang;
+  onLang: (l: Lang) => void;
+  /** Đang bị che bởi màn quét / form Lưu tạm */
+  hidden: boolean;
+  task: DryerTask | null;
+  onBack: () => void;
+  /** Quét kiện cho ca `ca`; có `box` = bành lô khác vào thùng đó */
+  onScan: (p: { ca: string; box?: number }) => void;
+  onShiftEnded: (p: { ca: string; ngaySx: string }) => void;
+};
+
+const SHOW_KIENS = 16;
+
+export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lang, onLang, hidden, task, onBack, onScan, onShiftEnded }: Props) {
+  const d = useDryer(factoryId, userId, hidden);
+  const t = useMemo(() => dryerText(lang), [lang]);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
+  const { data, session, now, run, sync, start } = d;
+  const st = session?.st ?? null;
+  const cfg = data?.cfg;
+  const close = useCallback(() => setPanel(null), []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const h = setTimeout(() => setToast(null), toast.bad ? 5000 : 2200);
+    return () => clearTimeout(h);
+  }, [toast]);
+
+  /** false = bị từ chối; "local" = mất mạng, đã giữ trên máy */
+  const act = useCallback(async (op: DryerOp): Promise<false | "sent" | "local"> => {
+    const r = await run(op);
+    if (!r.ok) {
+      setToast({ text: r.error, bad: true });
+      setPanel((p) => (p?.t === "reason" ? null : p)); // lần dừng không còn thì tấm lý do cũng vậy
+      return false;
+    }
+    if (!r.sent) setToast({ text: t("savedLocal") });
+    return r.sent ? "sent" : "local";
+  }, [run, t]);
+
+  // Việc từ trang quét. Chờ có phiên lò rồi mới làm (vừa mở trang, dữ liệu chưa về).
+  const doneTask = useRef<string | null>(null);
+  const hasSession = !!session;
+  useEffect(() => {
+    if (!task || doneTask.current === task.key || (task.t !== "sync" && !hasSession)) return;
+    doneTask.current = task.key;
+    void (async () => {
+      if (task.t === "sync") await sync();
+      else if (await act({ t: "manual", id: task.id, box: task.box })) setPanel({ t: "box", box: task.box });
+    })();
+  }, [task, hasSession, sync, act]);
+
+  // Rung 1 lần cho mỗi thùng mới ra lò mà chưa có kiện
+  const warn = useMemo(() => (session && cfg ? emptyBoxWarning(session.kiens, session.st, cfg, now) : null), [session, cfg, now]);
+  const buzzed = useRef(0);
+  const emptyTo = warn?.kind === "out" ? warn.to : 0;
+  useEffect(() => {
+    if (emptyTo > buzzed.current) navigator.vibrate?.([200, 100, 200]);
+    buzzed.current = Math.max(buzzed.current, emptyTo);
+  }, [emptyTo]);
+
+  // Có điện lại mà thùng chưa đủ giờ: rung đúng lúc phải bấm tay cho ra
+  const byHand = st ? pushByHand(st, now) : null;
+  const handBox = useRef<number | null>(null);
+  useEffect(() => {
+    if (handBox.current != null && byHand == null && st && exitedCount(st, now) >= handBox.current) navigator.vibrate?.([400, 150, 400, 150, 400]);
+    handBox.current = byHand;
+  }, [byHand, st, now]);
+
+  const list = useMemo(() => {
+    if (!session || !cfg) return [];
+    const { kiens, st: cur } = session;
+    const need = needsGate(kiens, cur);
+    const ex = exitedCount(cur, now);
+    return allocate(kiens, cur, cfg).map((slices, i) => {
+      const k = kiens[i];
+      const done = slices.reduce((n, x) => n + x.banh, 0) >= k.banh;
+      return {
+        k, slices, red: need[i] && !k.gateAt && !k.sentAt, state: kienState(i, kiens, cur, cfg, now), del: canDeleteKien(i, kiens, cur, cfg, now),
+        exit: k.sentExit ?? (done ? exitAt(cur, slices[slices.length - 1].box, now) : NaN), ex,
+      };
+    }).filter((x) => x.k.shiftIdx === cur.shiftIdx || slicesLive(x.slices, cur.lockTo)).reverse().slice(0, SHOW_KIENS);
+  }, [session, cfg, now]);
+
+  if (!data || !cfg) {
+    return (
+      <div className={s.root} hidden={hidden}><div className={s.wrap}>
+        <div className={s.top}><button type="button" className={s.ib} onClick={onBack} aria-label={t("back")}><ChevronLeft size={18} /></button></div>
+        <div className={s.off}>{d.error ?? (d.connected ? t("loading") : t("offline"))}</div>
+        {(d.error || !d.connected) && <button type="button" className={cx("act", "ghost")} onClick={() => void sync()}>{t("retry")}</button>}
+      </div></div>
+    );
+  }
+
+  const waiting = session ? session.kiens.filter((k) => !k.sentAt && !k.manual).length : 0;
+  const openStop = st?.stops.find((x) => x.to == null) ?? null;
+  const held = session ? heldKiens(session.kiens, session.st, cfg) : [];
+  const gates = session ? pendingGates(session.kiens, session.st) : [];
+  const gateNow = session ? gates.find((i) => kienState(i, session.kiens, session.st, cfg, now) === "gate") : undefined;
+  const message = toast ?? (d.error ? { text: d.error, bad: true } : null);
+
+  /** Ca trước đã chốt, ca này chưa nhận lò: mọi thao tác dồn về nút Nhận ca */
+  const wait = st?.wait ?? null;
+  const access = d.stale ? NO_ACCESS : data.access ?? NO_ACCESS;
+  const mayRun = !!st && canOperate(access, st.ca);
+  const mayStop = !!st && canStop(access, st);
+  const lastCa = st && previousShift(st)?.ca;
+  const mayReceive = !!wait && (access.boss || access.cas.some((c) => c !== lastCa));
+  const openBox = (box: number) => setPanel(mayReceive ? { t: "receive" } : { t: "box", box });
+  const pb = st ? powerBack(st, now) : null;
+  const cancelCa = async () => {
+    if (!session) return;
+    const error = await d.cancel(session.id);
+    setToast(error ? { text: error, bad: true } : { text: t("canceled") });
+    if (!error) close();
+  };
+  const viewOnly = (ca: string) => <div className={s.viewOnly}><Eye size={18} /><span>{t("viewOnly", { c: ca })}</span></div>;
+  const main = () => {
+    if (d.stale) return <button type="button" className={cx("main", "go")} disabled>{t("updating")}</button>;
+    if (!session || !st) return !access.boss && !access.cas.length ? viewOnly("A / B / C") : <button type="button" className={cx("main", "go")} onClick={() => setPanel({ t: "start" })}><Play size={20} />{t("run")}</button>;
+    if (wait && !mayReceive) return viewOnly(st.ca);
+    if (wait) return <button type="button" className={cx("main", "go")} onClick={() => setPanel({ t: "receive" })}><Play size={20} />{t("receive", { c: st.ca })}</button>;
+    if (!mayRun) return viewOnly(st.ca);
+    if (gateNow != null) {
+      const k = session.kiens[gateNow];
+      return <button type="button" className={cx("main", "check")} onClick={() => setPanel({ t: "gate", id: k.id })}><Wrench size={20} />{t("check")} {k.lo}·{k.kien}<span className={cx("badge", "num")}>{gates.length}</span></button>;
+    }
+    if (openStop) return <button type="button" className={cx("main", "go")} onClick={() => (!openStop.reason ? setPanel({ t: "reason", then: "resume" }) : pb ? setPanel({ t: "power" }) : void act({ t: "resume" }))}><Play size={20} />{t("resume")}</button>;
+    return <button type="button" className={cx("main", "stop")} onClick={() => { void act({ t: "stop" }); setPanel({ t: "reason" }); }}><Pause size={20} />{t("stop")}</button>;
+  };
+
+  return (
+    <div className={s.root} hidden={hidden}>
+      <div className={s.wrap}>
+        <div className={s.top}>
+          <button type="button" className={s.ib} onClick={onBack} aria-label={t("back")}><ChevronLeft size={18} /></button>
+          {st && <button type="button" className={s.pill} disabled={!(wait ? mayReceive : mayRun)} onClick={() => setPanel({ t: wait ? "receive" : "end" })}>{t("ca")} {st.ca} <ChevronDown size={14} /></button>}
+          <span className={cx("pill", "fire", "num")}><Flame size={14} /><span>{data.mode.t1 ?? "—"}°/{data.mode.t2 ?? "—"}° · {minutes(data.mode.dryMs)}′</span></span>
+          <span className={s.sp} />
+          <span className={cx("clock", "num")}>{hm(now)}</span>
+          <button type="button" className={s.ib} onClick={() => onLang(lang === "vi" ? "km" : "vi")}>{lang === "vi" ? "KM" : "VI"}</button>
+        </div>
+        {d.stale && <div className={s.net}>{t("updating")}</div>}
+        {(!d.connected || d.pending > 0) && (
+          <div className={s.net}>{[!d.connected && t("offline"), d.pending > 0 && t("queued", { n: d.pending })].filter(Boolean).join(" · ")}</div>
+        )}
+
+        <Oven session={session} cfg={cfg} mode={data.mode} now={now} clock={d.clock} t={t} onBox={openBox} onAdjust={wait ? (mayReceive ? () => setPanel({ t: "receive" }) : undefined) : mayRun ? () => setPanel({ t: "adjust" }) : undefined} />
+        {wait && st && (
+          <div className={s.waitCard}>
+            <Clock size={20} />
+            <div><b>{t("waiting", { c: st.ca })} · <span className={s.num}>{dur(now - wait.from)}</span></b>
+              <span className={s.num}>{openStop ? t("waitStop") : t("waitRun", { n: Math.max(0, exitedCount(st, now) - st.lockTo) })}</span></div>
+          </div>
+        )}
+        {st && pb && pb.box > 0 && pb.left <= 0 && <div className={cx("owarn", "on", "amber")} style={{ marginInline: 0 }}><Zap size={15} /> {t("pwNow", { n: boxLabel(st, pb.box) })}</div>}
+        {st && byHand != null && <div className={cx("owarn", "on", "num", "amber")} style={{ marginInline: 0 }}><Zap size={15} /> {t("pwHand", { n: boxLabel(st, byHand) })} {dur(exitAt(st, byHand, now) - now)}</div>}
+        {warn && st && !wait && (
+          <div className={cx("owarn", "on", "num", warn.kind === "out" ? "red" : "amber")} style={{ marginInline: 0 }}>
+            {warn.kind === "out"
+              ? t("emptyOut", { n: warn.from === warn.to ? boxLabel(st, warn.to) : `${boxLabel(st, warn.from)}–${boxLabel(st, warn.to)}` })
+              : `${t("emptySoon", { n: boxLabel(st, warn.box) })} · ${dur(warn.inMs)}`}
+          </div>
+        )}
+
+        {st && !wait && held.map((h) => (
+          <button key={h.due} type="button" className={s.heldBtn} disabled={d.stale || waiting >= cfg.maxCho} onClick={() => onScan({ ca: st.ca })}>
+            <QrIcon size={20} /> <span>{t("held", { k: `${h.lo}·${h.kien}`, n: h.banh })} · {h.boxes.map((b) => boxLabel(st, b)).join(" ")}</span>
+          </button>
+        ))}
+        {data.loose?.length > 0 && <button type="button" className={s.looseBtn} onClick={() => setPanel({ t: "loose" })}><Inbox size={16} /> {t("loose", { n: data.loose.length })} <ChevronDown size={14} /></button>}
+        {session && <div className={s.qh}><span><Package size={15} /> {t("kien")}</span><span className={s.num}>{waiting}/{cfg.maxCho}</span></div>}
+        {session && !list.length && <div className={s["empty-q"]}><QrIcon /></div>}
+        {session && st && list.map(({ k, slices, red, state, del, exit, ex }) => (
+          <div key={k.id} className={cx("kien", red && "red", state === "sent" && "sent")}>
+            <div className={s.krow}>
+              <button type="button" className={s.kcode} title={t("kienInfo")} onClick={() => setPanel({ t: "kien", id: k.id })}>{k.lo}·{k.kien} <Pencil size={13} /></button>
+              {k.shiftIdx !== st.shiftIdx && <span className={s.kb}>{t("ca")} {k.ca}</span>}
+              <span className={cx("kb", "num")}>{k.banh}b</span>
+              {k.manual && <span className={cx("bdg", "vio")}>{session.csr[k.id] ?? t("other")}</span>}
+              {state === "sent" ? <span className={cx("bdg", "ok")} title={t("sent")}>✓</span> : red && <span className={cx("bdg", "red")}>{t("gate")}</span>}
+              <span className={cx("kt", "num")}>{hm(exit)}</span>
+              {del && canDelete(access, k.id) && <button type="button" className={s.del} aria-label={t("del")} onClick={() => setPanel({ t: "delete", id: k.id })}><Trash2 size={15} /></button>}
+            </div>
+            {session.info[k.id] && <button type="button" className={s.kinfo} onClick={() => setPanel({ t: "kien", id: k.id })}>{[session.info[k.id].boc, session.info[k.id].pallet].filter(Boolean).join(" · ") || "—"}</button>}
+            {session.sendErrors[k.id] && <div className={s.kerr}><CircleAlert size={14} /> {session.sendErrors[k.id]}</div>}
+            <div className={s.chips}>
+              {slices.map((x) => {
+                const grace = x.box === ex && editableBox(x.box, session.kiens, st, cfg, now);
+                const bad = !!session.qc[x.box] && qcBad(session.qc[x.box], cfg);
+                return (
+                  <button key={x.box} type="button" onClick={() => openBox(x.box)}
+                    className={cx("chip", "num", capOf(st, cfg, x.box) > cfg.banhChuan && "over", x.box <= ex && !grace && "out", bad && "err", grace && "fresh", st.edited?.includes(x.box) && "edited")}>
+                    {chipLabel(st, k, x.box)}:{x.banh}b{bad && <CircleAlert size={13} />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className={s.dock}><div className={s.in}>
+        {openStop && (
+          <button type="button" className={cx("stopinfo", "num", !openStop.reason && "need")} disabled={!mayStop} onClick={() => setPanel({ t: "reason" })}>
+            <Pause size={14} /> {hm(openStop.from)} · {dur(now - openStop.from)} · {openStop.reason ? stopText(openStop, t) : t("needReason")}
+          </button>
+        )}
+        {main()}
+        {st && wait && !openStop && mayStop && <button type="button" className={cx("scan", "halt")} aria-label={t("stop")} onClick={() => { void act({ t: "stop" }); setPanel({ t: "reason" }); }}><Pause size={24} /></button>}
+        {st && !wait && (
+          <button type="button" className={cx("scan", warn?.kind === "out" && "pulse")} aria-label="QR" disabled={d.stale || waiting >= cfg.maxCho} onClick={() => onScan({ ca: st.ca })}><QrIcon /></button>
+        )}
+      </div></div>
+
+      {panel?.t === "start" && !session && (
+        <StartSheet data={data} now={now} t={t} onClose={close} defaultCa={defaultCa} onStart={async (p) => {
+          const error = await start(p);
+          if (error) setToast({ text: error, bad: true });
+          else close();
+        }} />
+      )}
+      {panel?.t === "loose" && data.loose?.length > 0 && <LooseSheet data={data} t={t} online={d.connected} isAdmin={isAdmin} onClose={close} onAct={d.loose} />}
+      {session && st && panel?.t === "box" && (
+        <BoxSheet key={panel.box} data={data} session={session} now={now} t={t} box={panel.box} online={d.connected} viewOnly={!mayRun || !!wait} onClose={close}
+          run={(op) => {
+            void act(op);
+            if (op.t === "late_stop") setPanel({ t: "reason" });
+          }}
+          onKien={(id) => setPanel({ t: "kien", id })}
+          onOther={() => { close(); onScan({ ca: st.ca, box: panel.box }); }} />
+      )}
+      {session && st?.wait && panel?.t === "receive" && (
+        <ReceiveSheet data={data} session={session} now={now} t={t} onClose={close} onCancel={cancelCa} run={(op) => {
+          void act(op).then((ok) => ok && op.t === "receive" && setToast({ text: t("received", { c: op.ca }) }));
+        }} />
+      )}
+      {session && panel?.t === "kien" && (
+        <KienSheet key={panel.id} factoryId={factoryId} id={panel.id} lang={lang} t={t} online={d.connected} load={d.loadKien} save={d.saveKien} onClose={close}
+          onSaved={() => { close(); setToast({ text: t("kienSaved") }); }} />
+      )}
+      {session && panel?.t === "power" && <PowerSheet session={session} now={now} t={t} onClose={close} onResume={() => { close(); void act({ t: "resume" }); }} />}
+      {session && panel?.t === "adjust" && <AdjustSheet data={data} session={session} now={now} t={t} onClose={close} run={(op) => void act(op)} />}
+      {session && panel?.t === "gate" && <GateSheet key={panel.id} data={data} session={session} now={now} t={t} kienId={panel.id} by={userName} onClose={() => setPanel(panel.back ? { t: "end" } : null)} run={(op) => void act(op)} />}
+      {session && panel?.t === "reason" && openStop && (
+        <ReasonSheet key={openStop.from} data={data} session={session} now={now} t={t} stop={openStop} onClose={close} onSave={(op) => {
+          const resume = panel.then === "resume";
+          if (resume && op.reason === "mat_dien") {
+            setPanel({ t: "power" });
+            return void act(op);
+          }
+          setPanel(null);
+          void act(op).then((ok) => (ok && resume ? act({ t: "resume" }) : undefined));
+        }} />
+      )}
+      {session && st && (panel?.t === "end" || (panel?.t === "gate" && panel.back)) && (
+        <EndShiftSheet key={st.shiftIdx} hidden={panel.t !== "end"} onGate={(id) => setPanel({ t: "gate", id, back: true })} online={d.connected} data={data} session={session} now={now} t={t} onClose={close} onCancel={cancelCa} onEnd={async (op) => {
+          const ended = { ca: st.ca, ngaySx: session.ngaySx };
+          if (!(await act(op))) return;
+          close();
+          onShiftEnded(ended);
+        }} />
+      )}
+      {session && panel?.t === "delete" && (
+        <Sheet title={t("del")} sub={kienName(session.kiens.find((k) => k.id === panel.id))} onClose={close}>
+          <div className={s.warnline}><span>{t("delQ")}</span></div>
+          <button type="button" className={cx("act", "red")} onClick={() => { void act({ t: "delete_kien", id: panel.id }); close(); }}><Trash2 size={18} />{t("del")}</button>
+        </Sheet>
+      )}
+      {message && <div className={cx("toast", "on")} role="status" style={message.bad ? { background: "#dc2626" } : undefined} onClick={() => { setToast(null); d.clearError(); }}>{message.text}</div>}
+    </div>
+  );
+}
+
+/** Phần của ca vừa đóng trong thùng chia đôi mang số thùng của ca đó: "A#04" */
+function chipLabel(st: DryerState, k: DryerKien, box: number): string {
+  const own = st.closed.find((x) => x.shiftIdx === k.shiftIdx);
+  return own && box > st.base ? `${own.ca}#${String(box - own.base).padStart(2, "0")}` : boxLabel(st, box);
+}
+/** Kiện ca trước còn dính thùng chia đôi thì vẫn hiện để đối chiếu */
+const slicesLive = (slices: { box: number }[], lockTo: number) => slices.some((x) => x.box === lockTo);
+const kienName = (k?: { lo: string; kien: string }) => (k ? `${k.lo}·${k.kien}` : "");

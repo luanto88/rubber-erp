@@ -18,13 +18,15 @@ import {
   type ConfirmQueueStatus,
 } from "@/lib/confirm-offline-store";
 import {
-  loadConfirmOfflinePack,
   saveDraftKien,
   type ConfirmOfflinePack,
 } from "@/app/dashboard/product/confirm/actions";
+import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
 
 const PACK_REFRESH_MIN_MS = 2 * 60 * 1000;
 const RETRY_INTERVAL_MS = 60 * 1000;
+/** Gói tra cứu nặng: đợi màn quét tải xong phần cần dùng ngay rồi mới tải */
+const PACK_DELAY_MS = 5 * 1000;
 export const PACK_STALE_MS = 12 * 60 * 60 * 1000;
 
 export type SendOutcome =
@@ -193,7 +195,7 @@ export function useOfflineQueue(params: {
       try {
         const session = await getFreshAuthSession();
         if (!session?.access_token) return;
-        const res = await loadConfirmOfflinePack(factoryId, session.access_token);
+        const res = await scanApi.loadConfirmOfflinePack(factoryId, session.access_token);
         if (!res.success) return;
         setPack(res.pack);
         await saveConfirmPack(owner, res.pack);
@@ -217,13 +219,12 @@ export function useOfflineQueue(params: {
       if (!alive) return;
       setQueue(rows);
       if (stored) setPack(stored);
-      void refreshPack(true);
       if (rows.some((r) => r.status !== "loi")) void syncNow();
     })();
     return () => {
       alive = false;
     };
-  }, [owner, refreshPack, syncNow]);
+  }, [owner, syncNow]);
 
   // Có mạng lại ⇒ đồng bộ + làm mới gói. Còn mục chờ ⇒ thử lại định kỳ (onLine có thể báo "có mạng"
   // trong khi server không tới được). Đọc hàng đợi qua ref để effect KHÔNG chạy lại mỗi lần hàng đợi
@@ -235,11 +236,14 @@ export function useOfflineQueue(params: {
   useEffect(() => {
     if (!online || !available) return;
     void syncNow();
-    void refreshPack();
+    const packTimer = window.setTimeout(() => void refreshPack(), PACK_DELAY_MS);
     const timer = window.setInterval(() => {
       if (queueRef.current.some((q) => q.status === "cho_dong_bo" || q.status === "tren_may")) void syncNow();
     }, RETRY_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(packTimer);
+    };
   }, [online, available, syncNow, refreshPack]);
 
   /** Ghi 1 mục mới vào máy. Trả mục đã ghi, hoặc null nếu IndexedDB không ghi được. */

@@ -9,6 +9,8 @@ export type ApprovalSnapshotKind =
   | "inventory_issue"
   | "inventory_transfer"
   | "latex_f04"
+  | "dryer_f05"
+  | "dryer_f13"
 
 export const APPROVAL_SNAPSHOT_KINDS: ApprovalSnapshotKind[] = [
   "dispatch",
@@ -18,6 +20,8 @@ export const APPROVAL_SNAPSHOT_KINDS: ApprovalSnapshotKind[] = [
   "inventory_issue",
   "inventory_transfer",
   "latex_f04",
+  "dryer_f05",
+  "dryer_f13",
 ]
 
 export const APPROVAL_SNAPSHOT_BUCKET = "approval-snapshots"
@@ -35,7 +39,12 @@ export const APPROVAL_SNAPSHOT_LABEL: Record<ApprovalSnapshotKind, string> = {
   inventory_issue: "Phiếu xuất kho",
   inventory_transfer: "Phiếu chuyển kho",
   latex_f04: "Phiếu tiếp nhận đánh đông (F04)",
+  dryer_f05: "Theo dõi cán sấy (F05)",
+  dryer_f13: "Sổ kiểm tra theo dõi thiết bị đo (F13)",
 }
+
+// Như phiếu F09: người xem Thành phẩm hoặc người lập / phê duyệt ca.
+const DRYER_SHEET_PERMISSIONS = ["product.view", "product.create", "product.confirm_scan", "product.approve_shift"]
 
 /** Quyền xem (và sinh bản cứng lần đầu) theo loại phiếu. */
 export const APPROVAL_SNAPSHOT_VIEW_PERMISSIONS: Record<ApprovalSnapshotKind, string[]> = {
@@ -46,6 +55,8 @@ export const APPROVAL_SNAPSHOT_VIEW_PERMISSIONS: Record<ApprovalSnapshotKind, st
   inventory_issue: ["inventory.view"],
   inventory_transfer: ["inventory.view"],
   latex_f04: ["storage.view", "storage.create", "storage.edit", "storage.latex_f04_approve", "iso.view_library", "iso.forms.view_all"],
+  dryer_f05: DRYER_SHEET_PERMISSIONS,
+  dryer_f13: DRYER_SHEET_PERMISSIONS,
 }
 
 export const APPROVAL_EVENT_VERB: Record<ApprovalEventKind, string> = {

@@ -37,6 +37,7 @@ import {
   REPORT_DAILY_PERMISSIONS,
   REPORT_SHIFT_PERMISSIONS,
 } from "@/app/dashboard/product/confirm/report-access";
+import { submitDraftsAs, type SubmitDraftBatchResult } from "@/app/dashboard/product/confirm/draft-submit";
 import { normalizeLotStatus } from "@/app/dashboard/product/shared";
 import { dayChuyenForCsr, getLoaiBanhConfig } from "@/lib/product-lot-config";
 import { shiftAttendanceStatus, type ShiftAttendanceStatus } from "@/app/dashboard/product/confirm/shift-attendance";
@@ -48,7 +49,7 @@ import { formatNapSuffix, isNapCode, lotNapByKien, palletNeedsNap, parseNapMap, 
 import type { PalletComponentsConfig } from "@/lib/pallet-components";
 import type { GradeConfig } from "@/lib/product-grade";
 import { loadGradeConfigServer } from "@/lib/product-grade-server";
-import { getFactoryTodayISO, getTodayISODate } from "@/lib/date-utils";
+import { getFactoryProductionDayISO, getFactoryTodayISO, getTodayISODate } from "@/lib/date-utils";
 import { resolveShiftNamesAt, SHIFT_CODES } from "@/app/dashboard/product/confirm/shift-names";
 import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import { assertShiftNotLocked } from "@/app/dashboard/product/shift-lock";
@@ -75,6 +76,7 @@ const KIEN_LOWER: Record<KienLetter, "a" | "b" | "c" | "d"> = {
 };
 
 
+export type { SubmitDraftBatchResult } from "@/app/dashboard/product/confirm/draft-submit";
 export type { ConfirmKienLookup, ConfirmKienStatus } from "@/app/dashboard/product/confirm/kien-lookup";
 
 // Gợi ý "Số chỉ thị" cho lô MỚI (chưa từng tồn tại trong `lots`) — mặc định theo lô có ngày
@@ -1073,9 +1075,13 @@ type ShiftTxRow = {
   ghi_chu_quet?: string | null;
   ngan_id: string | null;
   created_at: string | null;
+  /** Giờ quét kiện; kiện qua lò sấy = giờ thùng cuối của kiện ra lò */
+  quet_luc?: string | null;
   created_by: string | null;
   lots: ShiftTxLotInfo | ShiftTxLotInfo[];
 };
+/** Giờ hoàn thành của giao dịch: giờ ra lò / giờ quét; phiếu nhập tay và dữ liệu cũ ⇒ giờ lưu. */
+const txAt = (r: Pick<ShiftTxRow, "quet_luc" | "created_at">): string | null => r.quet_luc || r.created_at;
 
 // boc/pallet/chi_thi CỦA LÔ (lot-level, snapshot mới nhất suy bởi sync_lot_master_snapshot) — dùng
 // làm fallback khi CHÍNH giao dịch (lot_transactions.boc/pallet/chi_thi) là null, trường hợp luôn
@@ -1092,6 +1098,7 @@ type ShiftTxLotInfo = {
   boc: string | null;
   pallet: string[] | null;
   chi_thi: string | null;
+  tham?: string | null;
 };
 
 // Toàn bộ giao dịch của MỘT ngày sản xuất + ca — KHÔNG lọc theo người nhập, vì 1 ca có thể có
@@ -1103,7 +1110,7 @@ async function loadShiftTransactions(factoryId: string, ngaySx: string, ca: stri
   let { data, error } = await supabase
     .from("lot_transactions")
     .select(
-      "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ghi_chu_quet,ngan_id,created_at,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,factory_id)",
+      "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ghi_chu_quet,ngan_id,created_at,quet_luc,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,tham,factory_id)",
     )
     .eq("lots.factory_id", factoryId)
     .eq("ngay_nhap", ngaySx)
@@ -1138,7 +1145,7 @@ async function loadDayTransactions(factoryId: string, ngaySx: string): Promise<S
       supabase
         .from("lot_transactions")
         .select(
-          "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ngan_id,created_at,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,factory_id)",
+          "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ngan_id,created_at,quet_luc,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,factory_id)",
         )
         .eq("lots.factory_id", factoryId)
         .eq("ngay_nhap", ngaySx)
@@ -1146,7 +1153,7 @@ async function loadDayTransactions(factoryId: string, ngaySx: string): Promise<S
         .order("id", { ascending: true })
         .range(from, to),
     );
-    return rows as unknown as ShiftTxRow[];
+    return (rows as unknown as ShiftTxRow[]).sort((a, b) => (txAt(a) || "").localeCompare(txAt(b) || ""));
   } catch (err) {
     throw new Error(err instanceof Error ? err.message : (err as { message?: string })?.message || String(err));
   }
@@ -1327,7 +1334,9 @@ export type ShiftHistoryEntry = {
   nguoiNhap: string;
   createdAt: string | null;
   canDelete: boolean;
-  // Sửa dữ liệu quét sai — mirror canDelete cho user thường (chỉ "Dở dang"); admin được sửa ở
+  /** Kiện đã qua lò sấy ⇒ số bành khoá (chốt theo thùng ở lò). */
+  isOven: boolean;
+  // Sửa dữ liệu quét sai — người quét / ban giám đốc nhà máy sửa thông tin kiện qua lò của mình khi ca chưa phê duyệt; admin được sửa ở
   // MỌI trạng thái TRỪ KHI lô đồng thời đã "Xuất hàng" VÀ đã có qc_results gắn vào (cả 2 điều
   // kiện phải CÙNG đúng mới chặn admin). Xem editShiftHistoryEntry() — server luôn re-check lại,
   // giá trị này chỉ để quyết định hiện/ẩn nút Sửa trên UI.
@@ -1345,6 +1354,8 @@ export type ShiftHistoryEntry = {
   nap: NapMap;
   /** Ghi chú văn bản tự do lúc quét thành phẩm. */
   ghiChuQuet?: string | null;
+  /** Thảm của LÔ. */
+  tham: string | null;
   loaiCsr: string;
   loaiBanh: number;
   dayChuyen: string | null;
@@ -1363,6 +1374,41 @@ async function getLotIdsWithQcResults(lotIds: string[]): Promise<Set<string>> {
 // trong Hub, kèm quyền xóa/sửa từng dòng. Sắp xếp theo SỐ LÔ tăng dần rồi theo kiện A→D (không
 // còn theo thời gian quét — nếu quét kiện D trước A/B/C, D không còn bị đẩy xuống cuối danh sách,
 // dễ theo dõi tiến độ theo lô hơn — mục 4). `isAdmin` cần truyền vào để tính đúng canEdit.
+/** Giao dịch nào do lò sấy gửi. */
+async function loadOvenTransactionIds(txIds: string[]): Promise<Set<string>> {
+  const chunks = Array.from({ length: Math.ceil(txIds.length / 200) }, (_, i) => txIds.slice(i * 200, i * 200 + 200));
+  const res = await Promise.all(
+    chunks.map((ids) => getSupabaseAdmin().from("dryer_kiens").select("transaction_id").in("transaction_id", ids)),
+  );
+  return new Set(
+    res.flatMap((r) => {
+      if (r.error) throw new Error(r.error.message);
+      return (r.data || []).map((x) => x.transaction_id as string);
+    }),
+  );
+}
+
+/** Ca đã bấm Kết thúc ca ở màn Lò sấy (chỉ có ở Mủ tạp). */
+async function isOvenShiftClosed(factoryId: string, ngaySx: string, ca: string): Promise<boolean> {
+  const { data, error } = await getSupabaseAdmin().from("dryer_shifts").select("id")
+    .eq("factory_id", factoryId).eq("ngay_sx", ngaySx).eq("ca", ca).limit(1);
+  if (error) throw new Error(error.message);
+  return data.length > 0;
+}
+
+/** Giám đốc / Phó giám đốc nhà máy (không gồm Tổng giám đốc) — migration 20261284. */
+async function isPlantDirector(factoryId: string, userId: string): Promise<boolean> {
+  const { data, error } = await getSupabaseAdmin().rpc("product_is_plant_director", { p_factory_id: factoryId, p_user_id: userId });
+  if (error) throw new Error(error.message);
+  return !!data;
+}
+
+/** Người đăng nhập có phải Giám đốc / Phó giám đốc nhà máy — chỉ để hiện nút, lúc lưu máy chủ kiểm lại. */
+export async function loadIsPlantDirector(accessToken: string | null, factoryId: string): Promise<boolean> {
+  const { userId } = await resolveProductActor(accessToken, factoryId);
+  return isPlantDirector(factoryId, userId);
+}
+
 export async function loadShiftHistory(
   accessToken: string | null,
   factoryId: string,
@@ -1370,9 +1416,14 @@ export async function loadShiftHistory(
   ca: string,
 ): Promise<ShiftHistoryEntry[]> {
   // P1: quyền sửa / xoá tính từ chủ token, không tin cờ isAdmin trình duyệt gửi.
-  const { isAdmin } = await resolveProductActor(accessToken, factoryId);
+  const { isAdmin, userId } = await resolveProductActor(accessToken, factoryId);
   const rows = await loadShiftTransactions(factoryId, ngaySx, ca);
-  const nameMap = await resolveProfileNames(rows.map((r) => r.created_by || ""));
+  const [nameMap, ovenTxIds, isDirector, ovenClosed] = await Promise.all([
+    resolveProfileNames(rows.map((r) => r.created_by || "")),
+    loadOvenTransactionIds(rows.map((r) => r.id)),
+    isAdmin ? false : isPlantDirector(factoryId, userId),
+    isAdmin ? false : isOvenShiftClosed(factoryId, ngaySx, ca),
+  ]);
 
   // "Khóa ca sản xuất" — scope của hàm này luôn đúng 1 (ngaySx, ca), chỉ cần 1 query duy nhất
   // (không cần Set/Map theo dòng). Admin bypass, giữ đúng nguyên tắc bypass khóa toàn hệ thống.
@@ -1417,12 +1468,16 @@ export async function loadShiftHistory(
         return Number(row[key] || 0) > 0;
       }).join("");
       const lotStatus = normalizeLotStatus(lotInfo?.trang_thai);
-      // GĐ4: giao dịch ĐÃ GỬI chỉ admin sửa/xóa (người quét chỉ tự sửa nháp trước "Gửi tất cả").
+      // GĐ4: giao dịch ĐÃ GỬI chỉ admin sửa/xóa. Riêng kiện qua lò sấy (tự gửi, không có lúc xem lại nháp): người quét sửa
+      // tới khi kết thúc ca, Giám đốc / Phó giám đốc nhà máy tới khi ca được phê duyệt — trừ số bành / ngăn / ngày.
       // Cờ này chỉ để hiện nút — server (editShiftHistoryEntry/deleteShiftHistoryEntry) tự xác
       // thực token và kiểm lại.
       const canDelete = isAdmin && !isShiftLocked && lotStatus === "Dở dang";
       const canEdit =
-        isAdmin && !isShiftLocked && !(lotStatus === "Xuất hàng" && lotIdsWithQc.has(row.lot_id));
+        !isShiftLocked &&
+        (isAdmin
+          ? !(lotStatus === "Xuất hàng" && lotIdsWithQc.has(row.lot_id))
+          : ovenTxIds.has(row.id) && ((row.created_by === userId && !ovenClosed) || isDirector) && lotStatus !== "Xuất hàng");
       const maLo = lotInfo?.ma_lo || "";
       const num = Number(maLo.match(/^(\d+)/)?.[1] || 0);
       return {
@@ -1434,7 +1489,8 @@ export async function loadShiftHistory(
         soBanh: Number(row.so_banh || 0),
         soKg: Number(row.so_kg || 0),
         nguoiNhap: row.created_by ? nameMap.get(row.created_by) || "—" : "—",
-        createdAt: row.created_at,
+        createdAt: txAt(row),
+        isOven: ovenTxIds.has(row.id),
         canDelete,
         canEdit,
         nganId: row.ngan_id,
@@ -1449,6 +1505,7 @@ export async function loadShiftHistory(
         chiThi: row.chi_thi ?? lotInfo?.chi_thi ?? null,
         nap: parseNapMap(row.nap),
         ghiChuQuet: row.ghi_chu_quet ?? null,
+        tham: lotInfo?.tham ?? null,
         loaiCsr: lotInfo?.loai_csr || "",
         loaiBanh: Number(lotInfo?.loai_banh) || 35,
         dayChuyen: lotInfo?.day_chuyen ?? null,
@@ -1541,6 +1598,9 @@ export type EditShiftHistoryInput = {
   boc: string | null;
   pallet: string[] | null;
   chiThi: string | null;
+  tham: string | null;
+  ghiChuQuet: string | null;
+  /** Admin bắt buộc; người khác để trống. */
   lyDo: string;
   /** GĐ3B: nắp của kiện (dòng 1 kiện). undefined = giữ nguyên; null/"" = bỏ nắp. */
   nap?: string | null;
@@ -1548,15 +1608,17 @@ export type EditShiftHistoryInput = {
 
 export type EditShiftHistoryResult = { success: true } | { success: false; error: string };
 
-// Sửa 1 dòng giao dịch đã gửi trong Hub (đổi bọc/pallet/số bành/ngăn/ca/ngày/số chỉ thị).
-// GĐ4: chỉ admin; dùng CHUNG adminUpdateLotTransaction với trang Thành phẩm để 2 đường sửa không
-// lệch nhau (RPC atomic: kiểm khóa ca nguồn+đích, đồng bộ dự đoán/nháp/ngăn, ghi lot_admin_edits).
+// Sửa 1 dòng giao dịch đã gửi trong Hub.
+// - Số bành / ngăn / ngày: chỉ admin, qua adminUpdateLotTransaction (chung với trang Thành phẩm); kiện qua lò khoá số bành.
+// - Ca / bọc / pallet / chỉ thị / thảm / ghi chú / nắp: admin, người quét, ban giám đốc nhà máy (kiện qua lò), qua RPC
+//   shift_update_lot_transaction_info (tự kiểm người sửa + ca đã phê duyệt, ghi lot_admin_edits).
 export async function editShiftHistoryEntry(input: EditShiftHistoryInput): Promise<EditShiftHistoryResult> {
   try {
+    const userId = await assertProductAccess(input.accessToken, input.factoryId, PRODUCT_CREATE_PERMISSIONS, "sửa kiện đã gửi");
     const supabase = getSupabaseAdmin();
     const { data: tx, error: txError } = await supabase
       .from("lot_transactions")
-      .select("id, kien_a, kien_b, kien_c, kien_d")
+      .select("id, kien_a, kien_b, kien_c, kien_d, ngan_id, ca, ngay_nhap, boc, pallet, chi_thi")
       .eq("id", input.transactionId)
       .maybeSingle();
     if (txError || !tx) return { success: false, error: "Không tìm thấy giao dịch cần sửa." };
@@ -1582,24 +1644,40 @@ export async function editShiftHistoryEntry(input: EditShiftHistoryInput): Promi
       };
     }
 
-    const result = await adminUpdateLotTransaction({
-      accessToken: input.accessToken,
-      factoryId: input.factoryId,
-      transactionId: input.transactionId,
-      kien,
-      nganId: input.nganId,
-      ca: input.ca,
-      ngayNhap: input.ngaySx,
-      boc: input.boc,
-      pallet: input.pallet,
-      chiThi: input.chiThi,
-      lyDo: input.lyDo,
+    const banhChanged = withBales.some((k) => kien[k] !== cur[k]);
+    if (banhChanged && (await loadOvenTransactionIds([tx.id])).size > 0) {
+      return { success: false, error: "Kiện này đã chốt số bành ở lò sấy, không sửa số bành ở đây." };
+    }
+    if (banhChanged || input.nganId !== tx.ngan_id || input.ngaySx !== tx.ngay_nhap) {
+      const result = await adminUpdateLotTransaction({
+        accessToken: input.accessToken,
+        factoryId: input.factoryId,
+        transactionId: input.transactionId,
+        kien,
+        nganId: input.nganId,
+        ca: tx.ca,
+        ngayNhap: input.ngaySx,
+        boc: tx.boc,
+        pallet: tx.pallet,
+        chiThi: tx.chi_thi,
+        lyDo: input.lyDo,
+      });
+      if (!result.success) return { success: false, error: result.error };
+    }
+    const { error } = await supabase.rpc("shift_update_lot_transaction_info", {
+      p_tx_id: input.transactionId,
+      p_actor_id: userId,
+      p_ca: input.ca,
+      p_boc: input.boc,
+      p_pallet: input.pallet ?? [],
+      p_chi_thi: input.chiThi,
+      p_tham: input.tham,
+      p_ghi_chu_quet: input.ghiChuQuet,
       // Dòng nhiều kiện: màn này chỉ có 1 ô nắp ⇒ giữ nguyên nắp (sửa ở trang Thành phẩm).
-      ...(input.nap !== undefined && withBales.length === 1
-        ? { nap: input.nap ? ({ [withBales[0]]: input.nap } as NapMap) : {} }
-        : {}),
+      p_nap: input.nap !== undefined && withBales.length === 1 ? (input.nap ? { [withBales[0]]: input.nap } : {}) : null,
+      p_ly_do: input.lyDo,
     });
-    if (!result.success) return { success: false, error: result.error };
+    if (error) return { success: false, error: error.message };
     return { success: true };
   } catch (error) {
     return {
@@ -1948,20 +2026,21 @@ export async function loadShiftReportData(
   >();
   const nganIdSet = new Set<string>();
   const chiThiSet = new Set<string>();
-  // created_at SỚM NHẤT của mỗi ca trong ngày — dùng để suy ra "Ca 1"/"Ca 2" theo đúng thứ tự
+  // Giờ ra lò / giờ quét (txAt) SỚM NHẤT của mỗi ca trong ngày — dùng để suy ra "Ca 1"/"Ca 2" theo đúng thứ tự
   // sản xuất thật, thay vì hard-code A→B→C (xem CA_ORDER ở trên). `rows` đã được loadDayTransactions
-  // sort sẵn theo created_at tăng dần, nên dòng đầu tiên gặp của mỗi ca chính là dòng sớm nhất —
+  // sort sẵn theo txAt tăng dần, nên dòng đầu tiên gặp của mỗi ca chính là dòng sớm nhất —
   // không cần query/sort thêm.
-  const earliestCreatedAtByCa = new Map<string, string>();
+  const firstAtByCa = new Map<string, string>();
 
   for (const row of rows) {
     const lotInfo = Array.isArray(row.lots) ? row.lots[0] : row.lots;
     const maLo = lotInfo?.ma_lo || "";
     if (!maLo) continue;
     if (row.ngan_id) nganIdSet.add(row.ngan_id);
-    // Bỏ qua created_at null: nếu lưu "" thì so sánh chuỗi không bao giờ thay được, ca đó luôn
+    // Bỏ qua giờ null: nếu lưu "" thì so sánh chuỗi không bao giờ thay được, ca đó luôn
     // bị xếp đầu dù thực tế sản xuất sau.
-    if (row.created_at && !earliestCreatedAtByCa.has(row.ca)) earliestCreatedAtByCa.set(row.ca, row.created_at);
+    const at = txAt(row);
+    if (at && !firstAtByCa.has(row.ca)) firstAtByCa.set(row.ca, at);
     // Fallback lot-level khi giao dịch không tự mang boc/pallet/chi_thi riêng — luôn đúng với dòng
     // nhập tay qua product/page.tsx (xem ghi chú ở ShiftTxLotInfo) — nếu không, phiếu báo thành
     // phẩm hiện trống Bọc/Pallet/Số chỉ thị cho mọi lô có ít nhất 1 giao dịch nhập tay.
@@ -1997,9 +2076,9 @@ export async function loadShiftReportData(
     entry.soBanh += Number(row.so_banh || 0);
     entry.soKg += Number(row.so_kg || 0);
     if (row.ngan_id) entry.nganMas.add(row.ngan_id);
-    if (row.created_at && (!entry.firstAt || row.created_at < entry.firstAt)) entry.firstAt = row.created_at;
-    if (!entry.hoanThanhAt || (row.created_at && row.created_at > entry.hoanThanhAt)) {
-      entry.hoanThanhAt = row.created_at;
+    if (at && (!entry.firstAt || at < entry.firstAt)) entry.firstAt = at;
+    if (!entry.hoanThanhAt || (at && at > entry.hoanThanhAt)) {
+      entry.hoanThanhAt = at;
       entry.nguoiNhap = row.created_by ? nameMap.get(row.created_by) || "—" : "—";
     }
     byGroupKey.set(key, entry);
@@ -2050,8 +2129,8 @@ export async function loadShiftReportData(
 
   const sections: ShiftReportCaSection[] = [...bySection.keys()]
     .sort((a, b) => {
-      const ta = earliestCreatedAtByCa.get(a) || "";
-      const tb = earliestCreatedAtByCa.get(b) || "";
+      const ta = firstAtByCa.get(a) || "";
+      const tb = firstAtByCa.get(b) || "";
       return ta.localeCompare(tb) || compareCaCode(a, b);
     })
     .map((ca, idx) => {
@@ -2183,6 +2262,8 @@ export type SaveDraftKienInput = {
   ghiChuQuet?: string | null;
   /** true khi nháp là phần tách sang hồ thứ 2 của 1 kiện Mủ nước. */
   isTankSplit?: boolean;
+  /** Quét bằng nút "Lô khác" ở màn Lò sấy ⇒ lò không tự nhận như kiện thường. */
+  dryerManual?: boolean;
   /** GĐ3B: mã nắp của kiện (pallet cần nắp). Rỗng = không nắp. */
   nap?: string | null;
   /** Access token của phiên — server tự xác thực người lưu, không tin userId client gửi. */
@@ -2240,6 +2321,49 @@ function trustOfflineFlag(input: { savedOffline?: boolean; queuedAt?: string | n
   return input.ngaySx <= getFactoryTodayISO();
 }
 
+/**
+ * Đợt 2 (2026-12-23): ngày SX phải đúng "ngày sản xuất" của thời điểm quét (giờ nhà máy, mốc 05:00).
+ * Quét lúc mất mạng ⇒ so theo giờ quét trên máy (`queuedAt`) khi đã tin được cờ offline; còn lại so giờ
+ * máy chủ. Admin nhập bù được. Trả câu báo lỗi hoặc null.
+ */
+async function backdateError(
+  factoryId: string,
+  userId: string,
+  ngaySx: string,
+  scanAt: Date,
+): Promise<string | null> {
+  const expected = getFactoryProductionDayISO(scanAt);
+  if (ngaySx === expected) return null;
+  const { data: profile } = await getSupabaseAdmin()
+    .from("profiles")
+    .select("role")
+    .eq("id", userId)
+    .eq("factory_id", factoryId)
+    .maybeSingle();
+  if (profile?.role === "admin") return null;
+  const vn = (iso: string) => iso.split("-").reverse().join("/");
+  return `Ngày sản xuất phải là ${vn(expected)} (ngày sản xuất hiện tại, đổi ngày lúc 05:00). Nhập bù ngày ${vn(ngaySx)} cần admin.`;
+}
+
+/** Ngày SX của ca đang chạy ở lò, khi nó là HÔM TRƯỚC của ngày trên form; ngoài ra null. */
+async function runningOvenDay(input: { factoryId: string; dayChuyen: string | null; ca: string; ngaySx: string }): Promise<string | null> {
+  if (input.dayChuyen !== "Mủ tạp") return null;
+  const { data } = await getSupabaseAdmin()
+    .from("dryer_sessions")
+    .select("ngay_sx, ca:state->>ca")
+    .eq("factory_id", input.factoryId)
+    .eq("day_chuyen", "Mủ tạp")
+    .eq("trang_thai", "dang_chay")
+    .maybeSingle();
+  if (!data || data.ca !== input.ca) return null;
+  return Date.parse(input.ngaySx) - Date.parse(data.ngay_sx) === 86_400_000 ? data.ngay_sx : null;
+}
+
+function draftScanTime(input: { savedOffline?: boolean; queuedAt?: string | null; ngaySx: string }): Date {
+  if (trustOfflineFlag(input) && input.queuedAt) return new Date(Date.parse(input.queuedAt));
+  return new Date();
+}
+
 const DRAFT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // "Lưu tạm" — ghi nhanh 1 nháp, KHÔNG validate tồn kho/capacity (rẻ, để quét liên tục nhiều kiện
@@ -2274,9 +2398,19 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
       }
     }
 
+    // Ca đêm quét sau 05:00 trong khi lò vẫn chạy ca đó ⇒ kiện thuộc ngày SX của ca ở lò, không nhảy sang ngày mới.
+    const ovenDay = await runningOvenDay(input);
+    if (ovenDay) input = { ...input, ngaySx: ovenDay };
+
     // Ca đã phê duyệt (khoá) ⇒ chặn ngay khi lưu tạm, không đợi tới lúc "Gửi tất cả" (admin vẫn qua).
     // Đặt SAU nhánh alreadySaved: nháp đã lưu trước khi khoá vẫn được xác nhận lại bình thường.
     await assertShiftNotLocked({ factoryId: input.factoryId, ngaySx: input.ngaySx, ca: input.ca, actorUserId: userId });
+
+    // Đợt 2: chặn ngày SX lùi (chỉ admin nhập bù).
+    if (!ovenDay) {
+      const err = await backdateError(input.factoryId, userId, input.ngaySx, draftScanTime(input));
+      if (err) return { success: false, error: err };
+    }
 
     // A2 (chốt 2026-11-26): phải điểm danh Ca trước khi quét thành phẩm — phiếu Ca này (ngày + dây chuyền của kiện) phải có
     // ít nhất 1 người. Không ngoại lệ (kể cả admin); mục lưu lúc mất mạng thì bỏ qua.
@@ -2532,6 +2666,7 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
       chi_thi: input.chiThi,
       tham: input.tham,
       ghi_chu: ghiChuToSave,
+      ...(input.dryerManual ? { dryer_manual: true } : {}),
     };
 
     let { data, error } = await supabase
@@ -2602,6 +2737,7 @@ export async function loadDrafts(accessToken: string | null, factoryId: string):
     )
     .eq("factory_id", factoryId)
     .eq("created_by", userId)
+    .is("dryer_session_id", null) // kiện đã vào lò: màn Lò sấy tự gửi
     .order("created_at", { ascending: true });
   if (error && /ghi_chu_quet|is_tank_split/i.test(error.message)) {
     const legacy = await supabase
@@ -2611,6 +2747,7 @@ export async function loadDrafts(accessToken: string | null, factoryId: string):
       )
       .eq("factory_id", factoryId)
       .eq("created_by", userId)
+      .is("dryer_session_id", null)
       .order("created_at", { ascending: true });
     data = legacy.data as typeof data;
     error = legacy.error;
@@ -2721,12 +2858,18 @@ export async function updateDraftKien(input: UpdateDraftKienInput): Promise<Upda
     const supabase = getSupabaseAdmin();
     const { data: draft, error: draftErr } = await supabase
       .from("product_confirm_drafts")
-      .select("id, ma_lo, kien, loai_csr, loai_banh, created_by, factory_id, ngan_id, day_chuyen")
+      .select("id, ma_lo, kien, loai_csr, loai_banh, created_by, factory_id, ngan_id, day_chuyen, ngay_sx, created_at")
       .eq("id", input.draftId)
       .maybeSingle();
     if (draftErr || !draft) return { success: false, error: "Không tìm thấy nháp cần sửa." };
     if (draft.created_by !== userId) return { success: false, error: "Không có quyền sửa nháp này." };
     if (draft.factory_id !== input.factoryId) return { success: false, error: "Nháp không thuộc nhà máy hiện tại." };
+    // Đợt 2: đổi ngày SX của nháp ⇒ phải khớp ngày sản xuất lúc quét nháp (admin nhập bù được).
+    if (input.ngaySx !== draft.ngay_sx) {
+      const scanAt = draft.created_at ? new Date(draft.created_at) : new Date();
+      const err = await backdateError(input.factoryId, userId, input.ngaySx, scanAt);
+      if (err) return { success: false, error: err };
+    }
 
     const kien = draft.kien as KienLetter;
     const config = getLoaiBanhConfig(draft.loai_csr, Number(draft.loai_banh), await loadGradeConfigServer(input.factoryId));
@@ -2898,16 +3041,6 @@ export async function updateDraftKien(input: UpdateDraftKienInput): Promise<Upda
   }
 }
 
-export type SubmitDraftBatchResult =
-  | {
-      success: true;
-      count: number;
-      touchedLots: Array<{ maLo: string; lotId: string; isNewLot: boolean }>;
-      /** Đợt 2: kiện được ghi theo ngăn kế hoạch mới thay cho ngăn trên nháp. */
-      nganChanges: Array<{ maLo: string; kien: string; fromMa: string | null }>;
-    }
-  | { success: false; error: string };
-
 // "Gửi tất cả" — validate + ghi atomic toàn bộ nháp đã chọn qua RPC submit_confirm_draft_batch.
 // All-or-nothing: 1 nháp lỗi thì toàn bộ batch rollback ở tầng DB, không nháp nào bị xóa/ghi.
 export async function submitConfirmDraftBatch(
@@ -2919,82 +3052,18 @@ export async function submitConfirmDraftBatch(
   try {
     // P1: người gửi = chủ token, phải có quyền tạo thành phẩm (trước đây tin userId trình duyệt gửi).
     const userId = await assertProductAccess(accessToken, factoryId, PRODUCT_CREATE_PERMISSIONS, "gửi thành phẩm");
-    const supabase = getSupabaseAdmin();
-    const { data: draftRows, error: draftError } = await supabase
+    const { data: tap, error: tapError } = await getSupabaseAdmin()
       .from("product_confirm_drafts")
-      .select("id, ma_lo, loai_csr, loai_banh, is_new_lot")
+      .select("day_chuyen, loai_csr")
       .in("id", draftIds)
-      .eq("created_by", userId)
       .eq("factory_id", factoryId);
-    if (draftError) return { success: false, error: draftError.message };
-    if (!draftRows || draftRows.length !== draftIds.length) {
-      return { success: false, error: "Một số nháp không còn tồn tại — vui lòng tải lại danh sách." };
+    if (tapError) return { success: false, error: tapError.message };
+    // Mủ tạp: lò sấy tự gửi khi kiện ra lò. Gửi tay ở màn quét ⇒ lò không biết kiện, F05 sai lô. Chỉ admin nhập bù.
+    if ((tap || []).some((d) => (d.day_chuyen || dayChuyenForCsr(d.loai_csr || "")) === "Mủ tạp")
+      && !(await resolveProductActor(accessToken, factoryId)).isAdmin) {
+      return { success: false, error: "Kiện Mủ tạp gửi ở màn Lò sấy, không gửi ở màn quét. Tải lại trang nếu vẫn thấy nút gửi." };
     }
-
-    // max_per_kien luôn tính MỚI ngay trước khi gửi (không tin cột đã lưu từ lúc Lưu tạm) — tránh
-    // lệch dữ liệu nếu mapping loai_csr/loai_banh -> max_per_kien từng thay đổi giữa 2 thời điểm.
-    const grade = await loadGradeConfigServer(factoryId);
-    const recomputed = draftRows.map((d) => ({
-      draft_id: d.id,
-      max_per_kien: getLoaiBanhConfig(d.loai_csr, Number(d.loai_banh), grade).max_per_kien,
-    }));
-
-    const { data: resultRows, error: rpcError } = await supabase.rpc("submit_confirm_draft_batch", {
-      p_draft_ids: draftIds,
-      p_user_id: userId,
-      p_recomputed: recomputed,
-    });
-    if (rpcError) {
-      const isDeadlock = (rpcError as { code?: string }).code === "40P01";
-      return {
-        success: false,
-        error: isDeadlock
-          ? "Hệ thống đang bận xử lý một lượt gửi khác, vui lòng thử lại sau vài giây."
-          : rpcError.message,
-      };
-    }
-
-    const rows = (resultRows || []) as Array<{
-      draft_id: string;
-      lot_id: string;
-      ma_lo: string;
-      kien: string;
-      so_kg: number;
-      ngan_doi_tu?: string | null;
-    }>;
-    const draftById = new Map(draftRows.map((d) => [d.id, d]));
-    const touchedLotsMap = new Map<string, { maLo: string; lotId: string; loaiCsr: string | null; isNewLot: boolean }>();
-    for (const row of rows) {
-      const draft = draftById.get(row.draft_id);
-      const isNewLot = !!draft?.is_new_lot;
-      const existing = touchedLotsMap.get(row.lot_id);
-      touchedLotsMap.set(row.lot_id, {
-        maLo: row.ma_lo,
-        lotId: row.lot_id,
-        loaiCsr: draft?.loai_csr ?? existing?.loaiCsr ?? null,
-        isNewLot: isNewLot || existing?.isNewLot || false,
-      });
-    }
-    const touchedLots = [...touchedLotsMap.values()];
-
-    // Chuyển dự kiến -> thật cho các lô mới tạo trong batch — idempotent, best-effort (không chặn
-    // kết quả thành công của "Gửi tất cả" nếu bước phụ này lỗi, mirror đúng cách confirmKienProduction
-    // đang xử lý markLotPredictionRealized cho luồng không-nháp).
-    await Promise.allSettled(
-      touchedLots.filter((t) => t.isNewLot).map((t) => markLotPredictionRealized(factoryId, t.maLo, t.lotId, t.loaiCsr)),
-    );
-
-    const fromIds = [...new Set(rows.map((r) => r.ngan_doi_tu).filter((v): v is string => !!v))];
-    let fromMa = new Map<string, string>();
-    if (fromIds.length > 0) {
-      const { data: nRows } = await supabase.from("ngans").select("id, ma_ngan").eq("factory_id", factoryId).in("id", fromIds);
-      fromMa = new Map((nRows || []).map((n) => [n.id, n.ma_ngan]));
-    }
-    const nganChanges = rows
-      .filter((r) => !!r.ngan_doi_tu)
-      .map((r) => ({ maLo: r.ma_lo, kien: r.kien, fromMa: fromMa.get(r.ngan_doi_tu as string) ?? null }));
-
-    return { success: true, count: rows.length, touchedLots, nganChanges };
+    return await submitDraftsAs(factoryId, userId, draftIds);
   } catch (error) {
     return {
       success: false,

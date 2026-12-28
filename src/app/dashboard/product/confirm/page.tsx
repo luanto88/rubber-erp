@@ -17,6 +17,7 @@ import {
   Hash,
   History,
   Inbox,
+  Flame,
   Layers,
   Loader2,
   LogOut,
@@ -39,7 +40,6 @@ import {
   Weight,
   X as XIcon,
 } from "lucide-react";
-import { ReasonConfirmBanner } from "@/app/dashboard/product/_components/reason-confirm-banner";
 import {
   getActiveFactoryId,
   getFreshAuthSession,
@@ -50,9 +50,11 @@ import {
   type SessionUser,
 } from "@/lib/auth";
 import { logoutWithConfirmQueueCheck } from "@/lib/confirm-logout";
-import { getTodayISODate } from "@/lib/date-utils";
+import { getFactoryProductionDayISO, getTodayISODate } from "@/lib/date-utils";
 import { getBocsForLoaiCSR, getLoaiBanhConfig, getLoaiBanhOptions, getLoaiCSRByDayChuyen } from "@/lib/product-lot-config";
 import { mergeWithLegacy, resolvePalletOptions } from "@/lib/product-packaging";
+import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
+import type { DryerTask } from "@/app/dashboard/product/confirm/dryer/dryer-view";
 import { usePackaging } from "@/app/dashboard/product/confirm/use-packaging";
 import { useGradeConfig } from "@/app/dashboard/product/confirm/use-grade";
 import type { PalletComponentsConfig } from "@/lib/pallet-components";
@@ -78,20 +80,8 @@ import { OfflineQueueCard } from "@/app/dashboard/product/confirm/offline-queue-
 import { LatexTankStrip } from "@/app/dashboard/product/confirm/latex-tank-strip";
 import { buildProductLabelLookupPath, KIEN_LETTERS, type KienLetter } from "@/lib/product-label";
 import {
-  checkIncompleteLotsForDay,
-  checkOtherIncompleteLotsForCategory,
   deleteDraft,
   deleteShiftHistoryEntry,
-  editShiftHistoryEntry,
-  loadActiveNgansForFactory,
-  loadDrafts,
-  loadFactoryShiftNames,
-  loadShiftHistory,
-  loadShiftAttendanceStatus,
-  loadShiftLockStatus,
-  loadUserChucVu,
-  loadUserShiftAssignment,
-  resolveKienForConfirm,
   saveDraftKien,
   submitConfirmDraftBatch,
   updateDraftKien,
@@ -103,6 +93,7 @@ import {
   type ShiftHistoryEntry,
   type ShiftLockStatus,
 } from "@/app/dashboard/product/confirm/actions";
+import { CA_OPTS, EditEntryModal, Field, saveEntryEdit, type EntryEditInput } from "@/app/dashboard/product/confirm/edit-entry-modal";
 import type { ShiftAttendanceStatus } from "@/app/dashboard/product/confirm/shift-attendance";
 import {
   DailyReportPreviewBar,
@@ -133,14 +124,7 @@ function formatBanhKg(v: number): string {
 }
 
 /** Dây chuyền của kiện quét gần nhất trong lịch sử ca (chỉ nhận dây chuyền có trong `lines`). */
-function lastScannedLine(history: ShiftHistoryEntry[], lines: string[]): string | null {
-  const latest = [...history]
-    .filter((h) => h.createdAt)
-    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))[0];
-  if (!latest) return null;
-  const dc = dayChuyenForCsr(latest.loaiCsr);
-  return lines.includes(dc) ? dc : null;
-}
+const draftLineOf = (d: ConfirmDraftRow) => d.dayChuyen || dayChuyenForCsr(d.loaiCsr);
 const CA_STORAGE_VALUES = ["A", "B", "C"] as const;
 
 // Mục 6 (2026-07-15): gợi ý "Ca sản xuất" — ưu tiên phân công trực ca cố định theo tài khoản
@@ -170,7 +154,11 @@ const QrScanner = dynamic(
   { ssr: false },
 );
 
-const CA_OPTS = ["A", "B", "C"] as const;
+const DryerView = dynamic(
+  () => import("@/app/dashboard/product/confirm/dryer/dryer-view").then((m) => m.DryerView),
+  { ssr: false },
+);
+
 
 // Style dùng chung cho các trường cần "nổi bật hơn" (Ngày SX, Ca SX, Số chỉ thị, Bọc): cỡ chữ
 // +10% so với chuẩn text-sm (14px -> 15.4px), viền dày 2px, nền nhấn nhẹ — tương phản rõ với các
@@ -180,7 +168,7 @@ const highlightFieldClass =
 const highlightFieldClassAmber =
   "w-full rounded-xl border-2 border-amber-400 bg-amber-50 px-3.5 py-3 text-[15.4px] font-semibold text-slate-800 outline-none transition-colors focus:border-amber-500 focus:bg-white";
 
-type ViewMode = "hub" | "scanning" | "form";
+type ViewMode = "hub" | "scanning" | "form" | "dryer";
 
 function pad2(n: number) {
   return n.toString().padStart(2, "0");
@@ -213,10 +201,9 @@ function formatHMS(iso: string | null) {
 
 // Ca đêm kéo dài qua nửa đêm — mặc định "Ngày sản xuất" vẫn tính là hôm qua khi đang trong
 // khoảng 00:00-04:59, chỉ chuyển sang hôm nay từ 05:00 trở đi (đã chốt với người dùng).
+// Đợt 2: dùng chung hàm của server (giờ nhà máy, không theo múi giờ của điện thoại).
 function getDefaultNgaySx(d: Date): string {
-  const base = new Date(d);
-  if (base.getHours() < 5) base.setDate(base.getDate() - 1);
-  return `${base.getFullYear()}-${pad2(base.getMonth() + 1)}-${pad2(base.getDate())}`;
+  return getFactoryProductionDayISO(d);
 }
 
 // Đọc QR đã quét: nội dung là URL đầy đủ dạng ".../product-label?f=...&lo=...&kien=..." (xem
@@ -336,6 +323,25 @@ export default function ConfirmKienProductionPage() {
   const getDefaultCa = useCallback((): string => assignedCa || loadStoredCa() || "A", [assignedCa]);
 
   const [view, setView] = useState<ViewMode>("hub");
+  // Lò sấy (Mủ tạp): màn lò mở rồi thì giữ nguyên phía sau màn quét / form Lưu tạm; `dryerScanRef` = đang quét cho lò
+  // (`box` = bành lô khác vào thùng đó) ⇒ lưu xong quay lại lò.
+  const [dryerOpen, setDryerOpen] = useState(false);
+  const [dryerTask, setDryerTask] = useState<DryerTask | null>(null);
+  const [dryerBrief, setDryerBrief] = useState<{ ca: string; ngaySx: string; waiting: boolean } | null>(null);
+  const [latexOnly, setLatexOnly] = useState(false);
+  const [staffLine, setStaffLine] = useState<string | null>(null);
+  const dryerScanRef = useRef<{ ca: string; box?: number } | null>(null);
+  /** Ca đang chạy ở lò — mốc mặc định của Hub, trừ người chuyên Mủ nước */
+  const ovenShift = latexOnly ? null : dryerBrief;
+  const openDryer = (task: DryerTask | null = null) => {
+    setDryerTask(task);
+    setDryerOpen(true);
+    setView("dryer");
+  };
+  const leaveScan = () => {
+    setView(dryerScanRef.current ? "dryer" : "hub");
+    dryerScanRef.current = null;
+  };
   const [endShiftConfirmOpen, setEndShiftConfirmOpen] = useState(false);
   // Mục 3: "confirm" (xác nhận ban đầu) -> "warning" (nếu phát hiện lô dở dang thiếu kiện, chờ
   // xác nhận rõ ràng) -> "preview" (PDF đã dựng xong, chờ người dùng Chia sẻ/Tải/Hoàn tất).
@@ -345,7 +351,7 @@ export default function ConfirmKienProductionPage() {
     "confirm",
   );
   const [endShiftIncomplete, setEndShiftIncomplete] = useState<LotCompletenessWarning[]>([]);
-  // Dây chuyền của lần "Kết thúc ca" đang mở — tính 1 lần lúc bấm Xác nhận, dùng chung cho cảnh báo nháp /
+  // Dây chuyền của lần "Kết thúc ca" đang mở (Hub = Mủ nước, chốt ca ở lò sấy = Mủ tạp) — đặt 1 lần lúc bấm Xác nhận, dùng chung cho cảnh báo nháp /
   // lô dở dang lẫn phiếu F09 (trước đây cảnh báo dở dang không lọc dây chuyền ⇒ Mủ nước lẫn lô Mủ tạp).
   const [endShiftLine, setEndShiftLine] = useState<string | null>(null);
   const [endShiftReportPreview, setEndShiftReportPreview] = useState<ShiftReportBundle | null>(null);
@@ -371,6 +377,7 @@ export default function ConfirmKienProductionPage() {
   const [soBanh, setSoBanh] = useState(1);
   const [ngaySx, setNgaySx] = useState(getTodayISODate());
   const [ca, setCa] = useState<string>("A");
+  const [caPicked, setCaPicked] = useState(false);
   const [boc, setBoc] = useState("");
   const [pallet, setPallet] = useState<string[]>([]);
   // GĐ3B: nắp của kiện đang quét (chỉ có nghĩa khi pallet cần nắp).
@@ -467,7 +474,7 @@ export default function ConfirmKienProductionPage() {
       return;
     }
     let alive = true;
-    loadFactoryShiftNames(factoryId, ngaySx)
+    scanApi.loadFactoryShiftNames(factoryId, ngaySx)
       .then((names) => { if (alive) setShiftNames(names); })
       .catch(() => { if (alive) setShiftNames(packShiftNames?.[ngaySx] ?? {}); });
     return () => { alive = false; };
@@ -490,6 +497,9 @@ export default function ConfirmKienProductionPage() {
 
   // Khối "Đang chờ gửi" trong Hub — danh sách nháp CHƯA gửi của user hiện tại + "Gửi tất cả".
   const [pendingDrafts, setPendingDrafts] = useState<ConfirmDraftRow[]>([]);
+  // Mủ nước gửi / chốt ca ở Hub; Mủ tạp do lò sấy gửi
+  const latexDrafts = useMemo(() => pendingDrafts.filter((d) => draftLineOf(d) !== "Mủ tạp"), [pendingDrafts]);
+  const ovenDrafts = useMemo(() => pendingDrafts.filter((d) => draftLineOf(d) === "Mủ tạp"), [pendingDrafts]);
   const [pendingDraftsLoading, setPendingDraftsLoading] = useState(false);
   const [pendingDraftsError, setPendingDraftsError] = useState<string | null>(null);
   const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null);
@@ -507,7 +517,12 @@ export default function ConfirmKienProductionPage() {
   // được tái dùng làm tham số cho nút "Xem/Tạo lại phiếu" và cho "Kết thúc ca".
   const [historyNgay, setHistoryNgay] = useState(() => getDefaultNgaySx(new Date()));
   const [historyCa, setHistoryCa] = useState<string>("A");
-  const [history, setHistory] = useState<ShiftHistoryEntry[]>([]);
+  /** Người dùng đã tự chọn ngày / ca ⇒ thôi tự chạy theo ca ở lò */
+  const [historyPicked, setHistoryPicked] = useState(false);
+  /** "ngày|ca" của danh sách đang giữ: khác lựa chọn hiện tại thì KHÔNG hiện, tránh sửa / xoá nhầm ngày, ca */
+  const [historyKey, setHistoryKey] = useState<string | null>(null);
+  const historySeqRef = useRef(0);
+  const [historyRows, setHistoryRows] = useState<ShiftHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   // "Khóa ca sản xuất" — CHỈ hiển thị trạng thái (đọc), không có nút hành động ở Hub. Hành động
@@ -519,6 +534,7 @@ export default function ConfirmKienProductionPage() {
   // Khoá (ngày|ca) của kết quả đang giữ — chỉ hiện cảnh báo khi khớp lựa chọn hiện tại (đổi ngày ⇒ ẩn ngay).
   const [attCheckedKey, setAttCheckedKey] = useState<string | null>(null);
   const attKey = `${historyNgay}|${historyCa}`;
+  const history = useMemo(() => (historyKey === attKey ? historyRows : []), [historyKey, attKey, historyRows]);
   useEffect(() => {
     if (!factoryId || !isOnline || !historyNgay || !historyCa) {
       setAttStatus(null);
@@ -528,13 +544,27 @@ export default function ConfirmKienProductionPage() {
     const seq = ++attSeqRef.current;
     void (async () => {
       const token = (await getFreshAuthSession())?.access_token ?? null;
-      const st = await loadShiftAttendanceStatus(token, factoryId, historyNgay, historyCa);
+      const st = await scanApi.loadShiftAttendanceStatus(token, factoryId, historyNgay, historyCa);
       // Bỏ kết quả của lượt cũ (đổi ngày nhanh) — chỉ nhận lượt mới nhất.
       if (seq !== attSeqRef.current) return;
       setAttStatus(st);
       setAttCheckedKey(`${historyNgay}|${historyCa}`);
     })();
   }, [factoryId, isOnline, historyNgay, historyCa, attTick]);
+  useEffect(() => {
+    if ((view !== "hub" && view !== "form") || !factoryId || !isOnline) return;
+    let alive = true;
+    void (async () => {
+      const brief = await scanApi.loadDryerBrief((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
+      if (!alive) return;
+      setDryerBrief(brief?.running ?? null);
+      if (brief) {
+        setLatexOnly(brief.latexOnly);
+        setStaffLine(brief.staffLine);
+      }
+    })();
+    return () => { alive = false; };
+  }, [view, factoryId, isOnline, attTick]);
   const attendanceMissingNow = isOnline && attCheckedKey === attKey && !!attStatus?.applies && !attStatus.taken;
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -612,7 +642,7 @@ export default function ConfirmKienProductionPage() {
       const chucVuKey = `confirm_chuc_vu:${user.id}`;
       try { setChucVu(localStorage.getItem(chucVuKey)); } catch { /* storage bị chặn */ }
       if (!fromCache) {
-        loadUserChucVu(fid, user.id)
+        scanApi.loadUserChucVu(fid, user.id)
           .then((value) => {
             setChucVu(value);
             try {
@@ -621,7 +651,7 @@ export default function ConfirmKienProductionPage() {
             } catch { /* storage bị chặn */ }
           })
           .catch(() => { /* giữ bản cache */ });
-        loadUserShiftAssignment(fid, user.id).then(setAssignedCa).catch(() => setAssignedCa(null));
+        scanApi.loadUserShiftAssignment(fid, user.id).then(setAssignedCa).catch(() => setAssignedCa(null));
       }
 
       const paramLo = (searchParams.get("lo") || "").trim();
@@ -643,6 +673,23 @@ export default function ConfirmKienProductionPage() {
   }, []);
 
   const isAdmin = currentUser?.role === "admin";
+  // Đợt 2: người không phải admin — form để mở qua 05:00 thì ô Ngày SX tự sang ngày sản xuất mới.
+  const productionDayNow = getDefaultNgaySx(now);
+  useEffect(() => {
+    if (currentUser && !isAdmin) setNgaySx((prev) => (prev === productionDayNow ? prev : productionDayNow));
+  }, [currentUser, isAdmin, productionDayNow]);
+  // Qua 05:00 ⇒ bỏ lựa chọn của ngày cũ, danh sách tự sang ngày sản xuất mới (lò còn chạy ca đêm thì theo ca đó).
+  useEffect(() => setHistoryPicked(false), [productionDayNow]);
+  useEffect(() => {
+    if (historyPicked) return;
+    setHistoryNgay(ovenShift?.ngaySx ?? productionDayNow);
+    setHistoryCa(ovenShift?.ca ?? getDefaultCa());
+  }, [historyPicked, ovenShift, productionDayNow, getDefaultCa]);
+  // Ca trên form: biết ca muộn hơn lúc mở form (quét thẳng từ tem) thì điền lại, trừ khi đã tự chọn.
+  useEffect(() => {
+    if (caPicked || !lookup || dryerScanRef.current) return;
+    setCa(lookup.dayChuyen === "Mủ nước" ? getDefaultCa() : dryerBrief?.ca ?? getDefaultCa());
+  }, [caPicked, lookup, dryerBrief, getDefaultCa]);
   useEffect(() => {
     setRecentNotes(loadRecentNotes(currentUser?.id || ""));
   }, [currentUser?.id]);
@@ -670,7 +717,10 @@ export default function ConfirmKienProductionPage() {
     let cancelled = false;
     const run = async () => {
       try {
-        await import("@/app/dashboard/product/confirm/qr-scanner");
+        await Promise.all([
+          import("@/app/dashboard/product/confirm/qr-scanner"),
+          import("@/app/dashboard/product/confirm/dryer/dryer-view"),
+        ]);
       } catch {
         /* chunk máy quét không tải được — vẫn lưu phần còn lại */
       }
@@ -706,43 +756,49 @@ export default function ConfirmKienProductionPage() {
       setHistoryError(tt("hubOfflineNotice"));
       return;
     }
+    const seq = ++historySeqRef.current;
     setHistoryLoading(true);
     setHistoryError(null);
     try {
       const token = (await getFreshAuthSession())?.access_token ?? null;
       const [rows, lockStatus] = await Promise.all([
-        loadShiftHistory(token, factoryId, historyNgay, historyCa),
-        loadShiftLockStatus(factoryId, historyNgay, historyCa),
+        scanApi.loadShiftHistory(token, factoryId, historyNgay, historyCa),
+        scanApi.loadShiftLockStatus(factoryId, historyNgay, historyCa),
       ]);
-      setHistory(rows);
+      if (seq !== historySeqRef.current) return; // đã đổi ngày / ca, hoặc có lượt tải mới hơn
+      setHistoryRows(rows);
       setShiftLock(lockStatus);
+      setHistoryKey(`${historyNgay}|${historyCa}`);
     } catch (err) {
-      setHistoryError(err instanceof Error ? err.message : "Lỗi không xác định");
+      if (seq === historySeqRef.current) setHistoryError(err instanceof Error ? err.message : "Lỗi không xác định");
     } finally {
-      setHistoryLoading(false);
+      if (seq === historySeqRef.current) setHistoryLoading(false);
     }
   }, [factoryId, historyNgay, historyCa, isOnline, tt]);
 
   useEffect(() => {
     if (view !== "hub" || !factoryId) return;
+    setDeleteConfirmId(null);
     void refreshHistory();
   }, [view, factoryId, historyNgay, historyCa, refreshHistory]);
 
+  const draftsSeqRef = useRef(0);
   const refreshPendingDrafts = useCallback(async () => {
     if (!factoryId || !currentUser) return;
     if (!isOnline) {
       setPendingDraftsError(tt("hubOfflineNotice"));
       return;
     }
+    const seq = ++draftsSeqRef.current;
     setPendingDraftsLoading(true);
     setPendingDraftsError(null);
     try {
-      const rows = await loadDrafts((await getFreshAuthSession())?.access_token ?? null, factoryId);
-      setPendingDrafts(rows);
+      const rows = await scanApi.loadDrafts((await getFreshAuthSession())?.access_token ?? null, factoryId);
+      if (seq === draftsSeqRef.current) setPendingDrafts(rows);
     } catch (err) {
-      setPendingDraftsError(err instanceof Error ? err.message : "Lỗi không xác định");
+      if (seq === draftsSeqRef.current) setPendingDraftsError(err instanceof Error ? err.message : "Lỗi không xác định");
     } finally {
-      setPendingDraftsLoading(false);
+      if (seq === draftsSeqRef.current) setPendingDraftsLoading(false);
     }
   }, [factoryId, currentUser, isOnline, tt]);
 
@@ -885,7 +941,7 @@ export default function ConfirmKienProductionPage() {
         let fromPack = false;
         if (navigator.onLine) {
           try {
-            result = await resolveKienForConfirm(factoryId, maLo, kien, qrCsr);
+            result = await scanApi.resolveKienForConfirm(factoryId, maLo, kien, qrCsr);
           } catch {
             // Không tới được server (mạng chập chờn dù onLine=true) ⇒ tra bằng gói tải sẵn.
             result = buildOfflineLookup(maLo, kien, qrCsr);
@@ -896,6 +952,11 @@ export default function ConfirmKienProductionPage() {
           fromPack = true;
         }
         if (!alive) return;
+        // Quét cho lò sấy Mủ tạp mà ra tem Mủ nước ⇒ báo ngay, không cho lưu
+        if (dryerScanRef.current && result.loaiCsr && (result.dayChuyen || dayChuyenForCsr(result.loaiCsr, grade)) !== "Mủ tạp") {
+          setLookupError(tt("dryerWrongLine", { lo: `${maLo} · ${result.loaiCsr}` }));
+          return;
+        }
         setLookup(result);
         setLookupFromPack(fromPack);
         if (
@@ -908,9 +969,12 @@ export default function ConfirmKienProductionPage() {
           const initialMax = result.latexConstraint?.isLatex && result.nganId
             ? result.latexConstraint.maxBanhForTank
             : baseRem;
-          setSoBanh(initialMax > 0 ? initialMax : 0);
+          // Quét cho lò: ca = ca đang chạy ở lò; bành lô khác trong thùng thường chỉ 1
+          const forDryer = dryerScanRef.current;
+          setSoBanh(initialMax <= 0 ? 0 : forDryer?.box ? 1 : initialMax);
           setNgaySx(getDefaultNgaySx(new Date()));
-          setCa(getDefaultCa());
+          setCaPicked(false);
+          if (forDryer) setCa(forDryer.ca);
           setBoc(result.existingLotBoc || result.boc || "");
           setPallet(result.pallet || []);
           setNap("");
@@ -948,7 +1012,7 @@ export default function ConfirmKienProductionPage() {
             } else {
               // Tải nền — không giữ spinner chờ danh sách ngăn (2026-12-16: màn quét chậm).
               setActiveNgans([]);
-              void loadActiveNgansForFactory(factoryId, result.dayChuyen)
+              void scanApi.loadActiveNgansForFactory(factoryId, result.dayChuyen)
                 .then((ngans) => {
                   if (alive) setActiveNgans(ngans);
                 })
@@ -959,7 +1023,7 @@ export default function ConfirmKienProductionPage() {
         // Cảnh báo lô khác cùng chủng loại còn dở dang — không chặn thao tác, không đợi trước khi
         // hạ lookupLoading (chạy độc lập, có thể trễ hơn 1 nhịp so với form chính).
         if (!fromPack && result.status !== "not_found" && result.loaiCsr) {
-          checkOtherIncompleteLotsForCategory(factoryId, result.loaiCsr, maLo)
+          scanApi.checkOtherIncompleteLotsForCategory(factoryId, result.loaiCsr, maLo)
             .then((rows) => {
               if (alive) setOtherIncompleteLots(rows);
             })
@@ -1138,6 +1202,12 @@ export default function ConfirmKienProductionPage() {
   // liên tục nhiều kiện rồi mới "Gửi tất cả" 1 lần từ Hub (xem saveDraftKien, submitConfirmDraftBatch).
   const handleSaveDraft = async () => {
     if (!factoryId || !lookup || !currentUser) return;
+    // Bành lô khác: lò phải nhận nháp ngay để gán vào thùng ⇒ gửi thẳng, không qua hàng đợi trên máy
+    const dryerManual = !!dryerScanRef.current?.box;
+    if (dryerManual && !navigator.onLine) {
+      setDraftSaveError(tt("dryerOtherNeedNet"));
+      return;
+    }
     // Mất mạng: kiểm khoá ca theo gói tải sẵn (server kiểm lại khi đồng bộ; admin vẫn được lưu).
     if (!isOnline && !isAdmin && offline.pack?.lockedShifts.includes(`${ngaySx}|${ca}`)) {
       setDraftSaveError(tt("offlineShiftLocked", { ngay: ngaySx, ca }));
@@ -1160,12 +1230,18 @@ export default function ConfirmKienProductionPage() {
       if (splitEnabled && !splitDraftKeyRef.current) splitDraftKeyRef.current = crypto.randomUUID();
 
       const finishSaved = (message: string) => {
+        const forDryer = dryerScanRef.current;
+        const savedId = draftKeyRef.current;
+        if (forDryer) {
+          const key = crypto.randomUUID();
+          setDryerTask(forDryer.box && savedId ? { key, t: "manual", id: savedId, box: forDryer.box } : { key, t: "sync" });
+        }
         draftKeyRef.current = null;
         splitDraftKeyRef.current = null;
         setToast({ message, variant: "success" });
         if (trimmedNoteQuet) rememberNote(trimmedNoteQuet);
         if (!assignedCa) storeCa(ca);
-        setView("hub");
+        leaveScan();
       };
 
       const manualNgan = activeNgans.find((n) => n.id === effectiveNganId);
@@ -1211,7 +1287,7 @@ export default function ConfirmKienProductionPage() {
       }
 
       // Ghi vào hàng đợi trên máy TRƯỚC (tab chết giữa chừng cũng không mất), rồi có mạng thì gửi ngay.
-      if (offline.available) {
+      if (offline.available && !dryerManual) {
         let allAlreadySaved = true;
         let savedAnyOffline = false;
         for (const entry of entriesToSave) {
@@ -1296,6 +1372,7 @@ export default function ConfirmKienProductionPage() {
           ghiChu: originToSave,
           ghiChuQuet: trimmedNoteQuet,
           isTankSplit: entry.isTankSplit,
+          dryerManual,
           nap: entry.nap,
         });
         if (!result.success) {
@@ -1389,7 +1466,7 @@ export default function ConfirmKienProductionPage() {
   // "Gửi tất cả" — validate + ghi atomic toàn bộ nháp qua submitConfirmDraftBatch. All-or-nothing:
   // 1 nháp lỗi thì hiện đúng 1 message lỗi, giữ nguyên toàn bộ danh sách nháp để sửa/xóa rồi thử lại.
   const handleSubmitAllDrafts = async () => {
-    if (!factoryId || !currentUser || pendingDrafts.length === 0) return;
+    if (!factoryId || !currentUser || latexDrafts.length === 0) return;
     if (!navigator.onLine || offline.queue.length > 0) return;
     setSubmittingBatch(true);
     setSubmitBatchError(null);
@@ -1397,7 +1474,7 @@ export default function ConfirmKienProductionPage() {
       const result = await submitConfirmDraftBatch(
         (await getFreshAuthSession())?.access_token ?? null,
         factoryId,
-        pendingDrafts.map((d) => d.id),
+        latexDrafts.map((d) => d.id),
       );
       if (!result.success) {
         setSubmitBatchError(result.error);
@@ -1422,6 +1499,25 @@ export default function ConfirmKienProductionPage() {
       setSubmittingBatch(false);
     }
   };
+
+  // Ca đang xem có làm Mủ nước không — chỉ khi đó Hub mới cần "Gửi tất cả" và "Kết thúc ca"
+  const latexShift = staffLine !== "Mủ tạp" && (staffLine === "Mủ nước" || (attCheckedKey === attKey && !!attStatus?.dayChuyens?.includes("Mủ nước")));
+  const latexWork = latexShift || latexDrafts.length > 0 || history.some((h) => (h.dayChuyen || dayChuyenForCsr(h.loaiCsr)) === "Mủ nước");
+
+  // Lò đang chạy đúng ca của kiện vừa Lưu tạm ⇒ đưa vào lò ngay, không cần ai đang mở màn Lò sấy. Mỗi kiện thử 1 lần.
+  const ovenTriedRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (view !== "hub" || !factoryId || !isOnline || !dryerBrief) return;
+    const tried = ovenTriedRef.current;
+    const fresh = ovenDrafts.filter((d) => d.ca === dryerBrief.ca && !tried.has(d.id));
+    if (!fresh.length) return;
+    fresh.forEach((d) => tried.add(d.id));
+    void (async () => {
+      const r = await scanApi.syncDryer((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
+      if (r?.ok) await refreshPendingDrafts();
+      else fresh.forEach((d) => tried.delete(d.id));
+    })();
+  }, [view, factoryId, isOnline, dryerBrief, ovenDrafts, refreshPendingDrafts]);
 
   const userDisplayName = currentUser?.full_name || currentUser?.username || "";
 
@@ -1454,36 +1550,12 @@ export default function ConfirmKienProductionPage() {
     setEditingEntry(entry);
   };
 
-  const handleSaveEdit = async (input: {
-    nganId: string;
-    ca: string;
-    ngaySx: string;
-    soBanh: number;
-    boc: string;
-    pallet: string[];
-    chiThi: string;
-    lyDo: string;
-    nap?: string;
-  }) => {
+  const handleSaveEdit = async (input: EntryEditInput) => {
     if (!factoryId || !editingEntry) return;
     setEditSaving(true);
     setEditError(null);
     try {
-      const session = await getFreshAuthSession();
-      const result = await editShiftHistoryEntry({
-        transactionId: editingEntry.transactionId,
-        factoryId,
-        accessToken: session?.access_token ?? null,
-        nganId: input.nganId,
-        ca: input.ca,
-        ngaySx: input.ngaySx,
-        soBanh: input.soBanh,
-        boc: input.boc || null,
-        pallet: input.pallet,
-        chiThi: input.chiThi || null,
-        lyDo: input.lyDo,
-        ...(input.nap !== undefined ? { nap: input.nap || null } : {}),
-      });
+      const result = await saveEntryEdit(factoryId, editingEntry, input);
       if (!result.success) {
         setEditError(result.error);
         return;
@@ -1579,45 +1651,21 @@ export default function ConfirmKienProductionPage() {
   // Mục 3 + 7: "Kết thúc ca" giờ có 4 giai đoạn — xem khai báo endShiftPhase ở trên. Bước 1 (bấm
   // "Xác nhận" lần đầu) kiểm tra còn nháp CHƯA gửi trước, rồi mới tới lô dở dang thiếu kiện, trước
   // khi cho phép xuất phiếu.
-  const openEndShiftModal = () => {
+  const openEndShiftModal = (line = "Mủ nước") => {
     setEndShiftPhase("confirm");
     setEndShiftIncomplete([]);
-    setEndShiftLine(null);
+    setEndShiftLine(line);
     setEndShiftReportPreview(null);
     setEndShiftError(null);
     setEndShiftConfirmOpen(true);
   };
 
-  // F09 tách dây chuyền: "Kết thúc ca" in phiếu của dây chuyền có kiện quét gần nhất trong ca (lịch sử ca
-  // đang hiển thị) → dây chuyền của nháp chưa gửi mới nhất → dây chuyền đầu tiên có dữ liệu.
-  const resolveEndShiftLine = async (): Promise<string> => {
-    if (endShiftLine) return endShiftLine;
-    let line: string | null = null;
-    try {
-      const info = await loadShiftReportLines(factoryId as string, historyNgay);
-      line = lastScannedLine(history, info.lines);
-      if (!line) {
-        const latestDraft = [...pendingDrafts].sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))[0];
-        if (latestDraft) line = latestDraft.dayChuyen || dayChuyenForCsr(latestDraft.loaiCsr);
-      }
-      if (!line) line = info.lines[0] || null;
-    } catch {
-      line = null;
-    }
-    const resolved = line || "Mủ tạp";
-    setEndShiftLine(resolved);
-    return resolved;
-  };
-
-  const draftLineOf = (d: ConfirmDraftRow) => d.dayChuyen || dayChuyenForCsr(d.loaiCsr);
-
-  const proceedGenerateEndShiftReport = async (lineArg?: string) => {
+  const proceedGenerateEndShiftReport = async (line: string, ngay = historyNgay, caEnd = historyCa) => {
     if (!factoryId) return;
     setEndShiftGenerating(true);
     setEndShiftError(null);
     try {
-      const line = lineArg || (await resolveEndShiftLine());
-      const shift = await loadShiftReport(factoryId, historyNgay, line);
+      const shift = await loadShiftReport(factoryId, ngay, line);
       if (shift.sections.length === 0) {
         setEndShiftError(tt("endShiftNoData"));
         setEndShiftPhase("confirm");
@@ -1628,7 +1676,7 @@ export default function ConfirmKienProductionPage() {
       // Chấm công GĐ3: ghi giờ kết thúc ca vào phiếu điểm danh ca (mọi dây chuyền) — best-effort, không chặn.
       if (isOnline) {
         void supabase
-          .rpc("attendance_close_shift", { p_factory_id: factoryId, p_ngay: historyNgay, p_ca: historyCa })
+          .rpc("attendance_close_shift", { p_factory_id: factoryId, p_ngay: ngay, p_ca: caEnd })
           .then(({ error: closeErr }) => {
             if (closeErr) console.warn("Không ghi được giờ kết thúc ca (chấm công):", closeErr.message);
           });
@@ -1643,20 +1691,19 @@ export default function ConfirmKienProductionPage() {
 
   // Tiếp tục luồng Kết thúc ca SAU KHI đã xử lý xong phần nháp (gửi hết hoặc người dùng chủ động bỏ
   // qua) — kiểm tra lô dở dang thiếu kiện như cũ rồi mới xuất phiếu.
-  const continueEndShiftAfterDrafts = async () => {
+  const continueEndShiftAfterDrafts = async (line: string, ngay = historyNgay, caEnd = historyCa) => {
     if (!factoryId) return;
     setEndShiftGenerating(true);
     setEndShiftError(null);
     try {
-      const line = await resolveEndShiftLine();
-      const incomplete = await checkIncompleteLotsForDay(factoryId, historyNgay, {}, line);
+      const incomplete = await scanApi.checkIncompleteLotsForDay(factoryId, ngay, {}, line);
       if (incomplete.length > 0) {
         setEndShiftIncomplete(incomplete);
         setEndShiftPhase("warning");
         setEndShiftGenerating(false);
         return;
       }
-      await proceedGenerateEndShiftReport(line);
+      await proceedGenerateEndShiftReport(line, ngay, caEnd);
     } catch (err) {
       setEndShiftError(err instanceof Error ? err.message : tt("endShiftReportError"));
       setEndShiftGenerating(false);
@@ -1684,14 +1731,13 @@ export default function ConfirmKienProductionPage() {
     // Mục "Kết thúc ca nên cảnh báo còn nháp chưa gửi": dùng lại state pendingDrafts đã được Hub
     // tự tải (view vẫn là "hub" trong lúc modal này mở) — nếu còn nháp, chặn lại ở giai đoạn riêng
     // trước khi kiểm tra lô dở dang, để tránh xuất phiếu thiếu dữ liệu do quên gửi.
-    setEndShiftGenerating(true);
-    const line = await resolveEndShiftLine();
-    setEndShiftGenerating(false);
-    if (pendingDrafts.some((d) => draftLineOf(d) === line)) {
+    // Mủ tạp: kiện do lò gửi, kiện còn chờ thuộc ca khác nên không hỏi.
+    const line = endShiftLine ?? "Mủ nước";
+    if (line === "Mủ nước" && latexDrafts.length > 0) {
       setEndShiftPhase("pendingDrafts");
       return;
     }
-    await continueEndShiftAfterDrafts();
+    await continueEndShiftAfterDrafts(line);
   };
 
   // "Gửi nháp ngay" từ giai đoạn cảnh báo còn nháp — gửi xong mới tiếp tục kiểm tra lô dở dang.
@@ -1703,7 +1749,7 @@ export default function ConfirmKienProductionPage() {
       const result = await submitConfirmDraftBatch(
         (await getFreshAuthSession())?.access_token ?? null,
         factoryId,
-        pendingDrafts.filter((d) => !endShiftLine || draftLineOf(d) === endShiftLine).map((d) => d.id),
+        latexDrafts.map((d) => d.id),
       );
       if (!result.success) {
         setEndShiftError(result.error);
@@ -1711,7 +1757,7 @@ export default function ConfirmKienProductionPage() {
         return;
       }
       await Promise.all([refreshPendingDrafts(), refreshHistory()]);
-      await continueEndShiftAfterDrafts();
+      await continueEndShiftAfterDrafts("Mủ nước");
     } catch (err) {
       setEndShiftError(err instanceof Error ? err.message : tt("endShiftReportError"));
       setEndShiftGenerating(false);
@@ -1721,7 +1767,7 @@ export default function ConfirmKienProductionPage() {
   // "Bỏ qua, vẫn kết thúc ca" từ giai đoạn cảnh báo còn nháp — không gửi nháp, tiếp tục như bình
   // thường (dữ liệu trong các nháp bị bỏ qua này sẽ KHÔNG có trong phiếu vì chưa từng ghi vào DB).
   const handleEndShiftIgnoreDraftsAndContinue = async () => {
-    await continueEndShiftAfterDrafts();
+    await continueEndShiftAfterDrafts("Mủ nước");
   };
 
   const handleFinishEndShift = () => {
@@ -1760,12 +1806,47 @@ export default function ConfirmKienProductionPage() {
         </div>
       )}
 
-      {view === "scanning" ? (
+      {dryerOpen && factoryId && currentUser && (
+        <DryerView
+          factoryId={factoryId}
+          userId={currentUser.id}
+          userName={userDisplayName}
+          isAdmin={isAdmin}
+          defaultCa={getDefaultCa()}
+          lang={lang}
+          onLang={switchLang}
+          hidden={view !== "dryer"}
+          task={dryerTask}
+          onBack={() => {
+            setDryerOpen(false);
+            setView("hub");
+          }}
+          onScan={(target) => {
+            dryerScanRef.current = target;
+            setScanError(null);
+            setView("scanning");
+          }}
+          onShiftEnded={({ ca: endedCa, ngaySx: endedNgay }) => {
+            // Chốt xong ở lò ⇒ về Hub, mở luôn phần phiếu F09 của đúng ca vừa đóng
+            setDryerOpen(false);
+            setDryerBrief(null);
+            setHistoryPicked(true);
+            setHistoryNgay(endedNgay);
+            setHistoryCa(endedCa);
+            setView("hub");
+            // Đã xác nhận ở màn lò ⇒ không hỏi lại, kiểm lô dở dang rồi ra phiếu luôn
+            openEndShiftModal("Mủ tạp");
+            if (!sendBlockedReason) void continueEndShiftAfterDrafts("Mủ tạp", endedNgay, endedCa);
+          }}
+        />
+      )}
+
+      {view === "dryer" ? null : view === "scanning" ? (
         <QrScanner
           onDecoded={handleDecoded}
           onCancel={() => {
             setScanError(null);
-            setView("hub");
+            leaveScan();
           }}
           hintText={tt("scanningHint")}
           cancelText={tt("scanCancel")}
@@ -1786,7 +1867,7 @@ export default function ConfirmKienProductionPage() {
               {view === "form" && (
                 <button
                   type="button"
-                  onClick={() => setView("hub")}
+                  onClick={leaveScan}
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-emerald-700 hover:bg-emerald-50"
                 >
                   <ChevronLeft size={22} />
@@ -1906,7 +1987,10 @@ export default function ConfirmKienProductionPage() {
                 </div>
               </div>
             )}
-            {view === "hub" && factoryId && isOnline && (
+            {view === "hub" &&
+              factoryId &&
+              isOnline &&
+              latexShift && (
               <div className="mb-3"><LatexTankStrip factoryId={factoryId} user={currentUser} /></div>
             )}
             {view === "hub" ? (
@@ -1915,12 +1999,12 @@ export default function ConfirmKienProductionPage() {
                 caLabel={caLabel}
                 historyNgay={historyNgay}
                 historyCa={historyCa}
-                onChangeNgay={setHistoryNgay}
-                onChangeCa={setHistoryCa}
+                onChangeNgay={(v) => { setHistoryPicked(true); setHistoryNgay(v); }}
+                onChangeCa={(v) => { setHistoryPicked(true); setHistoryCa(v); }}
                 history={history}
-                historyLoading={historyLoading}
+                historyLoading={historyLoading || (isOnline && !historyError && historyKey !== attKey)}
                 historyError={historyError}
-                shiftLock={shiftLock}
+                shiftLock={historyKey === attKey ? shiftLock : null}
                 attendanceMissing={
                   attendanceMissingNow
                     ? tt((attStatus?.offDayChuyens || []).length > 0 ? "caDaBaoNghi" : "chuaDiemDanhCa", {
@@ -1957,8 +2041,9 @@ export default function ConfirmKienProductionPage() {
                   setScanError(null);
                   setView("scanning");
                 }}
-                onEndShift={openEndShiftModal}
-                pendingDrafts={pendingDrafts}
+                onEndShift={latexWork ? () => openEndShiftModal() : null}
+                pendingDrafts={latexDrafts}
+                ovenDrafts={ovenDrafts}
                 pendingDraftsLoading={pendingDraftsLoading}
                 pendingDraftsError={pendingDraftsError}
                 deletingDraftId={deletingDraftId}
@@ -1973,6 +2058,20 @@ export default function ConfirmKienProductionPage() {
                 sendBlockedReason={sendBlockedReason}
                 queueSlot={
                   <>
+                  <button
+                    type="button"
+                    onClick={() => openDryer()}
+                    className={`mb-3 flex items-center justify-center gap-2 border-orange-300 bg-orange-50 font-extrabold text-orange-900 hover:bg-orange-100 ${
+                      latexOnly ? "ml-auto rounded-full border px-3 py-1.5 text-xs" : "w-full rounded-2xl border-2 py-3.5 text-base"
+                    }`}
+                  >
+                    <Flame size={18} /> {tt("dryerButton")}
+                    {dryerBrief && (
+                      <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-bold text-white">
+                        {tt(dryerBrief.waiting ? "dryerWaitCa" : "dryerRunning", { ca: dryerBrief.ca })}
+                      </span>
+                    )}
+                  </button>
                   {offline.nganNotices.length > 0 && (
                     <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
                       <div className="mb-1 flex items-center justify-between gap-2 font-bold">
@@ -2008,7 +2107,18 @@ export default function ConfirmKienProductionPage() {
                 {tt("dangTai")}
               </div>
             ) : lookupError || !lookup ? (
-              <CardMessage icon={<AlertTriangle size={24} className="text-amber-500" />} text={lookupError || "—"} />
+              <>
+                <CardMessage icon={<AlertTriangle size={24} className="text-amber-500" />} text={lookupError || "—"} />
+                {view === "form" && (
+                  <button
+                    type="button"
+                    onClick={() => setView("scanning")}
+                    className="mt-3 w-full rounded-2xl bg-brand-600 py-3.5 text-base font-extrabold text-white"
+                  >
+                    {tt("scanQr")}
+                  </button>
+                )}
+              </>
             ) : lookup.status === "ambiguous" ? (
               <div className="space-y-4 rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
                 <div className="flex items-start gap-2.5">
@@ -2144,12 +2254,18 @@ export default function ConfirmKienProductionPage() {
                   </div>
                 )}
                 <Field label={tt("ngaySanXuat")} icon={<Calendar size={13} />}>
+                  {/* Đợt 2: ngày SX khoá theo ngày sản xuất hiện tại (mốc 05:00); chỉ admin nhập bù. */}
                   <input
                     type="date"
                     value={ngaySx}
+                    disabled={!isAdmin}
+                    title={!isAdmin ? tt("ngaySxKhoa") : undefined}
                     onChange={(e) => setNgaySx(e.target.value)}
-                    className={highlightFieldClass}
+                    className={`${highlightFieldClass} disabled:cursor-not-allowed disabled:opacity-80`}
                   />
+                  {isAdmin && ngaySx !== getDefaultNgaySx(now) && (
+                    <p className="mt-1 text-xs font-semibold text-amber-700">{tt("ngaySxNhapBu")}</p>
+                  )}
                 </Field>
                 <Field label={tt("gioSanXuat")} icon={<Clock size={13} />}>
                   <div className="flex h-[42px] items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-600">
@@ -2162,7 +2278,7 @@ export default function ConfirmKienProductionPage() {
                     <Field label={tt("caSanXuat")} icon={<Sun size={13} />}>
                       <select
                         value={ca}
-                        onChange={(e) => setCa(e.target.value)}
+                        onChange={(e) => { setCaPicked(true); setCa(e.target.value); }}
                         className={highlightFieldClass}
                       >
                         {CA_OPTS.map((c) => (
@@ -2637,7 +2753,7 @@ export default function ConfirmKienProductionPage() {
           error={endShiftError}
           incomplete={endShiftIncomplete}
           line={endShiftLine}
-          pendingDrafts={pendingDrafts.filter((d) => !endShiftLine || draftLineOf(d) === endShiftLine)}
+          pendingDrafts={latexDrafts}
           reportPreview={endShiftReportPreview}
           onCancel={() => {
             if (endShiftGenerating) return;
@@ -2647,7 +2763,7 @@ export default function ConfirmKienProductionPage() {
           onConfirm={handleEndShiftFirstConfirm}
           onSendDraftsAndContinue={handleEndShiftSendDraftsAndContinue}
           onIgnoreDraftsAndContinue={handleEndShiftIgnoreDraftsAndContinue}
-          onProceedAnyway={() => void proceedGenerateEndShiftReport(endShiftLine || undefined)}
+          onProceedAnyway={() => void proceedGenerateEndShiftReport(endShiftLine ?? "Mủ nước")}
           onFinish={handleFinishEndShift}
         />
       )}
@@ -2659,6 +2775,7 @@ export default function ConfirmKienProductionPage() {
           caLabel={caLabel}
           factoryId={factoryId}
           entry={editingEntry}
+          isAdmin={isAdmin}
           saving={editSaving}
           error={editError}
           onCancel={() => {
@@ -2677,6 +2794,7 @@ export default function ConfirmKienProductionPage() {
           caLabel={caLabel}
           factoryId={factoryId}
           draft={editingDraft}
+          canChangeDate={isAdmin}
           saving={draftEditSaving}
           error={draftEditError}
           onCancel={() => {
@@ -2693,6 +2811,7 @@ export default function ConfirmKienProductionPage() {
       {editingQueueItem && factoryId && (
         <EditDraftModal
           key={editingQueueItem.id}
+          canChangeDate={isAdmin}
           tt={tt}
           lang={lang}
           caLabel={caLabel}
@@ -2761,18 +2880,6 @@ function LangToggle({ lang, onChange }: { lang: Lang; onChange: (l: Lang) => voi
           {opt.label}
         </button>
       ))}
-    </div>
-  );
-}
-
-function Field({ label, icon, children }: { label: string; icon?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div>
-      <div className="mb-1.5 flex items-center gap-1 text-xs font-bold text-slate-500">
-        {icon}
-        {label}
-      </div>
-      {children}
     </div>
   );
 }
@@ -2887,6 +2994,79 @@ function groupPendingDrafts(drafts: ConfirmDraftRow[]): PendingDraftGroup[] {
   }));
 }
 
+function DraftRows({ tt, drafts, deletingDraftId, onDeleteDraft, onEditDraft }: {
+  tt: (key: string, vars?: Record<string, string | number>) => string;
+  drafts: ConfirmDraftRow[];
+  deletingDraftId: string | null;
+  onDeleteDraft: (draftIds: string[]) => void;
+  onEditDraft: (draft: ConfirmDraftRow) => void;
+}) {
+  const groups = useMemo(() => groupPendingDrafts(drafts), [drafts]);
+  return (
+    <div className="space-y-2">
+      {groups.map((g) => (
+        <div
+          key={g.key}
+          className="flex items-center justify-between gap-2 rounded-xl bg-white px-3 py-2.5 text-sm shadow-sm"
+        >
+          <div className="min-w-0">
+            <div className="truncate font-bold text-slate-800">
+              {g.maLo} · {tt("kienLabel")} {g.kienLetters}
+            </div>
+            <HubRowMeta
+              items={[
+                { icon: <Weight size={13} />, label: tt("soBanh"), text: `${g.totalSoBanh} ${tt("banhUnit")}` },
+                {
+                  icon: <Warehouse size={13} />,
+                  label: g.nganLabel,
+                  text: g.nganLabel
+                    .split(", ")
+                    .map((n) => shortNganCode(n))
+                    .join(", "),
+                },
+                { icon: <Sun size={13} />, label: tt("caSanXuat"), text: tt("plCaShort", { ca: g.caLetters }) },
+              ]}
+            />
+            {g.ghiChuQuetList.length > 0 && (
+              <div className="mt-1 truncate text-[11px] font-medium text-amber-700" title={g.ghiChuQuetList.join("; ")}>
+                Ghi chú: {g.ghiChuQuetList.join("; ")}
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {/* Sửa chỉ khả dụng khi nhóm hiển thị đúng 1 draft gốc — 1 nhóm gộp nhiều kiện
+                không có ý nghĩa 1 form sửa đơn (mỗi kiện có ngăn/số bành/ca riêng). */}
+            {g.draftIds.length === 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const draft = drafts.find((d) => d.id === g.draftIds[0]);
+                  if (draft) onEditDraft(draft);
+                }}
+                title={tt("editEntry")}
+                aria-label={tt("editEntry")}
+                className={HUB_ICON_BTN}
+              >
+                <Pencil size={15} />
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!!deletingDraftId && g.draftIds.includes(deletingDraftId)}
+              onClick={() => onDeleteDraft(g.draftIds)}
+              title={tt("deleteEntry")}
+              aria-label={tt("deleteEntry")}
+              className={HUB_ICON_BTN}
+            >
+              <Trash2 size={15} />
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function HubView({
   tt,
   caLabel,
@@ -2918,6 +3098,7 @@ function HubView({
   onScan,
   onEndShift,
   pendingDrafts,
+  ovenDrafts,
   pendingDraftsLoading,
   pendingDraftsError,
   deletingDraftId,
@@ -2969,8 +3150,12 @@ function HubView({
   onPickReportLine: (dayChuyen: string) => void;
   onGenerateDailyReport: () => void;
   onScan: () => void;
-  onEndShift: () => void;
+  /** null = ca này không làm Mủ nước: ẩn "Đang chờ gửi" + "Kết thúc ca" (Mủ tạp làm ở màn Lò sấy) */
+  onEndShift: (() => void) | null;
+  /** Nháp Mủ nước */
   pendingDrafts: ConfirmDraftRow[];
+  /** Nháp Mủ tạp chưa vào lò */
+  ovenDrafts: ConfirmDraftRow[];
   pendingDraftsLoading: boolean;
   pendingDraftsError: string | null;
   deletingDraftId: string | null;
@@ -2983,7 +3168,7 @@ function HubView({
   kpiPrompt: { recordId: string; recordLabel: string } | null;
   onKpiPromptDone: () => void;
 }) {
-  const pendingDraftGroups = useMemo(() => groupPendingDrafts(pendingDrafts), [pendingDrafts]);
+  const draftRows = { tt, deletingDraftId, onDeleteDraft, onEditDraft };
   return (
     <div className="space-y-4">
       {kpiPrompt && (
@@ -3020,7 +3205,18 @@ function HubView({
 
       {queueSlot}
 
-      <section
+      {ovenDrafts.length > 0 && (
+        <section aria-label={tt("dryerWaitChip", { count: ovenDrafts.length })} className="rounded-2xl border border-orange-200 bg-orange-50/60 p-4 shadow-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-bold text-orange-900">{tt("dryerWaitChip", { count: ovenDrafts.length })}</span>
+          </div>
+          <DraftRows drafts={ovenDrafts} {...draftRows} />
+          <p className="mt-2 text-xs font-medium text-orange-800">{tt("dryerWaitHint")}</p>
+        </section>
+      )}
+
+      {!onEndShift && pendingDraftsError && <p className="text-center text-xs font-semibold text-red-600">{pendingDraftsError}</p>}
+      {onEndShift && <section
         aria-label={tt("pendingDraftsTitle", { count: pendingDrafts.length })}
         className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 shadow-sm"
       >
@@ -3040,67 +3236,7 @@ function HubView({
         ) : pendingDrafts.length === 0 ? (
           <p className="py-3 text-center text-xs text-amber-700">{tt("noPendingDrafts")}</p>
         ) : (
-          <div className="space-y-2">
-            {pendingDraftGroups.map((g) => (
-              <div
-                key={g.key}
-                className="flex items-center justify-between gap-2 rounded-xl bg-white px-3 py-2.5 text-sm shadow-sm"
-              >
-                <div className="min-w-0">
-                  <div className="truncate font-bold text-slate-800">
-                    {g.maLo} · {tt("kienLabel")} {g.kienLetters}
-                  </div>
-                  <HubRowMeta
-                    items={[
-                      { icon: <Weight size={13} />, label: tt("soBanh"), text: `${g.totalSoBanh} ${tt("banhUnit")}` },
-                      {
-                        icon: <Warehouse size={13} />,
-                        label: g.nganLabel,
-                        text: g.nganLabel
-                          .split(", ")
-                          .map((n) => shortNganCode(n))
-                          .join(", "),
-                      },
-                      { icon: <Sun size={13} />, label: tt("caSanXuat"), text: tt("plCaShort", { ca: g.caLetters }) },
-                    ]}
-                  />
-                  {g.ghiChuQuetList.length > 0 && (
-                    <div className="mt-1 truncate text-[11px] font-medium text-amber-700" title={g.ghiChuQuetList.join("; ")}>
-                      Ghi chú: {g.ghiChuQuetList.join("; ")}
-                    </div>
-                  )}
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {/* Sửa chỉ khả dụng khi nhóm hiển thị đúng 1 draft gốc — 1 nhóm gộp nhiều kiện
-                      không có ý nghĩa 1 form sửa đơn (mỗi kiện có ngăn/số bành/ca riêng). */}
-                  {g.draftIds.length === 1 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const draft = pendingDrafts.find((d) => d.id === g.draftIds[0]);
-                        if (draft) onEditDraft(draft);
-                      }}
-                      title={tt("editEntry")}
-                      aria-label={tt("editEntry")}
-                      className={HUB_ICON_BTN}
-                    >
-                      <Pencil size={15} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={!!deletingDraftId && g.draftIds.includes(deletingDraftId)}
-                    onClick={() => onDeleteDraft(g.draftIds)}
-                    title={tt("deleteEntry")}
-                    aria-label={tt("deleteEntry")}
-                    className={HUB_ICON_BTN}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+          <DraftRows drafts={pendingDrafts} {...draftRows} />
         )}
 
         {submitBatchError && (
@@ -3121,7 +3257,7 @@ function HubView({
         {sendBlockedReason && pendingDrafts.length > 0 && (
           <p className="mt-1.5 text-center text-[11px] font-semibold text-amber-800">{sendBlockedReason}</p>
         )}
-      </section>
+      </section>}
 
       <section aria-label={tt("sessionLogTitle")} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-3 flex items-center gap-2" title={tt("sessionLogTitle")}>
@@ -3339,7 +3475,7 @@ function HubView({
         )}
       </section>
 
-      <div className="border-t border-dashed border-slate-300 pt-4">
+      {onEndShift && <div className="border-t border-dashed border-slate-300 pt-4">
         <button
           type="button"
           disabled={!!sendBlockedReason}
@@ -3352,7 +3488,7 @@ function HubView({
         {sendBlockedReason && (
           <p className="mt-1.5 text-center text-[11px] font-semibold text-slate-500">{sendBlockedReason}</p>
         )}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -3397,7 +3533,7 @@ function EndShiftConfirmModal({
         {phase === "confirm" && (
           <>
             <h3 className="text-base font-extrabold text-slate-800">{tt("confirmEndShiftTitle")}</h3>
-            <p className="mt-2 text-sm text-slate-500">{tt("confirmEndShiftMessage")}</p>
+            <p className="mt-2 text-sm text-slate-500">{tt(generating ? "endShiftGenerating" : "confirmEndShiftMessage")}</p>
             {error && (
               <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-600">
                 {error}
@@ -3559,271 +3695,6 @@ function EndShiftConfirmModal({
   );
 }
 
-function EditEntryModal({
-  tt,
-  lang,
-  caLabel,
-  factoryId,
-  entry,
-  saving,
-  error,
-  onCancel,
-  onSave,
-}: {
-  tt: (key: string, vars?: Record<string, string | number>) => string;
-  lang: Lang;
-  caLabel: (c: string) => string;
-  factoryId: string;
-  entry: ShiftHistoryEntry;
-  saving: boolean;
-  error: string | null;
-  onCancel: () => void;
-  onSave: (input: {
-    nganId: string;
-    ca: string;
-    ngaySx: string;
-    soBanh: number;
-    boc: string;
-    pallet: string[];
-    chiThi: string;
-    lyDo: string;
-    nap?: string;
-  }) => void;
-}) {
-  const [nganId, setNganId] = useState(entry.nganId || "");
-  const [ca, setCa] = useState(entry.ca);
-  const [ngaySx, setNgaySx] = useState(entry.ngaySx);
-  const [soBanh, setSoBanh] = useState(entry.soBanh);
-  const [boc, setBoc] = useState(entry.boc || "");
-  const [pallet, setPallet] = useState<string[]>(entry.pallet || []);
-  // GĐ3B: chỉ dòng 1 kiện mới sửa nắp ở đây (dòng nhiều kiện sửa ở trang Thành phẩm).
-  const entryKiens = (["a", "b", "c", "d"] as const).filter((k) => entry.kienLetters.toLowerCase().includes(k));
-  const singleKien = entryKiens.length === 1 ? entryKiens[0] : null;
-  const [nap, setNap] = useState<string>(singleKien ? entry.nap?.[singleKien] || "" : "");
-  const [chiThi, setChiThi] = useState(entry.chiThi || "");
-  const [lyDo, setLyDo] = useState("");
-  const [reasonOpen, setReasonOpen] = useState(false);
-  // Danh sách ngăn đang hoạt động để đổi ngăn nguồn — ngăn hiện tại của giao dịch (entry.nganId)
-  // luôn được thêm vào đầu danh sách kể cả khi nó không còn "Chờ sản xuất/Đang sản xuất" (đã
-  // chuyển "Đã sản xuất"), để không mất lựa chọn hiện tại khi mở modal.
-  const [nganOptions, setNganOptions] = useState<ActiveNganOption[]>(
-    entry.nganId
-      ? [{ id: entry.nganId, ma_ngan: entry.nganMa || "—", ten_ngan: entry.nganTen || "", loai_nl: "" }]
-      : [],
-  );
-  useEffect(() => {
-    let alive = true;
-    loadActiveNgansForFactory(factoryId)
-      .then((list) => {
-        if (!alive) return;
-        setNganOptions((prev) => {
-          const merged = [...list];
-          if (entry.nganId && !merged.some((n) => n.id === entry.nganId)) {
-            merged.unshift(prev[0] || { id: entry.nganId, ma_ngan: entry.nganMa || "—", ten_ngan: entry.nganTen || "", loai_nl: "" });
-          }
-          return merged;
-        });
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [factoryId]);
-
-  const packaging = usePackaging(factoryId);
-  const grade = useGradeConfig(factoryId);
-  const PALLET_OPTS = useMemo(() => resolvePalletOptions(packaging), [packaging]);
-  const palletComps = usePalletComponents(factoryId);
-  const isTankLine = (entry.dayChuyen || dayChuyenForCsr(entry.loaiCsr)) === "Mủ nước";
-  const bocOptions = useMemo(
-    () => mergeWithLegacy(getBocsForLoaiCSR(entry.dayChuyen || "Mủ tạp", entry.loaiCsr, packaging), entry.boc),
-    [entry.dayChuyen, entry.loaiCsr, entry.boc, packaging],
-  );
-  const maxPerKien = useMemo(
-    () => getLoaiBanhConfig(entry.loaiCsr, entry.loaiBanh, grade).max_per_kien,
-    [entry.loaiCsr, entry.loaiBanh, grade],
-  );
-
-  const canSave = !!nganId && soBanh > 0 && soBanh <= maxPerKien;
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 py-6">
-      <div className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
-        <h3 className="text-base font-extrabold text-slate-800">
-          {tt("editEntryTitle")} — {entry.maLo} {entry.kienLetters}
-        </h3>
-
-        <div className="mt-4 space-y-3">
-          <Field label={tt("ngaySanXuat")} icon={<Calendar size={13} />}>
-            <input
-              type="date"
-              value={ngaySx}
-              onChange={(e) => setNgaySx(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
-            />
-          </Field>
-          <div className="grid grid-cols-5 gap-3">
-            <div className="col-span-3">
-              <Field label={tt("caSanXuat")} icon={<Sun size={13} />}>
-                <select
-                  value={ca}
-                  onChange={(e) => setCa(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
-                >
-                  {CA_OPTS.map((c) => (
-                    <option key={c} value={c}>
-                      {caLabel(c)}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-            <div className="col-span-2">
-              <Field label={tt("chiThi")} icon={<Hash size={13} />}>
-                <input
-                  type="text"
-                  value={chiThi}
-                  onChange={(e) => setChiThi(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
-                />
-              </Field>
-            </div>
-          </div>
-          <Field label={tt("soBanh")} icon={<Package size={13} />}>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={maxPerKien}
-              value={soBanh}
-              onChange={(e) => {
-                const parsed = Math.floor(Number(e.target.value));
-                if (Number.isFinite(parsed)) setSoBanh(Math.max(0, Math.min(maxPerKien, parsed)));
-              }}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
-            />
-          </Field>
-          <Field label={tt("boc")} icon={<Layers size={13} />}>
-            <select
-              value={boc}
-              onChange={(e) => setBoc(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
-            >
-              <option value="">{tt("chonBoc")}</option>
-              {bocOptions.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-              {boc && !bocOptions.includes(boc) && <option value={boc}>{boc}</option>}
-            </select>
-          </Field>
-          <Field label={tt("loaiPallet")} icon={<Boxes size={13} />}>
-            <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
-              {mergeWithLegacy(PALLET_OPTS, pallet).map((p) => {
-                const checked = pallet.length === 1 && pallet[0] === p;
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setPallet(checked ? [] : [p])}
-                    className={`rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
-                      checked ? "bg-emerald-600 text-white shadow-sm" : "bg-white text-slate-600 hover:bg-slate-100"
-                    }`}
-                  >
-                    {palletLabel(lang, p)}
-                  </button>
-                );
-              })}
-            </div>
-          </Field>
-          {palletNeedsNap(packaging, palletComps, pallet) && !!singleKien && (
-            <NapSelect
-              components={palletComps}
-              value={nap}
-              onChange={setNap}
-              label={tt("napPallet")}
-              noneLabel={tt("khongNap")}
-              hint={tt("napHint")}
-            />
-          )}
-          <Field label={tUnit(lang, "nganNguon", isTankLine)} icon={<Warehouse size={13} />}>
-            <select
-              value={nganId}
-              onChange={(e) => setNganId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
-            >
-              <option value="">{tUnit(lang, "chonNgan", isTankLine)}</option>
-              {nganOptions.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.ma_ngan} {n.ten_ngan ? `— ${n.ten_ngan}` : ""}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-
-        {error && (
-          <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-600">
-            {error}
-          </div>
-        )}
-
-        {reasonOpen ? (
-          <div className="mt-5">
-            <ReasonConfirmBanner
-              value={lyDo}
-              onChange={setLyDo}
-              onConfirm={() =>
-                onSave({
-                  nganId,
-                  ca,
-                  ngaySx,
-                  soBanh,
-                  boc,
-                  pallet,
-                  chiThi,
-                  lyDo,
-                  ...(singleKien ? { nap: palletNeedsNap(packaging, palletComps, pallet) ? nap : "" } : {}),
-                })
-              }
-              onBack={() => setReasonOpen(false)}
-              saving={saving}
-              labels={{
-                message: tt("editReasonBanner"),
-                placeholder: tt("editReasonPlaceholder"),
-                confirm: tt("editReasonConfirm"),
-                back: tt("editReasonBack"),
-                saving: tt("editSaving"),
-              }}
-            />
-          </div>
-        ) : (
-          <div className="mt-5 flex gap-3">
-            <button
-              type="button"
-              onClick={onCancel}
-              disabled={saving}
-              className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {tt("cancel")}
-            </button>
-            <button
-              type="button"
-              disabled={!canSave || saving}
-              onClick={() => setReasonOpen(true)}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-            >
-              {tt("editSave")}
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 // Mục 4b (rule 06-module-production.md): sửa 1 nháp CHƯA gửi — mirror gần như y hệt
 // EditEntryModal (giao dịch đã gửi thật), chỉ khác nguồn dữ liệu (ConfirmDraftRow thay
 // ShiftHistoryEntry) và action gọi (updateDraftKien thay editShiftHistoryEntry).
@@ -3839,12 +3710,15 @@ function EditDraftModal({
   onSave,
   nganOptionsOverride,
   palletCompsOverride,
+  canChangeDate,
 }: {
   tt: (key: string, vars?: Record<string, string | number>) => string;
   lang: Lang;
   caLabel: (c: string) => string;
   factoryId: string;
   draft: ConfirmDraftRow;
+  /** Đợt 2: chỉ admin đổi được ngày SX của nháp (nhập bù). */
+  canChangeDate: boolean;
   /** Danh sách ngăn có sẵn (gói tải sẵn) — có thì KHÔNG gọi server, dùng được khi mất mạng. */
   nganOptionsOverride?: ActiveNganOption[];
   /** Mất mạng: thành phần pallet từ gói tải sẵn. */
@@ -3883,7 +3757,7 @@ function EditDraftModal({
   useEffect(() => {
     if (nganOptionsOverride) return;
     let alive = true;
-    loadActiveNgansForFactory(factoryId)
+    scanApi.loadActiveNgansForFactory(factoryId)
       .then((list) => {
         if (!alive) return;
         setNganOptions((prev) => {
@@ -3929,8 +3803,10 @@ function EditDraftModal({
             <input
               type="date"
               value={ngaySx}
+              disabled={!canChangeDate}
+              title={!canChangeDate ? tt("ngaySxKhoa") : undefined}
               onChange={(e) => setNgaySx(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-50"
             />
           </Field>
           <div className="grid grid-cols-5 gap-3">

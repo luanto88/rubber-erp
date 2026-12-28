@@ -7,17 +7,25 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { checkPublicRateLimit } from "@/lib/public-rate-limit"
 import { computeDayLocks, sameIds } from "@/app/dashboard/product/confirm/report-snapshots-core"
 import { F01_DOC_CODE } from "@/lib/attendance/f01-model"
+import { DRYER_DOC_CODE } from "@/lib/dryer/sheet-doc"
 import { computeApprovalKey, loadApprovalSourceState } from "@/lib/approval-snapshots/source"
 import {
   APPROVAL_SNAPSHOT_LABEL,
   isApprovalSnapshotKind,
   type ApprovalEvent,
+  type ApprovalSnapshotKind,
 } from "@/lib/approval-snapshots/types"
+
+const MA_TAI_LIEU: Partial<Record<ApprovalSnapshotKind, string>> = {
+  latex_f04: "NMCB-QT01-F04",
+  dryer_f05: DRYER_DOC_CODE.F05,
+  dryer_f13: DRYER_DOC_CODE.F13,
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export type SnapshotVerifyResponse = {
-  loai: "F09" | "F01" | "F02" | "dispatch" | "output_day" | "export_order" | "inventory_receipt" | "inventory_issue" | "inventory_transfer" | "latex_f04"
+  loai: "F09" | "F01" | "F02" | "dispatch" | "output_day" | "export_order" | "inventory_receipt" | "inventory_issue" | "inventory_transfer" | "latex_f04" | "dryer_f05" | "dryer_f13"
   tenPhieu: string
   maTaiLieu: string
   nhaMay: string
@@ -177,7 +185,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
     const body: SnapshotVerifyResponse = {
       loai,
       tenPhieu: APPROVAL_SNAPSHOT_LABEL[loai],
-      maTaiLieu: loai === "latex_f04" ? "NMCB-QT01-F04" : "—",
+      maTaiLieu: MA_TAI_LIEU[loai] ?? "—",
       nhaMay: await factoryName(apr.factory_id as string),
       ngay: (apr.ngay as string) || "",
       maPhieu: (apr.ma_phieu as string) || null,

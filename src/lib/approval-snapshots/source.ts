@@ -3,6 +3,7 @@
 import { createHash } from "crypto"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import type { ApprovalEvent, ApprovalSnapshotKind } from "@/lib/approval-snapshots/types"
+import { parseDryerSheetId } from "@/lib/dryer/sheet-doc"
 
 export type ApprovalSourceState = {
   /** Phiếu tồn tại và thuộc nhà máy. */
@@ -148,6 +149,38 @@ export async function loadApprovalSourceState(
       ngay: nguonId,
       // Sửa hồ / hóa chất / phát sinh thành phẩm sau duyệt ⇒ dấu vân tay đổi ⇒ báo tạo bản cứng mới / duyệt lại.
       version: fingerprint([tanks, chemRes.data || [], lpRes.data || [], txRes.data || []]),
+    }
+  }
+
+  // Phiếu lò sấy: 1 phiếu / ngày SX gom mọi ca. Duyệt = mọi ca đã chốt ở lò trong ngày đều được phê duyệt ở Thành phẩm và lò không
+  // còn chạy ca nào của ngày đó; dấu duyệt = lần phê duyệt sau cùng.
+  if (loai === "dryer_f05" || loai === "dryer_f13") {
+    const id = parseDryerSheetId(nguonId)
+    if (!id) return EMPTY
+    const [shifts, locks, open] = await Promise.all([
+      sb.from("dryer_shifts").select("id, ca, f05, f13").eq("factory_id", factoryId).eq("day_chuyen", "Mủ tạp")
+        .eq("ngay_sx", id.ngay).order("closed_at").order("id"),
+      sb.from("product_shift_locks").select("ca, locked_by, locked_at").eq("factory_id", factoryId)
+        .eq("ngay_sx", id.ngay).eq("is_active", true).order("locked_at"),
+      sb.from("dryer_sessions").select("id").eq("factory_id", factoryId).eq("day_chuyen", "Mủ tạp")
+        .eq("trang_thai", "dang_chay").eq("ngay_sx", id.ngay).limit(1),
+    ])
+    for (const r of [shifts, locks, open]) if (r.error) throw new Error(r.error.message)
+    if (!shifts.data?.length) return EMPTY
+    const cas = new Set(shifts.data.map((x) => x.ca as string))
+    const own = (locks.data ?? []).filter((l) => cas.has(l.ca as string))
+    const last = own[own.length - 1]
+    const eligible = id.oldCa === null && !open.data?.length && own.length === cas.size
+    const [y, m, d] = id.ngay.split("-")
+    return {
+      exists: true,
+      eligible,
+      events: eligible
+        ? [{ kind: "duyet", ten: (await profileName(last.locked_by as string)) || "Người duyệt", luc: last.locked_at as string }]
+        : [],
+      maPhieu: `${loai === "dryer_f05" ? "F05" : "F13"}-${d}${m}${y.slice(-2)}`,
+      ngay: id.ngay,
+      version: fingerprint([shifts.data, own]),
     }
   }
 

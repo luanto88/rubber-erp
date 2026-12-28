@@ -43,6 +43,8 @@ import {
   type NapKien,
   type NapMap,
 } from "@/lib/pallet-nap";
+import { DayEntriesModal } from "@/app/dashboard/product/_components/day-entries-modal";
+import { loadIsPlantDirector } from "@/app/dashboard/product/confirm/actions";
 import { NapKienPicker } from "@/app/dashboard/product/_components/nap-kien-picker";
 import { useNapLimitConfirm } from "@/app/dashboard/product/_components/nap-limit-banner";
 import {
@@ -128,6 +130,7 @@ import {
   ClipboardList,
   Loader2,
   ScanLine,
+  Flame,
   ShieldCheck,
 } from "lucide-react";
 import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs";
@@ -1419,6 +1422,9 @@ export default function ProductPage() {
   const [shiftLockModalDate, setShiftLockModalDate] = useState<string | null>(null);
   const [, setLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  /** Giám đốc / Phó giám đốc nhà máy: sửa được thông tin kiện qua lò sấy tới khi ca được phê duyệt */
+  const [isPlantDirector, setIsPlantDirector] = useState(false);
+  const [entriesDate, setEntriesDate] = useState<string | null>(null);
   const [factoryId, setFactoryId] = useState<string | null>(null);
   const [factory, setFactory] = useState<{ id: string; name: string; prefix?: string | null } | null>(
     null,
@@ -1721,6 +1727,9 @@ export default function ProductPage() {
       }
       setFactoryId(fid);
       loadData(fid);
+      if (authState.user?.role !== "admin") {
+        void loadIsPlantDirector(authState.session?.access_token ?? null, fid).then(setIsPlantDirector).catch(() => undefined);
+      }
       void loadPackagingConfig(fid).then(setPackaging);
       void loadPalletComponents(fid).then(setPalletComps);
       void loadGradeConfig(fid).then((g) => {
@@ -5280,6 +5289,14 @@ export default function ProductPage() {
                 <Wand2 size={15} /> Dự đoán số lô
               </Link>
             )}
+            {filterDC === DAY_CHUYEN_TAP && (
+              <Link
+                href="/dashboard/product/dryer"
+                className="hidden lg:flex items-center gap-1.5 px-3 py-2 border border-white/40 bg-white/15 text-white text-sm font-bold rounded-xl shadow-sm transition-all btn-press whitespace-nowrap hover:bg-white/25"
+              >
+                <Flame size={15} /> Lò sấy
+              </Link>
+            )}
             {hasPermission(currentUser, "product.confirm_scan") && (
               <Link
                 href="/dashboard/product/confirm"
@@ -5758,6 +5775,9 @@ export default function ProductPage() {
                                   label="Thêm ca sản xuất cho ngày này"
                                   onClick={() => openCreate(date)}
                                 />
+                                {!isAdminUser && isPlantDirector && hasDate && !allCaLocked && normalizeDayChuyen(filterDC) === DAY_CHUYEN_TAP && (
+                                  <RowAction kind="edit" label="Sửa thông tin kiện trong ngày này" onClick={() => setEntriesDate(date)} />
+                                )}
                                 {/* GĐ4: giao dịch đã gửi chỉ admin sửa/xóa. */}
                                 {isAdminUser && (
                                   <>
@@ -7359,6 +7379,17 @@ export default function ProductPage() {
         );
       })()}
 
+      {entriesDate && factoryId && (
+        <DayEntriesModal
+          factoryId={factoryId}
+          date={entriesDate}
+          cas={Object.keys(groupedByDateAndCa[entriesDate] || {}).sort()}
+          isCaLocked={(ca) => lockedShiftKeys.has(`${entriesDate}|${ca}`)}
+          onClose={() => setEntriesDate(null)}
+          onSaved={() => void loadData(factoryId)}
+        />
+      )}
+
       {shiftLockModalDate && factoryId && (
         <ShiftLockModal
           factoryId={factoryId}
@@ -7459,19 +7490,20 @@ function ShiftLockModal({
         p_reason: unlockReason.trim(),
       });
       if (rpcError) throw rpcError;
+      setDayState(null);
+      onChanged();
       // Bản cứng của ngày hết hiệu lực ⇒ huỷ yêu cầu ký F11/F12 đang chạy (GĐ4, 2026-12-06). Lỗi không chặn mở khoá.
       try {
         await authFetch("/api/product/report-sign/cancel-day", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ngay: date, lyDo: unlockReason.trim() }),
+          body: JSON.stringify({ ngay: date, ca, lyDo: unlockReason.trim() }),
         });
       } catch {
         /* bỏ qua — trang ngày vẫn chặn ký bản cứng không còn hiện hành */
       }
       setUnlockCa(null);
       setUnlockReason("");
-      onChanged();
     } catch (err) {
       setError(getErrorMessage(err, "Không hủy phê duyệt được ca sản xuất này."));
     } finally {
@@ -7566,7 +7598,7 @@ function ShiftLockModal({
             </div>
           );
         })}
-        {dayState?.fullyLocked && (
+        {dayState?.fullyLocked && cas.every((ca) => lockedShiftKeys.has(`${date}|${ca}`)) && (
           <div className="p-3 border border-emerald-200 bg-emerald-50 rounded-xl space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-bold text-emerald-800">

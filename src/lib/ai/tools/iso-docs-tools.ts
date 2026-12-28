@@ -66,7 +66,7 @@ import {
   type ToolExecutionOutput,
 } from "./shared"
 
-const VALID_SYS_LOAI = new Set<GeneratedRecordLoai>(["F01", "F02", "F04", "F09", "F11", "F12", "F14"])
+const VALID_SYS_LOAI = new Set<GeneratedRecordLoai>(["F01", "F02", "F04", "F05", "F09", "F11", "F12", "F13", "F14"])
 const VALID_SYS_MODUN = new Set<GeneratedRecordModun>(["product", "attendance", "storage"])
 const VALID_SYS_STATUS = new Set<GeneratedRecordStatus>([
   "chua_gui_ky",
@@ -111,11 +111,11 @@ export function getIsoDocsFunctionDeclarations(ctx: AssistantActorContext): Arra
       {
         name: "query_system_records",
         description:
-          "Lọc, đếm, xuất Excel bảng kê và chuẩn bị tải ZIP Tài liệu hệ thống ISO (iso_generated_records: F01, F02, F09, F11, F12 từ Thành phẩm & Chấm công).",
+          "Lọc, đếm, xuất Excel bảng kê và chuẩn bị tải ZIP Tài liệu hệ thống ISO (iso_generated_records: F01, F02, F05 theo dõi cán sấy, F09, F11, F12, F13 kiểm tra thiết bị đo từ Thành phẩm & Chấm công).",
         parameters: {
           type: "OBJECT",
           properties: {
-            loai: { type: "STRING", enum: ["F01", "F02", "F09", "F11", "F12"], description: "Loại phiếu hệ thống." },
+            loai: { type: "STRING", enum: ["F01", "F02", "F05", "F09", "F11", "F12", "F13"], description: "Loại phiếu hệ thống." },
             ma_tai_lieu: { type: "STRING", description: "Mã tài liệu đầy đủ hoặc một phần (vd: NMCB-QT01-F11 hoặc F11)." },
             modun: { type: "STRING", enum: ["product", "attendance"], description: "Phân hệ nguồn." },
             phong_ban: { type: "STRING", description: "Tên hoặc mã phòng ban (vd: NMCB, nhà máy chế biến)." },
