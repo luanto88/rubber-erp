@@ -141,7 +141,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
         <div className={s.top}>
           <button type="button" className={s.ib} onClick={onBack} aria-label={t("back")}><ChevronLeft size={18} /></button>
           {st && <button type="button" className={s.pill} onClick={() => setPanel({ t: wait ? "receive" : "end" })}>{t("ca")} {st.ca} <ChevronDown size={14} /></button>}
-          <span className={cx("pill", "fire", "num")}><Flame size={14} /> {data.mode.t1 ?? "—"}°/{data.mode.t2 ?? "—"}° · {minutes(data.mode.dryMs)}′</span>
+          <span className={cx("pill", "fire", "num")}><Flame size={14} /><span>{data.mode.t1 ?? "—"}°/{data.mode.t2 ?? "—"}° · {minutes(data.mode.dryMs)}′</span></span>
           <span className={s.sp} />
           <span className={cx("clock", "num")}>{hm(now)}</span>
           <button type="button" className={s.ib} onClick={() => onLang(lang === "vi" ? "km" : "vi")}>{lang === "vi" ? "KM" : "VI"}</button>

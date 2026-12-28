@@ -74,7 +74,7 @@ thêm dòng mới. Nút nhập tay hiện nay GIỮ NGUYÊN cho mọi dây chuy�
   thùng chốt, không đổi nữa.
 - **Hiện ngược**: chip Po / Mo trên thùng ở màn lò; mục mẫu nóng ở trang chi tiết lô (mẫu nào đã đo / còn thiếu trong 14, so với kết quả kiểm nghiệm).
 - **Kỹ thuật**: module thuần `src/lib/dryer/sample-plan.ts` (loại bành + kiện ⇒ số mẫu, lớp, bành; bành ⇒ thùng theo `allocate`, kiện chia 2 ca ghép theo thứ tự ca). Dữ liệu gốc là lô +
-  kiện + số mẫu; số thùng chỉ là số tính ra. Migration `20261285_quick_measurement_kien.sql`: `lo_key`, `kien`, `mau_so`, `thung_nguon` (that / du_kien / tay), `do_luc` ở
+  kiện + số mẫu; số thùng chỉ là số tính ra. Migration `20261287_quick_measurement_kien.sql`: `lo_key`, `kien`, `mau_so`, `thung_nguon` (that / du_kien / tay), `do_luc` ở
   `quick_measurement_rows`. Action máy chủ `syncSampleBoxes`. 223 dòng cũ giữ nguyên. Bảng lớp lấy mẫu để trong module, đổi quy định thì sửa 1 chỗ.
 - Mủ nước: quét tem dùng được ngay (lô, hồ, số mẫu); số thùng gõ tay tới khi có Phần 4.
 

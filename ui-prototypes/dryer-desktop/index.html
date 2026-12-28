@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lò sấy Mủ tạp — bản mẫu màn máy tính</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <style>
   :root { --bg:#0b1220; --panel:#111a2b; --line:#22304a; --ink:#e6edf7; --mute:#8fa1bd; --hot:#fb923c; --go:#4ade80; --red:#ef4444; --amber:#fbbf24; --cool:#7dd3fc; }
   * { box-sizing:border-box; margin:0; }
   html, body { height:100%; }
-  body { background:var(--bg); color:var(--ink); font:14px/1.35 "Plus Jakarta Sans","Segoe UI",system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow:hidden; }
+  body { background:var(--bg); color:var(--ink); font:14px/1.35 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; font-variant-numeric:tabular-nums; overflow:hidden; }
   button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
   button:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--cool); outline-offset:2px; }
   .app { height:100vh; display:grid; grid-template-rows:auto minmax(0,1fr) auto; }
@@ -18,12 +19,12 @@
 
   /* Thanh trạng thái */
   header { display:flex; align-items:center; gap:18px; padding:10px 20px; border-bottom:1px solid var(--line); }
-  .ca { font-size:20px; font-weight:800; }
-  .state { font-weight:700; color:var(--go); } .state::before { content:""; display:inline-block; width:9px; height:9px; border-radius:50%; background:currentColor; margin-right:7px; }
-  .next { font-size:18px; font-weight:700; } .next b { color:var(--amber); font-size:24px; font-weight:800; margin:0 4px; } .next small { color:var(--mute); font-size:14px; font-weight:600; }
+  .ca { font-size:20px; font-weight:700; }
+  .state { font-weight:600; color:var(--go); } .state::before { content:""; display:inline-block; width:9px; height:9px; border-radius:50%; background:currentColor; margin-right:7px; }
+  .next { font-size:18px; font-weight:600; } .next b { color:var(--amber); font-size:24px; font-weight:700; margin:0 4px; } .next small { color:var(--mute); font-size:14px; font-weight:500; }
   .sp { flex:1; }
-  .temp { font-weight:700; font-size:16px; } .temp i { font-style:normal; color:var(--mute); font-weight:600; font-size:13px; margin-right:5px; } .temp b { color:var(--hot); }
-  .clock { font-size:18px; font-weight:800; }
+  .temp { font-weight:600; font-size:16px; } .temp i { font-style:normal; color:var(--mute); font-weight:500; font-size:13px; margin-right:5px; } .temp b { color:var(--hot); }
+  .clock { font-size:18px; font-weight:700; }
   .fs { width:36px; height:36px; border-radius:9px; border:1px solid var(--line); display:grid; place-items:center; } .fs:hover { background:var(--panel); }
   body.empty .state { color:var(--mute); } body.empty .next { visibility:hidden; }
 
@@ -31,45 +32,45 @@
   .stage { position:relative; min-height:0; overflow:hidden; background:radial-gradient(120% 90% at 55% 10%,#16233c 0,#0b1220 65%); }
   .stage svg, .stage canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
   .stage canvas { pointer-events:none; }
-  .stopbar { background:var(--red); color:#fff; font-weight:800; font-size:17px; padding:5px 16px; border-radius:9px; display:none; white-space:nowrap; }
+  .stopbar { background:var(--red); color:#fff; font-weight:700; font-size:17px; padding:5px 16px; border-radius:9px; display:none; white-space:nowrap; }
   body.stopped .stopbar { display:block; } body.stopped header .state, body.stopped header .next { display:none; }
-  body.empty #heat { opacity:.18; } body.empty .down { stroke:#475569; }
-  .lbl { fill:var(--mute); font-size:12px; font-weight:600; } .lbl.t { fill:var(--hot); font-size:19px; font-weight:800; } .lbl.d { fill:#cbd5e1; font-size:12.5px; }
+  body.empty #heat { opacity:.18; }
+  .lbl { fill:var(--mute); font-size:12px; font-weight:500; } .lbl.t { fill:var(--hot); font-size:19px; font-weight:700; } .lbl.d { fill:#cbd5e1; font-size:12.5px; }
   .fan { transform-box:fill-box; transform-origin:center; animation:spin .55s linear infinite; }
   .fan.cool { animation-duration:.8s; } .fan.ex { animation-duration:.7s; }
   body.stopped .fan.main { animation-duration:5s; } body.empty .fan { animation-play-state:paused; }
   @keyframes spin { to { transform:rotate(360deg); } }
-  .car { cursor:pointer; } .car .tag { font-size:12.5px; font-weight:800; fill:#94a3b8; text-anchor:middle; }
+  .car { cursor:pointer; } .car .tag { font-size:12.5px; font-weight:700; fill:#94a3b8; text-anchor:middle; }
   .car .bin { fill:#0d1626; stroke:#94a3b8; stroke-width:2; } .car .mid { stroke:#94a3b8; stroke-width:1.5; }
   .car:hover .bin, .car.sel .bin { stroke:#fff; stroke-width:3; }
   .car.next .bin { stroke:var(--go); stroke-width:3; } .car.next .tag { fill:var(--go); }
   .car.gate .bin { stroke:var(--red); stroke-width:3; } .car.gate .tag { fill:#f87171; }
   .car.bad .bin { stroke:#a78bfa; } .car.out { opacity:.75; }
   .car .wh { fill:#0b1220; stroke:#cbd5e1; stroke-width:2; }
-  .lot text { font-size:12.5px; font-weight:800; fill:#fff; text-anchor:middle; } .lot .k { font-size:11px; font-weight:600; fill:#b6c4da; }
+  .lot text { font-size:12.5px; font-weight:700; fill:#fff; text-anchor:middle; } .lot .k { font-size:11px; font-weight:500; fill:#b6c4da; }
 
   /* Hàng dưới */
   .foot { display:grid; grid-template-columns:minmax(0,1.75fr) minmax(0,1.15fr) minmax(0,1fr); border-top:1px solid var(--line); background:var(--panel); min-height:218px; }
   .foot section { padding:12px 18px 14px; min-width:0; } .foot section + section { border-left:1px solid var(--line); }
-  h2 { font-size:13px; font-weight:700; color:var(--mute); margin-bottom:9px; }
+  h2 { font-size:13px; font-weight:600; color:var(--mute); margin-bottom:9px; }
   .five { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; }
   .big { text-align:center; padding:8px 4px 9px; border-radius:10px; background:#0d1626; border:2px solid transparent; width:100%; }
   .big:hover { border-color:#475569; } .big.next { border-color:var(--go); } .big.out { background:none; border-color:var(--line); }
-  .big .n { font-size:21px; font-weight:800; } .big.next .n { color:var(--go); } .big .g { font-size:13px; color:var(--mute); font-weight:600; } .big.next .g { color:var(--amber); font-weight:800; font-size:15px; }
-  .big svg { width:100%; height:44px; margin:4px 0 5px; } .big .l { font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .big .l + .l { color:#b6c4da; }
-  .rows { display:grid; gap:5px; } .r { display:flex; align-items:center; gap:10px; font-weight:600; min-height:25px; } .r b { font-weight:800; min-width:74px; } .r .bar { flex:1; height:7px; border-radius:4px; background:#0d1626; overflow:hidden; } .r .bar i { display:block; height:100%; background:var(--hot); } .r .e { color:var(--mute); min-width:42px; text-align:right; }
-  .kt { background:var(--red); color:#fff; border-radius:6px; padding:1px 7px; font-size:12px; font-weight:800; }
-  .nums { display:grid; grid-template-columns:repeat(3,auto); justify-content:space-between; gap:4px 14px; } .nums div { font-size:13px; color:var(--mute); font-weight:600; } .nums b { display:block; font-size:25px; line-height:1.15; color:var(--ink); font-weight:800; }
+  .big .n { font-size:21px; font-weight:700; } .big.next .n { color:var(--go); } .big .g { font-size:13px; color:var(--mute); font-weight:500; } .big.next .g { color:var(--amber); font-weight:700; font-size:15px; }
+  .big svg { width:100%; height:44px; margin:4px 0 5px; } .big .l { font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .big .l + .l { color:#b6c4da; }
+  .rows { display:grid; gap:5px; } .r { display:flex; align-items:center; gap:10px; font-weight:500; min-height:25px; } .r b { font-weight:700; min-width:74px; } .r .bar { flex:1; height:7px; border-radius:4px; background:#0d1626; overflow:hidden; } .r .bar i { display:block; height:100%; background:var(--hot); } .r .e { color:var(--mute); min-width:42px; text-align:right; }
+  .kt { background:var(--red); color:#fff; border-radius:6px; padding:1px 7px; font-size:12px; font-weight:700; }
+  .nums { display:grid; grid-template-columns:repeat(3,auto); justify-content:space-between; gap:4px 14px; } .nums div { font-size:13px; color:var(--mute); font-weight:500; } .nums b { display:block; font-size:25px; line-height:1.15; color:var(--ink); font-weight:700; }
   .stops { margin-top:10px; border-top:1px solid var(--line); padding-top:8px; font-size:13px; color:#cbd5e1; display:grid; gap:4px; }
 
   /* Rê + chạm thùng */
-  .tip { position:absolute; pointer-events:none; background:#f8fafc; color:#0f172a; border-radius:9px; padding:7px 11px; font-size:13px; font-weight:600; transform:translate(-50%,-100%); display:none; white-space:nowrap; z-index:5; } .tip b { font-weight:800; }
+  .tip { position:absolute; pointer-events:none; background:#f8fafc; color:#0f172a; border-radius:9px; padding:7px 11px; font-size:13px; font-weight:500; transform:translate(-50%,-100%); display:none; white-space:nowrap; z-index:5; } .tip b { font-weight:700; }
   .side { position:absolute; top:0; right:0; bottom:0; width:340px; background:#f8fafc; color:#0f172a; transform:translateX(102%); transition:transform .18s ease; z-index:6; overflow-y:auto; padding:14px 18px 20px; }
-  .side.on { transform:none; } .side .h { display:flex; justify-content:space-between; align-items:center; font-size:20px; font-weight:800; margin-bottom:6px; } .side .x { width:34px; height:34px; border-radius:9px; background:#e2e8f0; }
-  .side .sec { margin-top:12px; font-size:13px; font-weight:700; color:#64748b; } .side dl { display:grid; grid-template-columns:auto 1fr; gap:6px 12px; margin-top:4px; } .side dt { color:#475569; } .side dd { text-align:right; font-weight:700; } .side .ok { color:#15803d; } .side .no { color:#dc2626; }
+  .side.on { transform:none; } .side .h { display:flex; justify-content:space-between; align-items:center; font-size:20px; font-weight:700; margin-bottom:6px; } .side .x { width:34px; height:34px; border-radius:9px; background:#e2e8f0; }
+  .side .sec { margin-top:12px; font-size:13px; font-weight:600; color:#64748b; } .side dl { display:grid; grid-template-columns:auto 1fr; gap:6px 12px; margin-top:4px; } .side dt { color:#475569; } .side dd { text-align:right; font-weight:600; } .side .ok { color:#15803d; } .side .no { color:#dc2626; }
 
   /* Giả lập — chỉ có ở bản mẫu */
-  .sim { position:absolute; left:16px; top:12px; display:flex; gap:4px; align-items:center; background:#1e293b; border:1px dashed #64748b; border-radius:10px; padding:5px 8px; font-size:13px; font-weight:600; z-index:4; }
+  .sim { position:absolute; left:16px; top:12px; display:flex; gap:4px; align-items:center; background:#1e293b; border:1px dashed #64748b; border-radius:10px; padding:5px 8px; font-size:13px; font-weight:500; z-index:4; }
   .sim span { color:var(--mute); margin:0 4px; } .sim button { padding:5px 10px; border-radius:7px; } .sim button:hover { background:#334155; } .sim button.on { background:#e2e8f0; color:#0f172a; }
   @media (prefers-reduced-motion:reduce) { .fan { animation:none; } .side { transition:none; } }
 </style>
@@ -98,12 +99,14 @@
   </div>
 </div>
 <script>
-/* Vị trí đo từ cung_cap_dl/lo_say.png, đơn vị = thùng, gốc = cửa ra, cho lò 30 thùng. Lò khác số thùng ⇒ co theo tỉ lệ. */
+/* Vị trí đo từ cung_cap_dl/lo_say_realtime.png, đơn vị = thùng, gốc = cửa ra, cho lò 30 thùng. Lò khác số thùng ⇒ co theo tỉ lệ. */
 const GEO = {
   soThung: 30,
-  cool: [{ x0: .82, x1: 1.47, h: .47, fans: 1 }, { x0: 1.98, x1: 3.19, h: .38, fans: 2 }, { x0: 4.05, x1: 4.5, h: .38, fans: 1 }],
-  t2: { hood0: 8.1, peak: 13.75, back: 14.4 }, t1: { hood0: 25, peak: 19.35, back: 18.7 },
-  hoodLow: .34, exhaust: { x0: 28.37, x1: 28.95, x2: 29.25, h: .3 },
+  walls: [1.9, 4.9, 14.87, 26.87],              // vách ngăn treo từ nóc
+  cool: [{ x0: .92, x1: 1.4 }, { x0: 2.81, x1: 3.31 }, { x0: 4.3, x1: 4.96 }], // miệng thổi của 3 quạt đầu ra
+  t2: { hood0: 8.1, peak: 14.08, side: 1, zone: [4.9, 14.87] },
+  t1: { hood0: 25, peak: 19.03, side: -1, zone: [14.87, 26.87] },
+  exhaust: { in0: 26.98, in1: 28.2, x0: 28.37, x1: 28.95, x2: 29.25 },
 };
 const MIN = 60000, DRY = 9.5 * MIN, CAP = 14, KIEN = 36, RATE = 1000 / 30;
 const still = matchMedia("(prefers-reduced-motion:reduce)").matches;
@@ -134,42 +137,60 @@ const ring = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r + 3}" fill="#0b122
 function build() {
   const W = stage.clientWidth, H = stage.clientHeight, N = sim.n, s = N / GEO.soThung;
   const u = W / (N + 3), x0 = u * 1.35, X = (b) => x0 + b * s * u; // X nhận toạ độ lò 30 thùng
-  const top = H * .48, bh = Math.min(H * .34, 270), ch = Math.min(bh * .36, u * 1.15), cy = top + bh * .37, peak = Math.max(58, top - H * .33);
-  G = { W, H, N, u, x0, X, top, bot: top + bh, ch, cy, peak, low: top - (top - peak) * GEO.hoodLow, s };
-  const hood = (g) => `<path d="M${X(g.hood0)} ${top}V${G.low}L${X(g.peak)} ${peak}V${top}z" fill="url(#hood)" stroke="#64748b" stroke-width="1.5"/>`;
-  // Quạt chính: cánh gấp 3 lần khoang ống theo ảnh, có vỏ riêng ôm quanh, ống dẫn xuống thân lò giữ đúng vị trí đo
-  const room = (g, t) => { const a = Math.min(X(g.peak), X(g.back)), w = Math.abs(X(g.peak) - X(g.back)), r = 3 * Math.max(9, Math.min(w * .42, (top - peak) * .115)), cx = a + w / 2, cyF = peak + r + 4, R = r + 11;
-    return `<rect x="${a}" y="${cyF}" width="${w}" height="${top - cyF}" fill="#1b2942" stroke="#94a3b8" stroke-width="1.5"/>
-      <circle cx="${cx}" cy="${cyF}" r="${R}" fill="#1b2942" stroke="#94a3b8" stroke-width="2.5"/>${ring(cx, cyF, r)}<circle cx="${cx}" cy="${cyF}" r="${r * .7}" fill="none" stroke="#fb923c" stroke-opacity=".28" stroke-width="${r * .5}"/>
-      ${fan(cx, cyF, r, "main")}${[45, 135, 225, 315].map((d) => { const q = d * Math.PI / 180, z = R - 4; return `<circle cx="${cx + z * Math.cos(q)}" cy="${cyF + z * Math.sin(q)}" r="2" fill="#94a3b8"/>`; }).join("")}
-      <path d="M${cx} ${cyF + R + 8}V${top - 8}m-6 -9l6 9 6-9" class="down" fill="none" stroke="#fb923c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><text class="lbl t" x="${cx}" y="${cyF - R - 9}" text-anchor="middle">${t}</text>`; };
-  const cools = GEO.cool.map((c) => { const a = X(c.x0), w = X(c.x1) - a, h = (top - peak) * c.h, r = Math.min(w / c.fans * .36, h * .36);
-    return `<rect x="${a}" y="${top - h}" width="${w}" height="${h}" rx="3" fill="#17324a" stroke="#7dd3fc" stroke-width="1.5"/>` + Array.from({ length: c.fans }, (_, i) => { const cx = a + w * (i + .5) / c.fans; return ring(cx, top - h / 2, r) + fan(cx, top - h / 2, r, "cool"); }).join(""); }).join("");
-  const e = GEO.exhaust, eh = (top - peak) * e.h, ex = X(e.x0), ew = X(e.x1) - ex, sw = Math.max(12, X(e.x2) - X(e.x1)), er = Math.min(ew * .4, eh * .38);
-  G.stack = { x: X(e.x1) + sw / 2, y: peak - 14, in: ex + ew / 2 };
+  const top = H * .48, bh = Math.min(H * .34, 270), ch = Math.min(bh * .36, u * 1.15), cy = top + bh * .37, tall = Math.max(58, top - H * .33);
+  const su = s * u, box = 1.08 * su, shaft = top - .67 * box; // ô motor chính (vùng tô đỏ) và cao độ trục = tâm quạt
+  G = { W, H, N, u, x0, X, top, bot: top + bh, ch, cy, low: top - 1.05 * su, s };
+  const r = 3 * Math.max(9, Math.min(.65 * su * .42, (top - tall) * .115)), ringR = r + 11; // cỡ quạt chính giữ như bản trước
+  G.peak = Math.min(G.low - 8, shaft - ringR * .9); G.shaft = shaft;
+  const metal = `fill="#263449" stroke="#94a3b8" stroke-width="1.5" stroke-linejoin="round"`;
+  const hood = (g) => `<path d="M${X(g.hood0)} ${top}V${G.low}L${X(g.peak)} ${G.peak}V${top}z" fill="url(#hood)" stroke="#64748b" stroke-width="1.5"/>`;
+  /** Motor điện nằm ngang: đầu trục ở a (phía quạt), đuôi ở b, thân có gân tản nhiệt + hộp điện + chân đế xuống nóc */
+  const motor = (a, b, h) => {
+    const d = Math.sign(b - a), L = Math.abs(b - a), at = (f) => a + d * L * f, rect = (f0, f1, y, hh, rx, fill, more = "") => `<rect x="${Math.min(at(f0), at(f1))}" y="${y}" width="${L * (f1 - f0)}" height="${hh}" rx="${rx}" fill="${fill}" stroke="#94a3b8" stroke-width="${h > 30 ? 1.3 : .9}" ${more}/>`;
+    const y0 = top - h, bh2 = h * .66, small = h <= 30, ribs = small ? 3 : 6;
+    return rect(.2, .9, top - h * .1, h * .1, 1, "#475569") + `<path d="M${at(.32)} ${top - h * .1}L${at(.38)} ${y0 + bh2 - 1}M${at(.78)} ${top - h * .1}L${at(.72)} ${y0 + bh2 - 1}" stroke="#94a3b8" stroke-width="${small ? 2 : 4}"/>`
+      + rect(0, .16, y0 + bh2 * .4, bh2 * .2, 1, "#cbd5e1") + rect(.36, .66, y0 - (small ? 0 : h * .02), h * .16, 1.5, "#3f536f")
+      + rect(.24, .82, y0 + bh2 * .14, bh2 * .86, 3, "url(#motor)") + Array.from({ length: ribs }, (_, i) => { const y = y0 + bh2 * (.14 + .86 * (i + 1) / (ribs + 1)); return `<path d="M${at(.27)} ${y}H${at(.79)}" stroke="#0f2a4a" stroke-width="${small ? .8 : 1.4}"/>`; }).join("")
+      + rect(.14, .26, y0 + bh2 * .08, bh2 * .9, 2, "#5b7ba3") + rect(.82, 1, y0 + bh2 * .18, bh2 * .78, 4, "#33496a");
+  };
+  // Quạt chính: tâm ngang trục motor
+  const room = (g, t) => { const cx = X(g.peak), a = cx + g.side * (ringR - 1);  // motor sát mép quạt, phía giữa lò
+    return `${motor(a, a + g.side * 1.08 * su, box)}
+      <circle cx="${cx}" cy="${shaft}" r="${ringR}" fill="#1b2942" stroke="#94a3b8" stroke-width="2.5"/>${ring(cx, shaft, r)}<circle cx="${cx}" cy="${shaft}" r="${r * .7}" fill="none" stroke="#fb923c" stroke-opacity=".28" stroke-width="${r * .5}"/>
+      ${fan(cx, shaft, r, "main")}${[45, 135, 225, 315].map((d) => { const q = d * Math.PI / 180, z = ringR - 4; return `<circle cx="${cx + z * Math.cos(q)}" cy="${shaft + z * Math.sin(q)}" r="2" fill="#94a3b8"/>`; }).join("")}
+      <text class="lbl t" x="${cx}" y="${shaft - ringR - 9}" text-anchor="middle">${t}</text>`; };
+  // Hộp quạt nhỏ trên nóc, h = chiều cao theo thùng
+  const blower = (a, b, h, cls) => { const w = X(b) - X(a), hh = h * su, rr = Math.min(w * .36, hh * .36), y = top - hh / 2; return `<rect x="${X(a)}" y="${top - hh}" width="${w}" height="${hh}" rx="2" ${metal}/>${ring(X(a) + w / 2, y, rr)}${fan(X(a) + w / 2, y, rr, cls)}`; };
+  const up = (n) => top - n * su, mSmall = .36 * su;
+  const cools = `<path d="M${X(.06)} ${top}V${up(.88)}Q${X(.06)} ${up(1.03)} ${X(.21)} ${up(1.03)}H${X(.6)}V${up(.71)}H${X(.4)}V${top}z" ${metal}/>${motor(X(.92), X(.51), mSmall)}${blower(.92, 1.4, .7, "cool")}
+    <path d="M${X(2.08)} ${top}V${up(.41)}Q${X(2.08)} ${up(.51)} ${X(2.18)} ${up(.51)}H${X(2.81)}V${top}z" ${metal}/>${motor(X(3.31), X(3.71), mSmall)}${blower(2.81, 3.31, .7, "cool")}
+    <path d="M${X(4.39)} ${top}V${up(.2)}H${X(4.89)}V${top}z" ${metal}/><circle cx="${X(4.63)}" cy="${up(.4)}" r="${.38 * su}" ${metal}/>${ring(X(4.63), up(.4), .22 * su)}${fan(X(4.63), up(.4), .22 * su, "cool")}`;
+  const e = GEO.exhaust, sw = Math.max(12, X(e.x2) - X(e.x1));
+  G.stack = { x: X(e.x1) + sw / 2, y: Math.max(22, Math.min(top - 3.6 * su, G.peak - 30)), from: (X(e.in0) + X(e.in1)) / 2 };
+  const thai = `<path d="M${X(e.x1)} ${top}V${G.stack.y}h${sw}V${top}z" ${metal}/><path d="M${X(e.in0)} ${top}V${up(.2)}L${X(e.in1)} ${up(.7)}V${top}z" ${metal}/><rect x="${X(e.in1)}" y="${up(.72)}" width="${X(e.x0) - X(e.in1)}" height="${.72 * su}" ${metal}/>${blower(e.x0, e.x1, .9, "ex")}`;
   const wall = 7, doorY = cy - 24;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.innerHTML = `<defs>
       <linearGradient id="hood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b3b58"/><stop offset="1" stop-color="#1a2740"/></linearGradient>
+      <linearGradient id="motor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6f93c0"/><stop offset=".45" stop-color="#3f6797"/><stop offset="1" stop-color="#23405f"/></linearGradient>
       <linearGradient id="body" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#12304a"/><stop offset=".17" stop-color="#1b2338"/><stop offset=".33" stop-color="#3b2222"/><stop offset=".55" stop-color="#4a2618"/><stop offset=".78" stop-color="#3b2222"/><stop offset="1" stop-color="#1b2338"/></linearGradient>
       <clipPath id="clip"><rect x="0" y="${top}" width="${W}" height="${H - top}"/></clipPath></defs>
-    ${hood(GEO.t2)}${hood(GEO.t1)}${room(GEO.t2, "T2")}${room(GEO.t1, "T1")}${cools}
-    <path d="M${X(e.x1)} ${top}V${G.stack.y}h${sw}V${top}z" fill="#263449" stroke="#94a3b8" stroke-width="1.5"/>
-    <rect x="${ex}" y="${top - eh}" width="${ew}" height="${eh}" rx="3" fill="#263449" stroke="#94a3b8" stroke-width="1.5"/>${ring(ex + ew / 2, top - eh / 2, er)}${fan(ex + ew / 2, top - eh / 2, er, "ex")}
+    ${hood(GEO.t2)}${hood(GEO.t1)}${cools}${thai}
     <rect x="${x0}" y="${top}" width="${N * u}" height="${bh}" fill="#141d30"/><rect id="heat" x="${x0}" y="${top}" width="${N * u}" height="${bh}" fill="url(#body)"/>
     <path d="M${x0} ${doorY}V${top}H${x0 + N * u}V${doorY}M${x0} ${cy + ch + 21}V${G.bot}H${x0 + N * u}V${cy + ch + 21}" fill="none" stroke="#a8b5c8" stroke-width="${wall}" stroke-linejoin="round"/>
+    <path d="${GEO.walls.map((b) => `M${X(b)} ${top}V${doorY}`).join("")}" stroke="#a8b5c8" stroke-width="${wall}"/>
+    ${room(GEO.t2, "T2")}${room(GEO.t1, "T1")}
     <path d="M0 ${cy + ch + 18}H${W}" stroke="#64748b" stroke-width="4"/>
     <g id="cars" clip-path="url(#clip)"></g>
-    <text class="lbl d" x="${X(2.6)}" y="${top - (top - peak) * .47 - 12}" text-anchor="middle">Quạt nguội + hồi lưu</text>
-    <text class="lbl d" x="${ex - 8}" y="${top - eh / 2 + 4}" text-anchor="end">Quạt thải</text>
+    <text class="lbl d" x="${X(2.6)}" y="${up(1.03) - 12}" text-anchor="middle">Quạt nguội + hồi lưu</text>
+    <text class="lbl d" x="${X(e.in1) - 4}" y="${up(1.03) - 12}" text-anchor="end">Quạt thải</text>
     <text class="lbl" x="${x0 + 2}" y="${G.bot + 20}">◄ Cửa ra</text><text class="lbl" x="${x0 + N * u - 2}" y="${G.bot + 20}" text-anchor="end">Cửa vào ◄</text>
-    <g transform="translate(${X(16.55)} ${peak + (top - peak) * .62})"><path d="M${u * s * 1.3} 0H${-u * s * 1.3}m9 -7l-9 7 9 7" fill="none" stroke="#4ade80" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" id="arrow"/></g>
     <g id="lots"></g>`;
   lots = svg.querySelector("#lots");
-  const g = svg.querySelector("#cars"), w = u * .88, r = Math.min(6, u * .14);
+  const g = svg.querySelector("#cars"), w = u * .88, wr = Math.min(6, u * .14);
   g.innerHTML = Array.from({ length: N + 4 }, () => `<g class="car" tabindex="-1"><rect x="0" y="-20" width="${u}" height="${ch + 40}" fill="transparent"/><text class="tag" x="${u / 2}" y="-6"></text>
     <path class="bin" d="M${(u - w) / 2} 0V${ch - 5}q0 5 5 5h${w - 10}q5 0 5 -5V0"/><rect class="rub" x="${(u - w) / 2 + 2.5}" y="${ch * .3}" width="${w - 5}" height="${ch * .7 - 3}" rx="2"/><path class="mid" d="M${u / 2} 3V${ch}"/>
-    <circle class="wh" cx="${u * .27}" cy="${ch + 8}" r="${r}"/><circle class="wh" cx="${u * .73}" cy="${ch + 8}" r="${r}"/></g>`).join("");
+    <circle class="wh" cx="${u * .27}" cy="${ch + 8}" r="${wr}"/><circle class="wh" cx="${u * .73}" cy="${ch + 8}" r="${wr}"/></g>`).join("");
   cars = [...g.children].map((el) => ({ el, tag: el.querySelector(".tag"), rub: el.querySelector(".rub"), k: null }));
   const dpr = Math.min(2, devicePixelRatio || 1);
   fx.width = W * dpr; fx.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -216,15 +237,15 @@ const sprite = (rgb) => { const c = document.createElement("canvas"); c.width = 
 const S = { hot: sprite("251,146,60"), glow: sprite("253,196,130"), white: sprite("255,240,220"), smoke: sprite("176,186,200"), cool: sprite("125,211,252") };
 const rnd = (a, b) => a + Math.random() * (b - a);
 const HEAT = { t1: 115, t2: 112 }, power = (t) => Math.max(.35, Math.min(1.2, (t - 80) / 35));
-/** Độ đậm sương theo vị trí (thùng): đậm nhất dưới T1, T2, nhạt dần ra 2 đầu */
+/** Độ đậm sương theo khoang giữa 2 vách: đậm nhất giữa khoang, nhạt dần về vách */
 const bell = (b, c, w) => Math.exp(-((b - c) ** 2) / (2 * w * w));
-const density = (b) => Math.min(1.1, power(HEAT.t1) * bell(b, 20.5, 4.2) + power(HEAT.t2) * bell(b, 12, 3.6)) * (b < 5 ? Math.max(0, (b - 3) / 2) : 1);
+const density = (b, g) => { const [a, z] = g.zone; return power(g === GEO.t1 ? HEAT.t1 : HEAT.t2) * (.42 + .62 * bell(b, (a + z) / 2, (z - a) / 4)); };
 let haze = [], duct = [], smoke = [], wind = [], level = 1;
 const newDuct = (d) => { const g = d.g; d.at = 0; d.x1 = g.peak + (g.hood0 - g.peak) * .9 * Math.sqrt(Math.random()); d.v = rnd(.5, 1); d.r = rnd(.55, 1.05); d.j = rnd(0, 1); d.lowLayer = Math.random() < .5; return d; };
-const newSmoke = (p) => { p.at = 0; p.b = rnd(25.4, 30); p.y = rnd(.05, .95); p.v = rnd(.7, 1.2); p.r = rnd(.35, .6); p.w = rnd(-1, 1); return p; };
+const newSmoke = (p) => { p.at = 0; p.b = rnd(GEO.walls[3] + .2, 29.9); p.y = rnd(.05, .95); p.v = rnd(.7, 1.2); p.r = rnd(.35, .6); p.w = rnd(-1, 1); return p; };
 const newWind = (p) => { const c = GEO.cool[Math.floor(rnd(0, 3))]; p.b = rnd(c.x0 - .15, c.x1 + .15); p.at = 0; p.v = rnd(.8, 1.4); p.w = rnd(-.35, .35); return p; };
 function seedFx() {
-  haze = Array.from({ length: 132 }, (_, i) => ({ home: 3 + (i + Math.random()) * 26 / 132, top: i % 2 === 0, sway: rnd(.5, 1.6), v: rnd(.12, .3), r: rnd(1, 2), ph: rnd(0, 7), k: i % 5 === 0 ? "white" : i % 3 ? "hot" : "glow" }));
+  haze = Array.from({ length: 132 }, (_, i) => ({ g: i < 60 ? GEO.t2 : GEO.t1, home: 5.6 + (i + Math.random()) * 20.6 / 132, top: i % 2 === 0, sway: rnd(.5, 1.6), v: rnd(.12, .3), r: rnd(1, 2), ph: rnd(0, 7), k: i % 5 === 0 ? "white" : i % 3 ? "hot" : "glow" }));
   duct = Array.from({ length: 120 }, (_, i) => Object.assign(newDuct({ g: i % 2 ? GEO.t1 : GEO.t2 }), { at: Math.random() }));
   smoke = Array.from({ length: 46 }, () => Object.assign(newSmoke({}), { at: Math.random() }));
   wind = Array.from({ length: 64 }, () => Object.assign(newWind({}), { at: Math.random() }));
@@ -240,9 +261,9 @@ function drawFx(dt) {
     const yT = (top + cy) / 2 - 8, yB = (cy + ch + bot) / 2 + 4, hT = (cy - top) * .55, hB = (bot - cy - ch) * .62;
     for (const h of haze) {
       h.ph += dt * 1.3 * Math.max(.4, flow); // đưa qua lại quanh chỗ của mình ⇒ sương phủ đều, không vón
-      h.b = h.home + Math.sin(h.ph * h.v) * h.sway;
+      h.b = Math.max(h.g.zone[0] + .7, Math.min(h.g.zone[1] - .7, h.home + Math.sin(h.ph * h.v) * h.sway)); // không vượt vách
       const y = (h.top ? yT : yB) + Math.sin(h.ph) * 5;
-      puff(S[h.k], X(h.b), y, h.r * su * 1.25, (h.top ? hT : hB) * (.85 + .2 * Math.sin(h.ph * .7)), density(h.b) * level * (h.k === "white" ? .07 : .15));
+      puff(S[h.k], X(h.b), y, h.r * su * 1.25, (h.top ? hT : hB) * (.85 + .2 * Math.sin(h.ph * .7)), density(h.b, h.g) * level * (h.k === "white" ? .07 : .15));
     }
     // Khí nóng: từ quạt chính chảy dọc chụp dốc rồi đi XUỐNG thân lò
     for (const d of duct) {
@@ -263,8 +284,8 @@ function drawFx(dt) {
   if (on) for (const m of smoke) { // khói bị hút về quạt thải → ống khói → ra ngoài
     m.at += dt * .2 * m.v; if (m.at >= 1) newSmoke(m);
     const x0 = X(m.b), y0 = top + (cy - top) * m.y; let x, y, a, r = m.r * su * .6;
-    if (m.at < .4) { const t = m.at / .4, e = t * t; x = x0 + (G.stack.in - x0) * e; y = y0 + (top - 14 - y0) * e; a = .3 * Math.min(1, t * 3); }
-    else if (m.at < .55) { const t = (m.at - .4) / .15; x = G.stack.in + (G.stack.x - G.stack.in) * Math.min(1, t * 1.6); y = top - 14 + (G.stack.y - top + 14) * t; a = .34; r *= .5; }
+    if (m.at < .4) { const t = m.at / .4, e = t * t; x = x0 + (G.stack.from - x0) * e; y = y0 + (top - su * .4 - y0) * e; a = .3 * Math.min(1, t * 3); }
+    else if (m.at < .55) { const t = (m.at - .4) / .15; x = G.stack.from + (G.stack.x - G.stack.from) * Math.min(1, t / .4); y = top - su * .4 + (G.stack.y - top + su * .4) * Math.max(0, (t - .4) / .6); a = .34; r *= .5; }
     else { const t = (m.at - .55) / .45; x = G.stack.x + t * t * su * 1.5 + m.w * su * .5 * t; y = G.stack.y - t * (G.stack.y + 26); a = .5 * (1 - t); r = su * (.22 + t * .85); }
     puff(S.smoke, x, y, r, r, a * (.45 + .55 * level));
   }
@@ -279,7 +300,6 @@ function texts() {
   $("clock").textContent = hm(sim.now);
   $("next").innerHTML = run ? `Ra ${no(next)} sau <b>${mmss(left)}</b><small>(${hm(sim.now + left)})</small>` : "";
   $("stopbar").textContent = `⏸ Dừng ${mmss(sim.now - sim.stopAt)} · Hư máy · MCC-2 Máy cán crep 2 · kế tiếp ${no(next)}`;
-  svg.querySelector("#arrow").setAttribute("stroke", run ? "#4ade80" : empty ? "#475569" : "#ef4444");
   const bin = (k) => `<svg viewBox="0 0 100 44" preserveAspectRatio="none"><path d="M8 2V37q0 5 6 5H86q6 0 6-5V2" fill="#0b1220" stroke="${k === next ? "#4ade80" : isGateBox(k) ? "#ef4444" : "#94a3b8"}" stroke-width="3" vector-effect="non-scaling-stroke"/><rect x="11" y="13" width="78" height="27" fill="${rubber((k - .5 - sim.p) / G.s)}"/><path d="M50 4V42" stroke="#94a3b8" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
   $("five").innerHTML = empty ? "" : [-2, -1, 0, 1, 2].map((d) => { const k = next + d, l = inBox(k); return `<button class="big${d === 0 ? " next" : d < 0 ? " out" : ""}" data-k="${k}"><div class="n">${no(k)}</div><div class="g">${d < 0 ? `ra ${hm(exitAt(k))}` : d === 0 ? (run ? mmss(left) : "đang dừng") : run ? hm(exitAt(k)) : "—"}</div>${bin(k)}${l.length ? l.map((x) => `<div class="l">${x.lo}·${x.k} ${x.n}b</div>`).join("") : '<div class="l" style="color:#fbbf24">chưa quét kiện</div>'}${l.length < 2 ? '<div class="l">&nbsp;</div>' : ""}</button>`; }).join("");
   const wait = kiens.filter((x) => lastBox(x) > sim.p).slice(0, 5), gates = kiens.filter((x) => gatePending(x));

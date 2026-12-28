@@ -411,7 +411,9 @@ type TxRow = {
   lots: { factory_id: string; ma_lo: string; loai_csr: string; boc: string | null; tham: string | null; trang_thai: string | null };
 };
 
-/** Thông tin đầy đủ 1 kiện trên màn lò (đang ở lò hoặc đã gửi) để xem / sửa. */
+const ONLY_SCANNER = "Chỉ xem: người quét kiện, Giám đốc / Phó giám đốc nhà máy hoặc quản trị viên mới sửa được.";
+
+/** Thông tin đầy đủ 1 kiện trên màn lò (đang ở lò hoặc đã gửi) để xem / sửa. Quyền khớp RPC 20261286. */
 async function readKien(fid: string, userId: string, isAdmin: boolean, id: string): Promise<DryerKienDetail & { txId: string | null; ca: string }> {
   if (!UUID_RE.test(id)) throw new Error("Yêu cầu không hợp lệ.");
   const db = getSupabaseAdmin();
@@ -426,10 +428,12 @@ async function readKien(fid: string, userId: string, isAdmin: boolean, id: strin
     db.from("product_confirm_drafts").select(`${DRAFT_COLS}, nap, chi_thi, tham, ghi_chu_quet, ngan_id`).eq("factory_id", fid).eq("id", id).maybeSingle(),
     db.from("dryer_kiens").select("kien, transaction_id").eq("factory_id", fid).eq("id", id).maybeSingle(),
   ]);
+  const isDirector = async () => !!check(await db.rpc("product_is_plant_director", { p_factory_id: fid, p_user_id: userId }));
   const d = check(dR) as (DraftRow & { nap: string | null; chi_thi: string | null; tham: string | null; ghi_chu_quet: string | null; ngan_id: string | null }) | null;
   if (d) {
     const col = `kien_${d.kien.toLowerCase()}`;
-    const [grade, others, txs] = await Promise.all([
+    const [may, grade, others, txs] = await Promise.all([
+      isAdmin || d.created_by === userId || isDirector(),
       loadGradeConfigServer(fid),
       db.from("product_confirm_drafts").select("so_banh").eq("factory_id", fid).eq("ma_lo", d.ma_lo).eq("loai_csr", d.loai_csr).eq("kien", d.kien).neq("id", id),
       db.from("lot_transactions").select(`${col}, lots!inner(factory_id, ma_lo, loai_csr)`).eq("lots.factory_id", fid).eq("lots.ma_lo", d.ma_lo).eq("lots.loai_csr", d.loai_csr),
@@ -437,7 +441,7 @@ async function readKien(fid: string, userId: string, isAdmin: boolean, id: strin
     const used = (check(others) as { so_banh: number }[]).reduce((n, x) => n + Number(x.so_banh || 0), 0)
       + (check(txs) as unknown as Row[]).reduce((n, x) => n + Number(x[col] || 0), 0);
     return {
-      id, txId: null, ca: d.ca, maLo: d.ma_lo, kien: d.kien, csr: d.loai_csr, sent: false, locked: null, ...(await names(d.created_by, d.ngan_id)),
+      id, txId: null, ca: d.ca, maLo: d.ma_lo, kien: d.kien, csr: d.loai_csr, sent: false, locked: may ? null : ONLY_SCANNER, ...(await names(d.created_by, d.ngan_id)),
       maxBanh: Math.max(1, getLoaiBanhConfig(d.loai_csr, Number(d.loai_banh), grade).max_per_kien - used),
       banh: Number(d.so_banh), boc: d.boc ?? "", pallet: d.pallet ?? [], nap: d.nap, chiThi: d.chi_thi ?? "", tham: d.tham ?? "", ghiChuQuet: d.ghi_chu_quet ?? "",
     };
@@ -449,15 +453,19 @@ async function readKien(fid: string, userId: string, isAdmin: boolean, id: strin
       .eq("id", k.transaction_id).eq("lots.factory_id", fid).maybeSingle()) as unknown as TxRow | null
     : null;
   if (!k || !x) throw new Error("Không còn kiện này ở lò.");
-  const [director, lock] = await Promise.all([
-    isAdmin || x.created_by === userId ? true : db.rpc("product_is_plant_director", { p_factory_id: fid, p_user_id: userId }).then((r) => !!check(r)),
+  const [boss, closed, lock] = await Promise.all([
+    isAdmin || isDirector(),
+    db.from("dryer_shifts").select("id").eq("factory_id", fid).eq("ngay_sx", x.ngay_nhap).eq("ca", x.ca).limit(1),
     db.from("product_shift_locks").select("id").eq("factory_id", fid).eq("ngay_sx", x.ngay_nhap).eq("ca", x.ca).eq("is_active", true).limit(1),
   ]);
   const banh = Number(x.so_banh);
   return {
     id, txId: x.id, ca: x.ca, maLo: x.lots.ma_lo, kien: k.kien, csr: x.lots.loai_csr, sent: true, maxBanh: banh, ...(await names(x.created_by, x.ngan_id)),
-    locked: !director ? "Kiện đã gửi: người quét, Giám đốc / Phó giám đốc nhà máy hoặc quản trị viên mới sửa được."
-      : !isAdmin && (check(lock) as unknown[]).length ? "Ca đã được phê duyệt." : null,
+    locked: isAdmin ? null
+      : (check(lock) as unknown[]).length ? "Ca đã được phê duyệt — quản trị viên mới sửa được."
+        : boss ? null
+          : x.created_by !== userId ? ONLY_SCANNER
+            : (check(closed) as unknown[]).length ? "Ca đã kết thúc — Giám đốc / Phó giám đốc nhà máy hoặc quản trị viên mới sửa được." : null,
     banh, boc: x.boc ?? x.lots.boc ?? "", pallet: x.pallet ?? [], nap: parseNapMap(x.nap)[k.kien.toLowerCase() as "a"] ?? null,
     chiThi: x.chi_thi ?? "", tham: x.lots.tham ?? "", ghiChuQuet: x.ghi_chu_quet ?? "",
   };

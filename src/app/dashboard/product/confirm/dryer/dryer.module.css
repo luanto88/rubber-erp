@@ -10,14 +10,15 @@
   .top { display:flex; align-items:center; gap:5px; margin-bottom:8px; min-width:0; }
   .pill { display:inline-flex; align-items:center; gap:3px; height:32px; padding:0 8px; border-radius:999px;
     background:#fff; border:1px solid var(--line); font-weight:600; font-size:12.5px; white-space:nowrap; flex:0 0 auto; }
-  .pill.fire { background:var(--amber-bg); border-color:#fdba74; color:#9a3412; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; display:inline-block; line-height:30px; }
+  .pill.fire { background:var(--amber-bg); border-color:#fdba74; color:#9a3412; flex:0 1 auto; min-width:0; }
+  .pill.fire span { min-width:0; overflow:hidden; text-overflow:ellipsis; line-height:1.5; }
   .top .sp { flex:1; min-width:0; }
   .clock { font-weight:600; font-size:13.5px; white-space:nowrap; flex:0 0 auto; }
   .ib { flex:0 0 auto; width:32px; height:32px; border-radius:10px; background:#fff; border:1px solid var(--line); font-size:13px; font-weight:600; }
   @media (max-width: 390px) {
     .top { gap:4px; }
     .pill { font-size:12px; padding:0 7px; height:30px; }
-    .pill.fire { line-height:28px; padding:0 6px; }
+    .pill.fire { padding:0 6px; }
     .clock { font-size:12.5px; }
     .ib { width:30px; height:30px; font-size:12px; }
   }
@@ -261,7 +262,6 @@
 .warnline.info { background:#f0f9ff; border-color:#bae6fd; color:#075985; font-weight:500; }
 .sbody .warnline { margin-top:10px; } .sbody > .warnline:first-child { margin-top:0; }
 /* Màn chính */
-.pill svg { vertical-align:-2px; }
 .capd { font-size:12px; font-weight:600; color:#cbd5e1; white-space:nowrap; }
 .flow .arw { flex:1; text-align:center; color:#4ade80; opacity:.8; } .stopped .flow .arw { color:#ef4444; }
 .heldBtn, .waitCard { display:flex; align-items:center; gap:10px; width:100%; margin-top:8px; border-radius:12px; padding:10px 12px; background:#fffbeb; border:1px solid #fcd34d; color:#92400e; font-weight:600; font-size:14px; text-align:left; }

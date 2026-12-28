@@ -290,7 +290,7 @@ Lịch sử ca (tài khoản thường) báo lỗi. Mọi `CREATE OR REPLACE dry
 trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí quạt, buồng T1 / T2, ống khói nằm trong bảng `GEO` (đo từ `lo_say.png`); chiều cao vẽ phóng đại so với bản vẽ.
 Đã đo trên Edge: 30 hình/giây, 1–2 ms mỗi hình ở 1366 và 1920 px, không cuộn ngang; dưới 1024 px hiện câu mời mở màn điện thoại.
 
-## 3j. Bước 9 — sửa sau test localhost 2026-12-28 (ĐÃ CODE, chờ chạy `20261285_dryer_edit_kien.sql` + test tay)
+## 3j. Bước 9 — sửa sau test localhost 2026-12-28 (20261285 ĐÃ CHẠY, test ĐẠT)
 - **1 lối vào lò**: bỏ nút "Mở Lò sấy" trong thẻ kiện chờ; còn nút "Lò sấy" ở Hub.
 - **Giao diện** cùng ngôn ngữ với màn quét QR: thẻ xanh cho Số bành, nhãn nhỏ xám có biểu tượng lucide (bỏ emoji), ô viền xanh nhạt, bớt in đậm (600 / 700),
   thanh chia bành mảnh màu nhạt, giờ vào / ra + ca phả + KL/vỉ gom lên dưới tiêu đề, 3 mục kiểm tra chung 1 thẻ.
@@ -299,7 +299,7 @@ trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí qu�
 - **KT thiết bị**: nút Lưu + nhắc "Chưa lưu" khi đóng lúc đang sửa.
 - **Thùng đã chỉnh** (số bành, kiện, kiểm tra, bù giờ, lô khác): viền + nền vàng nhạt ở hình lò và chip (`DryerState.edited`).
 - **Sửa thông tin kiện ngay trên màn lò** (`dryer/kien-sheet.tsx`, chạm tên kiện): bành, bọc, pallet, nắp, chỉ thị, thảm, ghi chú; ngăn chỉ xem.
-  Kiện đang ở lò: ai vận hành lò cũng sửa được, cả số bành (xếp lại thùng ngay) — RPC `dryer_edit_kien` (20261285: sửa nháp rồi gọi `dryer_commit`, trọn 1 giao dịch).
+  Kiện đang ở lò (quyền sửa: xem 3k) sửa được mọi thông tin, cả số bành (xếp lại thùng ngay) — RPC `dryer_edit_kien` (20261285: sửa nháp rồi gọi `dryer_commit`, trọn 1 giao dịch).
   Bọc / thảm lan cả lô; lô đã có kiện gửi thì chỉ người quét, Giám đốc / Phó giám đốc nhà máy, admin. Kiện đã gửi: số bành khoá, quyền như 1.5. Cần mạng.
 - **Giao ca có khoảng nghỉ**: Kết thúc ca có bước 4 "Lò trong lúc giao ca": Vẫn chạy | Dừng chờ ca sau. Sau đó lò ở trạng thái CHỜ NHẬN (`DryerState.wait`): chưa nhận thì chỉ
   dừng / chạy tiếp được, mọi thao tác khác bị chặn (`ops.ts` `WHILE_WAITING`). Ca sau bấm "Nhận ca" (`receiveShift`): đổi được ca nhận khi chưa có kiện; khai lò
@@ -321,13 +321,35 @@ trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí qu�
 | 9 | Kết thúc ca B → "Vẫn chạy", chờ ra 1–2 thùng → Nhận ca | Báo số thùng đã ra lúc chờ; các thùng đó tính cho ca nhận, đòi quét kiện |
 | 10 | Như 9 nhưng khi nhận chọn "Dừng từ thùng #01" | Số thùng đã ra lùi lại đúng thùng đó |
 
+## 3k. Bước 10 — quyền sửa kiện, viên nhiệt độ, đăng xuất, bản mẫu máy tính (2026-12-28, chờ chạy `20261286_dryer_kien_edit_rights.sql` + test tay)
+- Quyền sửa thông tin kiện (đang ở lò lẫn đã gửi, màn lò lẫn Lịch sử ca): người quét kiện tới khi KẾT THÚC CA; Giám đốc / Phó giám đốc nhà máy tới khi
+  PHÊ DUYỆT CA; quản trị viên cả sau phê duyệt; người khác chỉ xem. Đổi bọc / thảm (cả lô) hoặc pallet (cả kiện) mà chạm kiện của ca đã kết thúc thì xét
+  theo ca đó. "Kết thúc ca" = có dòng `dryer_shifts` (`dryer_shift_is_closed`). Chỉnh bành theo thùng, KT thiết bị, dừng / chạy, bù giờ không đổi.
+- Viên nhiệt độ cạnh Ca không còn bị cắt; nút phụ "Nhận ca, lò vẫn dừng".
+- Đăng xuất treo 8 giây: hàm nghe `onAuthStateChange` ở `dashboard/layout.tsx` gọi lại getSession trong lúc signOut giữ khoá ⇒ chờ nhau. Nay hàm nghe trả về
+  ngay (`setTimeout 0`), `isSigningOut()` trong `src/lib/auth.ts`, chờ tối đa 3 giây khi mạng chậm.
+- Bản mẫu máy tính theo `cung_cap_dl/lo_say_realtime.png`: 4 vách ngăn, motor các quạt, quạt T1 / T2 ngang trục motor (giữ cỡ), bỏ mũi tên xanh, chữ Inter,
+  khí nóng / mát / khói theo từng khoang. CHỜ DUYỆT rồi mới viết vào app.
+- Đã kiểm: tsc, eslint, engine; PGlite (20261286 chạy 2 lần + ma trận quyền); supabase-js thật với mạng giả (bản cũ treo, bản mới xong ngay); Edge 360–670 px.
+- Nhánh đẩy lên origin để Vercel dựng Preview, CHƯA gộp `main` (production giữ `65654f6`; nhánh chưa có commit đó).
+
+| # | Test tay | Mong đợi |
+|---|---|---|
+| 1 | Công nhân 2 chạm tên kiện do công nhân 1 quét | Chỉ xem, có dòng nêu ai sửa được |
+| 2 | Công nhân 1 sửa kiện mình quét (đang ở lò và đã gửi) khi ca đang chạy | Lưu được |
+| 3 | Kết thúc ca A → công nhân 1 mở kiện ca A ở Lịch sử ca | Không còn nút Sửa |
+| 4 | Giám đốc / Phó giám đốc nhà máy sửa kiện đó; rồi phê duyệt ca và thử lại | Trước phê duyệt sửa được, sau thì không; quản trị viên vẫn sửa được |
+| 5 | Lô vắt 2 ca: người quét ca B đổi bọc | Bị từ chối, nêu ca A đã kết thúc |
+| 6 | Đăng xuất từ màn quét | Về /login ngay, console không còn "hết thời gian chờ" |
+| 7 | Nhìn viên nhiệt độ cạnh Ca A, đổi KM | 1 dòng, không bị cắt |
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
-Thứ tự: test 3j, duyệt bản mẫu màn máy tính → gộp `main` (production chạy 20261280 → 20261285 TRƯỚC deploy) → Phần 2 mẫu nóng quét tem (migration đổi số thành 20261286) →
+Thứ tự: test 3k, duyệt bản mẫu màn máy tính → gộp `main` khi người dùng yêu cầu (production chạy 20261280 → 20261286 TRƯỚC deploy) → Phần 2 mẫu nóng quét tem (migration đổi số thành 20261286) →
 Phần 3 bước b màn máy tính thật → Phần 4 Mủ nước.
 Còn: người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch, thêm phần nhận ca + thông tin kiện); màn Cài đặt cho `dryer_line_configs`; cột Tình trạng NL / cốm.
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`. Nhánh `feature/f05-lo-say`, đã chạy 20261285. Kết quả test 3j: [ghi vào]. Góp ý
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`. Nhánh `feature/f05-lo-say`, đã chạy 20261286. Kết quả test 3k: [ghi vào]. Góp ý
 > bản mẫu màn máy tính: [ghi vào]. Sửa lỗi test trước; tôi xác nhận đạt thì gộp `main`, rồi làm Phần 2 (mẫu nóng quét tem). Không `npm run build`.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)

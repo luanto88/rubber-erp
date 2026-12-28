@@ -272,18 +272,28 @@ export async function forceRefreshAuthSession() {
 // signOut() cũng đi qua cùng client Supabase (và có thể cùng Web Lock) như refreshSession() —
 // bọc timeout tương tự để không lặp lại đúng kiểu treo vô thời hạn khi phiên đăng nhập đã hỏng.
 // Dọn sạch storage cục bộ (clearLegacySession/clearSupabaseBrowserSession) không phụ thuộc mạng
-// nên luôn chạy được trong `finally`, đảm bảo hàm này luôn kết thúc trong khoảng AUTH_OP_TIMEOUT_MS
+// nên luôn chạy được trong `finally`, đảm bảo hàm này luôn kết thúc trong khoảng SIGN_OUT_TIMEOUT_MS
 // dù supabase.auth.signOut() có treo hay không.
+//
+// Bug 2026-12-28: signOut() giữ khoá phiên và ĐỢI mọi hàm nghe onAuthStateChange chạy xong; hàm nghe nào gọi lại
+// getSession()/refreshSession() sẽ chờ đúng khoá đó ⇒ hai bên chờ nhau tới hết giờ. Vì vậy hàm nghe phải trả về ngay
+// (xem dashboard/layout.tsx) và dùng isSigningOut() để biết đây là đăng xuất chủ động.
+const SIGN_OUT_TIMEOUT_MS = 3_000
+let signingOut = 0
+export const isSigningOut = () => signingOut > 0
+
 export async function signOutEverywhere() {
   clearLegacySession()
+  signingOut++
   try {
-    await withTimeout(supabase.auth.signOut(), AUTH_OP_TIMEOUT_MS, "signOut()")
+    await withTimeout(supabase.auth.signOut(), SIGN_OUT_TIMEOUT_MS, "signOut()")
   } catch (error) {
     console.error(
       `signOutEverywhere: signOut() thất bại hoặc hết thời gian chờ — ${error instanceof Error ? error.message : error}`,
     )
   } finally {
     clearSupabaseBrowserSession()
+    signingOut--
   }
 }
 

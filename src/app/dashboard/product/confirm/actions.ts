@@ -1388,6 +1388,14 @@ async function loadOvenTransactionIds(txIds: string[]): Promise<Set<string>> {
   );
 }
 
+/** Ca đã bấm Kết thúc ca ở màn Lò sấy (chỉ có ở Mủ tạp). */
+async function isOvenShiftClosed(factoryId: string, ngaySx: string, ca: string): Promise<boolean> {
+  const { data, error } = await getSupabaseAdmin().from("dryer_shifts").select("id")
+    .eq("factory_id", factoryId).eq("ngay_sx", ngaySx).eq("ca", ca).limit(1);
+  if (error) throw new Error(error.message);
+  return data.length > 0;
+}
+
 /** Giám đốc / Phó giám đốc nhà máy (không gồm Tổng giám đốc) — migration 20261284. */
 async function isPlantDirector(factoryId: string, userId: string): Promise<boolean> {
   const { data, error } = await getSupabaseAdmin().rpc("product_is_plant_director", { p_factory_id: factoryId, p_user_id: userId });
@@ -1404,10 +1412,11 @@ export async function loadShiftHistory(
   // P1: quyền sửa / xoá tính từ chủ token, không tin cờ isAdmin trình duyệt gửi.
   const { isAdmin, userId } = await resolveProductActor(accessToken, factoryId);
   const rows = await loadShiftTransactions(factoryId, ngaySx, ca);
-  const [nameMap, ovenTxIds, isDirector] = await Promise.all([
+  const [nameMap, ovenTxIds, isDirector, ovenClosed] = await Promise.all([
     resolveProfileNames(rows.map((r) => r.created_by || "")),
     loadOvenTransactionIds(rows.map((r) => r.id)),
     isAdmin ? false : isPlantDirector(factoryId, userId),
+    isAdmin ? false : isOvenShiftClosed(factoryId, ngaySx, ca),
   ]);
 
   // "Khóa ca sản xuất" — scope của hàm này luôn đúng 1 (ngaySx, ca), chỉ cần 1 query duy nhất
@@ -1453,8 +1462,8 @@ export async function loadShiftHistory(
         return Number(row[key] || 0) > 0;
       }).join("");
       const lotStatus = normalizeLotStatus(lotInfo?.trang_thai);
-      // GĐ4: giao dịch ĐÃ GỬI chỉ admin sửa/xóa. Riêng kiện qua lò sấy (tự gửi, không có lúc xem lại nháp): người quét,
-      // Giám đốc / Phó giám đốc nhà máy sửa được thông tin kiện, trừ số bành / ngăn / ngày, tới khi ca được phê duyệt.
+      // GĐ4: giao dịch ĐÃ GỬI chỉ admin sửa/xóa. Riêng kiện qua lò sấy (tự gửi, không có lúc xem lại nháp): người quét sửa
+      // tới khi kết thúc ca, Giám đốc / Phó giám đốc nhà máy tới khi ca được phê duyệt — trừ số bành / ngăn / ngày.
       // Cờ này chỉ để hiện nút — server (editShiftHistoryEntry/deleteShiftHistoryEntry) tự xác
       // thực token và kiểm lại.
       const canDelete = isAdmin && !isShiftLocked && lotStatus === "Dở dang";
@@ -1462,7 +1471,7 @@ export async function loadShiftHistory(
         !isShiftLocked &&
         (isAdmin
           ? !(lotStatus === "Xuất hàng" && lotIdsWithQc.has(row.lot_id))
-          : ovenTxIds.has(row.id) && (row.created_by === userId || isDirector) && lotStatus !== "Xuất hàng");
+          : ovenTxIds.has(row.id) && ((row.created_by === userId && !ovenClosed) || isDirector) && lotStatus !== "Xuất hàng");
       const maLo = lotInfo?.ma_lo || "";
       const num = Number(maLo.match(/^(\d+)/)?.[1] || 0);
       return {

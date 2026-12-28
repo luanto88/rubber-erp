@@ -2,6 +2,7 @@
 
 import Image from "next/image"
 import { useCallback, useEffect, useRef, useState } from "react"
+import type { AuthChangeEvent, Session } from "@supabase/supabase-js"
 import { usePathname, useRouter } from "next/navigation"
 import {
   Activity,
@@ -42,6 +43,7 @@ import {
   isAuthSessionError,
   isBrowserOffline,
   readCachedSessionUser,
+  isSigningOut,
   signOutEverywhere,
   type AppRole,
   type SessionUser,
@@ -438,9 +440,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       if (alive) setSlowNetwork(true)
     }, 15_000)
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
+    const handleAuthEvent = async (event: AuthChangeEvent, session: Session | null) => {
       // Chỉ xử lý SIGNED_IN / SIGNED_OUT — bỏ qua TOKEN_REFRESHED để tránh vòng lặp
       if (event === "SIGNED_OUT" || !session?.user) {
         // Bỏ qua nếu đang logout thủ công — handleLogout sẽ navigate
@@ -476,6 +476,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           await syncSession(resolveUnauthenticatedRedirect(), true)
         }
       }
+    }
+
+    // Supabase giữ khoá phiên và ĐỢI hàm nghe này xong mới nhả: xử lý (có gọi getSession/refresh) phải chạy SAU khi hàm
+    // nghe đã trả về, nếu không đăng xuất treo tới hết giờ. Đăng xuất chủ động ⇒ nơi gọi tự chuyển trang, bỏ qua ở đây.
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (isSigningOut() && !session) return
+      window.setTimeout(() => {
+        if (alive) void handleAuthEvent(event, session)
+      }, 0)
     })
 
     // Interval: lightweight — chỉ verify token, không fetch DB
