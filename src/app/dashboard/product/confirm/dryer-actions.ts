@@ -4,6 +4,7 @@
 // Không tin client: thao tác gửi lên chỉ là "ý định" (DryerOp), máy chủ tự tính lại trên dữ liệu mới nhất.
 
 import { randomUUID } from "node:crypto";
+import { after } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { assertProductAccess, assertProductAdmin, PRODUCT_CREATE_PERMISSIONS, resolveProductActor } from "@/app/dashboard/product/confirm/report-access";
 import { submitDraftsAs } from "@/app/dashboard/product/confirm/draft-submit";
@@ -20,6 +21,8 @@ import { buildCommit, type DryerEventKind, type DryerSnapshot } from "@/lib/drye
 import { DRYER_LINE as DAY_CHUYEN, msOf as ms, toBoxQcs, toDryerConfig, toDryerKien, toDryerMode, type DryerMode } from "@/lib/dryer/config";
 import { canOperate, canStop, denyCa, denyOp, type DryerAccess } from "@/lib/dryer/access";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
+import { loadBoxSamples, syncSamples } from "@/lib/dryer/sample-server";
+import type { BoxSample } from "@/lib/dryer/sample-plan";
 import {
   autoSend, canCancelShift, checkStart, kienState, leftInOven, lotKey, startEmptyState, startState, stripYear,
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerLeft, type DryerState,
@@ -59,6 +62,8 @@ export type DryerData = {
     qc: Record<number, BoxQc>;
     gates: DryerGate[];
     sendErrors: Record<string, string>;
+    /** Mẫu nóng Po / Mo của các thùng gần đây. Bản lưu cũ trên máy không có. */
+    samples?: BoxSample[];
   };
 };
 
@@ -122,11 +127,12 @@ async function load(fid: string, userId: string): Promise<Ctx> {
     const st = ses.state;
     const keepFrom = Math.min(st.shiftIdx, ...st.closed.map((s) => s.shiftIdx));
     const since = (ms(await lastShiftEnd(ses.id)) ?? ms(ses.opened_at)!) - EARLY_SCAN_MS;
-    const [kR, qR, gR, inR] = await Promise.all([
+    const [kR, qR, gR, inR, samples] = await Promise.all([
       db.from("dryer_kiens").select("*").eq("session_id", ses.id).gte("shift_idx", keepFrom).order("thu_tu").limit(1000),
       db.from("dryer_box_qc").select("*").eq("session_id", ses.id).gt("box", st.originBox).limit(1000),
       db.from("dryer_gates").select("data").eq("session_id", ses.id).gte("shift_idx", st.shiftIdx - 1).order("checked_at").limit(500),
       db.from("product_confirm_drafts").select(DRAFT_COLS).eq("dryer_session_id", ses.id).limit(500),
+      loadBoxSamples(db, ses.id, st.base - cfg.soThung),
     ]);
     const inOven = check(inR) as DraftRow[];
     for (const d of [...inOven, ...free.filter((x) => ms(x.created_at)! >= since)]) drafts.set(d.id, d);
@@ -149,6 +155,7 @@ async function load(fid: string, userId: string): Promise<Ctx> {
       qc: toBoxQcs(check(qR) as Row[]),
       gates: (check(gR) as { data: DryerGate }[]).map((g) => g.data),
       sendErrors: {},
+      samples,
     };
     // Chỉ giữ lô đang có mặt cho gọn; kiện mới vào lò thì attachScanned tra lại lần KT cũ
     const here = new Set(session.kiens.map((k) => k.key));
@@ -309,12 +316,19 @@ async function settle(ctx: Ctx): Promise<void> {
   await sendReady(ctx, Date.now());
 }
 
+/** Lò vừa đổi (quét, đổi thùng, chốt ca…) ⇒ tính lại thùng của mẫu nóng, sau khi đã trả lời trực ca. Lỗi không ảnh hưởng lò. */
+function refreshSamples(fid: string): void {
+  after(() => syncSamples(getSupabaseAdmin(), fid).then(() => undefined, (e) => console.warn("[mẫu nóng] không đồng bộ được số thùng:", e)));
+}
+
 /** Người khác ghi xen vào ⇒ tải lại, tính lại. */
 async function withRetry(fid: string, userId: string, fn: (ctx: Ctx) => Promise<void>): Promise<DryerData> {
   for (let i = 0; ; i++) {
     const ctx = await load(fid, userId);
+    const version = ctx.version;
     try {
       await fn(ctx);
+      if (ctx.version !== version) refreshSamples(fid);
       return { ...ctx.data, loose: ctx.data.loose.filter((x) => !ctx.drafts.get(x.id)?.dryer_session_id), serverNow: Date.now() };
     } catch (e) {
       if (!(e instanceof VersionError) || i >= 3) throw e;
@@ -576,6 +590,7 @@ export async function cancelDryer(
         p_session_id: s.id, p_version: version, p_actor: uid, p_client_id: p.clientId, p_client_at: new Date(p.clientAt).toISOString(),
       });
       if (error) throw error.message.includes("DRYER_VERSION") ? new VersionError(error.message) : new Error(error.message);
+      refreshSamples(factoryId);
     }
     return (await load(factoryId, uid)).data;
   });

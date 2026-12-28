@@ -52,6 +52,7 @@
     background:radial-gradient(circle at 30% 30%,rgba(255,255,255,.12) 0 2px,transparent 3px) 0 0/9px 9px, linear-gradient(#a16207,#713f12); }
   .car em { position:absolute; left:50%; bottom:6px; transform:translateX(-50%); font-style:normal; font-size:10px; font-weight:600;
     color:#fff; background:rgba(0,0,0,.45); border-radius:6px; padding:1px 5px; white-space:nowrap; }
+  .car .pm { position:absolute; left:50%; top:5px; transform:translateX(-50%); font-size:11px; line-height:16px; font-weight:700; color:#083344; background:#67e8f9; border-radius:6px; padding:0 5px; white-space:nowrap; }
   .car .axle { display:flex; justify-content:space-around; height:20px; margin-top:-6px; }
   .car .axle i { width:20px; height:20px; border-radius:50%; border:3px solid #d1d5db; will-change:transform;
     background:linear-gradient(transparent 44%,#9ca3af 44% 56%,transparent 56%),linear-gradient(90deg,transparent 44%,#9ca3af 44% 56%,transparent 56%),#111827; }
@@ -267,6 +268,11 @@
 .heldBtn, .waitCard { display:flex; align-items:center; gap:10px; width:100%; margin-top:8px; border-radius:12px; padding:10px 12px; background:#fffbeb; border:1px solid #fcd34d; color:#92400e; font-weight:600; font-size:14px; text-align:left; }
 .waitCard b { display:block; font-weight:700; font-size:15px; } .waitCard div > span { font-weight:500; font-size:13px; }
 .looseBtn { display:flex; align-items:center; gap:7px; width:100%; min-height:42px; margin-top:8px; padding:8px 12px; border-radius:12px; border:1px solid #fed7aa; background:var(--amber-bg); color:#9a3412; font-weight:600; font-size:14px; text-align:left; } .looseBtn svg:last-child { margin-left:auto; }
+/* Mẫu nóng Po / Mo */
+.smp { display:flex; align-items:center; gap:8px; width:100%; min-height:42px; margin-top:8px; padding:7px 12px; border-radius:12px; border:1px solid #a5f3fc; background:#ecfeff; color:#155e75; font-size:13.5px; font-weight:600; text-align:left; }
+.smp > svg { flex:0 0 auto; } .smp > svg:last-child { margin-left:auto; } .smp span { min-width:0; line-height:1.4; } .smp b { font-weight:700; white-space:nowrap; }
+.smpRow { display:flex; align-items:baseline; justify-content:space-between; gap:10px; width:100%; padding:10px 2px; border-bottom:1px solid var(--line); text-align:left; font-size:14.5px; }
+.smpRow:last-child { border-bottom:0; } .smpRow b { font-weight:600; } .smpRow small { display:block; font-size:12px; color:var(--mute); font-weight:500; } .smpRow > span:last-child { font-weight:700; white-space:nowrap; }
 .qh { display:flex; align-items:center; justify-content:space-between; margin:16px 2px 8px; font-size:13px; font-weight:600; color:var(--mute); } .qh span { display:inline-flex; align-items:center; gap:5px; }
 .empty-q { display:flex; justify-content:center; padding:20px 0; color:#94a3b8; }
 .kien { background:#fff; border:1px solid var(--line); border-radius:16px; padding:8px 12px 12px; margin-bottom:8px; box-shadow:0 1px 2px rgba(15,23,42,.04); }

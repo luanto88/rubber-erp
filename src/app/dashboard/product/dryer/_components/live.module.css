@@ -52,6 +52,8 @@
 .svg :global(.car .wh) { fill: #0b1220; stroke: #cbd5e1; stroke-width: 2; }
 .svg :global(.car.out) { opacity: 0.75; }
 .svg :global(.car.void) { opacity: 0.45; cursor: default; }
+.svg :global(.car .smp) { fill: #67e8f9; display: none; }
+.svg :global(.car.sampled .smp) { display: inline; }
 .svg :global(.car.void .rub) { display: none; }
 .svg :global(.car.bad .bin) { stroke: #a78bfa; stroke-width: 3; }
 .svg :global(.car.next .bin) { stroke: var(--go); stroke-width: 3; }
@@ -67,7 +69,10 @@
 .foot section + section { border-left: 1px solid var(--line); }
 .foot h2 { font-size: 13px; font-weight: 600; color: var(--mute); margin-bottom: 9px; }
 .five { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
-.big { text-align: center; padding: 8px 4px 9px; border-radius: 10px; background: #0d1626; border: 2px solid transparent; min-width: 0; }
+.pm { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); white-space: nowrap; background: #67e8f9; color: #083344; border-radius: 6px; padding: 1px 6px; font-size: 12px; font-weight: 700; }
+.smp { margin-left: 14px; color: #a5f3fc; }
+.smp b { color: #67e8f9; }
+.big { position: relative; text-align: center; padding: 8px 4px 9px; border-radius: 10px; background: #0d1626; border: 2px solid transparent; min-width: 0; }
 .big:not(:disabled):hover { border-color: #475569; }
 .big:disabled { opacity: 0.4; cursor: default; }
 .big.gone { background: none; border-color: var(--line); }

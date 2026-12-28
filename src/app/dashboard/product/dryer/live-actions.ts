@@ -7,6 +7,7 @@ import { assertProductAccess } from "@/app/dashboard/product/confirm/report-acce
 import { loadLatestProcessParam } from "@/lib/process-latest";
 import { getFactoryProductionDayISO } from "@/lib/date-utils";
 import { DRYER_LINE, msOf, toBoxQcs, toDryerConfig, toDryerKien, toDryerMode, type DryerMode } from "@/lib/dryer/config";
+import { loadBoxSamples } from "@/lib/dryer/sample-server";
 import type { LiveDay, LiveSession } from "@/lib/dryer/live";
 import type { DryerConfig, DryerGate, DryerState, DryerStop, F05Row } from "@/lib/dryer/pacing";
 
@@ -64,11 +65,12 @@ async function readSession(fid: string, ses: { id: string; state: DryerState; ng
   const db = getSupabaseAdmin();
   const st = ses.state;
   const pinned = new Set(Object.values(st.pins).flat().map((p) => p.id));
-  const [kR, qR, prevR, csrR] = await Promise.all([
+  const [kR, qR, prevR, csrR, samples] = await Promise.all([
     db.from("dryer_kiens").select("*").eq("session_id", ses.id).gte("shift_idx", Math.min(st.shiftIdx, ...st.closed.map((x) => x.shiftIdx))).order("thu_tu").limit(1000),
     db.from("dryer_box_qc").select("*").eq("session_id", ses.id).gt("box", st.originBox).limit(1000),
     db.from("dryer_shifts").select("f05").eq("session_id", ses.id).order("shift_idx", { ascending: false }).limit(1),
     db.from("product_confirm_drafts").select("loai_csr").eq("dryer_session_id", ses.id).eq("dryer_manual", false).order("created_at", { ascending: false }).limit(1),
+    loadBoxSamples(db, ses.id, st.base - 40),
   ]);
   const kiens = (check(kR) as Row[]).map(toDryerKien).filter((k) => k.shiftIdx >= st.shiftIdx || pinned.has(k.id));
   // Chỉ vài thùng cuối của ca trước còn nằm trong khung nhìn
@@ -80,7 +82,7 @@ async function readSession(fid: string, ses: { id: string; state: DryerState; ng
   return {
     csr: (check(csrR) as { loai_csr: string }[])[0]?.loai_csr ?? null,
     session: {
-      id: ses.id, ngaySx: ses.ngay_sx, st, kiens, prev, qc: toBoxQcs(check(qR) as Row[]),
+      id: ses.id, ngaySx: ses.ngay_sx, st, kiens, prev, qc: toBoxQcs(check(qR) as Row[]), samples,
       gates: Object.fromEntries(gates.map((g) => [g.lo_key, g.data])),
     },
   };

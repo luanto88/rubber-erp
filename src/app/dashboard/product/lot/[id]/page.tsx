@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useParams } from "next/navigation"
-import { Boxes, ClipboardList, Download, FileText, FlaskConical, Package, QrCode, Truck, Users, Warehouse } from "lucide-react"
+import { Boxes, ClipboardList, Download, FileText, Flame, FlaskConical, Package, QrCode, Truck, Users, Warehouse } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { getFreshAuthSession, hasPermission, hydrateActiveSession } from "@/lib/auth"
 import { formatStorageDate } from "@/lib/storage-detail"
@@ -32,6 +32,8 @@ import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 import { loadLotShiftStaff, type LotShiftStaffResult } from "./shift-staff-actions"
 import { LotShiftStaffView, LotShiftSummary } from "./_components/lot-shift-staff"
+import { LotSamples } from "./_components/lot-samples"
+import { lotKey } from "@/lib/dryer/pacing"
 
 /**
  * Trang chi tiết lô thành phẩm (rule 29 mục C, 2026-10-18). Chỉ XEM — thêm/sửa/xoá giao dịch,
@@ -84,7 +86,7 @@ type LotRow = {
   lot_transactions: LotTx[] | null
 }
 
-type QcRow = { ngay_kn: string | null; pkn: number | null; dat_hang: string | null; trang_thai: string | null; lan: number | null }
+type QcRow = { ngay_kn: string | null; pkn: number | null; dat_hang: string | null; trang_thai: string | null; lan: number | null; samples: Record<string, unknown> | null }
 type ExportRow = { id: string; ma_don: string | null; ngay: string | null; so_banh: number }
 type NganInfo = { id: string; ten_ngan: string | null; ma_ngan: string | null }
 
@@ -115,7 +117,7 @@ export default function ProductLotDetailPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
-  const [docTab, setDocTab] = useState<"file" | "tx" | "export" | "staff">("file")
+  const [docTab, setDocTab] = useState<"file" | "tx" | "export" | "staff" | "samples">("file")
   // C2b Truy vết: nhân sự các ca đã làm ra lô (phiếu điểm danh ca) — tải sau khi có lô.
   const [shiftStaff, setShiftStaff] = useState<LotShiftStaffResult | null>(null)
   const [shiftStaffLoading, setShiftStaffLoading] = useState(false)
@@ -190,7 +192,7 @@ export default function ProductLotDetailPage() {
           : Promise.resolve({ data: [] as NganInfo[], error: null }),
         supabase
           .from("qc_results")
-          .select("ngay_kn, pkn, dat_hang, trang_thai, lan")
+          .select("ngay_kn, pkn, dat_hang, trang_thai, lan, samples")
           .eq("factory_id", fid)
           .eq("lot_id", row.id)
           .order("lan", { ascending: false })
@@ -471,6 +473,7 @@ export default function ProductLotDetailPage() {
                 { key: "tx", label: "Giao dịch nhập", icon: Boxes, count: txs.length },
                 { key: "export", label: "Xuất hàng", icon: Truck, count: exportsList.length },
                 { key: "staff", label: "Nhân sự ca", icon: Users, count: shiftStaff?.blocks.length ?? 0 },
+                { key: "samples", label: "Mẫu nóng", icon: Flame },
               ]}
             />
             {docTab === "file" ? (
@@ -483,7 +486,9 @@ export default function ProductLotDetailPage() {
                 fileExt="pdf"
                 label={`Lô ${lot.ma_lo} · Bản xem trước PDF`}
               />
-            ) : docTab === "tx" ? txTable : docTab === "export" ? exportTable : (
+            ) : docTab === "tx" ? txTable : docTab === "export" ? exportTable : docTab === "samples" ? (
+              <LotSamples factoryId={lot.factory_id} loKey={lotKey(lot.loai_csr || "", lot.ma_lo)} perKien={cfg.max_per_kien} qcSamples={qc?.samples ?? null} />
+            ) : (
               <LotShiftStaffView
                 data={shiftStaff}
                 loading={shiftStaffLoading}

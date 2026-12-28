@@ -5,8 +5,9 @@ import { useSearchParams } from "next/navigation"
 import Image from "next/image"
 import { Printer, Share2, Download, X, ZoomIn, AlertTriangle } from "lucide-react"
 import { supabase } from "@/lib/supabase"
-import { authBlockReason, getActiveFactoryId, hasPermission, hydrateActiveSession, signOutEverywhere } from "@/lib/auth"
-import type { QuickMeasurementSheet, QuickMeasurementRow } from "../_components/process-types"
+import { authBlockReason, getActiveFactoryId, getFreshAuthSession, hasPermission, hydrateActiveSession, signOutEverywhere } from "@/lib/auth"
+import { sampleParts, type QuickMeasurementSheet, type QuickMeasurementRow } from "../_components/process-types"
+import { syncSampleBoxes } from "../measurements/sample-actions"
 
 type NganInfo = { id: string; ten_ngan: string; ma_ngan: string; loai_nl: string; ngay_bd: string }
 type FactoryInfo = { name: string; address?: string }
@@ -79,6 +80,8 @@ export default function ProcessPrintPage() {
       }
       const fid = await getActiveFactoryId()
       if (!fid) { setError("Không xác định được nhà máy đang đăng nhập."); setLoading(false); return }
+      // Số thùng mới nhất trước khi in; lỗi thì in số đang có
+      await syncSampleBoxes((await getFreshAuthSession())?.access_token ?? null, fid, { sheetId }).catch(() => null)
 
       const { data, error: err } = await supabase
         .from("quick_measurements")
@@ -326,7 +329,7 @@ export default function ProcessPrintPage() {
                   const ngan = row.ngan_id ? ngans[row.ngan_id] : null
                   const ctLabel = [
                     row.chi_tieu.join(", "),
-                    [row.thung, row.lo, row.mau].filter(Boolean).join("/"),
+                    sampleParts(row).join("/"),
                   ].filter(Boolean).join(" — ")
 
                   return (
@@ -497,7 +500,7 @@ export default function ProcessPrintPage() {
               const ngan = row.ngan_id ? ngans[row.ngan_id] : null
               const ctLabel = [
                 row.chi_tieu.join(", "),
-                [row.thung, row.lo, row.mau].filter(Boolean).join("/"),
+                sampleParts(row).join("/"),
               ].filter(Boolean).join(" — ")
 
               return (

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ChevronLeft, Maximize, Pause, X } from "lucide-react";
 import { boxLabel, currentDryMs, exitAt, exitedCount, heldKiens, phase, type DryerConfig, type DryerStop } from "@/lib/dryer/pacing";
 import { boxDetail, dayTotals, kienQueue, liveBoxes, lotSegments, type LiveBox, type LivePart, type LiveSession } from "@/lib/dryer/live";
+import { sampleChip, samplesByBox, sampleValues, type BoxSample } from "@/lib/dryer/sample-plan";
 import { dryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import { dec, dur, hm, minutes } from "@/app/dashboard/product/confirm/dryer/ui";
 import { createScene, placeOf, rubberColor, type Scene, type SceneModel } from "./scene";
@@ -36,12 +37,14 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
     () => new Map(session && cfg ? liveBoxes(session, cfg, ex - 2, ex + cfg.soThung + 3).map((b) => [b.box, b]) : []),
     [session, cfg, ex],
   );
+  const samples = useMemo(() => samplesByBox(session?.samples), [session]);
+  const lastSample = session?.samples?.[0];
   // Thùng đang xem đã trôi khỏi màn hình thì tự đóng
   const selected = picked != null && boxes.has(picked) ? picked : null;
   const model = useMemo((): SceneModel | null => cfg ? {
-    mode, soThung: cfg.soThung, t1, t2, exited: ex, selected, boxes, segments: lotSegments([...boxes.values()]),
+    mode, soThung: cfg.soThung, t1, t2, exited: ex, selected, boxes, sampled: new Set(samples.keys()), segments: lotSegments([...boxes.values()]),
     pos: () => (st ? phase(st, clock()) : 0),
-  } : null, [cfg, mode, t1, t2, ex, selected, boxes, st, clock]);
+  } : null, [cfg, mode, t1, t2, ex, selected, boxes, samples, st, clock]);
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setPicked(null); };
@@ -91,16 +94,16 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
               <b>{tipBox.label}</b> · {kindOf(tipBox).join(", ")} · {tipBox.box <= ex ? "đã ra" : "ra"} <b>{open && tipBox.box > ex ? "—" : hm(boxDetail(session!, cfg!, tipBox, now).ra)}</b>{tipBox.bad && " · lỗi kiểm tra chất lượng"}
             </div>
           )}
-          {selected != null && session && cfg && <Side session={session} cfg={cfg} box={boxes.get(selected)!} now={now} stopped={!!open} onClose={() => setPicked(null)} />}
+          {selected != null && session && cfg && <Side session={session} cfg={cfg} box={boxes.get(selected)!} samples={samples.get(selected) ?? []} now={now} stopped={!!open} onClose={() => setPicked(null)} />}
         </Stage>
 
         <div className={s.foot}>
           <section>
-            <h2>Vừa ra và sắp ra</h2>
+            <h2>Vừa ra và sắp ra{st && lastSample && <span className={s.smp}>Mẫu gần nhất: {boxLabel(st, lastSample.box)} · {lastSample.lo}·{lastSample.kien} · mẫu {lastSample.mau} · <b>{sampleValues(lastSample)}</b> · {hm(lastSample.at)}</span>}</h2>
             {session && cfg && st && (
               <div className={s.five}>
                 {[-2, -1, 0, 1, 2].map((d) => (
-                  <BigBox key={d} box={boxes.get(next + d)} d={d} place={placeOf(next + d, phase(st, now), cfg.soThung)}
+                  <BigBox key={d} box={boxes.get(next + d)} sample={samples.get(next + d)?.[0]} d={d} place={placeOf(next + d, phase(st, now), cfg.soThung)}
                     time={d < 0 ? `ra ${hm(boxes.has(next + d) ? boxDetail(session, cfg, boxes.get(next + d)!, now).ra : NaN)}` : open ? (d ? "—" : "đang dừng") : d ? hm(exitAt(st, next + d, now)) : dur(left)}
                     onPick={() => setPicked(next + d)} />
                 ))}
@@ -162,13 +165,14 @@ function Stage({ model, onHover, onPick, children }: {
 }
 
 /** Thẻ thùng phóng to. `d` = cách thùng sắp ra mấy thùng (âm = đã ra). */
-function BigBox({ box, d, place, time, onPick }: { box?: LiveBox; d: number; place: number; time: string; onPick: () => void }) {
+function BigBox({ box, sample, d, place, time, onPick }: { box?: LiveBox; sample?: BoxSample; d: number; place: number; time: string; onPick: () => void }) {
   const lines = !box ? [] : !box.parts.length ? [{ text: "chưa quét kiện", warn: true }]
     : box.parts.map((p) => (p.kind === "held" ? { text: `⟳ ${p.lo}·${p.kien} ${p.banh}b`, warn: true } : { text: partText(p), warn: false }));
   return (
     <button type="button" className={`${s.big} ${d === 0 ? s.now : d < 0 ? s.gone : ""}`} disabled={!box} onClick={onPick}>
       <div className={s.n}>{box?.label ?? "—"}</div>
       <div className={s.g}>{box ? time : ""}</div>
+      {sample && <span className={s.pm} title="Po / Mo mẫu nóng">{sampleChip(sample)}</span>}
       <svg viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden="true">
         <path d="M8 2V37q0 5 6 5H86q6 0 6-5V2" fill="#0b1220" stroke={d === 0 ? "#4ade80" : box?.gate ? "#ef4444" : box?.bad ? "#a78bfa" : "#94a3b8"} strokeWidth="3" vectorEffect="non-scaling-stroke" />
         {box && <rect x="11" y="13" width="78" height="27" fill={rubberColor(place)} />}
@@ -206,7 +210,7 @@ function Queue({ session, cfg, now, stopped, loading }: { session: LiveSession |
   );
 }
 
-function Side({ session, cfg, box, now, stopped, onClose }: { session: LiveSession; cfg: DryerConfig; box: LiveBox; now: number; stopped: boolean; onClose: () => void }) {
+function Side({ session, cfg, box, samples, now, stopped, onClose }: { session: LiveSession; cfg: DryerConfig; box: LiveBox; samples: BoxSample[]; now: number; stopped: boolean; onClose: () => void }) {
   const d = boxDetail(session, cfg, box, now);
   const { qc } = d;
   return (
@@ -231,6 +235,17 @@ function Side({ session, cfg, box, now, stopped, onClose }: { session: LiveSessi
         {d.buGiay !== 0 && <Row k="Bù giờ">{d.buGiay > 0 ? "+" : "−"}{Math.abs(d.buGiay)}″</Row>}
         {d.stops.map((x) => <Row key={x.from} k={`Ngưng ${hm(x.from)}`}>{stopMin(x, now)}′ · {stopLine(x)}</Row>)}
       </dl>
+
+      {samples.length > 0 && (
+        <>
+          <div className={s.sec}>Mẫu nóng</div>
+          <dl>
+            {samples.map((x) => (
+              <Row key={x.id} k={[`${x.lo}·${x.kien} mẫu ${x.mau}`, hm(x.at), x.duKien && "thùng dự kiến", x.ghi && `người đo ghi #${x.ghi}`].filter(Boolean).join(" · ")}>{sampleValues(x)}</Row>
+            ))}
+          </dl>
+        </>
+      )}
 
       {qc && (
         <>

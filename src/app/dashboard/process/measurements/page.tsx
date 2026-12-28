@@ -4,13 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import {
   Activity, AlertTriangle, Camera, ChevronLeft, ClipboardCheck, FlaskConical, Layers, Plus,
-  Search, Share2, Trash2, X, ImageIcon, Upload,
+  QrCode, Search, Share2, Trash2, Unlink, X, ImageIcon, Upload,
 } from "lucide-react"
-import { getActiveFactoryId, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
+import { getActiveFactoryId, getFreshAuthSession, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { supabase } from "@/lib/supabase"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { authFetch } from "@/lib/auth-fetch"
-import { getFactoryTodayISO } from "@/lib/date-utils"
+import { getFactoryProductionDayISO } from "@/lib/date-utils"
+import { parseScannedQr } from "@/lib/product-label"
+import { samplesOfKien, type SampleKien } from "@/lib/dryer/sample-plan"
 import { prepareImageForUpload } from "@/lib/image-upload"
 import { isProductSelectableStorageStatus } from "@/lib/storage-status"
 import { ProcessShell } from "../_components/process-shell"
@@ -26,10 +28,11 @@ import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/
 import { ExpandableRow, ExpandAllToggle, ExpandHeaderCell } from "@/app/dashboard/_components/doc-ui/expandable-row"
 import { KpiLinkPrompt } from "@/app/dashboard/_components/kpi-link-prompt"
 import {
-  type QuickMeasurementSheet, type QuickMeasurementRow, type MeasurementRowDraft, type CheDoRow,
+  type QuickMeasurementSheet, type QuickMeasurementRow, type MeasurementRowDraft, type SampleTem, type CheDoRow,
   CHI_TIEU_BY_CSR, ALL_CSR_TYPES, CSR_BY_DAY_CHUYEN,
-  getMaPhieuPrefix, formatDdMmYy, calcSoNgayLuu, emptyMeasurementRow, resolveCheDoSuggestion,
+  getMaPhieuPrefix, formatDdMmYy, calcSoNgayLuu, emptyMeasurementRow, resolveCheDoSuggestion, sampleParts,
 } from "../_components/process-types"
+import { lookupSampleKien, syncSampleBoxes, type SampleKienInfo } from "./sample-actions"
 
 type NganItem = {
   id: string
@@ -40,6 +43,8 @@ type NganItem = {
   ngay_bd: string
   loai_nl: string
 }
+
+const accessToken = async () => (await getFreshAuthSession())?.access_token ?? null
 
 type SheetWithRows = QuickMeasurementSheet & { rows: QuickMeasurementRow[] }
 
@@ -107,6 +112,25 @@ function rowToDraft(row: QuickMeasurementRow): MeasurementRowDraft {
     image_urls: row.image_urls || [],
     nguoi_do: row.nguoi_do || "",
     ghi_chu: row.ghi_chu || "",
+    tem: row.lo_key && row.kien
+      ? {
+          loKey: row.lo_key, kien: row.kien as SampleKien, mauSo: row.mau_so ?? null, doLuc: row.do_luc || row.created_at,
+          nguon: row.thung_nguon ?? "du_kien", perKien: null, boxes: null, measured: [], thungThat: row.thung_that ?? null,
+        }
+      : null,
+  }
+}
+
+// Cột liên kết tem kiện. Dòng nhập tay không gửi cột nào ⇒ lưu được cả khi chưa chạy migration 20261287.
+function temFields(row: MeasurementRowDraft) {
+  const none = { dryer_session_id: null, dryer_box: null, thung_that: null, thung_ra: null, thung_chot: false }
+  if (!row.tem) return row.temBo ? { lo_key: null, kien: null, mau_so: null, do_luc: null, thung_nguon: null, ...none } : {}
+  const { loKey, kien, mauSo, doLuc, nguon, boxes } = row.tem
+  const at = mauSo != null ? boxes?.[mauSo] : undefined
+  return {
+    lo_key: loKey, kien, mau_so: mauSo, do_luc: doLuc, thung_nguon: nguon,
+    ...(!boxes ? { thung_chot: false }
+      : at ? { ...none, dryer_session_id: at.sessionId, dryer_box: at.box, thung_that: at.thung, thung_ra: at.ra ? new Date(at.ra).toISOString() : null } : none),
   }
 }
 
@@ -126,7 +150,20 @@ function rowDraftToFields(row: MeasurementRowDraft) {
     image_urls: row.image_urls,
     nguoi_do: row.nguoi_do || null,
     ghi_chu: row.ghi_chu || null,
+    ...temFields(row),
   }
+}
+
+/** Dòng vừa mở form, chưa nhập gì ⇒ quét tem thì thay luôn dòng này */
+const isBlankRow = (r: MeasurementRowDraft) =>
+  !r.tem && !r.temBo && !r.thung && !r.lo && !r.mau && !r.ghi_chu && !r.image_urls.length && !Object.values(r.ket_qua).some(Boolean)
+
+/** Thùng + ca của dòng quét tem theo số mẫu đang chọn */
+function boxPatch(tem: SampleTem, mauSo: number): Partial<MeasurementRowDraft> {
+  const at = tem.boxes?.[mauSo]
+  const next: SampleTem = { ...tem, mauSo, thungThat: at?.thung ?? null }
+  if (tem.nguon === "tay") return { tem: next, mau: String(mauSo) }
+  return { tem: { ...next, nguon: at?.nguon ?? "du_kien" }, mau: String(mauSo), ...(tem.boxes ? { thung: at?.thung ?? "" } : {}), ...(at ? { ca_sx: `Ca ${at.ca}` } : {}) }
 }
 
 function rowDraftToPayload(row: MeasurementRowDraft, sheetId: string, factoryId: string, sortOrder: number) {
@@ -175,7 +212,7 @@ export default function MeasurementsPage() {
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null)
 
   // create / sửa / thêm mẫu — dùng chung 1 form
-  const [formNgay, setFormNgay] = useState(() => getFactoryTodayISO())
+  const [formNgay, setFormNgay] = useState(() => getFactoryProductionDayISO())
   const [formDayChuyen, setFormDayChuyen] = useState("")
   const [formLoaiCsr, setFormLoaiCsr] = useState("")
   const [defaultCheDo, setDefaultCheDo] = useState("")
@@ -213,6 +250,11 @@ export default function MeasurementsPage() {
   const [search, setSearch] = useState("")
   const [scanning, setScanning] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+
+  // Quét nhãn lô (tem kiện) trong form
+  const [temScan, setTemScan] = useState(false)
+  const [temBusy, setTemBusy] = useState(false)
+  const [temChoice, setTemChoice] = useState<null | { maLo: string; kien: SampleKien; csrs: string[] }>(null)
 
   // Xoá phiếu — luôn qua hộp xác nhận
   const [delSheet, setDelSheet] = useState<SheetWithRows | null>(null)
@@ -297,6 +339,16 @@ export default function MeasurementsPage() {
       void loadCaSxOptions(factoryId)
     }
   }, [factoryId, loadSheets, loadNgans, loadCaSxOptions])
+
+  // Lò có thể đã đổi từ lần xem trước ⇒ mở danh sách thì tính lại số thùng, có đổi mới tải lại
+  useEffect(() => {
+    if (!factoryId) return
+    void (async () => {
+      const r = await syncSampleBoxes(await accessToken(), factoryId).catch(() => null)
+      if (r?.ok && r.changes.length) void loadSheets(factoryId)
+    })()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [factoryId])
 
   // Load next phiếu count
   useEffect(() => {
@@ -396,7 +448,7 @@ export default function MeasurementsPage() {
   }
 
   const openCreate = async () => {
-    const today = getFactoryTodayISO()
+    const today = getFactoryProductionDayISO()
     resetEditingState()
     setFormNgay(today)
     setFormDayChuyen("Mủ tạp")
@@ -505,6 +557,69 @@ export default function MeasurementsPage() {
     setRows(r => [...r, emptyMeasurementRow(currentUserName, defaultCheDo, chiTieuForCsr)])
   }
 
+  /** Tem hợp lệ ⇒ thêm dòng (hoặc thay dòng trống), tự điền theo kiện */
+  const addKienRow = async (info: SampleKienInfo) => {
+    if (!factoryId) return
+    const blank = rows.every(isBlankRow)
+    const fixed = addRowsMode || !!editingSheetId || !blank
+    if (fixed && (info.dayChuyen !== formDayChuyen || info.csr !== formLoaiCsr)) {
+      setSaveError(`Tem ${info.lo}·${info.kien} là ${info.dayChuyen} CSR ${info.csr}, phiếu này là ${formDayChuyen || "—"} CSR ${formLoaiCsr || "—"}. Lưu phiếu này rồi lập phiếu khác.`)
+      return
+    }
+    const cheDo = await fetchCheDoSuggestion(factoryId, info.dayChuyen, info.csr)
+    if (!fixed) {
+      setFormDayChuyen(info.dayChuyen)
+      setFormLoaiCsr(info.csr)
+    }
+    setDefaultCheDo(cheDo.value)
+    setCheDoWarning(cheDo.warning)
+    if (info.ngan) {
+      const n = info.ngan
+      setNgans(prev => prev.some(x => x.id === n.id) ? prev : [...prev, { ...n, tong_kho: 0, trang_thai: "", loai_nl: "" }])
+    }
+    const latex = info.dayChuyen === "Mủ nước"
+    const tem: SampleTem = {
+      loKey: info.loKey, kien: info.kien, mauSo: null, doLuc: new Date().toISOString(), nguon: latex ? "tay" : "du_kien",
+      perKien: info.perKien, boxes: info.boxes, measured: info.measured, thungThat: null,
+    }
+    const taken = new Set([...info.measured.map(m => m.mau), ...rows.filter(r => r.tem?.loKey === info.loKey).map(r => r.tem!.mauSo)])
+    const spot = samplesOfKien(info.kien, info.perKien).find(x => !taken.has(x.mau))
+    const row: MeasurementRowDraft = {
+      ...emptyMeasurementRow(currentUserName, cheDo.value, CHI_TIEU_BY_CSR[info.csr] || []),
+      lo: info.lo,
+      ngan_id: info.ngan?.id ?? "",
+      so_ngay_luu: info.ngan?.ngay_bd ? calcSoNgayLuu(formNgay, info.ngan.ngay_bd) : null,
+      tem,
+      ...(spot ? boxPatch(tem, spot.mau) : {}),
+    }
+    setRows(prev => [...prev.filter(r => !isBlankRow(r) || existingRowIds.has(r.id)), row])
+    setSaveError(null)
+  }
+
+  const lookupTem = async (maLo: string, kien: SampleKien, csr?: string) => {
+    if (!factoryId) return
+    setTemBusy(true)
+    setTemChoice(null)
+    try {
+      const r = await lookupSampleKien(await accessToken(), factoryId, { maLo, kien, csr })
+      if (r.ok) await addKienRow(r.info)
+      else if (r.choices?.length) setTemChoice({ maLo, kien, csrs: r.choices })
+      else setSaveError(r.error)
+    } catch {
+      setSaveError("Không tới được máy chủ — kiểm tra mạng rồi quét lại, hoặc bấm Thêm dòng để nhập tay.")
+    } finally {
+      setTemBusy(false)
+    }
+  }
+
+  const handleTemDecoded = (text: string) => {
+    setTemScan(false)
+    const p = parseScannedQr(text)
+    if (!p) { setSaveError("Mã này không phải nhãn lô thành phẩm."); return }
+    if (p.f && p.f !== factoryId) { setSaveError("Nhãn này thuộc nhà máy khác."); return }
+    void lookupTem(p.lo, p.kien, p.csr)
+  }
+
   const removeRow = (id: string) => {
     setRows(r => r.filter(row => row.id !== id))
   }
@@ -530,6 +645,8 @@ export default function MeasurementsPage() {
     if (!factoryId) return
     if (!formNgay) { setSaveError("Vui lòng chọn ngày."); return }
     if (rows.length === 0) { setSaveError("Cần ít nhất 1 dòng đo."); return }
+    const noMau = rows.findIndex(r => r.tem && r.tem.mauSo == null)
+    if (noMau >= 0) { setSaveError(`Mẫu #${noMau + 1}: chọn số mẫu.`); return }
 
     setSaving(true)
     setSaveError(null)
@@ -639,6 +756,8 @@ export default function MeasurementsPage() {
 
       setView("list")
       resetEditingState()
+      // Dòng quét tem vừa sửa: máy chủ tính lại thùng rồi mới tải danh sách
+      if (rows.some(r => r.tem)) await syncSampleBoxes(await accessToken(), factoryId).catch(() => null)
       void loadSheets(factoryId)
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Lỗi không xác định")
@@ -963,6 +1082,19 @@ export default function MeasurementsPage() {
           </div>
         )}
 
+        <QrScanPortal open={temScan} onClose={() => setTemScan(false)} onDecoded={handleTemDecoded} hintText="Đưa camera vào mã QR trên nhãn lô (tem kiện)" />
+        {temChoice && (
+          <ModalShell title="Chọn chủng loại" onClose={() => setTemChoice(null)} maxWidth="sm">
+            <p className="mb-3 text-sm text-slate-600">Mã {temChoice.maLo} có ở nhiều chủng loại. Kiện đang đo là loại nào?</p>
+            <div className="flex flex-wrap gap-2">
+              {temChoice.csrs.map(c => (
+                <button key={c} type="button" onClick={() => void lookupTem(temChoice.maLo, temChoice.kien, c)}
+                  className="h-11 rounded-xl border border-teal-300 bg-teal-50 px-4 text-sm font-bold text-teal-800 hover:bg-teal-100">{c}</button>
+              ))}
+            </div>
+          </ModalShell>
+        )}
+
         <div className="flex items-center gap-3 mb-4">
           <button onClick={() => { setView("list"); resetEditingState() }}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">
@@ -1039,7 +1171,7 @@ export default function MeasurementsPage() {
               index={i}
               chiTieuOptions={chiTieuForCsr}
               caSxOptions={caSxOptions}
-              selectableNgans={selectableNgans}
+              selectableNgans={row.ngan_id && !selectableNgans.some(n => n.id === row.ngan_id) ? [...ngans.filter(n => n.id === row.ngan_id), ...selectableNgans] : selectableNgans}
               isMatTap={formDayChuyen === "Mủ tạp"}
               ngay={formNgay}
               uploadingRowId={uploadingRowId}
@@ -1089,7 +1221,11 @@ export default function MeasurementsPage() {
           }}
         />
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" onClick={() => setTemScan(true)} disabled={temBusy}
+            className="flex items-center gap-1.5 px-4 py-2 border border-teal-300 bg-teal-50 hover:bg-teal-100 disabled:opacity-60 text-teal-800 font-bold rounded-xl transition-all text-sm">
+            <QrCode size={16} /> {temBusy ? "Đang tra kiện..." : "Quét nhãn lô"}
+          </button>
           <button onClick={addRow}
             className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-all text-sm">
             <Plus size={14} /> Thêm dòng
@@ -1254,7 +1390,7 @@ export default function MeasurementsPage() {
                               return (
                                 <tr key={r.id}>
                                   <td className="text-slate-500">{idx + 1}</td>
-                                  <td className="whitespace-nowrap">{[r.thung, r.lo, r.mau].filter(Boolean).join(" / ") || "—"}</td>
+                                  <td className="whitespace-nowrap">{sampleParts(r).join(" / ") || "—"}</td>
                                   <td className="whitespace-nowrap font-code">{r.che_do_say || "—"}</td>
                                   {cts.map(ct => (
                                     <td key={ct} className="text-right font-code font-semibold">
@@ -1381,6 +1517,13 @@ function MeasurementRowForm({
     onChange({ chi_tieu: next })
   }
 
+  const tem = row.tem ?? null
+  const spots = tem ? samplesOfKien(tem.kien, tem.perKien) : []
+  const spot = spots.find(x => x.mau === tem?.mauSo)
+  const doneBefore = tem ? tem.measured.filter(m => m.mau === tem.mauSo) : []
+  const box = tem?.mauSo != null ? tem.boxes?.[tem.mauSo] : undefined
+  const fmt = (v: number | null) => (v == null ? "—" : String(v).replace(".", ","))
+
   const isRowUploading = uploadingRowId === row.id
   const isRowOcrLoading = ocrLoadingKey?.startsWith(`${row.id}-`) ?? false
 
@@ -1401,6 +1544,34 @@ function MeasurementRowForm({
         </button>
       </div>
       <div className="p-5 space-y-4">
+        {tem && (
+          <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-base font-extrabold text-slate-800">{row.lo} · Kiện {tem.kien}</span>
+              <button type="button" onClick={() => onChange({ tem: null, temBo: true })}
+                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-white hover:text-red-600">
+                <Unlink size={13} /> Bỏ liên kết tem
+              </button>
+            </div>
+            <div className="mt-2 text-xs font-bold text-slate-600">Số mẫu <span className="text-red-500">*</span></div>
+            <div className="mt-1 flex flex-wrap gap-2">
+              {spots.map(x => {
+                const on = x.mau === tem.mauSo
+                const done = tem.measured.some(m => m.mau === x.mau)
+                return (
+                  <button key={x.mau} type="button" aria-pressed={on} onClick={() => onChange(boxPatch(tem, x.mau))}
+                    className={"h-11 min-w-[3rem] rounded-xl border px-3 text-base font-bold transition-colors " + (on ? "border-teal-600 bg-teal-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-teal-400")}>
+                    {x.mau}{done && <span className={on ? "ml-1 text-xs" : "ml-1 text-xs text-teal-600"}>✓</span>}
+                  </button>
+                )
+              })}
+            </div>
+            {spot?.lop && <div className="mt-2 text-xs text-slate-600">Lớp {spot.lop}, bành {spot.tu}–{spot.den}</div>}
+            {doneBefore.length > 0 && (
+              <div className="mt-1 text-xs font-semibold text-amber-700">Mẫu {tem.mauSo} đã đo {doneBefore.map(m => `${fmt(m.po)} / ${fmt(m.mo)}`).join(", ")}. Lưu tiếp là đo lần nữa.</div>
+            )}
+          </div>
+        )}
         {/* Row 1: chi_tieu + thung/lo/mau/che_do_say/ca_sx — cùng breakpoint 2→3 cột với header phiếu, nới rộng thêm ở màn hình lớn.
             xl:grid-cols-7 vì Chỉ tiêu chiếm 2 cột + 5 field còn lại (Thùng/Lô/Mẫu/Chế độ sấy/Ca SX) mỗi field 1 cột = 7,
             để Ca SX nằm cùng dòng với Chỉ tiêu thay vì tràn xuống dòng riêng. */}
@@ -1429,18 +1600,24 @@ function MeasurementRowForm({
           </div>
           <div>
             <label className="text-xs font-bold text-slate-600 block mb-1.5">Thùng</label>
-            <input value={row.thung} onChange={e => onChange({ thung: e.target.value })}
+            <input value={row.thung} onChange={e => onChange({ thung: e.target.value, ...(tem ? { tem: { ...tem, nguon: "tay" as const } } : {}) })}
               placeholder="Số thùng" className="w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
+            {tem && isMatTap && (
+              <span className={"mt-1 block text-xs font-semibold " + (tem.nguon === "that" ? "text-emerald-700" : tem.nguon === "tay" ? "text-slate-600" : "text-amber-700")}>
+                {tem.nguon === "that" ? (box && !box.ra ? "Thật, chưa ra lò" : "Thật") : tem.nguon === "tay" ? "Sửa tay" : row.thung ? "Dự kiến" : "Chờ kiện vào lò"}
+                {tem.nguon === "tay" && tem.thungThat && tem.thungThat !== row.thung && `, theo lò là ${tem.thungThat}`}
+              </span>
+            )}
           </div>
           <div>
             <label className="text-xs font-bold text-slate-600 block mb-1.5">Lô</label>
-            <input value={row.lo} onChange={e => onChange({ lo: e.target.value })}
-              placeholder="Số lô" className="w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
+            <input value={row.lo} readOnly={!!tem} onChange={e => onChange({ lo: e.target.value })}
+              placeholder="Số lô" className="read-only:bg-slate-50 w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
           </div>
           <div>
             <label className="text-xs font-bold text-slate-600 block mb-1.5">Mẫu</label>
-            <input value={row.mau} onChange={e => onChange({ mau: e.target.value })}
-              placeholder="Số mẫu" className="w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
+            <input value={row.mau} readOnly={!!tem} onChange={e => onChange({ mau: e.target.value })}
+              placeholder="Số mẫu" className="read-only:bg-slate-50 w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
           </div>
           <div>
             <label className="text-xs font-bold text-slate-600 block mb-1.5">Chế độ sấy</label>
@@ -1479,7 +1656,7 @@ function MeasurementRowForm({
                 <option value="">— Chọn ngăn —</option>
                 {selectableNgans.map(n => (
                   <option key={n.id} value={n.id}>
-                    {n.ma_ngan} – {n.ten_ngan} ({shortNganStatus(n.trang_thai)} · {Number(n.tong_kho || 0).toLocaleString("vi-VN")} kg)
+                    {n.ma_ngan} – {n.ten_ngan}{n.trang_thai && ` (${shortNganStatus(n.trang_thai)} · ${Number(n.tong_kho || 0).toLocaleString("vi-VN")} kg)`}
                   </option>
                 ))}
               </select>

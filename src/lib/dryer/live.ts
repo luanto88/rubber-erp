@@ -6,6 +6,7 @@ import {
   allocate, boxLabel, caPhaOf, capOf, currentShift, defaultQc, dueKien, exitAt, exitedCount, f05Rows, inAt, kgPerTray, kiensInBox, manualAdjust,
   pendingGates, qcBad, reweighOff, type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState, type DryerStop, type F05Row,
 } from "./pacing"
+import type { BoxSample } from "./sample-plan"
 
 export type LiveSession = {
   id: string
@@ -17,6 +18,8 @@ export type LiveSession = {
   gates: Record<string, DryerGate>
   /** F05 của ca vừa đóng: thùng đã khoá không còn trong `kiens` */
   prev: F05Row[]
+  /** Mẫu nóng Po / Mo, mới đo trước */
+  samples?: BoxSample[]
 }
 
 /** `held` = chờ ca sau quét lại tem; `drop` = xác nhận bỏ trống */

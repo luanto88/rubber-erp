@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Clock, Layers, Lock, Magnet, Package, Pause, Pencil, Play, Plus, Ruler, Save, Scale, Scissors, Search, Square, Sun, Thermometer, Trash2, Zap } from "lucide-react";
+import { Clock, FlaskConical, Layers, Lock, Magnet, Package, Pause, Pencil, Play, Plus, Ruler, Save, Scale, Scissors, Search, Square, Sun, Thermometer, Trash2, Zap } from "lucide-react";
 import { getFactoryTodayISO } from "@/lib/date-utils";
 import { canOperate, NO_ACCESS } from "@/lib/dryer/access";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
@@ -13,7 +13,7 @@ import {
 import { matchesSearchQuery } from "@/lib/text-normalize";
 import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
-import { cx, dec, dur, hm, hms, Hold, Label, Mark, minutes, QrIcon, Row, Sheet, Stepper, StopIcon } from "@/app/dashboard/product/confirm/dryer/ui";
+import { cx, dec, dur, hm, hms, Hold, Label, Mark, minutes, QrIcon, Row, SampleRow, Sheet, Stepper, StopIcon } from "@/app/dashboard/product/confirm/dryer/ui";
 import s from "./dryer.module.css";
 
 type Session = NonNullable<DryerData["session"]>;
@@ -98,6 +98,7 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
   const { st, kiens } = session;
   const ex = exitedCount(st, now);
   const out = box <= ex;
+  const samples = (session.samples ?? []).filter((x) => x.box === box);
   const canCap = !viewOnly && editableBox(box, kiens, st, cfg, now);
   const canQc = !viewOnly && canEditQc(box, st, now);
   const canKien = !viewOnly && box > st.lockTo;
@@ -330,6 +331,18 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
           </div>
         </>
       )}
+      {samples.length > 0 && <><Label icon={FlaskConical}>{t("samples")}</Label>{samples.map((x) => <SampleRow key={x.id} x={x} t={t} />)}</>}
+    </Sheet>
+  );
+}
+
+/** Các mẫu nóng của ca đang chạy, mới đo trước */
+export function SamplesSheet({ session, t, onClose }: Pick<WithSession, "session" | "t" | "onClose">) {
+  const list = (session.samples ?? []).filter((x) => x.box > session.st.base);
+  return (
+    <Sheet title={t("samples")} sub={`${t("ca")} ${session.st.ca}`} onClose={onClose}>
+      {list.map((x) => <SampleRow key={x.id} x={x} box={boxLabel(session.st, x.box)} t={t} />)}
+      {!list.length && <div className={s.kpickEmpty}>{t("noSample")}</div>}
     </Sheet>
   );
 }

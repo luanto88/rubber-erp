@@ -13,9 +13,8 @@ import { fetchImageForPdf, isPdfImageFailure } from "@/lib/image-format"
 
 export type ProcessMeasurementPdfRow = {
   chi_tieu: string[]
-  thung: string | null
-  lo: string | null
-  mau: string | null
+  /** Thùng, lô, mẫu đã ghép chữ (`sampleParts`) */
+  mau_do: string[]
   che_do_say: string | null
   ca_sx: string | null
   ngan_label: string | null
@@ -132,7 +131,7 @@ async function buildProcessMeasurementDoc(input: ProcessMeasurementPdfInput) {
     body: input.rows.length
       ? input.rows.map((r, idx) => [
           String(idx + 1),
-          [r.thung, r.lo, r.mau].filter(Boolean).join(" / "),
+          r.mau_do.join(" / "),
           r.che_do_say || "",
           ...cts.map((ct) => ((r.chi_tieu || []).includes(ct) ? fmtNumber((r.ket_qua || {})[ct]) : "")),
           r.ca_sx || "",
@@ -145,7 +144,7 @@ async function buildProcessMeasurementDoc(input: ProcessMeasurementPdfInput) {
     headStyles: { fillColor: [204, 251, 241], textColor: INK, fontStyle: "normal" },
     columnStyles: Object.fromEntries([
       [0, { cellWidth: 10, halign: "center" }],
-      [1, { cellWidth: 34 }],
+      [1, { cellWidth: 44 }],
       [2, { cellWidth: 26 }],
       ...cts.map((_, i) => [3 + i, { cellWidth: 16, halign: "right" }]),
     ]),

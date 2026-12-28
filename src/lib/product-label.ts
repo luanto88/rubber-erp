@@ -10,6 +10,23 @@ export type KienLetter = "A" | "B" | "C" | "D"
 
 export const KIEN_LETTERS: KienLetter[] = ["A", "B", "C", "D"]
 
+/**
+ * Đọc QR nhãn kiện (URL ".../product-label?f=&lo=&kien=&csr="). Chỉ lấy phần query, không cần URL tuyệt đối hợp lệ
+ * (html5-qrcode có thể trả chuỗi bất kỳ). Không phải nhãn kiện ⇒ null.
+ */
+export function parseScannedQr(text: string): { lo: string; kien: KienLetter; f?: string; csr?: string } | null {
+  const qIndex = text.indexOf("?")
+  if (qIndex === -1) return null
+  const params = new URLSearchParams(text.substring(qIndex + 1))
+  const lo = (params.get("lo") || "").trim()
+  if (!lo) return null
+  const kienRaw = (params.get("kien") || "A").toUpperCase()
+  const kien: KienLetter = (KIEN_LETTERS as string[]).includes(kienRaw) ? (kienRaw as KienLetter) : "A"
+  const f = params.get("f") || undefined
+  const csr = (params.get("csr") || "").trim() || undefined
+  return { lo, kien, f, csr }
+}
+
 function normalizeLookupValue(value?: string | null) {
   return (value || "").trim()
 }

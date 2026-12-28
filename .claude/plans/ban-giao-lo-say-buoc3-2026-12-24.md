@@ -1,4 +1,4 @@
-# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3–12 test ĐẠT, đã gộp `main` (2026-12-29). Tiếp theo: Phần 2 mẫu nóng quét tem
+# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3–12 test ĐẠT, đã gộp `main` (2026-12-29). Phần 2 mẫu nóng quét tem ĐÃ CODE, chờ test (mục 3o)
 
 Nhánh: `feature/f05-lo-say`, ĐÃ gộp `main` 2026-12-29. Bản mẫu đã được người dùng duyệt qua 8 vòng thử trên điện thoại thật.
 Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurrent-chipmunk-of-e94f7fc7-cc72-49d1-9e16-063e880d6796.md`
@@ -424,6 +424,32 @@ trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí qu�
 | 12 | Thành phẩm → ngày 28/12 → tab F05, F13 | 1 phiếu đủ ca A, B; số nhập tay in nghiêng; không còn câu "Cân lại…" |
 | 13 | Phê duyệt 1 ca, xem F05; rồi phê duyệt đủ các ca (lò không còn chạy ca của ngày đó) | Lần đầu "BẢN CHƯA DUYỆT"; lần sau có dấu duyệt, vào hồ sơ ISO 1 phiếu / ngày |
 
+## 3o. Phần 2 — mẫu nóng quét tem (2026-12-29, ĐÃ CODE, chờ chạy 20261287 + test Preview)
+Nhánh `feature/mau-nong-quet-tem`. Kế hoạch đã duyệt: `C:\Users\Software\.claude\plans\pasted-content-id-55f5-c-clau-misty-possum-of-a1363421-3f53-4b50-a901-33878ac364f0.md`.
+- Dữ liệu gốc của 1 mẫu = lô (`lo_key`) + kiện + số mẫu. Số thùng chỉ suy ra ⇒ lò đổi thì tính lại; ca kết thúc thì chốt theo F05.
+- `src/lib/dryer/sample-plan.ts` (thuần): bảng 14 mẫu, lớp ⇒ thùng, dự kiến cho kiện chưa quét. `sample-server.ts`: đọc lò, `syncSamples` chỉ ghi cột suy ra, mẫu trong 10 ngày.
+- Đồng bộ chạy: sau mỗi lần lò ghi thay đổi (`after()` ở `dryer-actions.ts`, lỗi không ảnh hưởng lò), khi mở danh sách / chi tiết / in, và nút "Đồng bộ thùng".
+- Lớp vắt 2 thùng ⇒ thùng nhiều bành hơn, bằng nhau ⇒ thùng ra trước. Dòng "Sửa tay" không bị đè; "Dùng thùng thật" để trả về số của lò.
+- Lò tắt mà kiện chưa vào lò ⇒ thùng để trống. Kiện admin gửi thẳng, không qua lò ⇒ không có thùng. Mủ nước: thùng gõ tay.
+- Đổi quy định lấy mẫu: sửa cả `sample-plan.ts` lẫn CHECK `qm_rows_mau_dung_kien` trong SQL.
+- Kiểm: `check-dryer-samples.mjs`, pacing, live PASS; tsc + eslint sạch; migration chạy 2 lần trên PGlite, từ chối mẫu 7 kiện A; Edge 360 px Việt + Khmer, 1366 px bằng dữ liệu giả (camera giả quét tem thật định dạng).
+
+### Test tay (Preview dùng chung DB với production ⇒ phiếu test là dữ liệu thật, thử xong xoá)
+| # | Làm | Phải thấy |
+|---|---|---|
+| 1 | Đo nhanh → Tạo phiếu → Quét nhãn lô, quét kiện đang ở lò | Tự điền lô, kiện, CSR, ngăn, chế độ sấy, ca, thùng; nhãn "Thật" |
+| 2 | Quét kiện trực ca CHƯA quét ở lò, lưu; rồi trực ca quét kiện đó ở màn quét | Lúc đầu "Dự kiến"; mở lại phiếu số thùng thành số thật |
+| 3 | Kiện A | Chỉ có nút mẫu 1, 2, 3; mẫu đã đo có dấu ✓ kèm Po / Mo cũ |
+| 4 | Quét tiếp kiện khác cùng loại; rồi quét tem khác chủng loại | Thêm dòng; loại khác bị từ chối, mời lập phiếu khác |
+| 5 | Ở màn lò đổi số bành 1 thùng phía trước kiện đã đo, mở phiếu | Báo "47 → 48", chip trên lò chuyển theo |
+| 6 | Gõ lại số thùng, lưu; mở chi tiết, tab Dòng đo | "(sửa tay)", "Theo lò: thùng …", nút "Dùng thùng thật" |
+| 7 | Màn lò điện thoại (Việt, Khmer) và máy tính | Chip Po / Mo trên thùng, dòng "Mẫu gần nhất", chạm thùng thấy đủ mẫu |
+| 8 | Kết thúc ca, mở lại phiếu | Số thùng khớp F05 và đứng yên |
+| 9 | Đổi ca, tắt lò, chạy lại từ #01, đo mẫu mới | Mẫu cũ không nhảy sang thùng #01 mới |
+| 10 | Thêm dòng nhập tay như trước, sửa phiếu cũ | Không đổi gì |
+| 11 | Chi tiết lô → Mẫu nóng | 14 ô theo kiện, trung bình Po / Mo so với kiểm nghiệm |
+| 12 | Tải PDF, In phiếu | Có kiện, "(dự kiến)" / "(sửa tay)" |
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
 **Gộp `main` 2026-12-29:** người dùng test Preview đạt 13 mục 3n, Vercel Functions đều ở SIN1. Trước khi gộp đã rà lại máy chủ lò, route quét, hàng đợi mất mạng, bản cứng / ISO, quyền: không thấy lỗi.
 Supabase dùng CHUNG cho localhost / Preview / production ⇒ 20261280 → 20261286 đã có sẵn trên production. Lúc gộp: lò đang tắt, 0 nháp Mủ tạp.
@@ -434,21 +460,19 @@ Từ lúc deploy, trên production:
 - Ngày SX khoá theo ngày sản xuất (đổi lúc 05:00), nhập bù chỉ admin.
 - Quay lui: `git revert -m 1 <commit gộp>` rồi đẩy `main`; KHÔNG cần gỡ migration.
 
-Thứ tự tiếp: Phần 2 mẫu nóng quét tem (migration `20261287`) → Phần 4 Mủ nước (cần người dùng trả lời 5 câu ở cuối Phần 4 của kế hoạch).
+Thứ tự tiếp: test + gộp Phần 2 mẫu nóng (mục 3o) → Phần 4 Mủ nước (cần người dùng trả lời 5 câu ở cuối Phần 4 của kế hoạch).
 Còn: người dùng soát biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch); màn Cài đặt cho `dryer_line_configs` (số thùng 28–30); cột Tình trạng NL / cốm;
 RPC `submit_confirm_draft_batch` chưa tự kiểm ngày SX lùi (mới chặn ở server action).
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3n, 4), `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md` (đã duyệt, "Đã chốt" điểm 5 và Phần 2), rule 06 mục 4.37, rule 23.
-> Lò sấy Mủ tạp + F05 / F13 đã gộp `main`, production đang chạy, migration đã chạy tới 20261286.
-> Phản hồi sau khi dùng thật trên production: [không có / mô tả + ảnh].
-> Việc 1 (nếu có lỗi): tìm nguyên nhân, trình kế hoạch cho tôi duyệt rồi mới sửa code.
-> Việc 2: làm **Phần 2 — mẫu nóng quét tem** trên nhánh MỚI `feature/mau-nong-quet-tem` tách từ `origin/main`:
-> - Trước khi code, đọc lại `process/measurements/page.tsx`, `src/lib/dryer/pacing.ts` (`allocate`, `kiensInBox`, `DryerState.left`), `confirm/kien-lookup.ts`. Kế hoạch viết trước Bước 8–12 nên nêu rõ chỗ nào phải đổi: mã lô nay là `lotKey`, chốt ca có chỗ giữ `due`, đổi ca là tắt lò và số thùng đếm lại từ #01 (1 ngày có thể có nhiều thùng cùng số). Trình tôi duyệt điểm khác.
-> - Module thuần `src/lib/dryer/sample-plan.ts` + script kiểm bảng 14 mẫu (kiện 36 và 60 bành; mẫu 7 ở kiện A bị từ chối).
-> - Migration `20261287_quick_measurement_kien.sql`, tôi tự chạy; báo SQL + thứ tự.
-> - Quét nhãn lô ⇒ tự điền; nhập tay giữ nguyên; số thùng Thật / Dự kiến / Sửa tay; nút Đồng bộ thùng; chip Po / Mo trên thùng ở màn lò (điện thoại + máy tính) và mục mẫu nóng ở chi tiết lô.
-> Kiểm: `scripts/check-dryer-pacing.mjs`, `scripts/check-dryer-live.mjs`, script mới, `npx tsc --noEmit`, `npx eslint <file>`, Edge 360 px Việt + Khmer. Xong gửi bảng test tay, cập nhật bàn giao + prompt phiên sau.
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3o, 4), `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md` (Phần 4), rule 06 mục 4.37, rule 23 mục cuối.
+> Nhánh `feature/mau-nong-quet-tem` đã đẩy lên Preview. Migration 20261287: [đã chạy / chưa].
+> Kết quả test mục 3o: [từng bước 1–12, kèm ảnh nếu lỗi].
+> Lỗi trên production (Lò sấy đang chạy ở `main`): [mô tả + ảnh].
+> Việc 1: lỗi production — tìm nguyên nhân, trình kế hoạch cho tôi duyệt rồi mới sửa, làm trên nhánh riêng tách từ `origin/main`, không trộn với mẫu nóng.
+> Việc 2: sửa các bước test chưa đạt của mẫu nóng; đạt hết thì hỏi tôi rồi mới gộp `main`.
+> Việc 3 (khi mẫu nóng đã gộp): Phần 4 Mủ nước, trình kế hoạch trước; trả lời 5 câu ở cuối Phần 4: [...].
+> Kiểm: `scripts/check-dryer-samples.mjs`, `check-dryer-pacing.mjs`, `check-dryer-live.mjs`, `npx tsc --noEmit`, `npx eslint <file>`, Edge 360 px Việt + Khmer.
 > Không `npm run build`. Không stage file đang sửa dở (verify-rls-lockdown, output-converter-view, output-import, 20261278, CLAUDE.md, ban-giao-man-quet-dot2-3, cung_cap_dl, previews). Chỉ push nhánh để có Preview; gộp `main` khi tôi đồng ý.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)

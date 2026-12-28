@@ -1092,3 +1092,5 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 - Kiện đang ở lò sửa ngay trên màn lò (bành, bọc, pallet, nắp, chỉ thị, thảm, ghi chú) qua RPC `dryer_edit_kien`; bọc / thảm là của cả lô; quyền như trên.
 - Màn máy tính `/dashboard/product/dryer` (quyền `product.view`, chỉ xem): `src/lib/dryer/live.ts` (thuần) + `product/dryer/`; `loadDryerLive` chỉ đọc, không gọi
   `syncDryer`. Đổi quy tắc ở `pacing.ts` ⇒ chạy thêm `scripts/check-dryer-live.mjs`.
+- Mẫu nóng Po / Mo (2026-12-29, chờ test, migration 20261287): số thùng của mẫu SUY từ lô + kiện + số mẫu (`src/lib/dryer/sample-plan.ts`, `sample-server.ts`),
+  tính lại sau mỗi lần lò ghi thay đổi, chốt khi kết thúc ca. Đổi quy tắc ở `pacing.ts` / F05 ⇒ chạy thêm `scripts/check-dryer-samples.mjs`. Chi tiết: rule 23 mục cuối.

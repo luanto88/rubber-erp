@@ -29,6 +29,7 @@ const T: Record<Lang, Record<string, string>> = {
     power: "Có điện lại", pwRan: "Đã sấy", pwOff: "Cúp điện", pwSum: "Tổng", pwReady: "Thùng {n} đã đủ thời gian. Bấm cho ra lò bằng tay trên máy rồi bấm nút dưới.", pwDone: "{n} đã ra lò, chạy tiếp", pwLeft: "Thùng {n} còn {t} nữa mới đủ. Bộ đếm của máy đã về 0: tới giờ phải bấm cho ra bằng tay.", pwNow: "{n} đã đủ giờ — có điện thì cho ra bằng tay", pwHand: "Bấm tay cho {n} ra sau", voidBox: "Thùng trống",
     viewOnly: "Chỉ xem — người trực ca {c}, Giám đốc / Phó giám đốc nhà máy, quản trị viên mới thao tác được",
     sent: "Đã gửi", retry: "Tải lại", loading: "Đang tải lò…", back: "Về",
+    samples: "Mẫu nóng", lastSample: "Mẫu gần nhất", sampleNo: "mẫu {n}", planned: "thùng dự kiến", wrote: "người đo ghi #{n}", noSample: "Ca này chưa đo mẫu nào.",
   },
   km: {
     run: "ដំណើរការ", stop: "ឈប់", resume: "បន្ត", check: "ពិនិត្យ", out: "ចេញ", box: "ធុងសម្ងួត", ca: "វេន",
@@ -57,6 +58,7 @@ const T: Record<Lang, Record<string, string>> = {
     power: "មានភ្លើងវិញ", pwRan: "បានសម្ងួត", pwOff: "ដាច់ភ្លើង", pwSum: "សរុប", pwReady: "ធុង {n} គ្រប់ពេលហើយ។ សូមចុចឱ្យចេញឡដោយដៃលើម៉ាស៊ីន រួចចុចប៊ូតុងខាងក្រោម។", pwDone: "{n} ចេញឡហើយ បន្ត", pwLeft: "ធុង {n} នៅខ្វះ {t} ទៀត។ កម្មវិធីរាប់របស់ម៉ាស៊ីនត្រឡប់ទៅ 0៖ ដល់ម៉ោងត្រូវចុចឱ្យចេញដោយដៃ។", pwNow: "{n} គ្រប់ពេលហើយ — មានភ្លើងសូមឱ្យចេញដោយដៃ", pwHand: "ចុចដៃឱ្យ {n} ចេញក្នុង", voidBox: "ធុងទទេ",
     viewOnly: "មើលប៉ុណ្ណោះ — អ្នកប្រចាំវេន {c} នាយក / នាយករងរោងចក្រ ឬអ្នកគ្រប់គ្រង ទើបអាចប្រតិបត្តិបាន",
     sent: "បានផ្ញើ", retry: "ផ្ទុកឡើងវិញ", loading: "កំពុងផ្ទុកឡ…", back: "ត្រឡប់",
+    samples: "គំរូក្តៅ", lastSample: "គំរូចុងក្រោយ", sampleNo: "គំរូ {n}", planned: "ធុងប៉ាន់ស្មាន", wrote: "អ្នកវាស់កត់ #{n}", noSample: "វេននេះមិនទាន់វាស់គំរូទេ។",
   },
 };
 

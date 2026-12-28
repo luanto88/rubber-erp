@@ -1,17 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, CircleAlert, Clock, Eye, Flame, Inbox, Package, Pause, Pencil, Play, Trash2, Wrench, Zap } from "lucide-react";
+import { ChevronDown, ChevronLeft, CircleAlert, Clock, Eye, Flame, FlaskConical, Inbox, Package, Pause, Pencil, Play, Trash2, Wrench, Zap } from "lucide-react";
 import { canDelete, canOperate, canStop, NO_ACCESS } from "@/lib/dryer/access";
 import type { DryerOp } from "@/lib/dryer/ops";
 import {
   allocate, boxLabel, canDeleteKien, capOf, editableBox, emptyBoxWarning, exitAt, exitedCount, heldKiens, kienState, needsGate, pendingGates,
   powerBack, previousShift, pushByHand, qcBad, type DryerKien, type DryerState,
 } from "@/lib/dryer/pacing";
+import { sampleValues } from "@/lib/dryer/sample-plan";
 import type { Lang } from "@/app/dashboard/product/confirm/i18n";
 import { dryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import { Oven } from "@/app/dashboard/product/confirm/dryer/oven";
-import { AdjustSheet, BoxSheet, EndShiftSheet, GateSheet, LooseSheet, PowerSheet, ReasonSheet, ReceiveSheet, StartSheet } from "@/app/dashboard/product/confirm/dryer/sheets";
+import { AdjustSheet, BoxSheet, EndShiftSheet, GateSheet, LooseSheet, PowerSheet, ReasonSheet, ReceiveSheet, SamplesSheet, StartSheet } from "@/app/dashboard/product/confirm/dryer/sheets";
 import { KienSheet } from "@/app/dashboard/product/confirm/dryer/kien-sheet";
 import { cx, dur, hm, minutes, QrIcon, Sheet, stopText } from "@/app/dashboard/product/confirm/dryer/ui";
 import { useDryer } from "@/app/dashboard/product/confirm/dryer/use-dryer";
@@ -20,7 +21,7 @@ import s from "./dryer.module.css";
 /** Việc trang quét giao cho màn lò khi quay lại (mỗi `key` chỉ làm 1 lần) */
 export type DryerTask = { key: string } & ({ t: "sync" } | { t: "manual"; id: string; box: number });
 
-type Panel = null | { t: "start" } | { t: "loose" } | { t: "adjust" } | { t: "end" } | { t: "box"; box: number } | { t: "gate"; id: string; back?: boolean } | { t: "reason"; then?: "resume" } | { t: "delete"; id: string } | { t: "receive" } | { t: "power" } | { t: "kien"; id: string };
+type Panel = null | { t: "start" } | { t: "loose" } | { t: "adjust" } | { t: "end" } | { t: "box"; box: number } | { t: "gate"; id: string; back?: boolean } | { t: "reason"; then?: "resume" } | { t: "delete"; id: string } | { t: "receive" } | { t: "power" } | { t: "samples" } | { t: "kien"; id: string };
 
 type Props = {
   factoryId: string;
@@ -128,6 +129,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
   const held = session ? heldKiens(session.kiens, session.st, cfg) : [];
   const gates = session ? pendingGates(session.kiens, session.st) : [];
   const gateNow = session ? gates.find((i) => kienState(i, session.kiens, session.st, cfg, now) === "gate") : undefined;
+  const sample = session?.samples?.[0];
   const message = toast ?? (d.error ? { text: d.error, bad: true } : null);
 
   /** Ca trước đã chốt, ca này chưa nhận lò: mọi thao tác dồn về nút Nhận ca */
@@ -177,6 +179,11 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
         )}
 
         <Oven session={session} cfg={cfg} mode={data.mode} now={now} clock={d.clock} t={t} onBox={openBox} onAdjust={wait ? (mayReceive ? () => setPanel({ t: "receive" }) : undefined) : mayRun ? () => setPanel({ t: "adjust" }) : undefined} />
+        {st && sample && (
+          <button type="button" className={cx("smp", "num")} onClick={() => setPanel({ t: "samples" })}>
+            <FlaskConical size={16} /><span>{t("lastSample")}: {boxLabel(st, sample.box)} · {sample.lo}·{sample.kien} · {t("sampleNo", { n: sample.mau })} · <b>{sampleValues(sample)}</b></span><ChevronDown size={14} />
+          </button>
+        )}
         {wait && st && (
           <div className={s.waitCard}>
             <Clock size={20} />
@@ -271,6 +278,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
           onSaved={() => { close(); setToast({ text: t("kienSaved") }); }} />
       )}
       {session && panel?.t === "power" && <PowerSheet session={session} now={now} t={t} onClose={close} onResume={() => { close(); void act({ t: "resume" }); }} />}
+      {session && panel?.t === "samples" && <SamplesSheet session={session} t={t} onClose={close} />}
       {session && panel?.t === "adjust" && <AdjustSheet data={data} session={session} now={now} t={t} onClose={close} run={(op) => void act(op)} />}
       {session && panel?.t === "gate" && <GateSheet key={panel.id} data={data} session={session} now={now} t={t} kienId={panel.id} by={userName} onClose={() => setPanel(panel.back ? { t: "end" } : null)} run={(op) => void act(op)} />}
       {session && panel?.t === "reason" && openStop && (

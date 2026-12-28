@@ -5,6 +5,7 @@ import {
   boxLabel, capOf, defaultCap, defaultQc, dueKien, exitAt, exitedCount, isStopped, kiensInBox, needsGate, phase, qcBad, allocate,
   type DryerConfig,
 } from "@/lib/dryer/pacing";
+import { sampleChip, samplesByBox } from "@/lib/dryer/sample-plan";
 import { Pause } from "lucide-react";
 import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
@@ -50,12 +51,13 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
     const cur = session?.st;
     const byId = new Map(kiens.map((k) => [k.id, k]));
     const red = new Set<number>();
+    const samples = samplesByBox(session?.samples);
     if (cur) {
       const need = needsGate(kiens, cur);
       allocate(kiens, cur, cfg).forEach((sl, i) => { if (need[i] && !kiens[i].gateAt && !kiens[i].sentAt && sl.length) red.add(sl[sl.length - 1].box); });
     }
     return Array.from({ length: cfg.soThung + 2 }, (_, n) => from + n).map((box) => {
-      if (box < 1) return { box, label: "—", name: "", cls: cx("car", "void") };
+      if (box < 1) return { box, label: "—", name: "", pm: "", cls: cx("car", "void") };
       const inBox = cur ? kiensInBox(box, kiens, cur, cfg) : [];
       const last = inBox.flatMap((p) => (p.id ? [byId.get(p.id)!] : [])).pop();
       const due = inBox.find((p) => p.due)?.due;
@@ -63,6 +65,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
       return {
         box,
         label: cur ? boxLabel(cur, box) : `#${String(box).padStart(2, "0")}`,
+        pm: samples.has(box) ? sampleChip(samples.get(box)![0]) : "",
         name: wait ? `⟳ ${wait.lo}${wait.kien}` : last ? last.lo + last.kien : "",
         cls: cx("car", cur && capOf(cur, cfg, box) > cfg.banhChuan && "over", red.has(box) && "red",
           qcBad(session?.qc[box] ?? defaultQc(box, cfg), cfg) && "err", !last && "nok", wait && "held", cur?.edited?.includes(box) && "edited"),
@@ -152,6 +155,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
             <div className={s.bin}>
               <div className={s.cell}><i className={s.lx} /></div><div className={s.cell}><i className={s.lx} /></div>
               {c.name && <em>{c.name}</em>}
+              {c.pm && <b className={cx("pm", "num")}>{c.pm}</b>}
             </div>
             <div className={s.axle}><i data-wheel /><i data-wheel /></div>
           </div>
