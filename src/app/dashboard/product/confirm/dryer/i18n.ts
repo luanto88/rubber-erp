@@ -4,7 +4,7 @@ import type { Lang } from "@/app/dashboard/product/confirm/i18n";
 const T: Record<Lang, Record<string, string>> = {
   vi: {
     run: "Chạy lò", stop: "Dừng lò", resume: "Chạy tiếp", check: "Kiểm tra", out: "Ra", box: "Thùng sấy", ca: "Ca",
-    kg: "KL/vỉ", banh: "bành", caPha: "Phả", ok: "Đạt", loi: "Bành lỗi", stopHere: "Lò ngưng từ thùng này", save: "Lưu",
+    kg: "KL/vỉ", banh: "bành", caPha: "Phả", ok: "Đạt", loi: "Bành lỗi", stopHere: "Lò ngưng sau thùng này", save: "Lưu",
     hu_may: "Hư máy", mat_dien: "Mất điện", cho_nl: "Chờ NL", doi_ca: "Đổi ca", khac: "Khác", held: "{k} còn {n} bành — quét lại tem", waitScan: "chờ quét lại", rescan: "quét lại", why: "Lý do dừng", needReason: "Chọn lý do",
     note: "Ghi chú", noteReq: "Nhập nội dung *", findTb: "Tìm mã / tên thiết bị", pickTb: "Chọn thiết bị hư *", noTb: "Không tìm thấy",
     doiCaHint: "Lưu xong sẽ mở Kết thúc ca.", saveToShift: "Lưu → Kết thúc ca",
@@ -23,13 +23,15 @@ const T: Record<Lang, Record<string, string>> = {
     cancelCa: "Huỷ ca, tắt lò", cancelCa2: "Bấm lần nữa để huỷ Ca {c}", cancelHint: "Bật nhầm ca / nhầm giờ: huỷ rồi bấm Chạy lò lại. Kiện đã quét không mất, trở lại danh sách chưa vào lò.", canceled: "Đã huỷ ca, lò tắt.",
     capRest: "Áp dụng {n} bành cho các thùng sau", capHint: "Tối đa {n}", lockIn: "khoá sau {n} phút", capDefault: "{n} bành/thùng", kienIn: "Kiện trong thùng", qcTitle: "Kiểm tra chất lượng", edited: "đã chỉnh",
     atHandover: "Lò trong lúc giao ca", keepRun: "Vẫn chạy", stopWait: "Dừng chờ ca sau", stoppedAlready: "Lò đang dừng. Ca sau nhận lò rồi bấm chạy tiếp.",
-    waiting: "Chờ Ca {c} nhận lò", waitRun: "Lò vẫn chạy · đã ra {n} thùng trong lúc chờ", waitStop: "Lò đang dừng", receive: "Nhận ca {c}", receiveHint: "Kiểm tra máy móc, dụng cụ, điểm danh xong rồi nhận lò. Thùng ra trong lúc chờ thuộc ca nhận.", receiver: "Ca nhận lò", halted: "Lò trong lúc chờ", ranAll: "Chạy suốt", haltAll: "Dừng suốt", haltFrom: "Dừng từ thùng", haltHint: "Chọn khi lò đã ngưng mà chưa ai bấm Dừng. Giờ ra lò tính lại theo đó.", receiveRun: "Nhận ca và chạy tiếp", receiveOnly: "Nhận ca, lò vẫn dừng", received: "Ca {c} đã nhận lò.",
+    waiting: "Chờ Ca {c} nhận lò", waitRun: "Lò vẫn chạy · đã ra {n} thùng trong lúc chờ", waitStop: "Lò đang dừng", receive: "Nhận ca {c}", receiveHint: "Kiểm tra máy móc, dụng cụ, điểm danh xong rồi nhận lò. Thùng ra trong lúc chờ thuộc ca nhận.", receiver: "Ca nhận lò", halted: "Lò trong lúc chờ", ranAll: "Chạy suốt", haltAll: "Ngưng, chưa thùng nào ra", haltFrom: "Hoặc ngưng sau khi thùng này ra", haltHint: "Chọn khi lò đã ngưng mà chưa ai bấm Dừng. Thùng chưa ra quay lại trong lò.", haltNext: "Chạy tiếp bây giờ thì {n} ra lúc {t}.", receiveRun: "Nhận ca và chạy tiếp", receiveOnly: "Nhận ca, lò vẫn dừng", received: "Ca {c} đã nhận lò.",
     kienInfo: "Thông tin kiện", soLo: "Số lô", kien: "Kiện", soBanh: "Số bành", boc: "Bọc", pallet: "Loại pallet", nap: "Nắp pallet", noNap: "Không nắp", chiThi: "Số chỉ thị", tham: "Thảm", ngan: "Ngăn nguồn", scanBy: "Người quét", bocHint: "Đổi bọc / thảm áp dụng cho cả lô.", sentBanh: "Kiện đã gửi vào Thành phẩm, số bành đã khoá.", kienSaved: "Đã lưu thông tin kiện.", needNetEdit: "Sửa thông tin kiện cần có mạng.",
+    power: "Có điện lại", pwRan: "Đã sấy", pwOff: "Cúp điện", pwSum: "Tổng", pwReady: "Thùng {n} đã đủ thời gian. Bấm cho ra lò bằng tay trên máy rồi bấm nút dưới.", pwDone: "{n} đã ra lò, chạy tiếp", pwLeft: "Thùng {n} còn {t} nữa mới đủ. Bộ đếm của máy đã về 0: tới giờ phải bấm cho ra bằng tay.", pwNow: "{n} đã đủ giờ — có điện thì cho ra bằng tay", pwHand: "Bấm tay cho {n} ra sau", voidBox: "Thùng trống",
+    viewOnly: "Chỉ xem — người trực ca {c}, Giám đốc / Phó giám đốc nhà máy, quản trị viên mới thao tác được",
     sent: "Đã gửi", retry: "Tải lại", loading: "Đang tải lò…", back: "Về",
   },
   km: {
     run: "ដំណើរការ", stop: "ឈប់", resume: "បន្ត", check: "ពិនិត្យ", out: "ចេញ", box: "ធុងសម្ងួត", ca: "វេន",
-    kg: "ទម្ងន់/ថាស", banh: "ដុំ", caPha: "វេនរៀប", ok: "ឆ្លង", loi: "ដុំខូច", stopHere: "ឡឈប់ពីធុងនេះ", save: "រក្សាទុក",
+    kg: "ទម្ងន់/ថាស", banh: "ដុំ", caPha: "វេនរៀប", ok: "ឆ្លង", loi: "ដុំខូច", stopHere: "ឡឈប់ក្រោយធុងនេះចេញ", save: "រក្សាទុក",
     hu_may: "ម៉ាស៊ីនខូច", mat_dien: "ដាច់ភ្លើង", cho_nl: "រង់ចាំវត្ថុធាតុ", doi_ca: "ប្តូរវេន", khac: "ផ្សេងៗ", held: "{k} នៅសល់ {n} ដុំ — ស្កេនស្លាកម្តងទៀត", waitScan: "រង់ចាំស្កេនម្តងទៀត", rescan: "ស្កេនម្តងទៀត", why: "មូលហេតុឈប់", needReason: "ជ្រើសមូលហេតុ",
     note: "កំណត់ចំណាំ", noteReq: "សូមបញ្ចូលខ្លឹមសារ *", findTb: "ស្វែងរកលេខ / ឈ្មោះឧបករណ៍", pickTb: "ជ្រើសឧបករណ៍ខូច *", noTb: "រកមិនឃើញ",
     doiCaHint: "រក្សាទុករួចនឹងបើកការបញ្ចប់វេន។", saveToShift: "រក្សាទុក → បញ្ចប់វេន",
@@ -48,8 +50,10 @@ const T: Record<Lang, Record<string, string>> = {
     cancelCa: "បោះបង់វេន បិទឡ", cancelCa2: "ចុចម្តងទៀតដើម្បីបោះបង់វេន {c}", cancelHint: "បើកខុសវេន / ខុសម៉ោង៖ បោះបង់រួចចុចដំណើរការម្តងទៀត។ ឡាំងដែលស្កេនហើយមិនបាត់ទេ ត្រឡប់ទៅបញ្ជីមិនទាន់ចូលឡ។", canceled: "បានបោះបង់វេន ឡបិទ។",
     capRest: "ប្រើ {n} ដុំសម្រាប់ធុងបន្ទាប់", capHint: "អតិបរមា {n}", lockIn: "ចាក់សោក្នុង {n} នាទី", capDefault: "{n} ដុំ/ធុង", kienIn: "ឡាំងក្នុងធុង", qcTitle: "ពិនិត្យគុណភាព", edited: "បានកែ",
     atHandover: "ឡពេលប្តូរវេន", keepRun: "នៅដំណើរការ", stopWait: "ឈប់រង់ចាំវេនបន្ទាប់", stoppedAlready: "ឡកំពុងឈប់។ វេនបន្ទាប់ទទួលឡរួចចុចបន្ត។",
-    waiting: "រង់ចាំវេន {c} ទទួលឡ", waitRun: "ឡនៅដំណើរការ · ចេញ {n} ធុងពេលរង់ចាំ", waitStop: "ឡកំពុងឈប់", receive: "ទទួលវេន {c}", receiveHint: "ពិនិត្យម៉ាស៊ីន ឧបករណ៍ ស្រង់វត្តមានរួច ទើបទទួលឡ។ ធុងដែលចេញពេលរង់ចាំជារបស់វេនទទួល។", receiver: "វេនទទួលឡ", halted: "ឡពេលរង់ចាំ", ranAll: "ដំណើរការរហូត", haltAll: "ឈប់រហូត", haltFrom: "ឈប់ពីធុង", haltHint: "ជ្រើសពេលឡបានឈប់តែគ្មាននរណាចុចឈប់។ ម៉ោងចេញឡនឹងគណនាឡើងវិញ។", receiveRun: "ទទួលវេន ហើយបន្ត", receiveOnly: "ទទួលវេន ឡនៅតែឈប់", received: "វេន {c} បានទទួលឡ។",
+    waiting: "រង់ចាំវេន {c} ទទួលឡ", waitRun: "ឡនៅដំណើរការ · ចេញ {n} ធុងពេលរង់ចាំ", waitStop: "ឡកំពុងឈប់", receive: "ទទួលវេន {c}", receiveHint: "ពិនិត្យម៉ាស៊ីន ឧបករណ៍ ស្រង់វត្តមានរួច ទើបទទួលឡ។ ធុងដែលចេញពេលរង់ចាំជារបស់វេនទទួល។", receiver: "វេនទទួលឡ", halted: "ឡពេលរង់ចាំ", ranAll: "ដំណើរការរហូត", haltAll: "ឈប់ មិនទាន់មានធុងចេញ", haltFrom: "ឬឈប់ក្រោយធុងនេះចេញ", haltHint: "ជ្រើសពេលឡបានឈប់តែគ្មាននរណាចុចឈប់។ ធុងដែលមិនទាន់ចេញត្រឡប់ទៅក្នុងឡវិញ។", haltNext: "បើបន្តឥឡូវ {n} នឹងចេញម៉ោង {t}។", receiveRun: "ទទួលវេន ហើយបន្ត", receiveOnly: "ទទួលវេន ឡនៅតែឈប់", received: "វេន {c} បានទទួលឡ។",
     kienInfo: "ព័ត៌មានឡាំង", soLo: "លេខឡូ", kien: "ឡាំង", soBanh: "ចំនួនដុំ", boc: "ស្រោម", pallet: "ប្រភេទប៉ាឡែត", nap: "គម្របប៉ាឡែត", noNap: "គ្មានគម្រប", chiThi: "លេខបញ្ជា", tham: "កម្រាល", ngan: "ផ្លង់ប្រភព", scanBy: "អ្នកស្កេន", bocHint: "ប្តូរស្រោម / កម្រាល អនុវត្តលើឡូទាំងមូល។", sentBanh: "ឡាំងបានផ្ញើហើយ ចំនួនដុំត្រូវបានចាក់សោ។", kienSaved: "បានរក្សាទុកព័ត៌មានឡាំង។", needNetEdit: "ការកែព័ត៌មានឡាំងត្រូវការអ៊ីនធឺណិត។",
+    power: "មានភ្លើងវិញ", pwRan: "បានសម្ងួត", pwOff: "ដាច់ភ្លើង", pwSum: "សរុប", pwReady: "ធុង {n} គ្រប់ពេលហើយ។ សូមចុចឱ្យចេញឡដោយដៃលើម៉ាស៊ីន រួចចុចប៊ូតុងខាងក្រោម។", pwDone: "{n} ចេញឡហើយ បន្ត", pwLeft: "ធុង {n} នៅខ្វះ {t} ទៀត។ កម្មវិធីរាប់របស់ម៉ាស៊ីនត្រឡប់ទៅ 0៖ ដល់ម៉ោងត្រូវចុចឱ្យចេញដោយដៃ។", pwNow: "{n} គ្រប់ពេលហើយ — មានភ្លើងសូមឱ្យចេញដោយដៃ", pwHand: "ចុចដៃឱ្យ {n} ចេញក្នុង", voidBox: "ធុងទទេ",
+    viewOnly: "មើលប៉ុណ្ណោះ — អ្នកប្រចាំវេន {c} នាយក / នាយករងរោងចក្រ ឬអ្នកគ្រប់គ្រង ទើបអាចប្រតិបត្តិបាន",
     sent: "បានផ្ញើ", retry: "ផ្ទុកឡើងវិញ", loading: "កំពុងផ្ទុកឡ…", back: "ត្រឡប់",
   },
 };

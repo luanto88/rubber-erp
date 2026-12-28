@@ -24,7 +24,8 @@ type Props = {
   clock: () => number;
   t: DryerText;
   onBox: (box: number) => void;
-  onAdjust: () => void;
+  /** Không có = chỉ xem */
+  onAdjust?: () => void;
 };
 
 /** Hình lò: thùng trôi liên tục theo đúng nhịp thật; kéo tay để xem trước, chạm để mở thùng. */
@@ -115,7 +116,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
       <div className={s.ohead}>
         <span className={s.nx}>{t("out")} {st ? boxLabel(st, next) : "#01"}</span>
         <span className={cx("cd", "num")}>{!st ? "" : stopped ? <Pause size={15} /> : `${dur(left)} · ${hm(now + left)}`}</span>
-        {st && !stopped && <button type="button" className={s.adjBtn} aria-label={t("adjust")} title={t("adjust")} onClick={onAdjust}>±s</button>}
+        {st && !stopped && onAdjust && <button type="button" className={s.adjBtn} aria-label={t("adjust")} title={t("adjust")} onClick={onAdjust}>±s</button>}
         <div className={s.prog}><i style={{ width: !st ? 0 : `${Math.max(0, Math.min(100, pos >= 0 ? (pos - ex) * 100 : 100 - (left / (dryMs * cfg.soThung)) * 100))}%` }} /></div>
       </div>
       <div className={s.flow}><b>T2 {mode.t2 ?? "—"}°</b><span className={s.arw}>←</span>{st && <span className={cx("capd", "num")}>{t("capDefault", { n: defaultCap(st, cfg, next) })}</span>}<span className={s.arw}>←</span><b>T1 {mode.t1 ?? "—"}°</b></div>

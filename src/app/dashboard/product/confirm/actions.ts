@@ -1403,6 +1403,12 @@ async function isPlantDirector(factoryId: string, userId: string): Promise<boole
   return !!data;
 }
 
+/** Người đăng nhập có phải Giám đốc / Phó giám đốc nhà máy — chỉ để hiện nút, lúc lưu máy chủ kiểm lại. */
+export async function loadIsPlantDirector(accessToken: string | null, factoryId: string): Promise<boolean> {
+  const { userId } = await resolveProductActor(accessToken, factoryId);
+  return isPlantDirector(factoryId, userId);
+}
+
 export async function loadShiftHistory(
   accessToken: string | null,
   factoryId: string,

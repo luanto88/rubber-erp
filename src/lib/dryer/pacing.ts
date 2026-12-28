@@ -45,8 +45,8 @@ export const DEFAULT_DRYER_CONFIG: DryerConfig = {
 
 /** 10 bành kiểm 1 bành */
 const BANH_MOI_LAN_KIEM = 10
-/** Ngưng lùi: mốc ngưng đặt ngay trước giờ ra của thùng để thùng đó quay lại lò */
-const LATE_STOP_LEAD_MS = 1000
+/** Thùng đủ giờ sấy nhờ lúc cúp điện vẫn chừa lại bấy nhiêu, để giờ ra rơi SAU lúc chạy lại chứ không phải lúc ngưng */
+const POWER_LEFT_MS = 1
 
 export type DryerStopReason = "hu_may" | "mat_dien" | "cho_nl" | "doi_ca" | "khac"
 
@@ -69,9 +69,10 @@ export type DryerDry = { from: number; dryMs: number }
 
 /**
  * Bù giờ tại thùng `box`: thùng đó và mọi thùng sau ra trễ (+) / sớm (−) `ms`. `dryMs` = nhịp lúc bù, để quy ra phần lượt chạy
- * (bù rồi mới ngưng / đổi nhịp vẫn đúng).
+ * (bù rồi mới ngưng / đổi nhịp vẫn đúng). `power` = phần app tự trừ vì mủ vẫn chín trong lúc cúp điện (`resume`), để riêng với
+ * phần trực ca bù tay; 1 thùng có thể có nhiều dòng.
  */
-export type DryerAdjust = { box: number; ms: number; dryMs: number }
+export type DryerAdjust = { box: number; ms: number; dryMs: number; power?: boolean }
 
 /** Thùng cuối của ca `shiftIdx`: `a` bành ca đó, `b` bành ca kế tiếp */
 export type DryerSplit = { box: number; a: number; b: number; shiftIdx: number; caA: string; caB: string }
@@ -249,7 +250,16 @@ function runSegments(st: DryerState, now?: number): RunSegment[] {
   return out
 }
 
-const adjustsOf = (st: DryerState) => [...(st.adjusts ?? [])].sort((a, b) => a.box - b.box)
+/** Tổng bù từng thùng (phần lượt chạy), theo thứ tự thùng */
+function adjustsOf(st: DryerState): { box: number; u: number }[] {
+  const sum = new Map<number, number>()
+  for (const a of st.adjusts ?? []) sum.set(a.box, (sum.get(a.box) ?? 0) + a.ms / a.dryMs)
+  return [...sum].map(([box, u]) => ({ box, u })).sort((a, b) => a.box - b.box)
+}
+/** Phần trực ca bù tay ở thùng `box` */
+export const manualAdjust = (st: DryerState, box: number): DryerAdjust | undefined => st.adjusts?.find((a) => a.box === box && !a.power)
+/** Nhịp sấy đang áp dụng */
+export const currentDryMs = (st: DryerState): number => st.dry.reduce((m, d) => (d.from >= m.from ? d : m), st.dry[0]).dryMs
 
 /**
  * Giờ thùng #k ra lò. Ngưng đúng lúc thùng ra ⇒ thùng đó đã ra.
@@ -287,10 +297,9 @@ export function phase(st: DryerState, now: number): number {
   }
   // Lượt của thùng được bù dài / ngắn hơn 1 lượt thường ⇒ xe chạy chậm / nhanh hơn trong đúng lượt đó
   for (const a of adjustsOf(st)) {
-    const u = a.ms / a.dryMs
     const from = a.box - 1
     if (p <= from) break
-    p = p < a.box + u ? from + (p - from) / (1 + u) : p - u
+    p = p < a.box + a.u ? from + (p - from) / (1 + a.u) : p - a.u
   }
   return p
 }
@@ -692,8 +701,8 @@ export function setStopReason(
 }
 
 /**
- * Ngưng lùi (quên bấm dừng): thùng `box` trở đi về lại lò. Được đi qua kiện đã gửi (chỉ tính lại giờ khi chạy tiếp),
- * không được lùi quá thùng cuối của kiện KT thiết bị đã kiểm và mốc kết thúc ca trước.
+ * Ngưng lùi (quên bấm dừng): lò ngưng ngay SAU khi thùng `box` ra; các thùng sau về lại lò, chạy lại thì thùng kế ra sau đủ 1 lượt.
+ * Được đi qua kiện đã gửi (chỉ tính lại giờ khi chạy tiếp), không được đưa kiện KT thiết bị đã kiểm trở lại lò, không quá mốc ca trước.
  */
 export function lateStop(
   st: DryerState, kiens: DryerKien[], cfg: DryerConfig, box: number, now: number,
@@ -711,14 +720,47 @@ export function lateStop(
     return sl.find((x) => isMajority(k, (n += x.banh)))?.box ?? 0
   }
   const lastGate = kiens.reduce((m, k, i) => (k.gateAt ? Math.max(m, gateBox(k, A[i])) : m), 0)
-  if (box <= lastGate) return fail("Không lùi quá kiện KT thiết bị đã kiểm.")
+  if (box < lastGate) return fail("Không lùi quá kiện KT thiết bị đã kiểm.")
   const stop: DryerStop = {
-    from: exitAt(st, box) - LATE_STOP_LEAD_MS, to: null, reason: null, atBox: box, late: true, pressedAt: now,
+    from: exitAt(st, box), to: null, reason: null, atBox: box, late: true, pressedAt: now,
   }
   return { ok: true, st: { ...st, stops: [...st.stops, stop] } }
 }
 
-/** CHẠY TIẾP. `retimed` = kiện đã gửi đổi giờ ra lò (⇒ tính lại quet_luc). */
+export type PowerBack = {
+  /** Thùng sắp ra (< 1 = thùng trống đang bị đẩy ra lúc lò mới nạp đầu mùa) */
+  box: number
+  /** Đã sấy trước lúc cúp điện (gồm lần cúp trước trong cùng lượt) / đã nằm chờ lúc cúp / cần đủ */
+  dried: number
+  paused: number
+  need: number
+  /** Còn thiếu sau khi tính cả lúc cúp điện; 0 = đủ giờ, cho ra ngay */
+  left: number
+}
+
+/**
+ * Đang dừng vì MẤT ĐIỆN: lò vẫn nóng nên thời gian nằm chờ tính là thời gian sấy của thùng sắp ra. Bộ đếm của máy về 0 nên
+ * trực ca phải tự bấm cho thùng đó ra. null = không dừng vì mất điện.
+ */
+export function powerBack(st: DryerState, now: number): PowerBack | null {
+  const open = st.stops.find((s) => s.to == null)
+  if (open?.reason !== "mat_dien" || st.t0 == null) return null
+  const p = phase(st, now)
+  const box = (p < 0 ? Math.floor(p + 1e-5) : exitedCount(st, now)) + 1
+  const run = exitAt(st, box, now) - now
+  const manual = manualAdjust(st, box)
+  const need = currentDryMs(st) * (1 + (manual ? manual.ms / manual.dryMs : 0))
+  const paused = Math.max(0, now - open.from)
+  return { box, dried: Math.max(0, need - run), paused, need, left: Math.max(0, run - paused) }
+}
+
+/** Thùng sắp ra đang chờ trực ca bấm tay (vừa có điện lại, bộ đếm máy chưa tới giờ). */
+export const pushByHand = (st: DryerState, now: number): number | null => {
+  const box = exitedCount(st, now) + 1
+  return !isStopped(st) && st.adjusts?.some((a) => a.box === box && a.power) ? box : null
+}
+
+/** CHẠY TIẾP. `retimed` = kiện đã gửi đổi giờ ra lò (⇒ tính lại quet_luc). Sau cúp điện: thùng đã đủ giờ ra ngay lúc bấm. */
 export function resume(
   st: DryerState, kiens: DryerKien[], cfg: DryerConfig, now: number,
 ): { ok: true; st: DryerState; kiens: DryerKien[]; retimed: Retimed } | Fail {
@@ -726,7 +768,12 @@ export function resume(
   if (!open) return fail("Lò không dừng.")
   const c = checkStopReason(open)
   if (!c.ok) return c
-  const next = { ...st, stops: st.stops.map((s) => (s === open ? { ...s, to: now } : s)) }
+  const next: DryerState = { ...st, stops: st.stops.map((s) => (s === open ? { ...s, to: now } : s)) }
+  const pb = powerBack(st, now)
+  if (pb) {
+    const off = Math.min(pb.paused, exitAt(st, pb.box, now) - now - POWER_LEFT_MS)
+    if (off > 0) next.adjusts = [...(st.adjusts ?? []), { box: pb.box, ms: -off, dryMs: currentDryMs(st), power: true }]
+  }
   return { ok: true, st: next, ...retime(kiens, next, cfg, now) }
 }
 
@@ -747,12 +794,12 @@ export function adjustTime(
   const ex = exitedCount(st, now)
   if (box > ex + 1 || !editableBox(box, kiens, st, cfg, now)) return fail("Chỉ bù giờ được ở thùng vừa ra hoặc sắp ra.")
   if (!Number.isInteger(ms) || ms === 0) return fail("Nhập số giây cần bù.")
-  const dryMs = [...st.dry].sort((a, b) => b.from - a.from)[0].dryMs
-  const cur = (st.adjusts ?? []).find((a) => a.box === box)
+  const dryMs = currentDryMs(st)
+  const cur = manualAdjust(st, box)
   const next: DryerAdjust = { box, ms: (cur?.ms ?? 0) + ms, dryMs: cur?.dryMs ?? dryMs }
   const max = Math.min(ADJUST_MAX_MS, next.dryMs / 2)
   if (Math.abs(next.ms) > max) return fail(`Mỗi thùng chỉ bù tối đa ±${Math.floor(max / 1000)} giây.`)
-  const s = { ...st, adjusts: [...(st.adjusts ?? []).filter((a) => a.box !== box), ...(next.ms ? [next] : [])] }
+  const s = { ...st, adjusts: [...(st.adjusts ?? []).filter((a) => a !== cur), ...(next.ms ? [next] : [])] }
   return { ok: true, st: s, ...retime(kiens, s, cfg, now) }
 }
 
@@ -1048,7 +1095,7 @@ export function f05Rows(
     const raTruoc = exitAt(st, box - 1, now)
     const split = st.splits.find((s) => s.box === box)
     const q = qc[box] ?? defaultQc(box, cfg)
-    const bu = st.adjusts?.find((a) => a.box === box)
+    const bu = manualAdjust(st, box)
     const klMau: F05Row["klMau"] = []
     if (!q.fe) klMau.push("Fe")
     if (!q.nonfe) klMau.push("Non-Fe")

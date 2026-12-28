@@ -43,6 +43,8 @@ import {
   type NapKien,
   type NapMap,
 } from "@/lib/pallet-nap";
+import { DayEntriesModal } from "@/app/dashboard/product/_components/day-entries-modal";
+import { loadIsPlantDirector } from "@/app/dashboard/product/confirm/actions";
 import { NapKienPicker } from "@/app/dashboard/product/_components/nap-kien-picker";
 import { useNapLimitConfirm } from "@/app/dashboard/product/_components/nap-limit-banner";
 import {
@@ -1419,6 +1421,9 @@ export default function ProductPage() {
   const [shiftLockModalDate, setShiftLockModalDate] = useState<string | null>(null);
   const [, setLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  /** Giám đốc / Phó giám đốc nhà máy: sửa được thông tin kiện qua lò sấy tới khi ca được phê duyệt */
+  const [isPlantDirector, setIsPlantDirector] = useState(false);
+  const [entriesDate, setEntriesDate] = useState<string | null>(null);
   const [factoryId, setFactoryId] = useState<string | null>(null);
   const [factory, setFactory] = useState<{ id: string; name: string; prefix?: string | null } | null>(
     null,
@@ -1721,6 +1726,9 @@ export default function ProductPage() {
       }
       setFactoryId(fid);
       loadData(fid);
+      if (authState.user?.role !== "admin") {
+        void loadIsPlantDirector(authState.session?.access_token ?? null, fid).then(setIsPlantDirector).catch(() => undefined);
+      }
       void loadPackagingConfig(fid).then(setPackaging);
       void loadPalletComponents(fid).then(setPalletComps);
       void loadGradeConfig(fid).then((g) => {
@@ -5758,6 +5766,9 @@ export default function ProductPage() {
                                   label="Thêm ca sản xuất cho ngày này"
                                   onClick={() => openCreate(date)}
                                 />
+                                {!isAdminUser && isPlantDirector && hasDate && !allCaLocked && normalizeDayChuyen(filterDC) === DAY_CHUYEN_TAP && (
+                                  <RowAction kind="edit" label="Sửa thông tin kiện trong ngày này" onClick={() => setEntriesDate(date)} />
+                                )}
                                 {/* GĐ4: giao dịch đã gửi chỉ admin sửa/xóa. */}
                                 {isAdminUser && (
                                   <>
@@ -7358,6 +7369,17 @@ export default function ProductPage() {
           </div>
         );
       })()}
+
+      {entriesDate && factoryId && (
+        <DayEntriesModal
+          factoryId={factoryId}
+          date={entriesDate}
+          cas={Object.keys(groupedByDateAndCa[entriesDate] || {}).sort()}
+          isCaLocked={(ca) => lockedShiftKeys.has(`${entriesDate}|${ca}`)}
+          onClose={() => setEntriesDate(null)}
+          onSaved={() => void loadData(factoryId)}
+        />
+      )}
 
       {shiftLockModalDate && factoryId && (
         <ShiftLockModal

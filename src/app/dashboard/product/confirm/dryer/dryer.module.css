@@ -294,3 +294,15 @@
 .kadd button.on { border-color:var(--green); background:var(--green); }
 .chk3 button { background:var(--green-bg); }
 .kr .csr { font-size:11px; font-weight:600; color:#7c3aed; background:#ede9fe; border-radius:999px; padding:2px 7px; white-space:nowrap; }
+
+/* Có điện lại · chỉ xem */
+.pwBox { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; border:1px solid var(--line); border-radius:14px; padding:12px; background:#f8fafc; }
+.pwBox.ready { background:#fffbeb; border-color:#fcd34d; }
+.pwBox > b { flex-basis:100%; font-size:18px; font-weight:700; }
+.pwBox div { display:flex; flex-direction:column; align-items:center; min-width:62px; }
+.pwBox span { font-size:12px; font-weight:500; color:var(--mute); } .pwBox strong { font-size:22px; font-weight:700; } .pwBox small { font-size:12px; font-weight:600; color:var(--mute); }
+.pwBox i { font-style:normal; font-weight:600; color:var(--mute); }
+.warnline.amberline { background:#fffbeb; border-color:#fcd34d; color:#92400e; }
+.owarn svg { display:inline-block; vertical-align:-2px; }
+.viewOnly { flex:1; min-width:0; display:flex; align-items:center; gap:8px; min-height:56px; border-radius:16px; padding:8px 12px; background:#f1f5f9; border:1px solid var(--line); color:#475569; font-size:13px; font-weight:600; line-height:1.4; }
+.pill:disabled, .stopinfo:disabled { opacity:1; cursor:default; }

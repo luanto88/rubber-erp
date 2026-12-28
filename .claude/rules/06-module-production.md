@@ -1071,6 +1071,10 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 - Nhận lô bằng `key` / `lo_key` = chủng loại + mã lô có năm (`lotKey`); `lo` chỉ để hiển thị. KT thiết bị đúng 1 lần / 1 lô, xuyên ca, không giới hạn ngày. Kiện
   đầu lô vắt 2 ca: ca ra nhiều bành hơn kiểm (bằng nhau ⇒ ca trước), kiểm ngay trong tấm Kết thúc ca.
 - F09: giờ Hoàn thành + thứ tự lô / ca theo `quet_luc ?? created_at` (giờ ra lò; Mủ nước = giờ quét).
+- Thao tác lò (dừng / chạy, thùng, bù giờ, KT thiết bị, kết thúc / nhận ca): chỉ người được phân công ca đang chạy, người đã quét kiện của ca, GĐ / PGĐ nhà máy, admin; xoá kiện: chỉ
+  người quét, GĐ / PGĐ, admin. Quy tắc duy nhất ở `src/lib/dryer/access.ts` (`denyOp`), máy chủ + màn hình cùng dùng.
+- Ngưng lùi "sau thùng k" = k đã ra, k+1 đủ 1 lượt mới ra. MẤT ĐIỆN: thời gian cúp vẫn tính là sấy cho thùng sắp ra (`powerBack`, `DryerAdjust.power`), đủ giờ ⇒ trực ca bấm tay cho ra.
+- Trang Thành phẩm: GĐ / PGĐ sửa thông tin kiện qua lò bằng form chung `confirm/edit-entry-modal.tsx`; admin giữ form riêng.
 - Bù giờ ± giây từ thùng vừa ra / sắp ra trở đi (`DryerState.adjusts`), in Ghi chú F05. Huỷ ca khi chưa có thùng ra lò: RPC `dryer_cancel`, nháp không mất.
 - Quyền sửa thông tin kiện (đang ở lò lẫn đã gửi): người quét tới khi KẾT THÚC CA (`dryer_shift_is_closed`), Giám đốc / Phó giám đốc nhà máy (`product_is_plant_director`) tới khi
   ca phê duyệt, admin cả sau phê duyệt, người khác chỉ xem; bọc / thảm (cả lô), pallet (cả kiện) chạm ca đã kết thúc thì xét theo ca đó. RPC `shift_update_lot_transaction_info`

@@ -1,18 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { Clock, Layers, Lock, Magnet, Package, Pause, Pencil, Play, Plus, Ruler, Save, Scale, Scissors, Search, Square, Sun, Thermometer, Trash2 } from "lucide-react";
+import { Clock, Layers, Lock, Magnet, Package, Pause, Pencil, Play, Plus, Ruler, Save, Scale, Scissors, Search, Square, Sun, Thermometer, Trash2, Zap } from "lucide-react";
 import { getFactoryTodayISO } from "@/lib/date-utils";
+import { canOperate, NO_ACCESS } from "@/lib/dryer/access";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
   boxLabel, canCancelShift, canEditQc, caPhaOf, capOf, defaultCap, checkCount, defaultQc, dueKien, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
-  isStopped, kgPerTray, kiensInBox, lateStop, reweighOff, checkStopReason,
+  isStopped, kgPerTray, kiensInBox, lateStop, manualAdjust, powerBack, reweighOff, checkStopReason,
   type BoxQc, type DryerGate, type DryerKien, type DryerStop, type DryerStopReason,
 } from "@/lib/dryer/pacing";
 import { matchesSearchQuery } from "@/lib/text-normalize";
 import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
-import { cx, dec, hm, hms, Hold, Label, Mark, minutes, QrIcon, Row, Sheet, Stepper, StopIcon } from "@/app/dashboard/product/confirm/dryer/ui";
+import { cx, dec, dur, hm, hms, Hold, Label, Mark, minutes, QrIcon, Row, Sheet, Stepper, StopIcon } from "@/app/dashboard/product/confirm/dryer/ui";
 import s from "./dryer.module.css";
 
 type Session = NonNullable<DryerData["session"]>;
@@ -37,7 +38,8 @@ export function StartSheet({ data, now, t, onClose, defaultCa, onStart }: Base &
   defaultCa: string;
   onStart: (p: { ca: string; empty: boolean; prevCa: string; at: number }) => Promise<void>;
 }) {
-  const [ca, setCa] = useState(defaultCa);
+  const may = (c: string) => canOperate(data.access ?? NO_ACCESS, c);
+  const [ca, setCa] = useState(may(defaultCa) ? defaultCa : CAS.find(may) ?? defaultCa);
   const [empty, setEmpty] = useState(data.hadSession);
   const [prev, setPrev] = useState<string | null>(null);
   const [at, setAt] = useState<string | null>(null);
@@ -45,9 +47,9 @@ export function StartSheet({ data, now, t, onClose, defaultCa, onStart }: Base &
   const others = data.cas.filter((c) => c !== ca);
   const prevCa = prev && prev !== ca ? prev : others[others.length - 1] ?? cycle(ca);
   const ref = empty ? now : now + data.mode.dryMs;
-  const pick = (value: string, set: (c: string) => void, off?: string) => (
+  const pick = (value: string, set: (c: string) => void, off: (c: string) => boolean) => (
     <div className={s.cas}>
-      {CAS.map((c) => <button key={c} type="button" className={cx(c === value && "sel")} disabled={c === off} onClick={() => set(c)}>{t("ca")} {c}</button>)}
+      {CAS.map((c) => <button key={c} type="button" className={cx(c === value && "sel")} disabled={off(c)} onClick={() => set(c)}>{t("ca")} {c}</button>)}
     </div>
   );
   return (
@@ -64,10 +66,10 @@ export function StartSheet({ data, now, t, onClose, defaultCa, onStart }: Base &
       )}
     >
       <Label icon={Sun}>{t("nowCa")}</Label>
-      {pick(ca, setCa)}
+      {pick(ca, setCa, (c) => !may(c))}
       <Label icon={Clock}>{t(empty ? "firstIn" : "firstOut")}</Label>
       <input className={s.field} type="time" value={at ?? hm(ref)} onChange={(e) => e.target.value && setAt(e.target.value)} />
-      {!empty && <><Label icon={Layers}>{t("prevCa")}</Label>{pick(prevCa, setPrev, ca)}</>}
+      {!empty && <><Label icon={Layers}>{t("prevCa")}</Label>{pick(prevCa, setPrev, (c) => c === ca)}</>}
       <Switch on={empty} onChange={(v) => { setEmpty(v); setAt(null); }}>{t("empty")}</Switch>
     </Sheet>
   );
@@ -83,16 +85,18 @@ const COLORS = ["#6ee7b7", "#7dd3fc", "#fcd34d", "#fda4af"];
 /** Mỗi lô khác trong thùng một sắc tím riêng */
 const VIOLETS = ["#c4b5fd", "#f0abfc", "#a5b4fc", "#d8b4fe"];
 
-export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, onKien, online }: WithSession & {
+export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, onKien, online, viewOnly }: WithSession & {
+  /** Không phải người trực ca: xem được, không sửa được */
+  viewOnly: boolean;
   box: number; onOther: () => void; onKien: (id: string) => void; online: boolean;
 }) {
   const { cfg } = data;
   const { st, kiens } = session;
   const ex = exitedCount(st, now);
   const out = box <= ex;
-  const canCap = editableBox(box, kiens, st, cfg, now);
-  const canQc = canEditQc(box, st, now);
-  const canKien = box > st.lockTo;
+  const canCap = !viewOnly && editableBox(box, kiens, st, cfg, now);
+  const canQc = !viewOnly && canEditQc(box, st, now);
+  const canKien = !viewOnly && box > st.lockTo;
   const cap0 = capOf(st, cfg, box);
   const qc0 = session.qc[box] ?? defaultQc(box, cfg);
 
@@ -232,7 +236,7 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
             {(canCap || canQc || canKien) && <button type="button" className={cx("act", "green")} onClick={save}><Save size={18} />{t("save")}</button>}
           </div>
         </>
-      ) : undefined}
+      ) : viewOnly ? <div className={cx("warnline", "info")}><span>{t("viewOnly", { c: st.ca })}</span></div> : undefined}
     >
       <div className={cx("hero", !canCap && "off")}>
         <div className={s.hl}><Package size={12} /> {t("soBanh")}</div>
@@ -345,7 +349,7 @@ export function AdjustSheet({ data, session, now, t, onClose, run }: WithSession
     if (box != null) run({ t: "adjust", box, ms });
     onClose();
   };
-  const total = st.adjusts?.find((a) => a.box === box)?.ms ?? 0;
+  const total = (box != null && manualAdjust(st, box)?.ms) || 0;
   const sign = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}″`;
   return (
     <Sheet
@@ -518,6 +522,32 @@ export function ReasonSheet({ data, session, t, stop, onClose, onSave }: Omit<Wi
   );
 }
 
+/* ── Có điện lại ─────────────────────────────────────────────────────────── */
+
+/** Chạy tiếp sau cúp điện: mủ vẫn chín trong lúc chờ, bộ đếm của máy về 0 ⇒ báo thùng đã đủ giờ chưa để trực ca bấm tay. */
+export function PowerSheet({ session, now, t, onClose, onResume }: Omit<WithSession, "run" | "data"> & { onResume: () => void }) {
+  const pb = powerBack(session.st, now);
+  if (!pb) return null;
+  const n = pb.box < 1 ? t("voidBox") : boxLabel(session.st, pb.box);
+  const ready = pb.left <= 0;
+  return (
+    <Sheet
+      title={<><Zap size={18} /> {t("power")}</>} onClose={onClose}
+      footer={<button type="button" className={cx("act", "green")} onClick={onResume}><Play size={18} />{ready ? t("pwDone", { n }) : t("resume")}</button>}
+    >
+      <div className={cx("pwBox", "num", ready && "ready")}>
+        <b>{n}</b>
+        <div><span>{t("pwRan")}</span><strong>{dur(pb.dried)}</strong></div>
+        <i>+</i>
+        <div><span>{t("pwOff")}</span><strong>{dur(pb.paused)}</strong></div>
+        <i>=</i>
+        <div><span>{t("pwSum")}</span><strong>{dur(pb.dried + pb.paused)}</strong><small>/ {dur(pb.need)}</small></div>
+      </div>
+      <div className={cx("warnline", ready ? "amberline" : "info")}><span>{ready ? t("pwReady", { n }) : t("pwLeft", { n, t: dur(pb.left) })}</span></div>
+    </Sheet>
+  );
+}
+
 /* ── Kết thúc ca ─────────────────────────────────────────────────────────── */
 
 export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, onClose, onEnd, onCancel }: Omit<WithSession, "run"> & {
@@ -643,13 +673,16 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
 /** Ca sau kiểm tra máy móc, điểm danh xong mới nhận lò; khai luôn lò có ngưng trong lúc chờ không. */
 export function ReceiveSheet({ data, session, now, t, onClose, run }: WithSession) {
   const { st, kiens } = session;
-  const [ca, setCa] = useState(st.ca);
+  const last = st.closed[st.closed.length - 1]?.ca;
+  const locked = kiens.some((k) => k.shiftIdx === st.shiftIdx);
+  const off = (c: string) => c === last || (locked && c !== st.ca) || !canOperate(data.access ?? NO_ACCESS, c);
+  const [ca, setCa] = useState(off(st.ca) ? CAS.find((c) => !off(c)) ?? st.ca : st.ca);
   const [halt, setHalt] = useState<"all" | number | null>(null);
   const stopped = isStopped(st);
   const ex = exitedCount(st, now);
   const boxes = Array.from({ length: Math.max(0, Math.min(12, ex - st.lockTo)) }, (_, i) => st.lockTo + 1 + i);
-  const last = st.closed[st.closed.length - 1]?.ca;
-  const locked = kiens.some((k) => k.shiftIdx === st.shiftIdx);
+  /** Cúp điện: nhận ca trước, rồi Chạy tiếp để app tính thùng đã đủ giờ chưa */
+  const power = powerBack(st, now) != null;
   const op = (go: boolean): DryerOp => ({ t: "receive", ca, halt, run: go });
   const r = applyOp({ st, kiens }, op(true), { cfg: data.cfg, qc: session.qc, gates: session.gates }, now);
   const send = (go: boolean) => { run(op(go)); onClose(); };
@@ -659,14 +692,14 @@ export function ReceiveSheet({ data, session, now, t, onClose, run }: WithSessio
       footer={(
         <>
           {!r.ok && <div className={s.warnline}><span>{r.error}</span></div>}
-          <button type="button" className={cx("act", "green")} disabled={!r.ok} onClick={() => send(true)}><Play size={18} />{stopped || halt != null ? t("receiveRun") : t("receive", { c: ca })}</button>
-          {(stopped || halt != null) && <button type="button" className={cx("act", "ghost")} disabled={!r.ok} onClick={() => send(false)}>{t("receiveOnly")}</button>}
+          {!power && <button type="button" className={cx("act", "green")} disabled={!r.ok} onClick={() => send(true)}><Play size={18} />{stopped || halt != null ? t("receiveRun") : t("receive", { c: ca })}</button>}
+          {(stopped || halt != null) && <button type="button" className={cx("act", power ? "green" : "ghost")} disabled={!r.ok} onClick={() => send(false)}>{t("receiveOnly")}</button>}
         </>
       )}
     >
       <div className={cx("warnline", "info")}><span>{t("receiveHint")}</span></div>
       <Label icon={Sun}>{t("receiver")}</Label>
-      <div className={s.cas}>{CAS.map((c) => <button key={c} type="button" className={cx(c === ca && "sel")} disabled={c === last || (locked && c !== st.ca)} onClick={() => setCa(c)}>{t("ca")} {c}</button>)}</div>
+      <div className={s.cas}>{CAS.map((c) => <button key={c} type="button" className={cx(c === ca && "sel")} disabled={off(c)} onClick={() => setCa(c)}>{t("ca")} {c}</button>)}</div>
       {!stopped && (
         <>
           <Label icon={Clock}>{t("halted")}</Label>
@@ -681,6 +714,7 @@ export function ReceiveSheet({ data, session, now, t, onClose, run }: WithSessio
             </>
           )}
           <div className={s.hint}>{t("haltHint")}</div>
+          {halt != null && r.ok && <div className={cx("warnline", "info", "num")}><span>{t("haltNext", { n: boxLabel(st, exitedCount(r.after.st, now) + 1), t: hm(exitAt(r.after.st, exitedCount(r.after.st, now) + 1, now)) })}</span></div>}
         </>
       )}
     </Sheet>

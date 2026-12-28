@@ -99,7 +99,7 @@
   </div>
 </div>
 <script>
-/* Vị trí đo từ cung_cap_dl/lo_say_realtime.png, đơn vị = thùng, gốc = cửa ra, cho lò 30 thùng. Lò khác số thùng ⇒ co theo tỉ lệ. */
+/* Quạt vẽ theo cung_cap_dl/quat.webp. Vị trí đo từ cung_cap_dl/lo_say_realtime.png, đơn vị = thùng, gốc = cửa ra, cho lò 30 thùng. Lò khác số thùng ⇒ co theo tỉ lệ. */
 const GEO = {
   soThung: 30,
   walls: [1.9, 4.9, 14.87, 26.87],              // vách ngăn treo từ nóc
@@ -141,31 +141,41 @@ function build() {
   const su = s * u;
   G = { W, H, N, u, x0, X, top, bot: top + bh, ch, cy, shaft: 0, low: top - (top - tall) * .34, s };
   const r = 3 * Math.max(9, Math.min(.65 * su * .42, (top - tall) * .115)), ringR = r + 11; // cỡ quạt chính giữ như bản trước
-  const shaft = top - ringR - 8; // quạt đứng trên sàn buồng, trục motor cùng cao độ
+  const roof = top - 3.5, skid = Math.max(5, su * .1), shaft = roof - skid * .55 - ringR; // khung đế nằm sát mặt lò, vỏ quạt sát khung đế
   G.peak = tall; G.shaft = shaft; for (const g of [GEO.t1, GEO.t2]) g.fan = g.wall - g.side * (ringR + 7) / su;
   const metal = `fill="#263449" stroke="#94a3b8" stroke-width="1.5" stroke-linejoin="round"`;
   const hood = (g) => `<path d="M${X(g.hood0)} ${top}V${G.low}L${X(g.peak)} ${G.peak}H${X(g.wall)}V${top}z" fill="url(#hood)" stroke="#64748b" stroke-width="1.5"/>`;
-  /** Motor điện nằm ngang: đầu trục ở a (phía quạt), đuôi ở b, thân có gân tản nhiệt + hộp điện + chân đế xuống nóc */
-  const motor = (a, b, h, axis = top - .67 * h) => {
-    const d = Math.sign(b - a), L = Math.abs(b - a), at = (f) => a + d * L * f, rect = (f0, f1, y, hh, rx, fill, more = "") => `<rect x="${Math.min(at(f0), at(f1))}" y="${y}" width="${L * (f1 - f0)}" height="${hh}" rx="${rx}" fill="${fill}" stroke="#94a3b8" stroke-width="${h > 30 ? 1.3 : .9}" ${more}/>`;
-    const bh2 = h * .66, y0 = axis - bh2 / 2, small = h <= 30, ribs = small ? 3 : 6;
-    return rect(.2, .9, top - h * .1, h * .1, 1, "#475569") + `<path d="M${at(.32)} ${top - h * .1}L${at(.38)} ${y0 + bh2 - 1}M${at(.78)} ${top - h * .1}L${at(.72)} ${y0 + bh2 - 1}" stroke="#94a3b8" stroke-width="${small ? 2 : 4}"/>`
-      + rect(0, .16, y0 + bh2 * .4, bh2 * .2, 1, "#cbd5e1") + rect(.36, .66, y0 - (small ? 0 : h * .02), h * .16, 1.5, "#3f536f")
-      + rect(.24, .82, y0 + bh2 * .14, bh2 * .86, 3, "url(#motor)") + Array.from({ length: ribs }, (_, i) => { const y = y0 + bh2 * (.14 + .86 * (i + 1) / (ribs + 1)); return `<path d="M${at(.27)} ${y}H${at(.79)}" stroke="#0f2a4a" stroke-width="${small ? .8 : 1.4}"/>`; }).join("")
-      + rect(.14, .26, y0 + bh2 * .08, bh2 * .9, 2, "#5b7ba3") + rect(.82, 1, y0 + bh2 * .18, bh2 * .78, 4, "#33496a");
+  /**
+   * Quạt ly tâm kéo bằng dây đai: vỏ tròn, mặt bích bu-lông, cánh quay bên trong, giá chữ A đỡ trục; motor nằm thấp (quạt ở cx, motor ở mx)
+   * trên cùng khung đế; hộp che dây đai nghiêng từ motor lên trục quạt. R = bán kính vỏ, sk = chiều cao khung đế.
+   */
+  const belt = (cx, mx, R, sk, cls) => {
+    const d = Math.sign(mx - cx), y = roof - sk * .55 - R, mr = R * .34, my = roof - sk - mr * 1.12, k = R / 46, p = (n) => n * k, base = roof - sk;
+    const x0 = Math.min(cx - R * .72, mx - mr * 1.25), x1 = Math.max(cx + R * .72, mx + mr * 1.25), fl = R * .62; // bán kính mặt bích
+    const line = `stroke="#94a3b8" stroke-width="${Math.max(.8, p(1.4))}"`;
+    // Hộp che đai: 2 cung tròn nối bằng tiếp tuyến ngoài
+    const ra = R * .26, rb = mr * .92, L = Math.hypot(mx - cx, my - y), th = Math.atan2(my - y, mx - cx), al = Math.acos((ra - rb) / L), pt = (x, yy, q, a) => `${x + q * Math.cos(a)} ${yy + q * Math.sin(a)}`;
+    const guard = `M${pt(cx, y, ra, th + al)}A${ra} ${ra} 0 1 1 ${pt(cx, y, ra, th - al)}L${pt(mx, my, rb, th - al)}A${rb} ${rb} 0 0 1 ${pt(mx, my, rb, th + al)}z`;
+    return `<rect x="${x0}" y="${base}" width="${x1 - x0}" height="${sk}" rx="1" fill="#475569" ${line}/>
+      <circle cx="${cx}" cy="${y}" r="${R}" fill="#1b2942" stroke="#94a3b8" stroke-width="${Math.max(1.2, p(2.4))}"/><circle cx="${cx}" cy="${y}" r="${R - p(4)}" fill="none" stroke="#64748b" stroke-width="${p(1)}"/>
+      <circle cx="${cx}" cy="${y}" r="${fl}" fill="#0b1220" ${line}/>${cls === "main" ? `<circle cx="${cx}" cy="${y}" r="${fl * .62}" fill="none" stroke="#fb923c" stroke-opacity=".3" stroke-width="${fl * .5}"/>` : ""}${fan(cx, y, fl * .92, cls)}
+      <circle cx="${cx}" cy="${y}" r="${fl + p(3)}" fill="none" stroke="#3b4d69" stroke-width="${p(6)}"/><circle cx="${cx}" cy="${y}" r="${fl + p(6)}" fill="none" ${line}/>
+      ${Array.from({ length: 12 }, (_, q) => `<circle cx="${cx + (fl + p(3)) * Math.cos(q * Math.PI / 6)}" cy="${y + (fl + p(3)) * Math.sin(q * Math.PI / 6)}" r="${Math.max(.6, p(1.3))}" fill="#cbd5e1"/>`).join("")}
+      <path d="M${cx - R * .5} ${base}L${cx - R * .2} ${y + R * .16}H${cx + R * .2}L${cx + R * .5} ${base}" fill="none" stroke="#7f8ea6" stroke-width="${p(6)}" stroke-linejoin="round"/>
+      <path d="M${mx - mr * 1.05} ${base}l${mr * .3} ${-mr * .5}h${mr * 1.5}l${mr * .3} ${mr * .5}z" fill="#334155" ${line}/>
+      <rect x="${mx - mr * .5}" y="${my - mr * 1.34}" width="${mr}" height="${mr * .5}" rx="${p(1.5)}" fill="#3f536f" ${line}/>
+      <circle cx="${mx}" cy="${my}" r="${mr}" fill="url(#motor)" ${line}/><circle cx="${mx}" cy="${my}" r="${mr * .93}" fill="none" stroke="#0f2a4a" stroke-width="${mr * .13}" stroke-dasharray="${mr * .07} ${mr * .11}"/>
+      <path d="${guard}" fill="#5b6f8d" fill-opacity=".9" ${line}/>
+      <circle cx="${cx}" cy="${y}" r="${ra * .42}" fill="#cbd5e1"/><circle cx="${mx}" cy="${my}" r="${rb * .3}" fill="#cbd5e1"/>`;
   };
-  // Quạt chính: tâm ngang trục motor
-  const room = (g, t) => { const cx = X(g.fan), a = X(g.wall); // quạt trong buồng, motor ngoài vách buồng, trục xuyên vách
-    return `<path d="M${cx} ${shaft}H${a}" stroke="#cbd5e1" stroke-width="5"/>${motor(a, a + g.side * 1.2 * su, 1.08 * su, shaft)}
-      <circle cx="${cx}" cy="${shaft}" r="${ringR}" fill="#1b2942" stroke="#94a3b8" stroke-width="2.5"/>${ring(cx, shaft, r)}<circle cx="${cx}" cy="${shaft}" r="${r * .7}" fill="none" stroke="#fb923c" stroke-opacity=".28" stroke-width="${r * .5}"/>
-      ${fan(cx, shaft, r, "main")}${[45, 135, 225, 315].map((d) => { const q = d * Math.PI / 180, z = ringR - 4; return `<circle cx="${cx + z * Math.cos(q)}" cy="${shaft + z * Math.sin(q)}" r="2" fill="#94a3b8"/>`; }).join("")}
-      <text class="lbl t" x="${cx}" y="${G.peak - 10}" text-anchor="middle">${t}</text>`; };
+  // Quạt chính nằm trong buồng, motor ngoài vách buồng (đúng ô đỏ trong ảnh), dây đai xuyên vách
+  const room = (g, t) => `${belt(X(g.fan), X(g.wall) + g.side * .62 * su, ringR, skid, "main")}<text class="lbl t" x="${X(g.fan)}" y="${G.peak - 10}" text-anchor="middle">${t}</text>`;
   // Hộp quạt nhỏ trên nóc, h = chiều cao theo thùng
   const blower = (a, b, h, cls) => { const w = X(b) - X(a), hh = h * su, rr = Math.min(w * .36, hh * .36), y = top - hh / 2; return `<rect x="${X(a)}" y="${top - hh}" width="${w}" height="${hh}" rx="2" ${metal}/>${ring(X(a) + w / 2, y, rr)}${fan(X(a) + w / 2, y, rr, cls)}`; };
-  const up = (n) => top - n * su, mSmall = .36 * su;
-  const cools = `<path d="M${X(.06)} ${top}V${up(.88)}Q${X(.06)} ${up(1.03)} ${X(.21)} ${up(1.03)}H${X(.6)}V${up(.71)}H${X(.4)}V${top}z" ${metal}/>${motor(X(.92), X(.51), mSmall)}${blower(.92, 1.4, .7, "cool")}
-    <path d="M${X(2.08)} ${top}V${up(.41)}Q${X(2.08)} ${up(.51)} ${X(2.18)} ${up(.51)}H${X(2.81)}V${top}z" ${metal}/>${motor(X(3.31), X(3.71), mSmall)}${blower(2.81, 3.31, .7, "cool")}
-    <path d="M${X(4.39)} ${top}V${up(.2)}H${X(4.89)}V${top}z" ${metal}/><circle cx="${X(4.63)}" cy="${up(.4)}" r="${.38 * su}" ${metal}/>${ring(X(4.63), up(.4), .22 * su)}${fan(X(4.63), up(.4), .22 * su, "cool")}`;
+  const up = (n) => top - n * su, sR = .37 * su, sSkid = Math.max(2.5, su * .05); // quạt nguội / hồi lưu: cùng kiểu quạt chính, nhỏ hơn
+  const cools = `<path d="M${X(.06)} ${top}V${up(.88)}Q${X(.06)} ${up(1.03)} ${X(.21)} ${up(1.03)}H${X(.6)}V${up(.71)}H${X(.4)}V${top}z" ${metal}/>${belt(X(1.24), X(.66), sR, sSkid, "cool")}
+    <path d="M${X(2.08)} ${top}V${up(.41)}Q${X(2.08)} ${up(.51)} ${X(2.18)} ${up(.51)}H${X(2.75)}V${top}z" ${metal}/>${belt(X(3.02), X(3.6), sR, sSkid, "cool")}
+    ${belt(X(4.55), X(5.13), sR, sSkid, "cool")}`;
   const e = GEO.exhaust, sw = Math.max(12, X(e.x2) - X(e.x1));
   G.stack = { x: X(e.x1) + sw / 2, y: tall - 14, from: (X(e.in0) + X(e.in1)) / 2 };
   const thai = `<path d="M${X(e.x1)} ${top}V${G.stack.y}h${sw}V${top}z" ${metal}/><path d="M${X(e.in0)} ${top}V${up(.2)}L${X(e.in1)} ${up(.7)}V${top}z" ${metal}/><rect x="${X(e.in1)}" y="${up(.72)}" width="${X(e.x0) - X(e.in1)}" height="${.72 * su}" ${metal}/>${blower(e.x0, e.x1, .9, "ex")}`;

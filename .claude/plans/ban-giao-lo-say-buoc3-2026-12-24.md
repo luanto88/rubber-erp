@@ -321,7 +321,7 @@ trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí qu�
 | 9 | Kết thúc ca B → "Vẫn chạy", chờ ra 1–2 thùng → Nhận ca | Báo số thùng đã ra lúc chờ; các thùng đó tính cho ca nhận, đòi quét kiện |
 | 10 | Như 9 nhưng khi nhận chọn "Dừng từ thùng #01" | Số thùng đã ra lùi lại đúng thùng đó |
 
-## 3k. Bước 10 — quyền sửa kiện, viên nhiệt độ, đăng xuất, bản mẫu máy tính (2026-12-28, chờ chạy `20261286_dryer_kien_edit_rights.sql` + test tay)
+## 3k. Bước 10 — quyền sửa kiện, viên nhiệt độ, đăng xuất, bản mẫu máy tính (2026-12-28, 20261286 ĐÃ CHẠY, test ĐẠT 7/7)
 - Quyền sửa thông tin kiện (đang ở lò lẫn đã gửi, màn lò lẫn Lịch sử ca): người quét kiện tới khi KẾT THÚC CA; Giám đốc / Phó giám đốc nhà máy tới khi
   PHÊ DUYỆT CA; quản trị viên cả sau phê duyệt; người khác chỉ xem. Đổi bọc / thảm (cả lô) hoặc pallet (cả kiện) mà chạm kiện của ca đã kết thúc thì xét
   theo ca đó. "Kết thúc ca" = có dòng `dryer_shifts` (`dryer_shift_is_closed`). Chỉnh bành theo thùng, KT thiết bị, dừng / chạy, bù giờ không đổi.
@@ -343,13 +343,39 @@ trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí qu�
 | 6 | Đăng xuất từ màn quét | Về /login ngay, console không còn "hết thời gian chờ" |
 | 7 | Nhìn viên nhiệt độ cạnh Ca A, đổi KM | 1 dòng, không bị cắt |
 
+## 3l. Bước 11 — quyền thao tác lò, xoá kiện, Sửa ở trang Thành phẩm, ngưng lùi + cúp điện, bản mẫu quạt (2026-12-28, chờ test tay, KHÔNG migration)
+- Quyền thao tác (`src/lib/dryer/access.ts`, dùng chung màn hình + máy chủ): người được phân công ca đang chạy (`production_shift_assignments`), người đã
+  quét kiện cho ca đó, Giám đốc / Phó giám đốc nhà máy, admin. Nhận ca / Chạy lò xét theo ca được chọn. Lúc chờ nhận ca, ca vừa kết thúc còn bấm được
+  Dừng / Chạy. Người khác xem được, không có nút. Người trực thay chưa phân công: quét 1 kiện của ca là thao tác được.
+- Xoá kiện 🗑: chỉ người quét kiện đó, GĐ / PGĐ nhà máy, admin.
+- Trang Thành phẩm (tab Mủ tạp): GĐ / PGĐ có nút Sửa ở dòng ngày khi còn ca chưa phê duyệt ⇒ `product/_components/day-entries-modal.tsx` (kiện đã qua lò)
+  ⇒ form chung `confirm/edit-entry-modal.tsx`, cùng RPC `shift_update_lot_transaction_info`. Khoá số bành, ngày, ngăn.
+- Ngưng lùi: "Lò ngưng SAU thùng này" = thùng đó đã ra, thùng kế nằm lại đủ 1 lượt (trước đây lùi 1 giây nên trượt ra ngay). Tấm Nhận ca: "Chạy suốt" /
+  "Ngưng, chưa thùng nào ra" (ngưng từ lúc giao ca, #01 nằm lại) / "Hoặc ngưng sau khi thùng này ra".
+- Mất điện: mủ nằm trong lò lúc cúp vẫn tính giờ sấy, bộ đếm máy về 0. Chạy tiếp mở tấm "Có điện lại": đủ giờ ⇒ báo bấm tay cho ra, "#NN đã ra lò, chạy
+  tiếp" (giờ ra = lúc bấm); chưa đủ ⇒ đếm phần còn thiếu + dải nhắc bấm tay + rung. Lưu `DryerAdjust.power`, không ăn vào giới hạn Bù giờ, không in
+  "bù giờ" trên F05. Lý do khác: thời gian ngưng không tính là sấy như cũ.
+- Bản mẫu máy tính: quạt T1 / T2, 2 quạt nguội, quạt hồi lưu vẽ theo `cung_cap_dl/quat.webp` (vỏ tròn, bích bu-lông, giá chữ A, dây đai nghiêng xuống motor
+  thấp), khung đế sát mặt lò. CHỜ DUYỆT.
+
+| # | Test tay | Mong đợi |
+|---|---|---|
+| 1 | Tài khoản không trực ca, chưa quét kiện nào của ca: mở lò, chạm thùng | Xem được; không có nút Dừng, ±s, Kết thúc ca, Lưu, 🗑; có dòng "Chỉ xem" |
+| 2 | Người trực ca (phân công) xoá kiện do người khác quét | Không thấy 🗑; kiện mình quét thì có |
+| 3 | Giám đốc: trang Thành phẩm, ngày còn ca chưa phê duyệt → Sửa → sửa bọc / pallet 1 kiện | Lưu được; số bành, ngày, ngăn bị khoá |
+| 4 | Phê duyệt hết các ca của ngày đó | Giám đốc không còn nút Sửa |
+| 5 | Kết thúc ca "Vẫn chạy", chờ #01 ra → Nhận ca, chọn "Ngưng, chưa thùng nào ra" → Nhận ca và chạy tiếp | #01 nằm lại trong lò, đồng hồ đếm phần còn thiếu |
+| 6 | Chạm thùng đã ra → "Lò ngưng sau thùng này" → chọn lý do → Chạy tiếp | Thùng kế ra sau đủ 1 lượt sấy |
+| 7 | Dừng, lý do Mất điện; chờ tới khi báo đủ giờ → Chạy tiếp | "Thùng #NN đã đủ thời gian…"; bấm nút xanh ⇒ thùng ra ngay, thùng kế đủ 1 lượt |
+| 8 | Dừng, lý do Mất điện, chạy lại sau vài giây | Báo còn thiếu bao nhiêu; dải vàng đếm ngược; hết giờ điện thoại rung (Android) |
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
-Thứ tự: test 3k, duyệt bản mẫu màn máy tính → gộp `main` khi người dùng yêu cầu (production chạy 20261280 → 20261286 TRƯỚC deploy) → Phần 2 mẫu nóng quét tem (migration đổi số thành 20261286) →
+Thứ tự: test 3l, duyệt bản mẫu màn máy tính → gộp `main` khi người dùng yêu cầu (production chạy 20261280 → 20261286 TRƯỚC deploy) → Phần 2 mẫu nóng quét tem (migration `20261287`) →
 Phần 3 bước b màn máy tính thật → Phần 4 Mủ nước.
 Còn: người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch, thêm phần nhận ca + thông tin kiện); màn Cài đặt cho `dryer_line_configs`; cột Tình trạng NL / cốm.
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`. Nhánh `feature/f05-lo-say`, đã chạy 20261286. Kết quả test 3k: [ghi vào]. Góp ý
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`. Nhánh `feature/f05-lo-say`, đã chạy 20261286, Bước 11 không có migration. Kết quả test 3l: [ghi vào]. Góp ý
 > bản mẫu màn máy tính: [ghi vào]. Sửa lỗi test trước; tôi xác nhận đạt thì gộp `main`, rồi làm Phần 2 (mẫu nóng quét tem). Không `npm run build`.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
