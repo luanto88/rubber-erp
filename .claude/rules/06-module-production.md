@@ -1080,8 +1080,12 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
   ca phê duyệt, admin cả sau phê duyệt, người khác chỉ xem; bọc / thảm (cả lô), pallet (cả kiện) chạm ca đã kết thúc thì xét theo ca đó. RPC `shift_update_lot_transaction_info`
   (đã gửi), `dryer_edit_kien` (đang ở lò) — về sau chép từ 20261286. Kiện đã gửi sửa Ca, Bọc, Pallet, Nắp, Chỉ thị, Thảm, Ghi chú (ngoại lệ DUY NHẤT của "đã gửi chỉ admin sửa",
   mục 4.12); số bành khoá, Ngày / Ngăn chỉ admin; ghi `lot_admin_edits`.
-- F05 / F13: 1 phiếu = (ngày SX, ca), đọc bản chụp `dryer_shifts` lúc chốt ca; tab ở trang ngày (`?tab=F05&ca=A`); ca phê duyệt ⇒ bản cứng
-  (`approval_snapshots`) + Phiếu hệ thống ISO.
+- F05 / F13: 1 phiếu = 1 ngày SX gom mọi lần chốt ca (bản chụp `dryer_shifts`), tab ở trang ngày (`?tab=F05`); bản cứng (`approval_snapshots`, khoá = ngày) + Phiếu hệ thống
+  ISO chỉ khi mọi ca của ngày đã phê duyệt và lò không còn chạy ca nào của ngày đó. Số trực ca nhập in nghiêng.
+- ĐỔI CA = tắt lò (không phải lý do dừng): chốt trọn thùng vừa ra, ~30 thùng mủ nằm lại, lần chạy sau đếm lại từ #01 và giữ giờ vào lò thật (`leftInOven`, `DryerState.left`).
+  "Ra hết thùng, tắt lò" = lần sau lò trống. Dừng chờ ca sau nhận = lý do `cho_ca`.
+- Màn quét / màn lò gọi máy chủ qua `scanApi` (`/api/product/scan`), KHÔNG gọi thẳng server action (Next chạy nối tiếp ⇒ chậm). Máy chủ Vercel ở `sin1` (`vercel.json`) cùng vùng Supabase.
+- Bản lưu cũ trên máy chỉ để xem tới khi có số mới; thao tác lò kèm `shiftIdx` để máy chủ từ chối khi lò đã sang ca khác.
 - Giao ca: chốt xong lò CHỜ ca sau bấm "Nhận ca" (`DryerState.wait`, `receiveShift`), chưa nhận thì chỉ dừng / chạy được; ca trước chọn lò vẫn chạy hay dừng chờ; ca nhận khai được
   lò đã ngưng lúc chờ. Thùng ra lúc chờ thuộc ca nhận.
 - Số bành mặc định đổi từ 1 thùng trở đi (`capFrom`), thùng sửa riêng (`caps`) không đổi. Thùng đã chỉnh (`edited`) tô vàng nhạt.

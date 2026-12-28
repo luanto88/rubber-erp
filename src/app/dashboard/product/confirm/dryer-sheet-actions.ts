@@ -1,6 +1,6 @@
 "use server";
 
-// Dữ liệu phiếu lò sấy F05 / F13 của 1 ngày, gom theo ca. Chỉ ĐỌC bản chụp lúc kết thúc ca (`dryer_shifts`), không tính lại.
+// Dữ liệu phiếu lò sấy F05 / F13 của 1 ngày sản xuất: 1 phiếu gom mọi lần chốt ca theo thứ tự. Chỉ ĐỌC bản chụp lúc kết thúc ca (`dryer_shifts`), không tính lại.
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access";
@@ -12,24 +12,32 @@ import type { DryerConfig, DryerGate, F05Row, F13Row } from "@/lib/dryer/pacing"
 
 type GateRow = { session_id: string; shift_idx: number; data: DryerGate };
 
-export type DryerSheet = {
-  factoryName: string;
-  factoryKhmer: string | null;
-  ngaySx: string;
+/** 1 lần chốt ca ở lò */
+export type DryerSheetShift = {
   ca: string;
+  /** Ca chốt mấy lần trong ngày thì lần thứ mấy; 0 = chỉ 1 lần */
+  lan: number;
   caTruong: string | null;
   f05: F05Row[];
   f13: F13Row[];
   gates: DryerGate[];
+};
+
+export type DryerSheet = {
+  factoryName: string;
+  factoryKhmer: string | null;
+  ngaySx: string;
+  shifts: DryerSheetShift[];
   /** `lots[].key` + "-" + kiện ⇒ ngăn nguồn */
   ngans: Record<string, string>;
   mau: DryerConfig["mau"];
+  banhMacDinh: number;
 };
 
 type ShiftRow = { session_id: string; shift_idx: number; ca: string; f05: F05Row[]; f13: F13Row[] };
 type KienRow = { session_id: string; lo_key: string; kien: string; lot_transactions: { ngans: { ten_ngan: string | null; ma_ngan: string | null } | null } | null };
 
-export async function loadDryerSheets(accessToken: string | null, factoryId: string, ngay: string): Promise<DryerSheet[]> {
+export async function loadDryerSheet(accessToken: string | null, factoryId: string, ngay: string): Promise<DryerSheet | null> {
   await assertProductAccess(accessToken, factoryId, APPROVAL_SNAPSHOT_VIEW_PERMISSIONS.dryer_f05, "xem phiếu lò sấy");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ngay)) throw new Error("Ngày không hợp lệ.");
   const db = getSupabaseAdmin();
@@ -37,7 +45,7 @@ export async function loadDryerSheets(accessToken: string | null, factoryId: str
     .eq("factory_id", factoryId).eq("day_chuyen", "Mủ tạp").eq("ngay_sx", ngay).order("closed_at").order("id");
   if (error) throw new Error(error.message);
   const shifts = (data ?? []) as ShiftRow[];
-  if (!shifts.length) return [];
+  if (!shifts.length) return null;
 
   const sessions = [...new Set(shifts.map((s) => s.session_id))];
   const lotKeys = [...new Set(shifts.flatMap((s) => s.f05.flatMap((r) => r.lots.map((l) => l.key))))];
@@ -66,23 +74,28 @@ export async function loadDryerSheets(accessToken: string | null, factoryId: str
     if (n) ngans[`${k.lo_key}-${k.kien}`] = n.ten_ngan || n.ma_ngan || "";
   }
 
-  return [...new Set(shifts.map((s) => s.ca))].sort().map((ca) => {
-    const own = shifts.filter((s) => s.ca === ca);
-    const ownGates = gates.filter((g) => own.some((s) => s.session_id === g.session_id && s.shift_idx === g.shift_idx)).map((g) => g.data);
-    const lots = new Set(own.flatMap((s) => s.f05.flatMap((r) => r.lots.map((l) => l.key))));
-    const until = Math.max(...own.flatMap((s) => s.f05.map((r) => r.ra)));
-    for (const g of oldGates) if (lots.has(g.data.key) && g.data.at <= until && !ownGates.some((x) => x.key === g.data.key)) ownGates.push(g.data);
-    return {
-      factoryName: (fac.data?.name as string) || "",
-      factoryKhmer: (fac.data?.ten_khmer as string) || null,
-      ngaySx: ngay,
-      ca,
-      caTruong: (names as Record<string, string>)[ca] || null,
-      f05: own.flatMap((s) => s.f05),
-      f13: own.flatMap((s) => s.f13),
-      gates: ownGates.sort((a, b) => a.at - b.at),
-      ngans,
-      mau: toDryerConfig(cfg.data).mau,
-    };
-  });
+  const line = toDryerConfig(cfg.data);
+  return {
+    factoryName: (fac.data?.name as string) || "",
+    factoryKhmer: (fac.data?.ten_khmer as string) || null,
+    ngaySx: ngay,
+    shifts: shifts.map((x, i) => {
+      const own = gates.filter((g) => x.session_id === g.session_id && x.shift_idx === g.shift_idx).map((g) => g.data);
+      const lots = new Set(x.f05.flatMap((r) => r.lots.map((l) => l.key)));
+      const until = Math.max(...x.f05.map((r) => r.ra));
+      for (const g of oldGates) if (lots.has(g.data.key) && g.data.at <= until && !own.some((o) => o.key === g.data.key)) own.push(g.data);
+      const same = shifts.filter((o) => o.ca === x.ca).length > 1;
+      return {
+        ca: x.ca,
+        lan: same ? shifts.slice(0, i + 1).filter((o) => o.ca === x.ca).length : 0,
+        caTruong: (names as Record<string, string>)[x.ca] || null,
+        f05: x.f05,
+        f13: x.f13,
+        gates: own.sort((a, b) => a.at - b.at),
+      };
+    }),
+    ngans,
+    mau: line.mau,
+    banhMacDinh: line.banhMacDinh,
+  };
 }

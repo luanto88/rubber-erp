@@ -48,7 +48,8 @@ const BANH_MOI_LAN_KIEM = 10
 /** Thùng đủ giờ sấy nhờ lúc cúp điện vẫn chừa lại bấy nhiêu, để giờ ra rơi SAU lúc chạy lại chứ không phải lúc ngưng */
 const POWER_LEFT_MS = 1
 
-export type DryerStopReason = "hu_may" | "mat_dien" | "cho_nl" | "doi_ca" | "khac"
+/** `cho_ca` = dừng chờ ca sau nhận lò (app tự ghi). `doi_ca` chỉ còn ở dữ liệu cũ: đổi ca nay là tắt lò (`applyEndShift`, nextCa null). */
+export type DryerStopReason = "hu_may" | "mat_dien" | "cho_nl" | "cho_ca" | "doi_ca" | "khac"
 
 export type DryerStop = {
   from: number
@@ -86,6 +87,8 @@ export type DryerPin = { id: string | null; banh: number; due?: string }
 /** Ca gồm các thùng base+1 … to */
 export type DryerShift = { shiftIdx: number; ca: string; base: number; to: number }
 
+export type DryerLeft = { vao: number; ca: string }
+
 export type DryerState = {
   /** Giờ thùng `originBox` ra lò; mọi thùng sau tính từ mốc này */
   t0: number | null
@@ -112,6 +115,8 @@ export type DryerState = {
   pins: Record<number, DryerPin[]>
   closed: DryerShift[]
   adjusts?: DryerAdjust[]
+  /** Mủ phiên trước để lại trong lò (tắt lò đổi ca): thùng #1…#n của phiên này đã vào lò lúc nào, ca nào phả */
+  left?: DryerLeft[]
   /** `key` các lô đã KT thiết bị ở lần trước (ca trước / phiên lò trước): mỗi lô chỉ kiểm 1 lần */
   gated?: string[]
 }
@@ -205,8 +210,14 @@ function newState(t0: number, originBox: number, prevCa: string | null, p: Start
 }
 
 /** Phiên mới khi trong lò còn thùng của ca `prevCa`. `firstExit` = giờ ra thùng #01. */
-export const startState = (p: StartInput & { firstExit: number; prevCa: string }): DryerState =>
-  newState(p.firstExit - p.dryMs, 0, p.prevCa, p)
+export const startState = (p: StartInput & { firstExit: number; prevCa: string; left?: DryerLeft[] }): DryerState => ({
+  ...newState(p.firstExit - p.dryMs, 0, p.prevCa, p), ...(p.left?.length ? { left: p.left } : {}),
+})
+
+/** Các thùng còn nằm trong lò sau khi phiên `st` tắt (thùng cuối đã chốt là `lockTo`), để phiên sau ghi đúng giờ vào lò và ca phả. */
+export const leftInOven = (st: DryerState, cfg: DryerConfig): DryerLeft[] =>
+  Array.from({ length: cfg.soThung }, (_, i) => ({ vao: inAt(st, cfg, st.lockTo + 1 + i), ca: caPhaOf(st, cfg, st.lockTo + 1 + i) }))
+    .filter((x) => Number.isFinite(x.vao))
 
 /**
  * Phiên mới khi lò TRỐNG (đầu mùa): `loadAt` = lúc đẩy thùng #01 vào. Thùng trống bị đẩy ra không đếm;
@@ -285,7 +296,7 @@ function firstDryMs(st: DryerState): number {
 
 /** Giờ thùng #k vào lò = lúc thùng #(k − số thùng trong lò) ra, tức đã gồm thời gian ngưng. */
 export function inAt(st: DryerState, cfg: DryerConfig, k: number, now?: number): number {
-  return exitAt(st, k - cfg.soThung, now)
+  return st.left?.[k - 1]?.vao ?? exitAt(st, k - cfg.soThung, now)
 }
 
 /** Vị trí liên tục của lò = số thùng đã ra, có phần lẻ (cho chuyển động mượt). Âm khi lò trống mới bắt đầu nạp. */
@@ -348,6 +359,7 @@ export function boxLabel(st: DryerState, k: number): string {
  * hôm sau ca A quay lại: 15 thùng đầu là của chính ca A, 15 thùng sau của ca B. Lò trống đầu mùa ⇒ ca đầu tự phả.
  */
 export function caPhaOf(st: DryerState, cfg: DryerConfig, k: number): string {
+  if (st.left?.[k - 1]) return st.left[k - 1].ca
   const j = k - cfg.soThung // thùng #k vào lò khi thùng #j ra
   if (j > st.base) return st.ca
   const s = [...st.closed].reverse().find((x) => j > x.base)
@@ -866,7 +878,8 @@ export type EndShiftResult = {
  * Kết thúc ca (lò không dừng): thùng cuối `cut`, ca này lấy `banh` (≥ 1) bành trong thùng đó, phần còn lại là ca sau.
  * Ca nào chốt phần ca đó: kiện chưa gửi bị vắt chỉ gửi phần ca này, phần còn lại thành CHỖ GIỮ chờ ca sau quét lại tem.
  * Ca sau phải NHẬN LÒ (`receiveShift`) mới thao tác tiếp được; `stop` = dừng lò trong lúc chờ.
- * `nextCa: null` = TẮT LÒ hết mùa (đã ra hết thùng mủ): phần kiện chưa ra không giữ lại, mùa sau quét nối như lô dở dang.
+ * `nextCa: null` = TẮT LÒ, chốt trọn thùng vừa ra: đổi ca (chạy nguội, còn thùng mủ trong lò) hoặc đã ra hết thùng. Phần kiện chưa
+ * ra không giữ lại, lần chạy sau quét nối như lô dở dang.
  */
 export function applyEndShift(
   st: DryerState, kiens: DryerKien[], cfg: DryerConfig,
@@ -883,7 +896,7 @@ export function applyEndShift(
   if (plan.missing > 0 && !p.confirmMissing) {
     return fail(`Còn ${plan.missing} bành đã ra lò chưa có kiện — quét bù, lùi mốc hoặc xác nhận bỏ trống.`)
   }
-  if (p.nextCa == null && plan.b.some((x) => kiens[x.i].sentAt)) return fail("Tắt lò: thùng cuối phải là thùng ra sau cùng.")
+  if (p.nextCa == null && (p.cut !== exitedCount(st, p.now) || p.banh !== cap)) return fail("Tắt lò: phải chốt trọn thùng vừa ra sau cùng.")
 
   const shiftIdx = st.shiftIdx + 1
   const nextCa = p.nextCa ?? st.ca
@@ -941,7 +954,7 @@ export function applyEndShift(
     pins,
     wait: p.nextCa == null ? null : { from: p.now },
     // Dừng lò lúc giao ca: ca sau nhận lò rồi mới chạy tiếp
-    stops: p.nextCa != null && p.stop && !isStopped(st) ? [...st.stops, { from: p.now, to: null, reason: "doi_ca", pressedAt: p.now }] : st.stops,
+    stops: p.nextCa != null && p.stop && !isStopped(st) ? [...st.stops, { from: p.now, to: null, reason: "cho_ca", pressedAt: p.now }] : st.stops,
     lockTo: p.cut,
     base: p.banh === cap ? p.cut : p.cut - 1,
     shiftIdx,
@@ -972,14 +985,14 @@ export function receiveShift(
   }
   if (p.halt != null && !isStopped(cur)) {
     if (p.halt === "all") {
-      cur = { ...cur, stops: [...cur.stops, { from: st.wait.from, to: null, reason: "doi_ca", late: true, pressedAt: p.now }] }
+      cur = { ...cur, stops: [...cur.stops, { from: st.wait.from, to: null, reason: "cho_ca", late: true, pressedAt: p.now }] }
     } else {
       const r = lateStop(cur, kiens, cfg, p.halt, p.now)
       if (!r.ok) return r
       cur = r.st
     }
   }
-  cur = { ...cur, stops: cur.stops.map((x) => (x.to == null && !x.reason ? { ...x, reason: "doi_ca" } : x)) }
+  cur = { ...cur, stops: cur.stops.map((x) => (x.to == null && !x.reason ? { ...x, reason: "cho_ca" } : x)) }
   if (isStopped(cur) && p.run) return resume(cur, kiens, cfg, p.now)
   return { ok: true, st: cur, kiens, retimed: [] }
 }

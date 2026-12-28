@@ -40,7 +40,9 @@ export function StartSheet({ data, now, t, onClose, defaultCa, onStart }: Base &
 }) {
   const may = (c: string) => canOperate(data.access ?? NO_ACCESS, c);
   const [ca, setCa] = useState(may(defaultCa) ? defaultCa : CAS.find(may) ?? defaultCa);
-  const [empty, setEmpty] = useState(data.hadSession);
+  /** Lần trước đổi ca / huỷ ca ⇒ mủ còn trong lò; ra hết thùng ⇒ lò trống */
+  const last = data.last ?? null;
+  const [empty, setEmpty] = useState(!!last && !last.keep);
   const [prev, setPrev] = useState<string | null>(null);
   const [at, setAt] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,7 +71,9 @@ export function StartSheet({ data, now, t, onClose, defaultCa, onStart }: Base &
       {pick(ca, setCa, (c) => !may(c))}
       <Label icon={Clock}>{t(empty ? "firstIn" : "firstOut")}</Label>
       <input className={s.field} type="time" value={at ?? hm(ref)} onChange={(e) => e.target.value && setAt(e.target.value)} />
-      {!empty && <><Label icon={Layers}>{t("prevCa")}</Label>{pick(prevCa, setPrev, (c) => c === ca)}</>}
+      {!empty && (last?.keep
+        ? <div className={cx("warnline", "info")}><span>{t("leftOf", { n: data.cfg.soThung, c: last.ca })}</span></div>
+        : <><Label icon={Layers}>{t("prevCa")}</Label>{pick(prevCa, setPrev, (c) => c === ca)}</>)}
       <Switch on={empty} onChange={(v) => { setEmpty(v); setAt(null); }}>{t("empty")}</Switch>
     </Sheet>
   );
@@ -497,12 +501,12 @@ export function ReasonSheet({ data, session, t, stop, onClose, onSave }: Omit<Wi
         <button type="button" className={cx("act", "green")} disabled={!ok} onClick={() => {
           const a = data.assets.find((x) => x.id === assetId);
           if (reason) onSave({ t: "stop_reason", reason, assetId, assetName: a ? `${a.ma} - ${a.ten}` : stop.assetId === assetId ? stop.assetName ?? null : null, note });
-        }}><Save size={18} />{t(reason === "doi_ca" ? "saveToShift" : "save")}</button>
+        }}><Save size={18} />{t("save")}</button>
       )}
     >
       <div className={s.opts}>
-        {(["hu_may", "mat_dien", "cho_nl", "doi_ca", "khac"] as const).map((r) => (
-          <button key={r} type="button" className={cx("opt", r === reason && "sel")} style={{ flexBasis: "30%" }}
+        {(["hu_may", "mat_dien", "cho_nl", "khac"] as const).map((r) => (
+          <button key={r} type="button" className={cx("opt", r === reason && "sel")} style={{ flexBasis: "45%" }}
             onClick={() => { setReason(r); if (r !== "hu_may") setAssetId(null); }}><StopIcon reason={r} />{t(r)}</button>
         ))}
       </div>
@@ -516,7 +520,6 @@ export function ReasonSheet({ data, session, t, stop, onClose, onSave }: Omit<Wi
           </div>
         </>
       )}
-      {reason === "doi_ca" && <div className={cx("warnline", "info")}><span>{t("doiCaHint")}</span></div>}
       {reason && <textarea className={cx("note", reason === "khac" && !note.trim() && "req")} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t(reason === "khac" ? "noteReq" : "note")} />}
     </Sheet>
   );
@@ -573,6 +576,8 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
   });
   const [okMissing, setOkMissing] = useState<number | null>(null);
   const [closing, setClosing] = useState(false);
+  /** next = giao ca sau · swap = đổi ca, tắt lò, mủ nằm lại · close = đã ra hết thùng, tắt lò */
+  const [mode, setMode] = useState<"next" | "swap" | "close">("next");
   const [stop, setStop] = useState(false);
   const [busy, setBusy] = useState(false);
   if (hidden) return null;
@@ -585,7 +590,7 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
             if (!closing) return setClosing(true);
             setBusy(true);
             void onCancel().finally(() => setBusy(false));
-          }}>{t(closing ? "cancelCa2" : "cancelCa", { c: st.ca })}</button>
+          }}>{closing ? t("cancelCa2", { c: st.ca }) : `${t("cancelCa")} · ${t("swap")}`}</button>
         ) : undefined}
       >
         <div className={s.off}>{t("noBox")}</div>
@@ -594,9 +599,11 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
     );
   }
 
-  const cut = pick ?? ex;
+  // Tắt lò: chốt trọn thùng vừa ra
+  const off = mode !== "next";
+  const cut = off ? ex : pick ?? ex;
   const cap = capOf(st, cfg, cut);
-  const n = Math.min(banh ?? cap, cap);
+  const n = off ? cap : Math.min(banh ?? cap, cap);
   const plan = endShiftPlan(cut, n, kiens, st, cfg, now);
   const boxes = Array.from({ length: Math.min(10, ex - lo + 1) }, (_, i) => ex - Math.min(9, ex - lo) + i);
   const byId = new Map(kiens.map((k) => [k.id, k]));
@@ -606,7 +613,7 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
   const blocked = !online || plan.gate.length > 0 || (plan.missing > 0 && okMissing !== plan.missing);
   const end = (nextCa: string | null) => {
     setBusy(true);
-    void onEnd({ t: "end_shift", cut, banh: n, nextCa, confirmMissing: plan.missing > 0, stop }).finally(() => setBusy(false));
+    void onEnd({ t: "end_shift", cut, banh: n, nextCa, confirmMissing: plan.missing > 0, stop, ...(mode === "swap" ? { keep: true } : {}) }).finally(() => setBusy(false));
   };
   return (
     <Sheet
@@ -614,12 +621,20 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
       footer={(
         <>
           {!online && <div className={s.warnline}><span>{t("needNet")}</span></div>}
-          <button type="button" className={cx("act", "red")} disabled={blocked || busy} onClick={() => end(next)}><Square size={15} fill="currentColor" />{t("endShift")} {st.ca}</button>
-          <button type="button" className={cx("link", closing && "hot")} disabled={blocked || busy} onClick={() => (closing ? end(null) : setClosing(true))}>{t(closing ? "closeOven2" : "closeOven")}</button>
+          <button type="button" className={cx("act", "red")} disabled={blocked || busy} onClick={() => (!off ? end(next) : closing ? end(null) : setClosing(true))}>
+            <Square size={15} fill="currentColor" />{!off ? `${t("endShift")} ${st.ca}` : closing ? t("again", { x: t(mode === "swap" ? "swap" : "closeOven") }) : t(mode === "swap" ? "swap" : "closeOven")}
+          </button>
         </>
       )}
     >
-      <Label>1. {t("lastBox")} {t("ca")} {st.ca}</Label>
+      <Label>{t("afterEnd")}</Label>
+      <div className={s.cas}>
+        {(["next", "swap", "close"] as const).map((m) => (
+          <button key={m} type="button" className={cx(m === mode && "sel")} onClick={() => { setMode(m); setClosing(false); }}>{t(m === "next" ? "toNext" : m === "swap" ? "swap" : "closeOven")}</button>
+        ))}
+      </div>
+      {off && <div className={cx("warnline", "info", "num")}><span>{t(mode === "swap" ? "swapHint" : "closeHint", { b: boxLabel(st, cut), n: cfg.soThung })}</span></div>}
+      {!off && <><Label>1. {t("lastBox")} {t("ca")} {st.ca}</Label>
       <div className={s.bstrip} ref={(el) => { if (el && !el.dataset.ready) { el.dataset.ready = "1"; el.scrollLeft = 9999; } }}>
         {boxes.map((b) => {
           const ks = inBox(b);
@@ -635,12 +650,12 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
       <div className={s.split2}>
         <div><span className={s.k}>{t("ca")} {st.ca}</span><Stepper big value={n} noMinus={n <= 1} noPlus={n >= cap} onStep={(d) => { setPick(cut); setBanh(Math.max(1, Math.min(cap, n + d))); }} /></div>
         <div><span className={s.k}>{t("ca")} {next}</span><b className={cx("num", "nb")}>{cap - n}</b></div>
-      </div>
+      </div></>}
       <div className={s.cols2}>
         <div className={s.ca}><div className={s.h}>{t("ca")} {st.ca}</div>
           <div className={s.num}>✓ {whole} {t("kienFull")}</div>
           {plan.a.filter(part).map((x) => <div key={x.i} className={s.num}>◐ {nameOf(kiens[x.i])} <b>{x.banh}b</b></div>)}</div>
-        <div className={s.cb}><div className={s.h}>{t("ca")} {next}</div>
+        <div className={s.cb}><div className={s.h}>{off ? t("nextCa") : `${t("ca")} ${next}`}</div>
           {plan.b.map((x) => <div key={x.i} className={s.num}>{part(x) ? "◐" : "→"} {nameOf(kiens[x.i])} <b>{x.banh}b</b>{x.rescan && <small> · {t("rescan")}</small>}</div>)}
           {!plan.b.length && <div className={s.hint}>—</div>}
           {plan.drop.length > 0 && <div style={{ color: "var(--red)" }}>{t("drop")}: {plan.drop.map((i) => nameOf(kiens[i])).join(", ")}</div>}</div>
@@ -655,7 +670,7 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
           <Switch on={okMissing === plan.missing} onChange={(v) => setOkMissing(v ? plan.missing : null)}>{t("missingOk", { n: plan.missing })}</Switch>
         </>
       )}
-      <Label>3. {t("nextCa")}</Label>
+      {!off && <><Label>3. {t("nextCa")}</Label>
       <div className={s.cas}>{CAS.map((c) => <button key={c} type="button" className={cx(c === next && "sel")} disabled={c === st.ca} onClick={() => setNext(c)}>{t("ca")} {c}</button>)}</div>
       <Label>4. {t("atHandover")}</Label>
       {isStopped(st) ? <div className={s.hint}>{t("stoppedAlready")}</div> : (
@@ -663,7 +678,7 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
           <button type="button" className={cx(!stop && "sel")} onClick={() => setStop(false)}>{t("keepRun")}</button>
           <button type="button" className={cx(stop && "sel")} onClick={() => setStop(true)}>{t("stopWait")}</button>
         </div>
-      )}
+      )}</>}
     </Sheet>
   );
 }
@@ -671,7 +686,11 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
 /* ── Nhận ca ─────────────────────────────────────────────────────────────── */
 
 /** Ca sau kiểm tra máy móc, điểm danh xong mới nhận lò; khai luôn lò có ngưng trong lúc chờ không. */
-export function ReceiveSheet({ data, session, now, t, onClose, run }: WithSession) {
+export function ReceiveSheet({ data, session, now, t, onClose, run, onCancel }: WithSession & {
+  /** Không ai vào nhận mà đổi ca luôn: tắt lò, mủ nằm lại */
+  onCancel: () => Promise<void>;
+}) {
+  const [closing, setClosing] = useState(false);
   const { st, kiens } = session;
   const last = st.closed[st.closed.length - 1]?.ca;
   const locked = kiens.some((k) => k.shiftIdx === st.shiftIdx);
@@ -694,6 +713,7 @@ export function ReceiveSheet({ data, session, now, t, onClose, run }: WithSessio
           {!r.ok && <div className={s.warnline}><span>{r.error}</span></div>}
           {!power && <button type="button" className={cx("act", "green")} disabled={!r.ok} onClick={() => send(true)}><Play size={18} />{stopped || halt != null ? t("receiveRun") : t("receive", { c: ca })}</button>}
           {(stopped || halt != null) && <button type="button" className={cx("act", power ? "green" : "ghost")} disabled={!r.ok} onClick={() => send(false)}>{t("receiveOnly")}</button>}
+          {canCancelShift(kiens, st, now).ok && <button type="button" className={cx("link", closing && "hot")} onClick={() => (closing ? void onCancel() : setClosing(true))}>{closing ? t("again", { x: t("swap") }) : t("swap")}</button>}
         </>
       )}
     >

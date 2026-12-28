@@ -1,4 +1,4 @@
-# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3–9 đã code, chờ test tay mục 3j rồi gộp main (2026-12-28)
+# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3–12 đã code, chờ test tay mục 3n rồi gộp main (2026-12-29)
 
 Nhánh: `feature/f05-lo-say` (chưa gộp `main`). Bản mẫu đã được người dùng duyệt qua 8 vòng thử trên điện thoại thật.
 Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurrent-chipmunk-of-e94f7fc7-cc72-49d1-9e16-063e880d6796.md`
@@ -343,7 +343,7 @@ trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí qu�
 | 6 | Đăng xuất từ màn quét | Về /login ngay, console không còn "hết thời gian chờ" |
 | 7 | Nhìn viên nhiệt độ cạnh Ca A, đổi KM | 1 dòng, không bị cắt |
 
-## 3l. Bước 11 — quyền thao tác lò, xoá kiện, Sửa ở trang Thành phẩm, ngưng lùi + cúp điện, bản mẫu quạt (2026-12-28, chờ test tay, KHÔNG migration)
+## 3l. Bước 11 — quyền thao tác lò, xoá kiện, Sửa ở trang Thành phẩm, ngưng lùi + cúp điện, bản mẫu quạt (2026-12-28, test Preview ĐẠT, KHÔNG migration)
 - Quyền thao tác (`src/lib/dryer/access.ts`, dùng chung màn hình + máy chủ): người được phân công ca đang chạy (`production_shift_assignments`), người đã
   quét kiện cho ca đó, Giám đốc / Phó giám đốc nhà máy, admin. Nhận ca / Chạy lò xét theo ca được chọn. Lúc chờ nhận ca, ca vừa kết thúc còn bấm được
   Dừng / Chạy. Người khác xem được, không có nút. Người trực thay chưa phân công: quét 1 kiện của ca là thao tác được.
@@ -369,7 +369,7 @@ trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí qu�
 | 7 | Dừng, lý do Mất điện; chờ tới khi báo đủ giờ → Chạy tiếp | "Thùng #NN đã đủ thời gian…"; bấm nút xanh ⇒ thùng ra ngay, thùng kế đủ 1 lượt |
 | 8 | Dừng, lý do Mất điện, chạy lại sau vài giây | Báo còn thiếu bao nhiêu; dải vàng đếm ngược; hết giờ điện thoại rung (Android) |
 
-## 3m. Phần 3 bước b — màn máy tính trong app (2026-12-28, chờ test tay, KHÔNG migration)
+## 3m. Phần 3 bước b — màn máy tính trong app (2026-12-28, test Preview ĐẠT, KHÔNG migration)
 - Trang `/dashboard/product/dryer` (nút "Lò sấy" trên banner Thành phẩm, tab Mủ tạp, từ 1024 px), quyền `product.view`, toàn màn hình không sidebar, CHỈ XEM.
 - `src/lib/dryer/live.ts` (thuần, suy từ `pacing.ts`): kiện trong thùng, dải lô, kiện ở lò, tổng ngày sản xuất, chi tiết thùng. Kiểm: `node --experimental-strip-types scripts/check-dryer-live.mjs`.
 - `product/dryer/live-actions.ts` `loadDryerLive`: chỉ đọc, KHÔNG gọi `syncDryer` (hàm đó nhận + gửi kiện). Thùng của ca trước lấy từ F05 đã chốt (`dryer_shifts`).
@@ -387,13 +387,56 @@ trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí qu�
 | 6 | Ngắt mạng máy tính khoảng 1 phút | Nhãn vàng "Số liệu lúc HH:MM"; có mạng lại tự hết |
 | 7 | Mở trên điện thoại | Câu mời mở màn quét QR |
 
+## 3n. Bước 12 — F05 / F13 theo ngày, đổi ca là tắt lò, màn quét nhanh hơn (2026-12-29, chờ test tay, KHÔNG migration)
+3l + 3m: người dùng test Preview ĐẠT. Bước 12 sửa 3 việc người dùng báo sau đó.
+
+**F05 / F13** — 1 phiếu = 1 ngày SX (05:00 → 05:00 hôm sau), gom mọi lần chốt ca theo thứ tự, mỗi lần 1 dải (ca, ca trưởng, giờ, số thùng, số bành, nhiệt độ, MC2 · MC5).
+- Khoá bản cứng = ngày SX (`dryer_f05` / `dryer_f13`, `nguon_id = YYYY-MM-DD`); mã cũ `ngày_ca` vẫn đọc được, luôn "không còn hiện hành" (`parseDryerSheetId`).
+- Duyệt = mọi ca đã chốt của ngày đã phê duyệt ở Thành phẩm VÀ lò không còn chạy ca nào của ngày đó (`approval-snapshots/source.ts`). Huỷ duyệt 1 ca ⇒ phiếu ngày hết hiệu lực.
+- F05: số trực ca nhập / chỉnh IN NGHIÊNG, không in đậm, bỏ câu ghi chú "Cân lại…"; số điền sẵn chữ thường (bỏ màu xám); đỏ = lỗi / ngoài dung sai.
+
+**Đổi ca** — là tắt lò, không phải lý do dừng.
+- Tấm Kết thúc ca chọn: "Giao ca sau" · "Đổi ca, tắt lò" (`keep: true`, mủ nằm lại) · "Ra hết thùng, tắt lò". 2 kiểu tắt lò luôn chốt trọn thùng vừa ra (`applyEndShift`, `nextCa: null`).
+- Ca chưa có thùng ra / đang chờ nhận ca: nút "Đổi ca, tắt lò" dùng `cancelDryer`.
+- Lần chạy sau: `lastClosed` + `leftInOven` lấy trạng thái phiên cũ ⇒ `DryerState.left` giữ giờ vào lò thật + ca phả của các thùng nằm lại; số thùng từ #01; giờ #01 ra mặc định = lúc bấm + 1 lượt sấy, sửa được.
+- Dừng chờ giao ca ghi lý do `cho_ca` "Chờ giao ca". `doi_ca` chỉ còn để đọc dữ liệu cũ.
+
+**Tốc độ + hiển thị**
+- `vercel.json` đặt máy chủ ở Singapore (`sin1`), cùng vùng Supabase (người dùng xác nhận). Trước đó chạy ở Mỹ (iad1): API đơn giản 2,1–2,7 giây.
+- Màn quét + màn lò gọi `POST /api/product/scan` (`confirm/scan-api.ts`) thay server action, vì Next chạy server action nối tiếp ⇒ tra kiện phải chờ các lệnh mở trang. Thêm hàm đọc mới: khai ở CẢ `scan-api.ts` lẫn `route.ts` (OPEN = route kiểm quyền; GUARDED = hàm tự kiểm token).
+- Gói mất mạng tải sau 5 giây. Kiện đủ điều kiện ở lò gửi gộp 1 lần, lỗi mới gửi từng kiện.
+- Lịch sử ca: chỉ hiện khi khớp ngày + ca đang chọn (`historyKey`), bỏ lượt tải cũ; mặc định theo ca đang chạy ở lò → ca phân công; tự sang ngày mới lúc 05:00.
+- Màn lò: bản lưu cũ hơn 60 giây ⇒ chỉ xem "Đang cập nhật…", quá 10 giây coi như mất mạng, cho thao tác. Thao tác gửi kèm `shiftIdx`; lò đã sang ca khác ⇒ máy chủ từ chối.
+
+| # | Test tay (Preview, điện thoại thật) | Mong đợi |
+|---|---|---|
+| 1 | Quét tem 1 kiện bằng 4G | Hết "Đang tải thông tin kiện…" nhanh hơn hẳn; ghi lại số giây |
+| 2 | Hub: đổi ngày rồi đổi ca liên tục | Danh sách cũ biến mất ngay; chỉ hiện kiện đúng ngày + ca đang chọn |
+| 3 | Mở màn quét khi lò đang chạy ca B | Tự chọn ca B và ngày của ca đó |
+| 4 | Mở màn lò, khoá điện thoại hơn 1 phút, mở lại | "Đang cập nhật…", nút khoá; có số mới thì bấm được |
+| 5 | Máy 1 kết thúc ca A, máy 2 (tắt màn hình từ trước) mở lại bấm ngay | Máy 2 không sửa được vào ca mới, báo lò đã sang ca khác hoặc đang cập nhật |
+| 6 | Bật chế độ máy bay giữa ca, bấm Dừng / sửa thùng, bật mạng lại | Vẫn thao tác được, có mạng tự gửi |
+| 7 | Phiên đang treo "Đổi ca" ngày 28/12: mở lò → Nhận ca (hoặc Ca A ▾) → "Đổi ca, tắt lò", bấm 2 lần | Lò tắt; kiện đã quét về danh sách "chưa vào lò" |
+| 8 | Bấm Chạy lò | Ghi "Trong lò còn 30 thùng mủ của Ca … để lại", công tắc lò trống tắt, thùng từ #01 |
+| 9 | Có thùng ra → Kết thúc ca → "Đổi ca, tắt lò" → 2 lần | Chốt trọn thùng vừa ra, ra phiếu F09; F05 dòng đầu lần chạy sau có giờ vào lò của ca trước |
+| 10 | Kết thúc ca → "Ra hết thùng, tắt lò" → Chạy lò | Công tắc "Lò trống" bật sẵn |
+| 11 | Dừng lò | Chỉ còn Hư máy, Mất điện, Chờ NL, Khác |
+| 12 | Thành phẩm → ngày 28/12 → tab F05, F13 | 1 phiếu đủ ca A, B; số nhập tay in nghiêng; không còn câu "Cân lại…" |
+| 13 | Phê duyệt 1 ca, xem F05; rồi phê duyệt đủ các ca (lò không còn chạy ca của ngày đó) | Lần đầu "BẢN CHƯA DUYỆT"; lần sau có dấu duyệt, vào hồ sơ ISO 1 phiếu / ngày |
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
-Thứ tự: test 3l + 3m → gộp `main` khi người dùng yêu cầu (production chạy 20261280 → 20261286 TRƯỚC deploy) → Phần 2 mẫu nóng quét tem (migration `20261287`) →
-Phần 4 Mủ nước.
-Còn: người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch, thêm phần nhận ca + thông tin kiện); màn Cài đặt cho `dryer_line_configs`; cột Tình trạng NL / cốm.
+Thứ tự: test 3n → gộp `main` khi người dùng yêu cầu (production chạy 20261280 → 20261286 TRƯỚC deploy; nhánh thiếu commit `65654f6`, phải gộp main vào nhánh trước) →
+Phần 2 mẫu nóng quét tem (migration `20261287`) → Phần 4 Mủ nước.
+Còn: người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch, thêm phần nhận ca, thông tin kiện, đổi ca); màn Cài đặt cho `dryer_line_configs` (số thùng 28–30); cột Tình trạng NL / cốm.
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`. Nhánh `feature/f05-lo-say`, đã chạy 20261286, Bước 11 không có migration. Kết quả test 3l, 3m: [ghi vào]. Sửa lỗi test trước; tôi xác nhận đạt thì gộp `main`, rồi làm Phần 2 (mẫu nóng quét tem). Không `npm run build`.
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3n, 4) và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`; rule 06 mục 4.37.
+> Nhánh `feature/f05-lo-say`, production vẫn `65654f6`, chưa gộp `main`. Đã chạy migration tới 20261286; Bước 12 không có migration.
+> Kết quả test 3n (13 mục): [ghi số mục đạt / lỗi, kèm ảnh]. Thời gian tra kiện trên 4G: [… giây].
+> Việc 1: sửa lỗi test, xác định nguyên nhân + trình kế hoạch cho tôi duyệt trước khi sửa code. Kiểm bằng `scripts/check-dryer-pacing.mjs`, `scripts/check-dryer-live.mjs`, `npx tsc --noEmit`, `npx eslint <file>`.
+> Việc 2: khi tôi xác nhận đạt thì hướng dẫn gộp `main` (thứ tự SQL production, việc kiểm sau deploy), chờ tôi đồng ý mới gộp.
+> Việc 3: làm Phần 2 (mẫu nóng quét tem, migration 20261287), xong hướng dẫn test tay + cập nhật bàn giao, prompt phiên sau.
+> Không `npm run build`. Không stage file đang sửa dở (dispatch, output-reconcile, verify-rls-lockdown, output-converter-view, output-import, 20261278, CLAUDE.md, cung_cap_dl, previews). Chỉ push nhánh, không push `main`.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
 Chạy: `npx serve ui-prototypes/dryer-realtime-sim` → điện thoại cùng Wi-Fi mở `http://<IP máy>:3000`. ⚙ chỉnh tốc độ ×60 / ×300,

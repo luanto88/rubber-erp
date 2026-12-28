@@ -10,7 +10,7 @@ import { mintSignedUrlForPath } from "@/lib/secure-file-url"
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access"
 import { computeApprovalKey, loadApprovalSourceState } from "@/lib/approval-snapshots/source"
 import { registerGeneratedRecord } from "@/lib/iso/generated-records"
-import { dryerSheetLine, parseDryerSheetId } from "@/lib/dryer/sheet-doc"
+import { DRYER_SHEET_LINE, parseDryerSheetId } from "@/lib/dryer/sheet-doc"
 import {
   APPROVAL_SNAPSHOT_BUCKET as BUCKET,
   APPROVAL_SNAPSHOT_TABLE as TABLE,
@@ -33,7 +33,7 @@ function assertSource(loai: ApprovalSnapshotKind, nguonId: string) {
     loai === "output_day" || loai === "latex_f04"
       ? /^\d{4}-\d{2}-\d{2}$/.test(nguonId)
       : loai === "dryer_f05" || loai === "dryer_f13"
-        ? !!parseDryerSheetId(nguonId)
+        ? parseDryerSheetId(nguonId)?.oldCa === null
         : UUID_RE.test(nguonId)
   if (!ok) throw new Error("Mã phiếu không hợp lệ.")
 }
@@ -187,13 +187,12 @@ export async function finalizeApprovalSnapshot(
     .single()
   if (error?.code === "23514") throw new Error("chưa bật lưu bản cứng cho loại phiếu này (cần chạy migration 20261282)")
   if (error || !row) throw new Error(error?.message || "Không ghi được bản cứng.")
-  // Phiếu F04 / F05 / F13: tự đẩy sang "Phiếu hệ thống" trong Thực hiện hồ sơ ISO (bản mới thay bản cũ cùng ngày, cùng ca).
-  const dryer = parseDryerSheetId(nguonId)
+  // Phiếu F04 / F05 / F13: tự đẩy sang "Phiếu hệ thống" trong Thực hiện hồ sơ ISO (bản mới thay bản cũ cùng ngày).
   const iso =
     loai === "latex_f04"
       ? ({ modun: "storage", loai: "F04", dayChuyen: "Mủ nước" } as const)
-      : dryer
-        ? ({ modun: "product", loai: loai === "dryer_f05" ? "F05" : "F13", dayChuyen: dryerSheetLine(dryer.ca) } as const)
+      : loai === "dryer_f05" || loai === "dryer_f13"
+        ? ({ modun: "product", loai: loai === "dryer_f05" ? "F05" : "F13", dayChuyen: DRYER_SHEET_LINE } as const)
         : null
   if (iso && src.ngay) {
     const lastEv = src.events[src.events.length - 1]

@@ -132,15 +132,22 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
 
   /** Ca trước đã chốt, ca này chưa nhận lò: mọi thao tác dồn về nút Nhận ca */
   const wait = st?.wait ?? null;
-  const access = data.access ?? NO_ACCESS;
+  const access = d.stale ? NO_ACCESS : data.access ?? NO_ACCESS;
   const mayRun = !!st && canOperate(access, st.ca);
   const mayStop = !!st && canStop(access, st);
   const lastCa = st && previousShift(st)?.ca;
   const mayReceive = !!wait && (access.boss || access.cas.some((c) => c !== lastCa));
   const openBox = (box: number) => setPanel(mayReceive ? { t: "receive" } : { t: "box", box });
   const pb = st ? powerBack(st, now) : null;
+  const cancelCa = async () => {
+    if (!session) return;
+    const error = await d.cancel(session.id);
+    setToast(error ? { text: error, bad: true } : { text: t("canceled") });
+    if (!error) close();
+  };
   const viewOnly = (ca: string) => <div className={s.viewOnly}><Eye size={18} /><span>{t("viewOnly", { c: ca })}</span></div>;
   const main = () => {
+    if (d.stale) return <button type="button" className={cx("main", "go")} disabled>{t("updating")}</button>;
     if (!session || !st) return !access.boss && !access.cas.length ? viewOnly("A / B / C") : <button type="button" className={cx("main", "go")} onClick={() => setPanel({ t: "start" })}><Play size={20} />{t("run")}</button>;
     if (wait && !mayReceive) return viewOnly(st.ca);
     if (wait) return <button type="button" className={cx("main", "go")} onClick={() => setPanel({ t: "receive" })}><Play size={20} />{t("receive", { c: st.ca })}</button>;
@@ -164,6 +171,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
           <span className={cx("clock", "num")}>{hm(now)}</span>
           <button type="button" className={s.ib} onClick={() => onLang(lang === "vi" ? "km" : "vi")}>{lang === "vi" ? "KM" : "VI"}</button>
         </div>
+        {d.stale && <div className={s.net}>{t("updating")}</div>}
         {(!d.connected || d.pending > 0) && (
           <div className={s.net}>{[!d.connected && t("offline"), d.pending > 0 && t("queued", { n: d.pending })].filter(Boolean).join(" · ")}</div>
         )}
@@ -187,7 +195,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
         )}
 
         {st && !wait && held.map((h) => (
-          <button key={h.due} type="button" className={s.heldBtn} disabled={waiting >= cfg.maxCho} onClick={() => onScan({ ca: st.ca })}>
+          <button key={h.due} type="button" className={s.heldBtn} disabled={d.stale || waiting >= cfg.maxCho} onClick={() => onScan({ ca: st.ca })}>
             <QrIcon size={20} /> <span>{t("held", { k: `${h.lo}·${h.kien}`, n: h.banh })} · {h.boxes.map((b) => boxLabel(st, b)).join(" ")}</span>
           </button>
         ))}
@@ -232,7 +240,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
         {main()}
         {st && wait && !openStop && mayStop && <button type="button" className={cx("scan", "halt")} aria-label={t("stop")} onClick={() => { void act({ t: "stop" }); setPanel({ t: "reason" }); }}><Pause size={24} /></button>}
         {st && !wait && (
-          <button type="button" className={cx("scan", warn?.kind === "out" && "pulse")} aria-label="QR" disabled={waiting >= cfg.maxCho} onClick={() => onScan({ ca: st.ca })}><QrIcon /></button>
+          <button type="button" className={cx("scan", warn?.kind === "out" && "pulse")} aria-label="QR" disabled={d.stale || waiting >= cfg.maxCho} onClick={() => onScan({ ca: st.ca })}><QrIcon /></button>
         )}
       </div></div>
 
@@ -254,7 +262,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
           onOther={() => { close(); onScan({ ca: st.ca, box: panel.box }); }} />
       )}
       {session && st?.wait && panel?.t === "receive" && (
-        <ReceiveSheet data={data} session={session} now={now} t={t} onClose={close} run={(op) => {
+        <ReceiveSheet data={data} session={session} now={now} t={t} onClose={close} onCancel={cancelCa} run={(op) => {
           void act(op).then((ok) => ok && op.t === "receive" && setToast({ text: t("received", { c: op.ca }) }));
         }} />
       )}
@@ -267,21 +275,17 @@ export function DryerView({ factoryId, userId, userName, isAdmin, defaultCa, lan
       {session && panel?.t === "gate" && <GateSheet key={panel.id} data={data} session={session} now={now} t={t} kienId={panel.id} by={userName} onClose={() => setPanel(panel.back ? { t: "end" } : null)} run={(op) => void act(op)} />}
       {session && panel?.t === "reason" && openStop && (
         <ReasonSheet key={openStop.from} data={data} session={session} now={now} t={t} stop={openStop} onClose={close} onSave={(op) => {
-          const resume = panel.then === "resume" && op.reason !== "doi_ca";
+          const resume = panel.then === "resume";
           if (resume && op.reason === "mat_dien") {
             setPanel({ t: "power" });
             return void act(op);
           }
-          setPanel(op.reason === "doi_ca" && !wait ? { t: "end" } : null);
+          setPanel(null);
           void act(op).then((ok) => (ok && resume ? act({ t: "resume" }) : undefined));
         }} />
       )}
       {session && st && (panel?.t === "end" || (panel?.t === "gate" && panel.back)) && (
-        <EndShiftSheet key={st.shiftIdx} hidden={panel.t !== "end"} onGate={(id) => setPanel({ t: "gate", id, back: true })} online={d.connected} data={data} session={session} now={now} t={t} onClose={close} onCancel={async () => {
-          const error = await d.cancel(session.id);
-          setToast(error ? { text: error, bad: true } : { text: t("canceled") });
-          if (!error) close();
-        }} onEnd={async (op) => {
+        <EndShiftSheet key={st.shiftIdx} hidden={panel.t !== "end"} onGate={(id) => setPanel({ t: "gate", id, back: true })} online={d.connected} data={data} session={session} now={now} t={t} onClose={close} onCancel={cancelCa} onEnd={async (op) => {
           const ended = { ca: st.ca, ngaySx: session.ngaySx };
           if (!(await act(op))) return;
           close();

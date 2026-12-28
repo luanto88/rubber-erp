@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
       lyDo: `Hủy phê duyệt ca: ${lyDo}`,
     })
     // GĐ5: phiếu hệ thống của ngày (F09, F11/F12 chưa ký xong; F05/F13 của đúng ca) hết hiệu lực bên Thực hiện hồ sơ ISO.
-    await expireProductDayRecords(actor.factoryId, body.ngay, body.ca)
+    await expireProductDayRecords(actor.factoryId, body.ngay)
     return NextResponse.json(res)
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "Lỗi server" }, { status: isoAuthErrorStatus(err) })

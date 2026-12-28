@@ -7,6 +7,7 @@ import * as E from "../src/lib/dryer/pacing.ts"
 registerHooks({ resolve: (s, c, n) => n(s === "./pacing" ? "./pacing.ts" : s, c) })
 const O = await import("../src/lib/dryer/ops.ts")
 const A = await import("../src/lib/dryer/access.ts")
+const K = await import("../src/lib/dryer/commit.ts")
 
 const cfg = E.DEFAULT_DRYER_CONFIG // 30 thùng, 14 bành/thùng, bành 35 kg
 const MIN = 60_000
@@ -659,7 +660,7 @@ test("31. Dừng lò lúc giao ca, hoặc lò đã ngưng mà không ai bấm: g
   const s = E.autoSend(gate(scan(6), ["2299csA", "2300csA"]), start(), cfg, now)
   const e = good(E.applyEndShift(s.st, s.kiens, cfg, { cut: 15, banh: 14, nextCa: "B", now, stop: true }))
   const back = now + 40 * MIN
-  eq([E.isStopped(e.st), E.exitedCount(e.st, back), e.st.stops.at(-1).reason], [true, 15, "doi_ca"])
+  eq([E.isStopped(e.st), E.exitedCount(e.st, back), e.st.stops.at(-1).reason], [true, 15, "cho_ca"])
   const r = good(E.receiveShift(e.st, e.kiens, cfg, { ca: "B", halt: null, run: true, now: back })).st
   eq([E.isStopped(r), E.exitAt(r, 16)], [false, at(16) + 40 * MIN])
   // Nhận ca nhưng chưa chạy
@@ -675,6 +676,25 @@ test("31. Dừng lò lúc giao ca, hoặc lò đã ngưng mà không ai bấm: g
   bad(E.receiveShift(f.st, f.kiens, cfg, { ca: "B", halt: 15, run: true, now: back }), /ca trước/)
   // Tắt lò hết mùa: không chờ ai
   eq(good(E.applyEndShift(s.st, s.kiens, cfg, { cut: 15, banh: 14, nextCa: null, now })).st.wait, null)
+  bad(E.applyEndShift(s.st, s.kiens, cfg, { cut: 14, banh: 14, nextCa: null, now }), /vừa ra/)
+  bad(E.applyEndShift(s.st, s.kiens, cfg, { cut: 15, banh: 10, nextCa: null, now }), /vừa ra/)
+})
+
+test("37. Đổi ca, tắt lò: 30 thùng nằm lại giữ đúng giờ vào lò và ca phả ở phiên sau", () => {
+  const now = at(15) + MIN
+  const s = E.autoSend(gate(scan(6), ["2299csA", "2300csA"]), start(), cfg, now)
+  const r = good(O.applyOp(s, { t: "end_shift", cut: 15, banh: 14, nextCa: null, confirmMissing: true, keep: true }, { cfg, qc: {}, gates: [] }, now))
+  eq([r.close, r.kind], [true, "close"])
+  const { commit } = K.buildCommit({ before: s, after: r.after, cfg, ngaySx: "2026-12-28", newId: () => "n", maxPerKien: () => 36, kind: r.kind, clientId: "c", clientAt: now, shift: r.shift, close: r.close })
+  const left = E.leftInOven(commit.state, cfg)
+  eq(left.length, cfg.soThung)
+  eq(left.map((x) => x.vao), left.map((_, i) => E.inAt(s.st, cfg, 16 + i)))
+  eq([left[0].ca, left[14].ca, left[15].ca, left[29].ca], [E.caPhaOf(s.st, cfg, 16), E.caPhaOf(s.st, cfg, 30), "A", "A"])
+  const first = now + 24 * 60 * MIN
+  const n = E.startState({ firstExit: first, dryMs: DRY, ca: "B", prevCa: "A", left })
+  eq([E.exitedCount(n, first - 1), E.exitedCount(n, first), E.boxLabel(n, 1)], [0, 1, "#01"])
+  eq([E.inAt(n, cfg, 1), E.inAt(n, cfg, 30), E.inAt(n, cfg, 31)], [left[0].vao, left[29].vao, first])
+  eq([E.caPhaOf(n, cfg, 30), E.caPhaOf(n, cfg, 31)], ["A", "B"])
 })
 
 test("32. Sửa số bành kiện chưa gửi: kiện sau tự dồn / lùi; kiện đã gửi bị chặn", () => {

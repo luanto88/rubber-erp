@@ -5,10 +5,17 @@ import { getFreshAuthSession } from "@/lib/auth";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import { kienState } from "@/lib/dryer/pacing";
 import { loadOps, loadSnap, putOp, removeOp, saveSnap, type PendingOp } from "@/lib/dryer/queue-store";
-import { cancelDryer, deleteLooseDraft, loadDryerKien, runDryerOp, saveDryerKien, sendLooseDraft, startDryer, syncDryer, type DryerData, type DryerResult } from "@/app/dashboard/product/confirm/dryer-actions";
+import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
+import type { DryerData, DryerResult, saveDryerKien as SaveDryerKien } from "@/app/dashboard/product/confirm/dryer-actions";
 
 const POLL_MS = 20_000;
 const RETRY_MS = 5_000;
+/** Bản đang hiện cũ hơn mức này (vừa mở lại máy) ⇒ chỉ xem tới khi tải được bản mới */
+const STALE_MS = 60_000;
+/** Chờ quá mức này coi như mất mạng, cho bấm trên bản đang có */
+const STALE_WAIT_MS = 10_000;
+
+const { cancelDryer, deleteLooseDraft, loadDryerKien, runDryerOp, saveDryerKien, sendLooseDraft, startDryer, syncDryer } = scanApi;
 
 const token = async () => (await getFreshAuthSession())?.access_token ?? null;
 
@@ -43,6 +50,8 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
   const [pending, setPending] = useState<PendingOp[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(true);
+  const [fresh, setFresh] = useState(false);
+  const freshAt = useRef(0);
   const [now, setNow] = useState(() => Date.now());
   const offset = useRef(0);
   const pendingRef = useRef<PendingOp[]>([]);
@@ -70,6 +79,8 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
         if (t1 - t0 < 8000) offset.current = r.data.serverNow - t1 + Math.min(500, (t1 - t0) / 4);
         dataRef.current = r.data;
         setData(r.data);
+        freshAt.current = Date.now();
+        setFresh(true);
         void saveSnap(owner, r.data);
       }
       return r;
@@ -91,7 +102,7 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
     const failed: Record<string, string> = {};
     while (pendingRef.current.length) {
       const x = pendingRef.current[0];
-      const r = await call(async () => runDryerOp(await token(), factoryId, { sessionId: x.sessionId, clientId: x.id, clientAt: x.clientAt, op: x.op }));
+      const r = await call(async () => runDryerOp(await token(), factoryId, { sessionId: x.sessionId, shiftIdx: x.shiftIdx, clientId: x.id, clientAt: x.clientAt, op: x.op }));
       if (!r) break; // mất mạng: giữ nguyên hàng đợi
       if (!r.ok) {
         setError(r.error);
@@ -133,7 +144,10 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
   // Vừa mở lại màn lò ⇒ lấy bản mới nhất
   const wasHidden = useRef(hidden);
   useEffect(() => {
-    if (wasHidden.current && !hidden) void sync();
+    if (wasHidden.current && !hidden) {
+      if (Date.now() - freshAt.current > STALE_MS) setFresh(false);
+      void sync();
+    }
     wasHidden.current = hidden;
   }, [hidden, sync]);
 
@@ -148,7 +162,11 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
     const tick = setInterval(() => setNow(clock()), 500);
     const poll = setInterval(() => { if (!document.hidden && !hidden) void sync(); }, POLL_MS);
     const retry = setInterval(() => { if (pendingRef.current.length) void flush(); }, RETRY_MS);
-    const wake = () => { if (!document.hidden && !hidden) void sync(); };
+    const wake = () => {
+      if (document.hidden || hidden) return;
+      if (Date.now() - freshAt.current > STALE_MS) setFresh(false);
+      void sync();
+    };
     window.addEventListener("online", wake);
     document.addEventListener("visibilitychange", wake);
     return () => {
@@ -159,6 +177,14 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
       document.removeEventListener("visibilitychange", wake);
     };
   }, [clock, flush, sync, hidden]);
+
+  // Có mạng mà chưa có bản mới ⇒ chỉ xem. Mất mạng thì vẫn thao tác trên bản đang có.
+  const stale = !fresh && connected;
+  useEffect(() => {
+    if (!stale || !data) return;
+    const h = setTimeout(() => setConnected(false), STALE_WAIT_MS);
+    return () => clearTimeout(h);
+  }, [stale, data]);
 
   const session = useMemo(() => project(data, pending), [data, pending]);
 
@@ -182,7 +208,7 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
       const r = applyOp({ st: session.st, kiens: session.kiens }, op, { cfg: cur.cfg, qc: session.qc, gates: session.gates }, at);
       if (!r.ok) return r;
     }
-    const item: PendingOp = { id: crypto.randomUUID(), owner, sessionId: session.id, clientAt: at, op };
+    const item: PendingOp = { id: crypto.randomUUID(), owner, sessionId: session.id, shiftIdx: session.st.shiftIdx, clientAt: at, op };
     setError(null);
     setQueue([...pendingRef.current, item]);
     // Kết thúc ca / tắt lò phải có mạng (chốt F05, mở F09 ngay sau đó) ⇒ không giữ lại gửi sau
@@ -230,14 +256,14 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
   }, [factoryId]);
 
   /** Sửa thông tin kiện. Trả câu lỗi hoặc null. */
-  const saveKien = useCallback(async (p: Omit<Parameters<typeof saveDryerKien>[2], "clientId" | "clientAt">): Promise<string | null> => {
+  const saveKien = useCallback(async (p: Omit<Parameters<typeof SaveDryerKien>[2], "clientId" | "clientAt">): Promise<string | null> => {
     await flush();
     const r = await serial(() => call(async () => saveDryerKien(await token(), factoryId, { ...p, clientId: crypto.randomUUID(), clientAt: clock() })));
     if (!r) return "Mất mạng — thử lại khi có mạng.";
     return r.ok ? null : r.error;
   }, [call, clock, factoryId, flush, serial]);
 
-  return { loadKien, saveKien, data, session, now, clock, pending: pending.length, connected, error, clearError: useCallback(() => setError(null), []), run, start, cancel, sync, loose };
+  return { loadKien, saveKien, data, stale, session, now, clock, pending: pending.length, connected, error, clearError: useCallback(() => setError(null), []), run, start, cancel, sync, loose };
 }
 
 export type Dryer = ReturnType<typeof useDryer>;

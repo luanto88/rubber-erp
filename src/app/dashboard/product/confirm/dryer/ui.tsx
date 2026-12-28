@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { Check, Ellipsis, PackageOpen, RefreshCw, Wrench, X, Zap, type LucideIcon } from "lucide-react";
+import { Check, Ellipsis, Hourglass, PackageOpen, RefreshCw, Wrench, X, Zap, type LucideIcon } from "lucide-react";
 import type { DryerStop } from "@/lib/dryer/pacing";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import s from "./dryer.module.css";
@@ -20,7 +20,7 @@ export const dur = (ms: number) => {
 export const dec = (v: number, d = 2) => v.toFixed(d).replace(".", ",");
 export const minutes = (ms: number) => String(Math.round((ms / 60_000) * 100) / 100).replace(".", ",");
 
-const STOP_ICON: Record<string, LucideIcon> = { hu_may: Wrench, mat_dien: Zap, cho_nl: PackageOpen, doi_ca: RefreshCw, khac: Ellipsis };
+const STOP_ICON: Record<string, LucideIcon> = { hu_may: Wrench, mat_dien: Zap, cho_nl: PackageOpen, cho_ca: Hourglass, doi_ca: RefreshCw, khac: Ellipsis };
 export function StopIcon({ reason }: { reason: string }) {
   const I = STOP_ICON[reason];
   return I ? <I size={20} /> : null;

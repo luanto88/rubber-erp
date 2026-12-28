@@ -5,7 +5,7 @@ import { SYSTEM_REPORTS } from "@/lib/system-report-sign/registry"
 import { F01_DOC_CODE } from "@/lib/attendance/f01-model"
 import { F04_DOC_CODE, F04_TITLE } from "@/lib/latex/f04-model"
 import { F14_DOC_CODE, F14_TITLE } from "@/lib/latex/f14-model"
-import { caOfDryerSheetLine, DRYER_DOC_CODE, DRYER_DOC_NAME, dryerSheetPath } from "@/lib/dryer/sheet-doc"
+import { DRYER_DOC_CODE, DRYER_DOC_NAME, dryerSheetPath } from "@/lib/dryer/sheet-doc"
 
 export type GeneratedRecordLoai = "F09" | "F11" | "F12" | "F01" | "F02" | "F04" | "F14" | "F05" | "F13"
 export type GeneratedRecordModun = "product" | "attendance" | "storage"
@@ -126,7 +126,7 @@ export function generatedSourceHref(r: Pick<GeneratedRecordRow, "modun" | "loai"
     return `/dashboard/storage/f04/${r.ngay}`
   }
   if (r.modun === "product") {
-    if (r.loai === "F05" || r.loai === "F13") return dryerSheetPath(r.ngay, r.loai, caOfDryerSheetLine(r.day_chuyen))
+    if (r.loai === "F05" || r.loai === "F13") return dryerSheetPath(r.ngay, r.loai)
     const tab = r.loai === "F09" ? "" : `?tab=${r.loai}`
     return `/dashboard/product/day/${r.ngay}${tab}`
   }

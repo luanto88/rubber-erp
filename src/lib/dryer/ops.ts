@@ -20,8 +20,8 @@ export type DryerOp =
   | { t: "delete_kien"; id: string }
   /** Kiện lô ngoại lệ vừa quét (id nháp) nhận `banh` bành của thùng */
   | { t: "manual"; id: string; box: number }
-  /** `stop` = dừng lò trong lúc chờ ca sau nhận */
-  | { t: "end_shift"; cut: number; banh: number; nextCa: string | null; confirmMissing: boolean; stop?: boolean }
+  /** `stop` = dừng lò trong lúc chờ ca sau nhận. `nextCa` null = tắt lò; `keep` = đổi ca, mủ còn nằm trong lò (không có = đã ra hết thùng) */
+  | { t: "end_shift"; cut: number; banh: number; nextCa: string | null; confirmMissing: boolean; stop?: boolean; keep?: boolean }
   /** Ca sau vào nhận lò */
   | { t: "receive"; ca: string; halt: "all" | number | null; run: boolean }
   /** Sửa số bành kiện chưa gửi — chỉ máy chủ gọi (đi kèm sửa nháp) */

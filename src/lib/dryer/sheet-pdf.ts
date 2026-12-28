@@ -1,6 +1,7 @@
 /**
  * Phiếu lò sấy Mủ tạp: F05 "Theo dõi cán sấy" và F13 "Kiểm tra thiết bị đo", song ngữ Khmer – Việt. CHỈ chạy ở trình duyệt.
  * jsPDF không ghép được chữ Khmer ⇒ vẽ từng trang bằng Canvas rồi ghép ảnh vào PDF (như F01 / F02).
+ * 1 phiếu = 1 ngày sản xuất: 1 bảng, mỗi lần chốt ca là 1 khối có dải tên ca + tổng ca, cuối bảng là tổng ngày.
  * Dữ liệu lấy từ `dryer_shifts` (chụp lúc kết thúc ca), không tính lại.
  */
 import QRCode from "qrcode"
@@ -14,23 +15,22 @@ type SheetBase = {
   factoryKhmer: string | null
   /** YYYY-MM-DD */
   ngaySx: string
-  ca: string
-  caTruong: string | null
   approval?: ApprovalStamp | null
 }
+type SheetShift = { ca: string; lan: number; caTruong: string | null }
 export type F05Model = SheetBase & {
-  rows: F05Row[]
-  gates: DryerGate[]
+  shifts: (SheetShift & { f05: F05Row[]; gates: DryerGate[] })[]
+  banhMacDinh: number
   /** `lots[].key` + "-" + kiện ⇒ ngăn nguồn */
   ngans: Record<string, string>
 }
-export type F13Model = SheetBase & { rows: F13Row[]; mau: { fe: string; nonfe: string; sus: string } }
+export type F13Model = SheetBase & { shifts: (SheetShift & { f13: F13Row[] })[]; mau: { fe: string; nonfe: string; sus: string } }
 
 const SCALE = 3
 const FONT = `"Times New Roman", Times, "NotoSansKhmer", "Khmer OS", serif`
 const LINE = "#1f2937"
 const RED = "#dc2626"
-const GREY = "#6b7280"
+const BAND = "#e2e8f0"
 const MX = 36
 const BOTTOM = 54
 
@@ -49,7 +49,9 @@ function ensureKhmerFont(): Promise<void> {
 }
 
 type Align = "left" | "center"
-type Cell = { t: string; color?: string; bold?: boolean }
+type Cell = { t: string; color?: string; bold?: boolean; italic?: boolean }
+/** `band` = các dòng chữ trong dải đầu khối, dòng 1 in đậm */
+type Block<R> = { band: string[]; rows: R[] }
 type Col<R> = { w: number; km: string; vi: string; group?: { km: string; vi: string }; align?: Align; get: (r: R) => Cell | string }
 
 class Painter {
@@ -81,15 +83,15 @@ class Painter {
     this.y = 32
   }
   fits(h: number) { return this.y + h <= this.h - BOTTOM }
-  width(t: string, size: number, bold = false) {
-    this.ctx.font = `${bold ? "bold " : ""}${size}px ${FONT}`
+  width(t: string, size: number, bold = false, italic = false) {
+    this.ctx.font = `${italic ? "italic " : ""}${bold ? "bold " : ""}${size}px ${FONT}`
     return this.ctx.measureText(t).width
   }
   /** Một dòng, tự thu chữ cho vừa `max` */
-  text(t: string, x: number, y: number, size: number, o: { bold?: boolean; color?: string; align?: CanvasTextAlign; max?: number } = {}) {
+  text(t: string, x: number, y: number, size: number, o: { bold?: boolean; italic?: boolean; color?: string; align?: CanvasTextAlign; max?: number } = {}) {
     let s = size
-    while (o.max && s > 6 && this.width(t, s, o.bold) > o.max) s -= 0.5
-    this.width(t, s, o.bold)
+    while (o.max && s > 6 && this.width(t, s, o.bold, o.italic) > o.max) s -= 0.5
+    this.width(t, s, o.bold, o.italic)
     this.ctx.fillStyle = o.color ?? "#000"
     this.ctx.textAlign = o.align ?? "left"
     this.ctx.fillText(t, x, y)
@@ -126,7 +128,7 @@ class Painter {
 const HEAD_H = 66
 const SIZE = 11
 
-function table<R>(p: Painter, cols: Col<R>[], rows: R[]) {
+function table<R>(p: Painter, cols: Col<R>[], blocks: Block<R>[]) {
   const total = cols.reduce((n, c) => n + c.w, 0)
   const ws = cols.map((c) => (c.w / total) * p.cw)
   const xs = ws.map((_, i) => MX + ws.slice(0, i).reduce((a, b) => a + b, 0))
@@ -151,8 +153,7 @@ function table<R>(p: Painter, cols: Col<R>[], rows: R[]) {
     }
     p.y += HEAD_H
   }
-  head()
-  for (const r of rows) {
+  const row = (r: R) => {
     const cells = cols.map((c) => { const v = c.get(r); return typeof v === "string" ? { t: v } as Cell : v })
     const lines = cells.map((c, i) => (cols[i].align === "left" ? p.wrap(c.t, ws[i] - 8, SIZE, c.bold) : [c.t]))
     const h = Math.max(19, Math.max(...lines.map((l) => l.length)) * 13 + 6)
@@ -165,14 +166,27 @@ function table<R>(p: Painter, cols: Col<R>[], rows: R[]) {
       const top = p.y + h / 2 - ((lines[i].length - 1) * 13) / 2
       const left = cols[i].align === "left"
       lines[i].forEach((l, n) => p.text(l, left ? xs[i] + 4 : xs[i] + ws[i] / 2, top + n * 13, SIZE,
-        { align: left ? "left" : "center", max: ws[i] - 6, bold: c.bold, color: c.color }))
+        { align: left ? "left" : "center", max: ws[i] - 6, bold: c.bold, italic: c.italic, color: c.color }))
     })
     p.y += h
+  }
+  head()
+  for (const b of blocks) {
+    const lines = b.band.flatMap((t, i) => p.wrap(t, p.cw - 12, 11.5, i === 0).map((l) => ({ l, bold: i === 0 })))
+    const h = lines.length * 15 + 7
+    if (!p.fits(h + 40)) { // không để dải tên ca đứng một mình cuối trang
+      p.newPage()
+      head()
+    }
+    p.rect(MX, p.y, p.cw, h, BAND)
+    lines.forEach((x, i) => p.text(x.l, MX + 6, p.y + 11 + i * 15, 11.5, { bold: x.bold }))
+    p.y += h
+    b.rows.forEach(row)
   }
 }
 
 async function heading(p: Painter, m: SheetBase, form: "F05" | "F13", km: string, vi: string): Promise<string> {
-  const url = appAbsoluteUrl(dryerSheetPath(m.ngaySx, form, m.ca))
+  const url = appAbsoluteUrl(dryerSheetPath(m.ngaySx, form))
   const qr = new Image()
   qr.src = await QRCode.toDataURL(url, { width: 300, margin: 1 })
   await qr.decode()
@@ -189,6 +203,10 @@ async function heading(p: Painter, m: SheetBase, form: "F05" | "F13", km: string
   }
   return url
 }
+
+const vn = (n: number) => n.toLocaleString("vi-VN")
+const shiftName = (s: SheetShift) => `វេន/ Ca ${s.ca}${s.lan ? ` (lần ${s.lan})` : ""}${s.caTruong ? ` – ${s.caTruong}` : ""}`
+const sumBanh = (rows: F05Row[]) => rows.reduce((n, r) => n + r.banh, 0)
 
 /** Các ô "nhãn: giá trị" chia đều 1 hàng */
 function infoRow(p: Painter, items: [string, string][]) {
@@ -232,11 +250,11 @@ async function finish(p: Painter, m: SheetBase, form: "F05" | "F13", url: string
     doc.setPage(link.page)
     doc.link(link.box.x * k, link.box.y * k, link.box.w * k, link.box.h * k, { url: verifyToken ? buildSnapshotVerifyUrl(verifyToken) : url })
   }
-  doc.setProperties({ title: `${form} ${vnDate(m.ngaySx)} Ca ${m.ca}` })
+  doc.setProperties({ title: `${form} ${vnDate(m.ngaySx)}` })
   return new Uint8Array(doc.output("arraybuffer"))
 }
 
-const REASON: Record<string, string> = { hu_may: "Hư máy", mat_dien: "Mất điện", cho_nl: "Chờ NL", doi_ca: "Đổi ca", khac: "" }
+const REASON: Record<string, string> = { hu_may: "Hư máy", mat_dien: "Mất điện", cho_nl: "Chờ NL", cho_ca: "Chờ giao ca", doi_ca: "Đổi ca", khac: "" }
 export function stopNote(s: DryerStop): string {
   const when = s.to == null ? `Ngưng từ ${hm(s.from)}` : `Ngưng ${hm(s.from)}–${hm(s.to)} (${Math.round((s.to - s.from) / 60_000)}′)`
   return `${when}: ${[REASON[s.reason ?? ""], s.assetName, s.note].filter(Boolean).join(" · ") || "—"}`
@@ -254,38 +272,37 @@ export async function buildF05PdfBytes(m: F05Model, verifyToken?: string | null)
   await ensureKhmerFont()
   const p = new Painter(true)
   const url = await heading(p, m, "F05", "តាមដានអនុវត្តការងារកិននឹងសម្ងួត", "THEO DÕI CÁN SẤY CSR 10, 20")
-  const first = m.gates[0]
+  const all = m.shifts.flatMap((x) => x.f05)
   infoRow(p, [
     ["ថ្ងៃផលិត/ Ngày SX", vnDate(m.ngaySx)],
-    ["វេន/ Ca", `${m.ca}${m.caTruong ? ` (${m.caTruong})` : ""}`],
-    ["កម្ដៅសម្ងួត/ Nhiệt độ sấy", first ? `T1: ${first.t1}° · T2: ${first.t2}°` : "—"],
+    ["ធុង/ Tổng số thùng", vn(all.length)],
+    ["ដុំ/ Tổng số bành", vn(sumBanh(all))],
   ])
-  infoRow(p, [
-    ["ពេលវេលាសម្ងួត/ Thời gian sấy", first ? `${minutes(first.dryMs)} phút/thùng` : "—"],
-    ["ធុង/ Số thùng", String(m.rows.length)],
-    ["ដុំ/ Số bành", m.rows.reduce((n, r) => n + r.banh, 0).toLocaleString("vi-VN")],
-  ])
-  infoRow(p, [["កន្លែងរក្សាផ្ទុក/ Ngăn lưu", uniq(m.rows.flatMap((r) => r.lots.map((l) => m.ngans[l.key + l.lo.slice(l.lo.lastIndexOf("-"))] ?? ""))) || "—"]])
-  const mc = m.gates.map((g) => `${g.lo}-${g.kien}: ${g.mc2} · ${g.mc5}`).join("   |   ")
-  for (const l of p.wrap(`កម្រាសជ័រ/ Bề dày tờ mủ MC2 · MC5 (mm):  ${mc || "—"}`, p.cw, 12)) { p.text(l, MX, p.y, 12); p.y += 17 }
+  infoRow(p, [["កន្លែងរក្សាផ្ទុក/ Ngăn lưu", uniq(all.flatMap((r) => r.lots.map((l) => m.ngans[l.key + l.lo.slice(l.lo.lastIndexOf("-"))] ?? ""))) || "—"]])
   p.y += 2
 
-  const kg: Col<F05Row>["get"] = (r) => ({ t: dec(r.canLai), color: r.canLech ? RED : r.canDienSan ? GREY : "#000", bold: !r.canDienSan })
-  const loi = (n: number, extra = "") => ({ t: `${n} lỗi${extra}`, color: RED, bold: true })
+  // In nghiêng = số trực ca nhập / chỉnh
+  const loi = (n: number, extra = "") => ({ t: `${n} lỗi${extra}`, color: RED, italic: true })
+  const band = (x: F05Model["shifts"][number]) => {
+    const g = x.gates[0]
+    return [
+      `${shiftName(x)} · ${hm(x.f05[0].ra)}–${hm(x.f05[x.f05.length - 1].ra)} · ធុង/ Số thùng: ${x.f05.length} · ដុំ/ Số bành: ${vn(sumBanh(x.f05))}`,
+      `កម្ដៅសម្ងួត/ Nhiệt độ sấy: ${g ? `T1 ${g.t1}° · T2 ${g.t2}°` : "—"}   |   ពេលវេលាសម្ងួត/ Thời gian sấy: ${g ? `${minutes(g.dryMs)} phút/thùng` : "—"}   |   កម្រាសជ័រ/ Bề dày tờ mủ MC2 · MC5 (mm): ${x.gates.map((y) => `${y.lo}-${y.kien}: ${y.mc2} · ${y.mc5}`).join("; ") || "—"}`,
+    ]
+  }
   table<F05Row>(p, [
     { w: 30, km: "ឡាំង លេខ", vi: "Thùng số", get: (r) => String(r.so).padStart(2, "0") },
     { w: 38, km: "ម៉ោង ចូលឡ", vi: "Giờ vào lò", get: (r) => hm(r.vao) },
-    { w: 38, km: "ម៉ោង ចេញឡ", vi: "Giờ ra lò", get: (r) => ({ t: hm(r.ra), bold: true }) },
+    { w: 38, km: "ម៉ោង ចេញឡ", vi: "Giờ ra lò", get: (r) => ({ t: hm(r.ra), italic: !!r.buGiay }) },
     { w: 40, km: "ទម្ងន់", vi: "Khối lượng /vỉ mủ", get: (r) => dec(r.kgVi, 1) },
-    { w: 38, km: "ចំនួនដុំ/ធុង", vi: "SL bành/ thùng", get: (r) => (r.banh < r.banhThung ? `${r.banh}/${r.banhThung}` : String(r.banh)) },
+    { w: 38, km: "ចំនួនដុំ/ធុង", vi: "SL bành/ thùng", get: (r) => ({ t: r.banh < r.banhThung ? `${r.banh}/${r.banhThung}` : String(r.banh), italic: r.banhThung !== m.banhMacDinh }) },
     { w: 38, km: "ចំនួនពិនិត្យ", vi: "Số bành kiểm", get: (r) => String(r.soKiem) },
-    { w: 40, km: "ថ្លឹងសាថ្មី", vi: "Cân lại bành mủ", get: kg },
+    { w: 40, km: "ថ្លឹងសាថ្មី", vi: "Cân lại bành mủ", get: (r) => ({ t: dec(r.canLai), color: r.canLech ? RED : undefined, italic: !r.canDienSan }) },
     { w: 42, km: "កាត់ត្រួតពិនិត្យ", vi: "Cắt kiểm tra", get: (r) => (r.catLoi ? loi(r.catLoi) : "Đạt") },
     { w: 62, km: "រកលោហៈ", vi: "Dò kim loại", get: (r) => (r.klLoi ? loi(r.klLoi, ` (${r.klMau.join(", ")})`) : "Đạt") },
     { w: 100, km: "ឡូ", vi: "Lô TP", align: "left", get: lotsText },
     { w: 150, km: "កំណត់សម្គាល់", vi: "Ghi chú", align: "left", get: noteText },
-  ], m.rows)
-  notes(p, ["Cân lại: số IN ĐẬM là số trực ca nhập; số màu xám là số điền sẵn (trực ca không ghi nhận sai lệch); đỏ = ngoài dung sai."])
+  ], m.shifts.map((x) => ({ band: band(x), rows: x.f05 })))
   return finish(p, m, "F05", url, verifyToken)
 }
 
@@ -293,7 +310,7 @@ export async function buildF13PdfBytes(m: F13Model, verifyToken?: string | null)
   await ensureKhmerFont()
   const p = new Painter(true)
   const url = await heading(p, m, "F13", "សៀវភៅត្រួតពិនិត្យ និងតាមដានឧបករណ៍វាស់", "SỔ KIỂM TRA THEO DÕI THIẾT BỊ ĐO")
-  infoRow(p, [["ថ្ងៃផលិត/ Ngày SX", vnDate(m.ngaySx)], ["វេន/ Ca", `${m.ca}${m.caTruong ? ` (${m.caTruong})` : ""}`], ["ចំនួនដង/ Số lần kiểm", String(m.rows.length)]])
+  infoRow(p, [["ថ្ងៃផលិត/ Ngày SX", vnDate(m.ngaySx)], ["ចំនួនដង/ Tổng số lần kiểm", String(m.shifts.reduce((n, x) => n + x.f13.length, 0))]])
   p.y += 2
   const kl = { km: "តេស្តម៉ាស៊ីនរកលោហៈ", vi: "Test máy dò kim loại" }
   const ts = { km: "ត្រួតពិនិត្យប៉ារ៉ាម៉ែត្របច្ចេកទេស", vi: "Kiểm tra thông số kỹ thuật" }
@@ -310,7 +327,7 @@ export async function buildF13PdfBytes(m: F13Model, verifyToken?: string | null)
     { w: 56, km: "សីតុណ្ហភាព", vi: "T2", group: ts, get: (r) => num(`${r.t2}°`, r.bad.t2) },
     { w: 70, km: "រយៈពេលសម្ងួត", vi: "Thời gian sấy", group: ts, get: (r) => `${minutes(r.dryMs)}′` },
     { w: 110, km: "អ្នកត្រួតពិនិត្យ", vi: "Người kiểm tra", get: (r) => r.by },
-  ], m.rows)
+  ], m.shifts.map((x) => ({ band: [`${shiftName(x)} · ចំនួនដង/ Số lần kiểm: ${x.f13.length}`], rows: x.f13 })))
   notes(p, ["ភាពញឹកញាប់/ Tần suất kiểm tra: 1 lô / 1 lần trong mỗi ca. Chữ đỏ = không đạt hoặc ngoài dung sai."])
   return finish(p, m, "F13", url, verifyToken)
 }

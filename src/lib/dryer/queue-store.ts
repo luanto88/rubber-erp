@@ -2,7 +2,7 @@
 // IndexedDB hỏng / bị chặn ⇒ mọi hàm trả giá trị an toàn, màn lò vẫn chạy (chỉ không giữ được thao tác khi tắt trang).
 import type { DryerOp } from "./ops"
 
-export type PendingOp = { id: string; owner: string; sessionId: string; clientAt: number; op: DryerOp }
+export type PendingOp = { id: string; owner: string; sessionId: string; clientAt: number; op: DryerOp; /** Ca đang nhìn lúc bấm */ shiftIdx?: number }
 
 const OPS = "ops"
 const SNAP = "snap"

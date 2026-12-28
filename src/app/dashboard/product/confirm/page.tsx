@@ -53,7 +53,7 @@ import { logoutWithConfirmQueueCheck } from "@/lib/confirm-logout";
 import { getFactoryProductionDayISO, getTodayISODate } from "@/lib/date-utils";
 import { getBocsForLoaiCSR, getLoaiBanhConfig, getLoaiBanhOptions, getLoaiCSRByDayChuyen } from "@/lib/product-lot-config";
 import { mergeWithLegacy, resolvePalletOptions } from "@/lib/product-packaging";
-import { loadDryerBrief, syncDryer } from "@/app/dashboard/product/confirm/dryer-actions";
+import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
 import type { DryerTask } from "@/app/dashboard/product/confirm/dryer/dryer-view";
 import { usePackaging } from "@/app/dashboard/product/confirm/use-packaging";
 import { useGradeConfig } from "@/app/dashboard/product/confirm/use-grade";
@@ -80,19 +80,8 @@ import { OfflineQueueCard } from "@/app/dashboard/product/confirm/offline-queue-
 import { LatexTankStrip } from "@/app/dashboard/product/confirm/latex-tank-strip";
 import { buildProductLabelLookupPath, KIEN_LETTERS, type KienLetter } from "@/lib/product-label";
 import {
-  checkIncompleteLotsForDay,
-  checkOtherIncompleteLotsForCategory,
   deleteDraft,
   deleteShiftHistoryEntry,
-  loadActiveNgansForFactory,
-  loadDrafts,
-  loadFactoryShiftNames,
-  loadShiftHistory,
-  loadShiftAttendanceStatus,
-  loadShiftLockStatus,
-  loadUserChucVu,
-  loadUserShiftAssignment,
-  resolveKienForConfirm,
   saveDraftKien,
   submitConfirmDraftBatch,
   updateDraftKien,
@@ -342,6 +331,8 @@ export default function ConfirmKienProductionPage() {
   const [latexOnly, setLatexOnly] = useState(false);
   const [staffLine, setStaffLine] = useState<string | null>(null);
   const dryerScanRef = useRef<{ ca: string; box?: number } | null>(null);
+  /** Ca đang chạy ở lò — mốc mặc định của Hub, trừ người chuyên Mủ nước */
+  const ovenShift = latexOnly ? null : dryerBrief;
   const openDryer = (task: DryerTask | null = null) => {
     setDryerTask(task);
     setDryerOpen(true);
@@ -386,6 +377,7 @@ export default function ConfirmKienProductionPage() {
   const [soBanh, setSoBanh] = useState(1);
   const [ngaySx, setNgaySx] = useState(getTodayISODate());
   const [ca, setCa] = useState<string>("A");
+  const [caPicked, setCaPicked] = useState(false);
   const [boc, setBoc] = useState("");
   const [pallet, setPallet] = useState<string[]>([]);
   // GĐ3B: nắp của kiện đang quét (chỉ có nghĩa khi pallet cần nắp).
@@ -482,7 +474,7 @@ export default function ConfirmKienProductionPage() {
       return;
     }
     let alive = true;
-    loadFactoryShiftNames(factoryId, ngaySx)
+    scanApi.loadFactoryShiftNames(factoryId, ngaySx)
       .then((names) => { if (alive) setShiftNames(names); })
       .catch(() => { if (alive) setShiftNames(packShiftNames?.[ngaySx] ?? {}); });
     return () => { alive = false; };
@@ -525,7 +517,12 @@ export default function ConfirmKienProductionPage() {
   // được tái dùng làm tham số cho nút "Xem/Tạo lại phiếu" và cho "Kết thúc ca".
   const [historyNgay, setHistoryNgay] = useState(() => getDefaultNgaySx(new Date()));
   const [historyCa, setHistoryCa] = useState<string>("A");
-  const [history, setHistory] = useState<ShiftHistoryEntry[]>([]);
+  /** Người dùng đã tự chọn ngày / ca ⇒ thôi tự chạy theo ca ở lò */
+  const [historyPicked, setHistoryPicked] = useState(false);
+  /** "ngày|ca" của danh sách đang giữ: khác lựa chọn hiện tại thì KHÔNG hiện, tránh sửa / xoá nhầm ngày, ca */
+  const [historyKey, setHistoryKey] = useState<string | null>(null);
+  const historySeqRef = useRef(0);
+  const [historyRows, setHistoryRows] = useState<ShiftHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   // "Khóa ca sản xuất" — CHỈ hiển thị trạng thái (đọc), không có nút hành động ở Hub. Hành động
@@ -537,6 +534,7 @@ export default function ConfirmKienProductionPage() {
   // Khoá (ngày|ca) của kết quả đang giữ — chỉ hiện cảnh báo khi khớp lựa chọn hiện tại (đổi ngày ⇒ ẩn ngay).
   const [attCheckedKey, setAttCheckedKey] = useState<string | null>(null);
   const attKey = `${historyNgay}|${historyCa}`;
+  const history = useMemo(() => (historyKey === attKey ? historyRows : []), [historyKey, attKey, historyRows]);
   useEffect(() => {
     if (!factoryId || !isOnline || !historyNgay || !historyCa) {
       setAttStatus(null);
@@ -546,7 +544,7 @@ export default function ConfirmKienProductionPage() {
     const seq = ++attSeqRef.current;
     void (async () => {
       const token = (await getFreshAuthSession())?.access_token ?? null;
-      const st = await loadShiftAttendanceStatus(token, factoryId, historyNgay, historyCa);
+      const st = await scanApi.loadShiftAttendanceStatus(token, factoryId, historyNgay, historyCa);
       // Bỏ kết quả của lượt cũ (đổi ngày nhanh) — chỉ nhận lượt mới nhất.
       if (seq !== attSeqRef.current) return;
       setAttStatus(st);
@@ -554,10 +552,10 @@ export default function ConfirmKienProductionPage() {
     })();
   }, [factoryId, isOnline, historyNgay, historyCa, attTick]);
   useEffect(() => {
-    if (view !== "hub" || !factoryId || !isOnline) return;
+    if ((view !== "hub" && view !== "form") || !factoryId || !isOnline) return;
     let alive = true;
     void (async () => {
-      const brief = await loadDryerBrief((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
+      const brief = await scanApi.loadDryerBrief((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
       if (!alive) return;
       setDryerBrief(brief?.running ?? null);
       if (brief) {
@@ -644,7 +642,7 @@ export default function ConfirmKienProductionPage() {
       const chucVuKey = `confirm_chuc_vu:${user.id}`;
       try { setChucVu(localStorage.getItem(chucVuKey)); } catch { /* storage bị chặn */ }
       if (!fromCache) {
-        loadUserChucVu(fid, user.id)
+        scanApi.loadUserChucVu(fid, user.id)
           .then((value) => {
             setChucVu(value);
             try {
@@ -653,7 +651,7 @@ export default function ConfirmKienProductionPage() {
             } catch { /* storage bị chặn */ }
           })
           .catch(() => { /* giữ bản cache */ });
-        loadUserShiftAssignment(fid, user.id).then(setAssignedCa).catch(() => setAssignedCa(null));
+        scanApi.loadUserShiftAssignment(fid, user.id).then(setAssignedCa).catch(() => setAssignedCa(null));
       }
 
       const paramLo = (searchParams.get("lo") || "").trim();
@@ -680,6 +678,18 @@ export default function ConfirmKienProductionPage() {
   useEffect(() => {
     if (currentUser && !isAdmin) setNgaySx((prev) => (prev === productionDayNow ? prev : productionDayNow));
   }, [currentUser, isAdmin, productionDayNow]);
+  // Qua 05:00 ⇒ bỏ lựa chọn của ngày cũ, danh sách tự sang ngày sản xuất mới (lò còn chạy ca đêm thì theo ca đó).
+  useEffect(() => setHistoryPicked(false), [productionDayNow]);
+  useEffect(() => {
+    if (historyPicked) return;
+    setHistoryNgay(ovenShift?.ngaySx ?? productionDayNow);
+    setHistoryCa(ovenShift?.ca ?? getDefaultCa());
+  }, [historyPicked, ovenShift, productionDayNow, getDefaultCa]);
+  // Ca trên form: biết ca muộn hơn lúc mở form (quét thẳng từ tem) thì điền lại, trừ khi đã tự chọn.
+  useEffect(() => {
+    if (caPicked || !lookup || dryerScanRef.current) return;
+    setCa(lookup.dayChuyen === "Mủ nước" ? getDefaultCa() : dryerBrief?.ca ?? getDefaultCa());
+  }, [caPicked, lookup, dryerBrief, getDefaultCa]);
   useEffect(() => {
     setRecentNotes(loadRecentNotes(currentUser?.id || ""));
   }, [currentUser?.id]);
@@ -746,43 +756,49 @@ export default function ConfirmKienProductionPage() {
       setHistoryError(tt("hubOfflineNotice"));
       return;
     }
+    const seq = ++historySeqRef.current;
     setHistoryLoading(true);
     setHistoryError(null);
     try {
       const token = (await getFreshAuthSession())?.access_token ?? null;
       const [rows, lockStatus] = await Promise.all([
-        loadShiftHistory(token, factoryId, historyNgay, historyCa),
-        loadShiftLockStatus(factoryId, historyNgay, historyCa),
+        scanApi.loadShiftHistory(token, factoryId, historyNgay, historyCa),
+        scanApi.loadShiftLockStatus(factoryId, historyNgay, historyCa),
       ]);
-      setHistory(rows);
+      if (seq !== historySeqRef.current) return; // đã đổi ngày / ca, hoặc có lượt tải mới hơn
+      setHistoryRows(rows);
       setShiftLock(lockStatus);
+      setHistoryKey(`${historyNgay}|${historyCa}`);
     } catch (err) {
-      setHistoryError(err instanceof Error ? err.message : "Lỗi không xác định");
+      if (seq === historySeqRef.current) setHistoryError(err instanceof Error ? err.message : "Lỗi không xác định");
     } finally {
-      setHistoryLoading(false);
+      if (seq === historySeqRef.current) setHistoryLoading(false);
     }
   }, [factoryId, historyNgay, historyCa, isOnline, tt]);
 
   useEffect(() => {
     if (view !== "hub" || !factoryId) return;
+    setDeleteConfirmId(null);
     void refreshHistory();
   }, [view, factoryId, historyNgay, historyCa, refreshHistory]);
 
+  const draftsSeqRef = useRef(0);
   const refreshPendingDrafts = useCallback(async () => {
     if (!factoryId || !currentUser) return;
     if (!isOnline) {
       setPendingDraftsError(tt("hubOfflineNotice"));
       return;
     }
+    const seq = ++draftsSeqRef.current;
     setPendingDraftsLoading(true);
     setPendingDraftsError(null);
     try {
-      const rows = await loadDrafts((await getFreshAuthSession())?.access_token ?? null, factoryId);
-      setPendingDrafts(rows);
+      const rows = await scanApi.loadDrafts((await getFreshAuthSession())?.access_token ?? null, factoryId);
+      if (seq === draftsSeqRef.current) setPendingDrafts(rows);
     } catch (err) {
-      setPendingDraftsError(err instanceof Error ? err.message : "Lỗi không xác định");
+      if (seq === draftsSeqRef.current) setPendingDraftsError(err instanceof Error ? err.message : "Lỗi không xác định");
     } finally {
-      setPendingDraftsLoading(false);
+      if (seq === draftsSeqRef.current) setPendingDraftsLoading(false);
     }
   }, [factoryId, currentUser, isOnline, tt]);
 
@@ -925,7 +941,7 @@ export default function ConfirmKienProductionPage() {
         let fromPack = false;
         if (navigator.onLine) {
           try {
-            result = await resolveKienForConfirm(factoryId, maLo, kien, qrCsr);
+            result = await scanApi.resolveKienForConfirm(factoryId, maLo, kien, qrCsr);
           } catch {
             // Không tới được server (mạng chập chờn dù onLine=true) ⇒ tra bằng gói tải sẵn.
             result = buildOfflineLookup(maLo, kien, qrCsr);
@@ -957,7 +973,8 @@ export default function ConfirmKienProductionPage() {
           const forDryer = dryerScanRef.current;
           setSoBanh(initialMax <= 0 ? 0 : forDryer?.box ? 1 : initialMax);
           setNgaySx(getDefaultNgaySx(new Date()));
-          setCa(forDryer?.ca ?? getDefaultCa());
+          setCaPicked(false);
+          if (forDryer) setCa(forDryer.ca);
           setBoc(result.existingLotBoc || result.boc || "");
           setPallet(result.pallet || []);
           setNap("");
@@ -995,7 +1012,7 @@ export default function ConfirmKienProductionPage() {
             } else {
               // Tải nền — không giữ spinner chờ danh sách ngăn (2026-12-16: màn quét chậm).
               setActiveNgans([]);
-              void loadActiveNgansForFactory(factoryId, result.dayChuyen)
+              void scanApi.loadActiveNgansForFactory(factoryId, result.dayChuyen)
                 .then((ngans) => {
                   if (alive) setActiveNgans(ngans);
                 })
@@ -1006,7 +1023,7 @@ export default function ConfirmKienProductionPage() {
         // Cảnh báo lô khác cùng chủng loại còn dở dang — không chặn thao tác, không đợi trước khi
         // hạ lookupLoading (chạy độc lập, có thể trễ hơn 1 nhịp so với form chính).
         if (!fromPack && result.status !== "not_found" && result.loaiCsr) {
-          checkOtherIncompleteLotsForCategory(factoryId, result.loaiCsr, maLo)
+          scanApi.checkOtherIncompleteLotsForCategory(factoryId, result.loaiCsr, maLo)
             .then((rows) => {
               if (alive) setOtherIncompleteLots(rows);
             })
@@ -1496,7 +1513,7 @@ export default function ConfirmKienProductionPage() {
     if (!fresh.length) return;
     fresh.forEach((d) => tried.add(d.id));
     void (async () => {
-      const r = await syncDryer((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
+      const r = await scanApi.syncDryer((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
       if (r?.ok) await refreshPendingDrafts();
       else fresh.forEach((d) => tried.delete(d.id));
     })();
@@ -1679,7 +1696,7 @@ export default function ConfirmKienProductionPage() {
     setEndShiftGenerating(true);
     setEndShiftError(null);
     try {
-      const incomplete = await checkIncompleteLotsForDay(factoryId, ngay, {}, line);
+      const incomplete = await scanApi.checkIncompleteLotsForDay(factoryId, ngay, {}, line);
       if (incomplete.length > 0) {
         setEndShiftIncomplete(incomplete);
         setEndShiftPhase("warning");
@@ -1813,6 +1830,7 @@ export default function ConfirmKienProductionPage() {
             // Chốt xong ở lò ⇒ về Hub, mở luôn phần phiếu F09 của đúng ca vừa đóng
             setDryerOpen(false);
             setDryerBrief(null);
+            setHistoryPicked(true);
             setHistoryNgay(endedNgay);
             setHistoryCa(endedCa);
             setView("hub");
@@ -1981,12 +1999,12 @@ export default function ConfirmKienProductionPage() {
                 caLabel={caLabel}
                 historyNgay={historyNgay}
                 historyCa={historyCa}
-                onChangeNgay={setHistoryNgay}
-                onChangeCa={setHistoryCa}
+                onChangeNgay={(v) => { setHistoryPicked(true); setHistoryNgay(v); }}
+                onChangeCa={(v) => { setHistoryPicked(true); setHistoryCa(v); }}
                 history={history}
-                historyLoading={historyLoading}
+                historyLoading={historyLoading || (isOnline && !historyError && historyKey !== attKey)}
                 historyError={historyError}
-                shiftLock={shiftLock}
+                shiftLock={historyKey === attKey ? shiftLock : null}
                 attendanceMissing={
                   attendanceMissingNow
                     ? tt((attStatus?.offDayChuyens || []).length > 0 ? "caDaBaoNghi" : "chuaDiemDanhCa", {
@@ -2260,7 +2278,7 @@ export default function ConfirmKienProductionPage() {
                     <Field label={tt("caSanXuat")} icon={<Sun size={13} />}>
                       <select
                         value={ca}
-                        onChange={(e) => setCa(e.target.value)}
+                        onChange={(e) => { setCaPicked(true); setCa(e.target.value); }}
                         className={highlightFieldClass}
                       >
                         {CA_OPTS.map((c) => (
@@ -3739,7 +3757,7 @@ function EditDraftModal({
   useEffect(() => {
     if (nganOptionsOverride) return;
     let alive = true;
-    loadActiveNgansForFactory(factoryId)
+    scanApi.loadActiveNgansForFactory(factoryId)
       .then((list) => {
         if (!alive) return;
         setNganOptions((prev) => {
