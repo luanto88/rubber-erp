@@ -1086,3 +1086,5 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
   lò đã ngưng lúc chờ. Thùng ra lúc chờ thuộc ca nhận.
 - Số bành mặc định đổi từ 1 thùng trở đi (`capFrom`), thùng sửa riêng (`caps`) không đổi. Thùng đã chỉnh (`edited`) tô vàng nhạt.
 - Kiện đang ở lò sửa ngay trên màn lò (bành, bọc, pallet, nắp, chỉ thị, thảm, ghi chú) qua RPC `dryer_edit_kien`; bọc / thảm là của cả lô; quyền như trên.
+- Màn máy tính `/dashboard/product/dryer` (quyền `product.view`, chỉ xem): `src/lib/dryer/live.ts` (thuần) + `product/dryer/`; `loadDryerLive` chỉ đọc, không gọi
+  `syncDryer`. Đổi quy tắc ở `pacing.ts` ⇒ chạy thêm `scripts/check-dryer-live.mjs`.

@@ -17,7 +17,7 @@ import { loadLatestProcessParam } from "@/lib/process-latest";
 import { getFactoryProductionDayISO } from "@/lib/date-utils";
 import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import { buildCommit, type DryerEventKind, type DryerSnapshot } from "@/lib/dryer/commit";
-import { toDryerConfig } from "@/lib/dryer/config";
+import { DRYER_LINE as DAY_CHUYEN, msOf as ms, toBoxQcs, toDryerConfig, toDryerKien, toDryerMode, type DryerMode } from "@/lib/dryer/config";
 import { canOperate, denyCa, denyOp, type DryerAccess } from "@/lib/dryer/access";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
@@ -25,9 +25,7 @@ import {
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState,
 } from "@/lib/dryer/pacing";
 
-const DAY_CHUYEN = "Mủ tạp";
 const MIN = 60_000;
-const DEFAULT_DRY_MIN = 9.5;
 /** Ca kết thúc sát 05:00 ⇒ ca sau vẫn thuộc ngày SX mới */
 const NEXT_SHIFT_DAY_LEAD_MS = 2 * 3600_000;
 /** Kiện ca sau quét trước lúc giao ca vẫn nhận */
@@ -42,7 +40,7 @@ export type DryerData = {
   access: DryerAccess;
   cfg: DryerConfig;
   /** Chế độ sấy hiện hành (Kiểm soát quá trình) */
-  mode: { t1: number | null; t2: number | null; dryMs: number };
+  mode: DryerMode;
   /** Ca A/B/C đang có người được phân công */
   cas: string[];
   assets: { id: string; ma: string; ten: string }[];
@@ -84,7 +82,6 @@ type Ctx = {
 
 class VersionError extends Error {}
 
-const ms = (v: unknown): number | null => (v ? Math.round(Date.parse(String(v))) : null);
 const lotOf = (d: DraftRow) => ({ key: lotKey(d.loai_csr, d.ma_lo), lo: stripYear(d.ma_lo), kien: d.kien, banh: Number(d.so_banh) });
 const num = (v: unknown) => Number(v);
 const infoOf = (x: { boc: string | null; pallet: string[] | null }) => ({ boc: x.boc ?? "", pallet: (x.pallet ?? []).join(", ") });
@@ -144,17 +141,10 @@ async function load(fid: string, userId: string): Promise<Ctx> {
       st,
       kiens: kienRows
         .filter((r) => num(r.shift_idx) >= st.shiftIdx || pinned.has(String(r.id)))
-        .map((r) => ({
-          id: String(r.id), key: String(r.lo_key), lo: String(r.lo), kien: r.kien as DryerKien["kien"], banh: num(r.banh), ca: String(r.ca),
-          shiftIdx: num(r.shift_idx), scanShiftIdx: num(r.scan_shift_idx),
-          gateAt: ms(r.gate_at), sentAt: ms(r.sent_at), sentExit: ms(r.sent_exit),
-          part: !!r.part, reCa: !!r.re_ca, manual: !!r.manual,
-        })),
+        .map(toDryerKien),
       csr: Object.fromEntries(inOven.map((d) => [d.id, d.loai_csr])),
       info: Object.fromEntries([...inOven.map((d) => [d.id, infoOf(d)] as const), ...sentTx.map((x) => [txIds.get(x.id)!, infoOf(x)] as const)]),
-      qc: Object.fromEntries((check(qR) as Row[]).map((r) => [num(r.box), {
-        cut: !!r.cut_ok, cutN: num(r.cut_n), kg: num(r.reweigh_kg), kgManual: !!r.reweigh_manual, fe: !!r.fe_ok, nonfe: !!r.nonfe_ok, sus: !!r.sus_ok, metN: num(r.metal_n),
-      }])),
+      qc: toBoxQcs(check(qR) as Row[]),
       gates: (check(gR) as { data: DryerGate }[]).map((g) => g.data),
       sendErrors: {},
     };
@@ -193,7 +183,7 @@ async function load(fid: string, userId: string): Promise<Ctx> {
         mine: [...drafts.values()].filter((d) => d.created_by === userId).map((d) => d.id),
       },
       cfg,
-      mode: { t1: p?.nhiet_do_dau_1 ?? null, t2: p?.nhiet_do_dau_2 ?? null, dryMs: Math.round((p?.thoi_gian_say || DEFAULT_DRY_MIN) * MIN) },
+      mode: toDryerMode(p),
       cas: [...new Set(asg.map((r) => r.ca))].sort(),
       assets: assets.map((a) => ({ id: a.id, ma: a.ma_tb, ten: a.ten_tb })),
       hadSession: (check(oldR) as unknown[]).length > 0,

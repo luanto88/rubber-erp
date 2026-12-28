@@ -356,7 +356,7 @@ trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí qu�
   tiếp" (giờ ra = lúc bấm); chưa đủ ⇒ đếm phần còn thiếu + dải nhắc bấm tay + rung. Lưu `DryerAdjust.power`, không ăn vào giới hạn Bù giờ, không in
   "bù giờ" trên F05. Lý do khác: thời gian ngưng không tính là sấy như cũ.
 - Bản mẫu máy tính: quạt T1 / T2, 2 quạt nguội, quạt hồi lưu vẽ theo `cung_cap_dl/quat.webp` (vỏ tròn, bích bu-lông, giá chữ A, dây đai nghiêng xuống motor
-  thấp), khung đế sát mặt lò. CHỜ DUYỆT.
+  thấp), khung đế sát mặt lò. ĐÃ DUYỆT 2026-12-28 (mục 3m).
 
 | # | Test tay | Mong đợi |
 |---|---|---|
@@ -369,14 +369,31 @@ trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí qu�
 | 7 | Dừng, lý do Mất điện; chờ tới khi báo đủ giờ → Chạy tiếp | "Thùng #NN đã đủ thời gian…"; bấm nút xanh ⇒ thùng ra ngay, thùng kế đủ 1 lượt |
 | 8 | Dừng, lý do Mất điện, chạy lại sau vài giây | Báo còn thiếu bao nhiêu; dải vàng đếm ngược; hết giờ điện thoại rung (Android) |
 
+## 3m. Phần 3 bước b — màn máy tính trong app (2026-12-28, chờ test tay, KHÔNG migration)
+- Trang `/dashboard/product/dryer` (nút "Lò sấy" trên banner Thành phẩm, tab Mủ tạp, từ 1024 px), quyền `product.view`, toàn màn hình không sidebar, CHỈ XEM.
+- `src/lib/dryer/live.ts` (thuần, suy từ `pacing.ts`): kiện trong thùng, dải lô, kiện ở lò, tổng ngày sản xuất, chi tiết thùng. Kiểm: `node --experimental-strip-types scripts/check-dryer-live.mjs`.
+- `product/dryer/live-actions.ts` `loadDryerLive`: chỉ đọc, KHÔNG gọi `syncDryer` (hàm đó nhận + gửi kiện). Thùng của ca trước lấy từ F05 đã chốt (`dryer_shifts`).
+- `product/dryer/_components/`: `scene.ts` (SVG + canvas theo bản mẫu, 30 hình/giây, ngừng khi ẩn tab), `live-view.tsx`, `use-dryer-live.ts` (tải lại 10 giây).
+- Đọc dòng DB dùng chung với màn trực ca chuyển sang `src/lib/dryer/config.ts`.
+- Khác bản mẫu: dải lô khớp đúng thùng (bản mẫu lệch 1 thùng); thùng có lỗi kiểm tra chất lượng viền tím; mẫu nóng chờ Phần 2.
+
+| # | Test tay | Mong đợi |
+|---|---|---|
+| 1 | Máy tính: Thành phẩm → tab Mủ tạp → "Lò sấy" | Mở màn lò; số thùng kế tiếp + đồng hồ khớp màn điện thoại |
+| 2 | Rê chuột rồi bấm 1 thùng; Esc | Hiện kiện + giờ ra; ngăn phải có chi tiết; Esc đóng |
+| 3 | Điện thoại bấm Dừng lò, chọn lý do | Trong 10 giây: dải đỏ + lý do, thùng đứng, sương nhạt |
+| 4 | Điện thoại quét thêm 1 kiện / KT thiết bị xong | Trong 10 giây dải lô dài ra / hết đỏ |
+| 5 | Kết thúc ca, chưa nhận ca | "Chờ nhận ca", thùng ca trước ghi A#NN, kiện vắt 2 ca ghi chờ quét lại |
+| 6 | Ngắt mạng máy tính khoảng 1 phút | Nhãn vàng "Số liệu lúc HH:MM"; có mạng lại tự hết |
+| 7 | Mở trên điện thoại | Câu mời mở màn quét QR |
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
-Thứ tự: test 3l, duyệt bản mẫu màn máy tính → gộp `main` khi người dùng yêu cầu (production chạy 20261280 → 20261286 TRƯỚC deploy) → Phần 2 mẫu nóng quét tem (migration `20261287`) →
-Phần 3 bước b màn máy tính thật → Phần 4 Mủ nước.
+Thứ tự: test 3l + 3m → gộp `main` khi người dùng yêu cầu (production chạy 20261280 → 20261286 TRƯỚC deploy) → Phần 2 mẫu nóng quét tem (migration `20261287`) →
+Phần 4 Mủ nước.
 Còn: người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch, thêm phần nhận ca + thông tin kiện); màn Cài đặt cho `dryer_line_configs`; cột Tình trạng NL / cốm.
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`. Nhánh `feature/f05-lo-say`, đã chạy 20261286, Bước 11 không có migration. Kết quả test 3l: [ghi vào]. Góp ý
-> bản mẫu màn máy tính: [ghi vào]. Sửa lỗi test trước; tôi xác nhận đạt thì gộp `main`, rồi làm Phần 2 (mẫu nóng quét tem). Không `npm run build`.
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`. Nhánh `feature/f05-lo-say`, đã chạy 20261286, Bước 11 không có migration. Kết quả test 3l, 3m: [ghi vào]. Sửa lỗi test trước; tôi xác nhận đạt thì gộp `main`, rồi làm Phần 2 (mẫu nóng quét tem). Không `npm run build`.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
 Chạy: `npx serve ui-prototypes/dryer-realtime-sim` → điện thoại cùng Wi-Fi mở `http://<IP máy>:3000`. ⚙ chỉnh tốc độ ×60 / ×300,
