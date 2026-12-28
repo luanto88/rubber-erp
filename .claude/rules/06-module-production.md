@@ -1058,7 +1058,7 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 - CHƯA LÀM (đã chốt với người dùng): Đợt 2 chặn ngày SX lùi (chỉ admin nhập bù, mốc 05:00) và Đợt 3 gửi kiện theo công suất
   — `.claude/plans/ban-giao-man-quet-dot2-3-2026-12-16.md`.
 
-## 4.37. Lò sấy Mủ tạp + F05 / F13 (2026-12-25, chờ test tay; migration 20261280 → 20261286)
+## 4.37. Lò sấy Mủ tạp + F05 / F13 (test ĐẠT, đã gộp `main` 2026-12-29; migration 20261280 → 20261286 đã chạy)
 Đặc tả đầy đủ + test tay: `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md`. Màn quét → 🔥 Lò sấy.
 - Engine THUẦN `src/lib/dryer/` (`pacing.ts` giờ ra lò / phân bổ / chốt ca, `ops.ts` thao tác, `commit.ts` gói ghi); máy chủ `confirm/dryer-actions.ts` áp lại
   đúng engine rồi ghi bằng RPC `dryer_commit` (chống ghi đè bằng `version`). Sửa quy tắc thì sửa engine + `scripts/check-dryer-pacing.mjs`, không viết lại ở
