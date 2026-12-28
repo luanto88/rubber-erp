@@ -1,4 +1,4 @@
-# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3–8 đã code, chờ test tay mục 3g + 3h rồi gộp main (2026-12-25)
+# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3–9 đã code, chờ test tay mục 3j rồi gộp main (2026-12-28)
 
 Nhánh: `feature/f05-lo-say` (chưa gộp `main`). Bản mẫu đã được người dùng duyệt qua 8 vòng thử trên điện thoại thật.
 Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurrent-chipmunk-of-e94f7fc7-cc72-49d1-9e16-063e880d6796.md`
@@ -290,14 +290,45 @@ Lịch sử ca (tài khoản thường) báo lỗi. Mọi `CREATE OR REPLACE dry
 trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí quạt, buồng T1 / T2, ống khói nằm trong bảng `GEO` (đo từ `lo_say.png`); chiều cao vẽ phóng đại so với bản vẽ.
 Đã đo trên Edge: 30 hình/giây, 1–2 ms mỗi hình ở 1366 và 1920 px, không cuộn ngang; dưới 1024 px hiện câu mời mở màn điện thoại.
 
+## 3j. Bước 9 — sửa sau test localhost 2026-12-28 (ĐÃ CODE, chờ chạy `20261285_dryer_edit_kien.sql` + test tay)
+- **1 lối vào lò**: bỏ nút "Mở Lò sấy" trong thẻ kiện chờ; còn nút "Lò sấy" ở Hub.
+- **Giao diện** cùng ngôn ngữ với màn quét QR: thẻ xanh cho Số bành, nhãn nhỏ xám có biểu tượng lucide (bỏ emoji), ô viền xanh nhạt, bớt in đậm (600 / 700),
+  thanh chia bành mảnh màu nhạt, giờ vào / ra + ca phả + KL/vỉ gom lên dưới tiêu đề, 3 mục kiểm tra chung 1 thẻ.
+- **Số bành mặc định**: tấm Thùng đổi số bành ⇒ công tắc "Áp dụng N bành cho các thùng sau" (`DryerState.capFrom`, `setBoxCap(…, rest)`). Áp từ thùng đó trở đi, qua cả ca sau, tới
+  khi đặt lại; thùng đã sửa riêng giữ nguyên. Đầu lò hiện "N bành/thùng".
+- **KT thiết bị**: nút Lưu + nhắc "Chưa lưu" khi đóng lúc đang sửa.
+- **Thùng đã chỉnh** (số bành, kiện, kiểm tra, bù giờ, lô khác): viền + nền vàng nhạt ở hình lò và chip (`DryerState.edited`).
+- **Sửa thông tin kiện ngay trên màn lò** (`dryer/kien-sheet.tsx`, chạm tên kiện): bành, bọc, pallet, nắp, chỉ thị, thảm, ghi chú; ngăn chỉ xem.
+  Kiện đang ở lò: ai vận hành lò cũng sửa được, cả số bành (xếp lại thùng ngay) — RPC `dryer_edit_kien` (20261285: sửa nháp rồi gọi `dryer_commit`, trọn 1 giao dịch).
+  Bọc / thảm lan cả lô; lô đã có kiện gửi thì chỉ người quét, Giám đốc / Phó giám đốc nhà máy, admin. Kiện đã gửi: số bành khoá, quyền như 1.5. Cần mạng.
+- **Giao ca có khoảng nghỉ**: Kết thúc ca có bước 4 "Lò trong lúc giao ca": Vẫn chạy | Dừng chờ ca sau. Sau đó lò ở trạng thái CHỜ NHẬN (`DryerState.wait`): chưa nhận thì chỉ
+  dừng / chạy tiếp được, mọi thao tác khác bị chặn (`ops.ts` `WHILE_WAITING`). Ca sau bấm "Nhận ca" (`receiveShift`): đổi được ca nhận khi chưa có kiện; khai lò
+  đã ngưng mà không ai bấm ("Dừng suốt" hoặc "Dừng từ thùng #…") ⇒ giờ ra lò tính lại; nhận xong chạy tiếp hoặc chưa chạy. Thùng ra lúc chờ thuộc ca nhận. F05 ghi lần
+  ngưng lý do "Đổi ca". Hub hiện "Chờ Ca B nhận lò".
+- **Bản mẫu màn máy tính**: quạt chính T1, T2 to gấp 3, có vỏ riêng (ảnh trong `ui-prototypes/dryer-desktop/anh/`).
+- Đã kiểm: engine 32 nhóm ca, tsc, eslint, PGlite (20261285 chạy 2 lần + sửa bành / bọc / quyền / version / gửi lại), Edge 360–390 px Việt + Khmer + mất mạng. CHƯA thử DB thật.
+
+| # | Thao tác | Mong đợi |
+|---|---|---|
+| 1 | Hub có kiện chờ lò | Chỉ còn 1 nút "Lò sấy" |
+| 2 | Chạm thùng vừa ra → + lên 15 → bật "Áp dụng 15 bành cho các thùng sau" → Lưu | Thùng đó và mọi thùng sau 15 bành, thùng trước giữ nguyên; đầu lò ghi "15 bành/thùng" |
+| 3 | Nhìn hình lò và chip thùng vừa sửa | Viền + nền vàng nhạt, thùng khác không đổi |
+| 4 | KT thiết bị → đổi cân → ✕ | Nhắc "Chưa lưu"; bấm Lưu thì ghi, ✕ lần nữa thì bỏ |
+| 5 | Chạm tên kiện chưa ra → bớt bành, đổi pallet → Lưu | Các kiện sau dồn lên ngay; dòng dưới tên kiện đổi pallet; máy khác thấy trong 20 giây |
+| 6 | Chạm tên kiện đã gửi | Số bành khoá; bọc, pallet sửa được theo quyền |
+| 7 | Kết thúc ca A → bước 4 "Dừng chờ ca sau" | Lò dừng; mở lại màn lò thấy "Chờ Ca B nhận lò" + thời gian chờ |
+| 8 | Bấm "Nhận ca B" → "Nhận ca và chạy tiếp" | Lò chạy; giờ ra các thùng dời đúng khoảng nghỉ; F05 ca B ghi ngưng "Đổi ca" |
+| 9 | Kết thúc ca B → "Vẫn chạy", chờ ra 1–2 thùng → Nhận ca | Báo số thùng đã ra lúc chờ; các thùng đó tính cho ca nhận, đòi quét kiện |
+| 10 | Như 9 nhưng khi nhận chọn "Dừng từ thùng #01" | Số thùng đã ra lùi lại đúng thùng đó |
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
-Người dùng CHƯA gửi kết quả test tay mục 3g (tin nhắn để "…"). Thứ tự: test 3g + 3h, duyệt bản mẫu màn máy tính → gộp `main` (production chạy 20261280 → 20261284
-TRƯỚC deploy) → Phần 2 mẫu nóng quét tem → Phần 3 bước b màn máy tính thật → Phần 4 Mủ nước.
-Còn: người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch, thêm 3 câu "quét lại"); màn Cài đặt cho `dryer_line_configs`; cột Tình trạng NL / cốm.
+Thứ tự: test 3j, duyệt bản mẫu màn máy tính → gộp `main` (production chạy 20261280 → 20261285 TRƯỚC deploy) → Phần 2 mẫu nóng quét tem (migration đổi số thành 20261286) →
+Phần 3 bước b màn máy tính thật → Phần 4 Mủ nước.
+Còn: người dùng soát xét biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch, thêm phần nhận ca + thông tin kiện); màn Cài đặt cho `dryer_line_configs`; cột Tình trạng NL / cốm.
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`. Nhánh `feature/f05-lo-say`, đã chạy 20261284. Kết quả test 3g: [ghi vào]. Kết quả
-> test 3h: [ghi vào]. Góp ý bản mẫu màn máy tính: [ghi vào]. Sửa lỗi test trước; tôi xác nhận đạt thì gộp `main`, rồi làm Phần 2 (mẫu nóng quét tem). Không `npm run build`.
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` và `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`. Nhánh `feature/f05-lo-say`, đã chạy 20261285. Kết quả test 3j: [ghi vào]. Góp ý
+> bản mẫu màn máy tính: [ghi vào]. Sửa lỗi test trước; tôi xác nhận đạt thì gộp `main`, rồi làm Phần 2 (mẫu nóng quét tem). Không `npm run build`.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
 Chạy: `npx serve ui-prototypes/dryer-realtime-sim` → điện thoại cùng Wi-Fi mở `http://<IP máy>:3000`. ⚙ chỉnh tốc độ ×60 / ×300,

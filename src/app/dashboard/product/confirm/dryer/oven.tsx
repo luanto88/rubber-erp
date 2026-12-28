@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import {
-  boxLabel, capOf, defaultQc, dueKien, exitAt, exitedCount, isStopped, kiensInBox, needsGate, phase, qcBad, allocate,
+  boxLabel, capOf, defaultCap, defaultQc, dueKien, exitAt, exitedCount, isStopped, kiensInBox, needsGate, phase, qcBad, allocate,
   type DryerConfig,
 } from "@/lib/dryer/pacing";
+import { Pause } from "lucide-react";
 import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import { cx, dur, hm } from "@/app/dashboard/product/confirm/dryer/ui";
@@ -63,7 +64,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
         label: cur ? boxLabel(cur, box) : `#${String(box).padStart(2, "0")}`,
         name: wait ? `⟳ ${wait.lo}${wait.kien}` : last ? last.lo + last.kien : "",
         cls: cx("car", cur && capOf(cur, cfg, box) > cfg.banhChuan && "over", red.has(box) && "red",
-          qcBad(session?.qc[box] ?? defaultQc(box, cfg), cfg) && "err", !last && "nok", wait && "held"),
+          qcBad(session?.qc[box] ?? defaultQc(box, cfg), cfg) && "err", !last && "nok", wait && "held", cur?.edited?.includes(box) && "edited"),
       };
     });
   }, [session, cfg, from]);
@@ -113,11 +114,11 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
     <section className={cx("oven", stopped && "stopped")}>
       <div className={s.ohead}>
         <span className={s.nx}>{t("out")} {st ? boxLabel(st, next) : "#01"}</span>
-        <span className={cx("cd", "num")}>{!st ? "" : stopped ? "⏸" : `${dur(left)} · ${hm(now + left)}`}</span>
+        <span className={cx("cd", "num")}>{!st ? "" : stopped ? <Pause size={15} /> : `${dur(left)} · ${hm(now + left)}`}</span>
         {st && !stopped && <button type="button" className={s.adjBtn} aria-label={t("adjust")} title={t("adjust")} onClick={onAdjust}>±s</button>}
         <div className={s.prog}><i style={{ width: !st ? 0 : `${Math.max(0, Math.min(100, pos >= 0 ? (pos - ex) * 100 : 100 - (left / (dryMs * cfg.soThung)) * 100))}%` }} /></div>
       </div>
-      <div className={s.flow}><b>T2 {mode.t2 ?? "—"}°</b><span className={s.arw}>← ← ← ← ← ← ← ←</span><b>T1 {mode.t1 ?? "—"}°</b></div>
+      <div className={s.flow}><b>T2 {mode.t2 ?? "—"}°</b><span className={s.arw}>←</span>{st && <span className={cx("capd", "num")}>{t("capDefault", { n: defaultCap(st, cfg, next) })}</span>}<span className={s.arw}>←</span><b>T1 {mode.t1 ?? "—"}°</b></div>
       <div
         ref={viewRef} className={s.view}
         onPointerDown={(e) => {

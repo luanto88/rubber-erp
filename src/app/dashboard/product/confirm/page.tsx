@@ -17,6 +17,7 @@ import {
   Hash,
   History,
   Inbox,
+  Flame,
   Layers,
   Loader2,
   LogOut,
@@ -339,7 +340,7 @@ export default function ConfirmKienProductionPage() {
   // (`box` = bành lô khác vào thùng đó) ⇒ lưu xong quay lại lò.
   const [dryerOpen, setDryerOpen] = useState(false);
   const [dryerTask, setDryerTask] = useState<DryerTask | null>(null);
-  const [dryerBrief, setDryerBrief] = useState<{ ca: string; ngaySx: string } | null>(null);
+  const [dryerBrief, setDryerBrief] = useState<{ ca: string; ngaySx: string; waiting: boolean } | null>(null);
   const [latexOnly, setLatexOnly] = useState(false);
   const [staffLine, setStaffLine] = useState<string | null>(null);
   const dryerScanRef = useRef<{ ca: string; box?: number } | null>(null);
@@ -2055,7 +2056,6 @@ export default function ConfirmKienProductionPage() {
                 onEndShift={latexWork ? () => openEndShiftModal() : null}
                 pendingDrafts={latexDrafts}
                 ovenDrafts={ovenDrafts}
-                onOpenDryer={() => openDryer()}
                 pendingDraftsLoading={pendingDraftsLoading}
                 pendingDraftsError={pendingDraftsError}
                 deletingDraftId={deletingDraftId}
@@ -2077,10 +2077,10 @@ export default function ConfirmKienProductionPage() {
                       latexOnly ? "ml-auto rounded-full border px-3 py-1.5 text-xs" : "w-full rounded-2xl border-2 py-3.5 text-base"
                     }`}
                   >
-                    🔥 {tt("dryerButton")}
+                    <Flame size={18} /> {tt("dryerButton")}
                     {dryerBrief && (
                       <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-bold text-white">
-                        {tt("dryerRunning", { ca: dryerBrief.ca })}
+                        {tt(dryerBrief.waiting ? "dryerWaitCa" : "dryerRunning", { ca: dryerBrief.ca })}
                       </span>
                     )}
                   </button>
@@ -3123,7 +3123,6 @@ function HubView({
   onEndShift,
   pendingDrafts,
   ovenDrafts,
-  onOpenDryer,
   pendingDraftsLoading,
   pendingDraftsError,
   deletingDraftId,
@@ -3181,7 +3180,6 @@ function HubView({
   pendingDrafts: ConfirmDraftRow[];
   /** Nháp Mủ tạp chưa vào lò */
   ovenDrafts: ConfirmDraftRow[];
-  onOpenDryer: () => void;
   pendingDraftsLoading: boolean;
   pendingDraftsError: string | null;
   deletingDraftId: string | null;
@@ -3235,9 +3233,6 @@ function HubView({
         <section aria-label={tt("dryerWaitChip", { count: ovenDrafts.length })} className="rounded-2xl border border-orange-200 bg-orange-50/60 p-4 shadow-sm">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-bold text-orange-900">{tt("dryerWaitChip", { count: ovenDrafts.length })}</span>
-            <button type="button" onClick={onOpenDryer} className="rounded-lg border border-orange-300 bg-white px-3 py-1.5 text-xs font-bold text-orange-900 hover:bg-orange-100">
-              🔥 {tt("dryerOpen")}
-            </button>
           </div>
           <DraftRows drafts={ovenDrafts} {...draftRows} />
           <p className="mt-2 text-xs font-medium text-orange-800">{tt("dryerWaitHint")}</p>

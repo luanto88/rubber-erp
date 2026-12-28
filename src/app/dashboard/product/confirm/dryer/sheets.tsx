@@ -1,17 +1,18 @@
 "use client";
 
 import { useState } from "react";
+import { Clock, Layers, Lock, Magnet, Package, Pause, Pencil, Play, Plus, Ruler, Save, Scale, Scissors, Search, Square, Sun, Thermometer, Trash2 } from "lucide-react";
 import { getFactoryTodayISO } from "@/lib/date-utils";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
-  boxLabel, canCancelShift, canEditQc, caPhaOf, capOf, checkCount, defaultQc, dueKien, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
+  boxLabel, canCancelShift, canEditQc, caPhaOf, capOf, defaultCap, checkCount, defaultQc, dueKien, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
   isStopped, kgPerTray, kiensInBox, lateStop, reweighOff, checkStopReason,
   type BoxQc, type DryerGate, type DryerKien, type DryerStop, type DryerStopReason,
 } from "@/lib/dryer/pacing";
 import { matchesSearchQuery } from "@/lib/text-normalize";
 import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
-import { cx, dec, hm, hms, Hold, Mark, minutes, QrIcon, Row, Sheet, Stepper, stopIcon } from "@/app/dashboard/product/confirm/dryer/ui";
+import { cx, dec, hm, hms, Hold, Label, Mark, minutes, QrIcon, Row, Sheet, Stepper, StopIcon } from "@/app/dashboard/product/confirm/dryer/ui";
 import s from "./dryer.module.css";
 
 type Session = NonNullable<DryerData["session"]>;
@@ -51,7 +52,7 @@ export function StartSheet({ data, now, t, onClose, defaultCa, onStart }: Base &
   );
   return (
     <Sheet
-      title="▶" onClose={onClose}
+      title={t("run")} onClose={onClose}
       footer={(
         <button
           type="button" className={cx("act", "green")} disabled={busy}
@@ -59,29 +60,31 @@ export function StartSheet({ data, now, t, onClose, defaultCa, onStart }: Base &
             setBusy(true);
             void onStart({ ca, empty, prevCa, at: at ? parseHm(at, ref) : ref }).finally(() => setBusy(false));
           }}
-        >{t("run")}</button>
+        ><Play size={18} />{t("run")}</button>
       )}
     >
-      <div className={s.sec} style={{ marginTop: 0 }}>{t("nowCa")}</div>
+      <Label icon={Sun}>{t("nowCa")}</Label>
       {pick(ca, setCa)}
-      <div className={s.times} style={{ marginTop: 10, gridTemplateColumns: "1fr" }}>
-        <label>{t(empty ? "firstIn" : "firstOut")}
-          <input type="time" value={at ?? hm(ref)} onChange={(e) => e.target.value && setAt(e.target.value)} /></label>
-      </div>
-      {!empty && <><div className={s.sec}>{t("prevCa")}</div>{pick(prevCa, setPrev, ca)}</>}
-      <button type="button" className={cx("toggle", "hot", empty && "on")} onClick={() => { setEmpty(!empty); setAt(null); }}>{t("empty")}</button>
+      <Label icon={Clock}>{t(empty ? "firstIn" : "firstOut")}</Label>
+      <input className={s.field} type="time" value={at ?? hm(ref)} onChange={(e) => e.target.value && setAt(e.target.value)} />
+      {!empty && <><Label icon={Layers}>{t("prevCa")}</Label>{pick(prevCa, setPrev, ca)}</>}
+      <Switch on={empty} onChange={(v) => { setEmpty(v); setAt(null); }}>{t("empty")}</Switch>
     </Sheet>
   );
 }
 
+function Switch({ on, onChange, children, light }: { on: boolean; onChange: (v: boolean) => void; children: React.ReactNode; light?: boolean }) {
+  return <button type="button" role="switch" aria-checked={on} className={cx("sw", light && "light", on && "on")} onClick={() => onChange(!on)}><span>{children}</span><i /></button>;
+}
+
 /* ── Thùng ───────────────────────────────────────────────────────────────── */
 
-const COLORS = ["#16a34a", "#0284c7", "#ea580c", "#db2777"];
+const COLORS = ["#6ee7b7", "#7dd3fc", "#fcd34d", "#fda4af"];
 /** Mỗi lô khác trong thùng một sắc tím riêng */
-const VIOLETS = ["#7c3aed", "#c026d3", "#4f46e5", "#a855f7"];
+const VIOLETS = ["#c4b5fd", "#f0abfc", "#a5b4fc", "#d8b4fe"];
 
-export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, online }: WithSession & {
-  box: number; onOther: () => void; online: boolean;
+export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, onKien, online }: WithSession & {
+  box: number; onOther: () => void; onKien: (id: string) => void; online: boolean;
 }) {
   const { cfg } = data;
   const { st, kiens } = session;
@@ -94,6 +97,8 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
   const qc0 = session.qc[box] ?? defaultQc(box, cfg);
 
   const [cap, setCapValue] = useState<number | null>(null);
+  /** Áp số bành này cho cả các thùng sau */
+  const [rest, setRest] = useState(false);
   const [parts, setParts] = useState<{ id: string; banh: number }[] | null>(null);
   const [qc, setQc] = useState<BoxQc | null>(null);
   const [warned, setWarned] = useState(false);
@@ -123,7 +128,7 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
   const isManual = (id: string) => !!byId.get(id)?.k.manual;
   const others = list.filter((x) => isManual(x.id));
   const color = (id: string) => (isManual(id) ? VIOLETS[others.findIndex((x) => x.id === id) % VIOLETS.length] : COLORS[(byId.get(id)?.i ?? 0) % 4]);
-  const dirty = (canCap && n !== cap0) || parts != null || (canQc && qc != null);
+  const dirty = (canCap && (n !== cap0 || rest)) || parts != null || (canQc && qc != null);
 
   const touch = () => { setWarned(false); setMsg(null); };
   const apply = (c: number, p: typeof parts) => {
@@ -201,7 +206,7 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
   const save = () => {
     if (dirty) {
       run({
-        t: "box", box, ...(canCap && n !== cap0 ? { cap: n } : {}), ...(parts ? { parts } : {}), ...(canQc && qc ? { qc } : {}),
+        t: "box", box, ...(canCap && (n !== cap0 || rest) ? { cap: n, ...(rest ? { rest } : {}) } : {}), ...(parts ? { parts } : {}), ...(canQc && qc ? { qc } : {}),
       });
     }
     onClose();
@@ -216,21 +221,34 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
 
   return (
     <Sheet
-      title={<>{t("box")} {boxLabel(st, box)}{canCap ? (out ? ` · ${Math.max(0, Math.ceil((exitAt(st, ex + 1, now) - now) / 60_000))}′` : "") : " 🔒"}</>}
+      title={<>{t("box")} {boxLabel(st, box)}{!canCap && <Lock size={15} />}{st.edited?.includes(box) && <span className={s.tagEd}>{t("edited")}</span>}</>}
+      sub={<>{hm(inAt(st, cfg, box, now))} → {hm(exitAt(st, box, now))} · {t("caPha")} {t("ca")} {caPhaOf(st, cfg, box)} · {t("kg")} {dec(kgPerTray(cfg, n), 1)} kg</>}
       onClose={close}
       footer={(canCap || canQc || canKien || canBack || msg || warned) ? (
         <>
           {(msg || warned) && <div className={s.warnline}><span>{msg ?? t("unsaved")}</span></div>}
-          {(canCap || canQc || canKien) && <button type="button" className={cx("act", "green")} onClick={save}>{t("save")}</button>}
-          {canBack && <button type="button" className={cx("act", "ghost")} style={{ color: "var(--red)" }} onClick={() => { onClose(); run({ t: "late_stop", box }); }}>{t("stopHere")}</button>}
+          <div className={s.frow}>
+            {canBack && <button type="button" className={cx("act", "stopBtn")} onClick={() => { onClose(); run({ t: "late_stop", box }); }}><Pause size={16} />{t("stopHere")}</button>}
+            {(canCap || canQc || canKien) && <button type="button" className={cx("act", "green")} onClick={save}><Save size={18} />{t("save")}</button>}
+          </div>
         </>
       ) : undefined}
     >
-      <div className={s.stepper}>
-        {canCap && <Hold label="−" className={s.st} onStep={() => setCap(n - 1)}>−</Hold>}
-        <span className={cx("val", "num", n > cfg.banhChuan && "amber")}>{n}</span>
-        {canCap && <Hold label="+" className={s.st} onStep={() => setCap(n + 1)}>+</Hold>}
+      <div className={cx("hero", !canCap && "off")}>
+        <div className={s.hl}><Package size={12} /> {t("soBanh")}</div>
+        <div className={s.hstep}>
+          {canCap && <Hold label="−" onStep={() => setCap(n - 1)} disabled={n <= 1}>−</Hold>}
+          <span className={s.num}>{n}</span>
+          {canCap && <Hold label="+" onStep={() => setCap(n + 1)} disabled={n >= cfg.banhMax}>+</Hold>}
+        </div>
+        {canCap && (
+          <>
+            <div className={cx("hh", "num")}>{t("capHint", { n: cfg.banhMax })}{out && !isStopped(st) && ` · ${t("lockIn", { n: Math.max(0, Math.ceil((exitAt(st, ex + 1, now) - now) / 60_000)) })}`}</div>
+            {(rest || n !== defaultCap(st, cfg, box + 1)) && <Switch light on={rest} onChange={(v) => { touch(); setRest(v); }}>{t("capRest", { n })}</Switch>}
+          </>
+        )}
       </div>
+      <Label icon={Layers}>{t("kienIn")}</Label>
       <div className={s.kbox}>
         <div className={s.kbar}>
           {list.flatMap((x) => Array.from({ length: x.banh }, (_, i) => <i key={`${x.id}${i}`} style={{ background: color(x.id) }} />))}
@@ -243,24 +261,25 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
           const more = canMove ? moved(x.id, 1) : null;
           return (
             <div key={x.id} className={s.kr}>
-              <span className={s.dot} style={{ background: color(x.id) }} /><b className={s.nm}>{nameOf(k)}</b>
+              <span className={s.dot} style={{ background: color(x.id) }} />
+              <button type="button" className={s.nmBtn} title={t("kienInfo")} onClick={() => (dirty && !warned ? setWarned(true) : onKien(x.id))}>{nameOf(k)} <Pencil size={13} /></button>
               {k.manual && <span className={s.csr}>{session.csr[k.id] ?? t("other")}</span>}
               {canMove
                 ? <Stepper value={`${x.banh}b`} noMinus={!less} noPlus={!more} onStep={(d) => { const p = d > 0 ? more : less; if (p) apply(n, p); }} />
-                : <b className={s.num} style={{ marginLeft: "auto", fontSize: 16 }}>{x.banh}b</b>}
+                : <b className={s.num} style={{ marginLeft: "auto" }}>{x.banh}b</b>}
             </div>
           );
         })}
         {held.map((p) => (
-          <div key={p.due} className={s.kr}><span className={s.dot} style={{ background: "#fbbf24" }} /><b className={s.nm}>{dueKien(p.due!).lo}·{dueKien(p.due!).kien}</b>
-            <span className={s.wait}>{t("waitScan")}</span><b className={s.num} style={{ marginLeft: "auto", fontSize: 16 }}>{p.banh}b</b></div>
+          <div key={p.due} className={s.kr}><span className={s.dot} style={{ background: "#fde68a" }} /><b className={s.nm}>{dueKien(p.due!).lo}·{dueKien(p.due!).kien}</b>
+            <span className={s.wait}>{t("waitScan")}</span><b className={s.num} style={{ marginLeft: "auto" }}>{p.banh}b</b></div>
         ))}
         {free > heldN && <div className={cx("kr", "zero")}><span className={s.dot} style={{ background: "#e2e8f0" }} /><b className={s.nm}>{t("free")}</b>
-          <b className={s.num} style={{ marginLeft: "auto", fontSize: 16 }}>{free - heldN}b</b></div>}
+          <b className={s.num} style={{ marginLeft: "auto" }}>{free - heldN}b</b></div>}
         {canKien && (
           <>
             <div className={s.kadd}>
-              <button type="button" className={cx(picking && "on")} onClick={() => setPicking((v) => !v)}>+ {t("pickKien")}</button>
+              <button type="button" className={cx(picking && "on")} onClick={() => setPicking((v) => !v)}><Plus size={16} /> {t("pickKien")}</button>
               <button type="button" className={s.qr} disabled={!online} style={online ? undefined : { opacity: 0.4 }}
                 onClick={() => (dirty && !warned ? setWarned(true) : onOther())}><QrIcon size={18} /> {t("other")}</button>
             </div>
@@ -284,27 +303,25 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
       </div>
       {out && (
         <>
-          <Row icon="✂" label={t("cut")} note={`${checkCount(n)}/${n} ${t("banh")}`} bad={!q.cut} right={(
-            <button type="button" disabled={!canQc} className={cx("pill2", !q.cut && "bad")} onClick={() => edit({ cut: !q.cut })}>{q.cut ? `✓ ${t("ok")}` : `✗ ${t("loi")}`}</button>
-          )}>{!q.cut && count("cutN", t("loi"))}</Row>
-          <Row icon="⚖" label={t("reweigh")} note={`${dec(cfg.loaiBanh + cfg.bocKg)} ±${dec(cfg.canDungSai)}`} bad={reweighOff(q.kg, cfg)} right={(
-            <Stepper value={dec(q.kg)} bad={reweighOff(q.kg, cfg)} disabled={!canQc} onStep={(d) => edit({ kg: r2(q.kg + d * 0.02), kgManual: true })} />
-          )} />
-          <Row icon="🧲" label={t("metalBox")} bad={!metOk} right={<Mark ok={metOk} />}>
-            <div className={cx("chk3", "full")}>
-              {([["fe", "Fe"], ["nonfe", "Non-Fe"], ["sus", "SUS"]] as const).map(([key, name]) => (
-                <button key={key} type="button" disabled={!canQc} className={cx(!q[key] && "bad")} onClick={() => edit({ [key]: !q[key] })}><b>{q[key] ? "✓" : "✗"} {name}</b></button>
-              ))}
-            </div>
-            {!metOk && count("metN", t("metalBanh"))}
-          </Row>
+          <Label icon={Scissors}>{t("qcTitle")}</Label>
+          <div className={s.group}>
+            <Row icon={Scissors} label={t("cut")} note={`${checkCount(n)}/${n} ${t("banh")}`} bad={!q.cut} right={(
+              <button type="button" disabled={!canQc} className={cx("pill2", !q.cut && "bad")} onClick={() => edit({ cut: !q.cut })}>{t(q.cut ? "ok" : "loi")}</button>
+            )}>{!q.cut && count("cutN", t("loi"))}</Row>
+            <Row icon={Scale} label={t("reweigh")} note={`${dec(cfg.loaiBanh + cfg.bocKg)} ±${dec(cfg.canDungSai)} kg`} bad={reweighOff(q.kg, cfg)} right={(
+              <Stepper value={dec(q.kg)} bad={reweighOff(q.kg, cfg)} disabled={!canQc} onStep={(d) => edit({ kg: r2(q.kg + d * 0.02), kgManual: true })} />
+            )} />
+            <Row icon={Magnet} label={t("metalBox")} bad={!metOk} right={<Mark ok={metOk} />}>
+              <div className={cx("chk3", "full")}>
+                {([["fe", "Fe"], ["nonfe", "Non-Fe"], ["sus", "SUS"]] as const).map(([key, name]) => (
+                  <button key={key} type="button" disabled={!canQc} aria-pressed={q[key]} className={cx(!q[key] && "bad")} onClick={() => edit({ [key]: !q[key] })}><b>{q[key] ? "✓" : "✗"} {name}</b></button>
+                ))}
+              </div>
+              {!metOk && count("metN", t("metalBanh"))}
+            </Row>
+          </div>
         </>
       )}
-      <div className={cx("fline", "num")}>
-        <span>{t("kg")} <b>{dec(kgPerTray(cfg, n), 1)} kg</b></span>
-        <span>{t("caPha")} <b>{t("ca")} {caPhaOf(st, cfg, box)}</b></span>
-        <span><b>{hm(inAt(st, cfg, box, now))} → {hm(exitAt(st, box, now))}</b></span>
-      </div>
     </Sheet>
   );
 }
@@ -332,15 +349,15 @@ export function AdjustSheet({ data, session, now, t, onClose, run }: WithSession
   const sign = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}″`;
   return (
     <Sheet
-      title={`⏱ ${t("adjust")}`} onClose={onClose}
+      title={t("adjust")} onClose={onClose}
       footer={(
         <>
           {r && !r.ok && <div className={s.warnline}><span>{r.error}</span></div>}
-          <button type="button" className={cx("act", "green")} disabled={!r?.ok} onClick={() => save(sec * 1000)}>{t("save")}</button>
+          <button type="button" className={cx("act", "green")} disabled={!r?.ok} onClick={() => save(sec * 1000)}><Save size={18} />{t("save")}</button>
         </>
       )}
     >
-      <div className={s.sec} style={{ marginTop: 0 }}>{t("adjBox")}</div>
+      <Label icon={Clock}>{t("adjBox")}</Label>
       <div className={cx("cas", "adjPick")}>
         {boxes.map((b) => (
           <button key={b} type="button" className={cx(b === box && "sel")} onClick={() => { setPick(b); setSec(0); }}>{boxLabel(st, b)} <small>{t(b <= ex ? "adjJustOut" : "adjNext")}</small></button>
@@ -371,7 +388,9 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run }: WithSe
   const k = session.kiens.find((x) => x.id === kienId);
   const prev = session.gates[session.gates.length - 1];
   const dryMs = [...session.st.dry].sort((a, b) => b.from - a.from)[0].dryMs;
-  const [g, setG] = useState<Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at">>(() => {
+  const [dirty, setDirty] = useState(false);
+  const [warned, setWarned] = useState(false);
+  const [g, setGate] = useState<Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at">>(() => {
     const refT1 = mode.t1 ?? prev?.t1 ?? 115;
     const refT2 = mode.t2 ?? prev?.t2 ?? 112;
     return {
@@ -380,6 +399,7 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run }: WithSe
     };
   });
   if (!k) return null;
+  const setG = (f: (x: typeof g) => typeof g) => { setGate(f); setDirty(true); setWarned(false); };
   const bad = gateBad(g, cfg);
   const step = (key: "kg" | "t1" | "t2" | "mc2" | "mc5", by1: number) => (d: 1 | -1) => setG((x) => ({ ...x, [key]: r2(x[key] + d * by1) }));
   const pair = (a: "t1" | "mc2", b: "t2" | "mc5", unit: string) => (
@@ -389,19 +409,26 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run }: WithSe
   );
   return (
     <Sheet
-      title={`${t("gate")} · ${nameOf(k)}`} onClose={onClose}
-      footer={<button type="button" className={cx("act", Object.values(bad).some(Boolean) ? "red" : "green")} onClick={() => { run({ t: "gate", kienId, gate: g }); onClose(); }}>{t("done")}</button>}
+      title={t("gate")} sub={nameOf(k)} onClose={() => (dirty && !warned ? setWarned(true) : onClose())}
+      footer={(
+        <>
+          {warned && <div className={s.warnline}><span>{t("unsaved")}</span></div>}
+          <button type="button" className={cx("act", Object.values(bad).some(Boolean) ? "red" : "green")} onClick={() => { run({ t: "gate", kienId, gate: g }); onClose(); }}><Save size={18} />{t("save")}</button>
+        </>
+      )}
     >
-      <Row icon="🧲" label={t("metal")} note={t("mauChuan")} bad={bad.metal} right={<Mark ok={!bad.metal} />}>
+      <div className={s.group}>
+      <Row icon={Magnet} label={t("metal")} note={t("mauChuan")} bad={bad.metal} right={<Mark ok={!bad.metal} />}>
         <div className={cx("chk3", "full")}>
           {([["fe", "Fe"], ["nonfe", "Non-Fe"], ["sus", "SUS304"]] as const).map(([key, name]) => (
             <button key={key} type="button" className={cx(!g[key] && "bad")} onClick={() => setG((x) => ({ ...x, [key]: !x[key] }))}><b>{g[key] ? "✓" : "✗"} {name}</b><small>{cfg.mau[key]} mm</small></button>
           ))}
         </div>
       </Row>
-      <Row icon="⚖" label={t("scale")} note={`${dec(cfg.loaiBanh)} ±${dec(cfg.canDungSai)}`} bad={bad.scale} right={<Stepper value={dec(g.kg)} bad={bad.scale} onStep={step("kg", 0.02)} />} />
-      <Row icon="🌡" label={t("dry")} note={`${g.refT1}° · ${g.refT2}° · ${minutes(dryMs)}′ · ±${cfg.tempTol}°`} bad={bad.t1 || bad.t2} right={<Mark ok={!bad.t1 && !bad.t2} />}>{pair("t1", "t2", "°")}</Row>
-      <Row icon="📏" label="MC2 · MC5" note={`${cfg.mc2.join("–")} · ${cfg.mc5.join("–")}`} bad={bad.mc2 || bad.mc5} right={<Mark ok={!bad.mc2 && !bad.mc5} />}>{pair("mc2", "mc5", "")}</Row>
+      <Row icon={Scale} label={t("scale")} note={`${dec(cfg.loaiBanh)} ±${dec(cfg.canDungSai)}`} bad={bad.scale} right={<Stepper value={dec(g.kg)} bad={bad.scale} onStep={step("kg", 0.02)} />} />
+      <Row icon={Thermometer} label={t("dry")} note={`${g.refT1}° · ${g.refT2}° · ${minutes(dryMs)}′ · ±${cfg.tempTol}°`} bad={bad.t1 || bad.t2} right={<Mark ok={!bad.t1 && !bad.t2} />}>{pair("t1", "t2", "°")}</Row>
+      <Row icon={Ruler} label="MC2 · MC5" note={`${cfg.mc2.join("–")} · ${cfg.mc5.join("–")}`} bad={bad.mc2 || bad.mc5} right={<Mark ok={!bad.mc2 && !bad.mc5} />}>{pair("mc2", "mc5", "")}</Row>
+      </div>
     </Sheet>
   );
 }
@@ -436,7 +463,7 @@ export function LooseSheet({ data, t, online, isAdmin, onClose, onAct }: Omit<Ba
           {(x.mine || isAdmin) && (
             <div className={s.looseAct}>
               <button type="button" disabled={!online || busy} className={cx(ask === `delete${x.id}` && "hot")} onClick={() => press("delete", x.id)}>
-                🗑 {t(ask === `delete${x.id}` ? "delQ2" : "del")}</button>
+                <Trash2 size={14} /> {t(ask === `delete${x.id}` ? "delQ2" : "del")}</button>
               {isAdmin && <button type="button" disabled={!online || busy} className={cx(ask === `send${x.id}` && "hot")} onClick={() => press("send", x.id)}>
                 {t(ask === `send${x.id}` ? "sendQ" : "sendNow")}</button>}
             </div>
@@ -460,32 +487,32 @@ export function ReasonSheet({ data, session, t, stop, onClose, onSave }: Omit<Wi
   const rows = data.assets.filter((a) => matchesSearchQuery(query, [a.ma, a.ten]));
   return (
     <Sheet
-      title={<>⏸ {hm(stop.from)}{stop.atBox ? ` · ${boxLabel(session.st, stop.atBox)}` : ""} · {t("why")}</>}
+      title={t("why")} sub={<>{hm(stop.from)}{stop.atBox ? ` · ${boxLabel(session.st, stop.atBox)}` : ""}</>}
       onClose={onClose}
       footer={(
-        <button type="button" className={s.act} disabled={!ok} onClick={() => {
+        <button type="button" className={cx("act", "green")} disabled={!ok} onClick={() => {
           const a = data.assets.find((x) => x.id === assetId);
           if (reason) onSave({ t: "stop_reason", reason, assetId, assetName: a ? `${a.ma} - ${a.ten}` : stop.assetId === assetId ? stop.assetName ?? null : null, note });
-        }}>{t(reason === "doi_ca" ? "saveToShift" : "save")}</button>
+        }}><Save size={18} />{t(reason === "doi_ca" ? "saveToShift" : "save")}</button>
       )}
     >
       <div className={s.opts}>
         {(["hu_may", "mat_dien", "cho_nl", "doi_ca", "khac"] as const).map((r) => (
           <button key={r} type="button" className={cx("opt", r === reason && "sel")} style={{ flexBasis: "30%" }}
-            onClick={() => { setReason(r); if (r !== "hu_may") setAssetId(null); }}><span className={s.ic}>{stopIcon(r)}</span>{t(r)}</button>
+            onClick={() => { setReason(r); if (r !== "hu_may") setAssetId(null); }}><StopIcon reason={r} />{t(r)}</button>
         ))}
       </div>
       {reason === "hu_may" && (
         <>
-          <div className={s.sec}>{t("pickTb")}</div>
-          <input className={s.tbq} placeholder={`🔍 ${t("findTb")}`} value={query} onChange={(e) => setQuery(e.target.value)} />
+          <Label icon={Search}>{t("pickTb")}</Label>
+          <input className={s.field} placeholder={t("findTb")} value={query} onChange={(e) => setQuery(e.target.value)} />
           <div className={s.tbl}>
             {rows.map((a) => <button key={a.id} type="button" className={cx(a.id === assetId && "sel")} onClick={() => setAssetId(a.id)}><b>{a.ma}</b><span>{a.ten}</span></button>)}
             {!rows.length && <div className={s.none}>{t("noTb")}</div>}
           </div>
         </>
       )}
-      {reason === "doi_ca" && <div className={s.warnline} style={{ background: "#e0f2fe", color: "#075985" }}><span>{t("doiCaHint")}</span></div>}
+      {reason === "doi_ca" && <div className={cx("warnline", "info")}><span>{t("doiCaHint")}</span></div>}
       {reason && <textarea className={cx("note", reason === "khac" && !note.trim() && "req")} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t(reason === "khac" ? "noteReq" : "note")} />}
     </Sheet>
   );
@@ -516,6 +543,7 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
   });
   const [okMissing, setOkMissing] = useState<number | null>(null);
   const [closing, setClosing] = useState(false);
+  const [stop, setStop] = useState(false);
   const [busy, setBusy] = useState(false);
   if (hidden) return null;
   if (ex < lo) {
@@ -548,20 +576,20 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
   const blocked = !online || plan.gate.length > 0 || (plan.missing > 0 && okMissing !== plan.missing);
   const end = (nextCa: string | null) => {
     setBusy(true);
-    void onEnd({ t: "end_shift", cut, banh: n, nextCa, confirmMissing: plan.missing > 0 }).finally(() => setBusy(false));
+    void onEnd({ t: "end_shift", cut, banh: n, nextCa, confirmMissing: plan.missing > 0, stop }).finally(() => setBusy(false));
   };
   return (
     <Sheet
-      title={`■ ${t("endShift")} ${st.ca}`} onClose={onClose}
+      title={`${t("endShift")} ${st.ca}`} onClose={onClose}
       footer={(
         <>
-          {!online && <div className={s.warnline}><span>⚠ {t("needNet")}</span></div>}
-          <button type="button" className={cx("act", "red")} disabled={blocked || busy} onClick={() => end(next)}>■ {t("endShift")} {st.ca}</button>
+          {!online && <div className={s.warnline}><span>{t("needNet")}</span></div>}
+          <button type="button" className={cx("act", "red")} disabled={blocked || busy} onClick={() => end(next)}><Square size={15} fill="currentColor" />{t("endShift")} {st.ca}</button>
           <button type="button" className={cx("link", closing && "hot")} disabled={blocked || busy} onClick={() => (closing ? end(null) : setClosing(true))}>{t(closing ? "closeOven2" : "closeOven")}</button>
         </>
       )}
     >
-      <div className={s.sec} style={{ marginTop: 0 }}>① {t("lastBox")} {t("ca")} {st.ca}</div>
+      <Label>1. {t("lastBox")} {t("ca")} {st.ca}</Label>
       <div className={s.bstrip} ref={(el) => { if (el && !el.dataset.ready) { el.dataset.ready = "1"; el.scrollLeft = 9999; } }}>
         {boxes.map((b) => {
           const ks = inBox(b);
@@ -573,7 +601,7 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
           );
         })}
       </div>
-      <div className={s.sec}>② {t("banhOfCa", { b: boxLabel(st, cut) })} {t("ca")} {st.ca}</div>
+      <Label>2. {t("banhOfCa", { b: boxLabel(st, cut) })} {t("ca")} {st.ca}</Label>
       <div className={s.split2}>
         <div><span className={s.k}>{t("ca")} {st.ca}</span><Stepper big value={n} noMinus={n <= 1} noPlus={n >= cap} onStep={(d) => { setPick(cut); setBanh(Math.max(1, Math.min(cap, n + d))); }} /></div>
         <div><span className={s.k}>{t("ca")} {next}</span><b className={cx("num", "nb")}>{cap - n}</b></div>
@@ -585,7 +613,7 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
         <div className={s.cb}><div className={s.h}>{t("ca")} {next}</div>
           {plan.b.map((x) => <div key={x.i} className={s.num}>{part(x) ? "◐" : "→"} {nameOf(kiens[x.i])} <b>{x.banh}b</b>{x.rescan && <small> · {t("rescan")}</small>}</div>)}
           {!plan.b.length && <div className={s.hint}>—</div>}
-          {plan.drop.length > 0 && <div style={{ color: "var(--red)" }}>🗑 {plan.drop.map((i) => nameOf(kiens[i])).join(", ")}</div>}</div>
+          {plan.drop.length > 0 && <div style={{ color: "var(--red)" }}>{t("drop")}: {plan.drop.map((i) => nameOf(kiens[i])).join(", ")}</div>}</div>
       </div>
       {plan.gate.map((i) => (
         // Giữ nguyên mốc đang chọn: lúc kiểm lò vẫn đẩy thùng ra
@@ -593,12 +621,68 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
       ))}
       {plan.missing > 0 && (
         <>
-          <div className={s.warnline}><span>⚠ {t("missing", { n: plan.missing })}</span></div>
-          <button type="button" className={cx("toggle", okMissing === plan.missing && "on")} onClick={() => setOkMissing(okMissing === plan.missing ? null : plan.missing)}>{t("missingOk", { n: plan.missing })}</button>
+          <div className={s.warnline}><span>{t("missing", { n: plan.missing })}</span></div>
+          <Switch on={okMissing === plan.missing} onChange={(v) => setOkMissing(v ? plan.missing : null)}>{t("missingOk", { n: plan.missing })}</Switch>
         </>
       )}
-      <div className={s.sec}>③ {t("nextCa")}</div>
+      <Label>3. {t("nextCa")}</Label>
       <div className={s.cas}>{CAS.map((c) => <button key={c} type="button" className={cx(c === next && "sel")} disabled={c === st.ca} onClick={() => setNext(c)}>{t("ca")} {c}</button>)}</div>
+      <Label>4. {t("atHandover")}</Label>
+      {isStopped(st) ? <div className={s.hint}>{t("stoppedAlready")}</div> : (
+        <div className={s.cas}>
+          <button type="button" className={cx(!stop && "sel")} onClick={() => setStop(false)}>{t("keepRun")}</button>
+          <button type="button" className={cx(stop && "sel")} onClick={() => setStop(true)}>{t("stopWait")}</button>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+/* ── Nhận ca ─────────────────────────────────────────────────────────────── */
+
+/** Ca sau kiểm tra máy móc, điểm danh xong mới nhận lò; khai luôn lò có ngưng trong lúc chờ không. */
+export function ReceiveSheet({ data, session, now, t, onClose, run }: WithSession) {
+  const { st, kiens } = session;
+  const [ca, setCa] = useState(st.ca);
+  const [halt, setHalt] = useState<"all" | number | null>(null);
+  const stopped = isStopped(st);
+  const ex = exitedCount(st, now);
+  const boxes = Array.from({ length: Math.max(0, Math.min(12, ex - st.lockTo)) }, (_, i) => st.lockTo + 1 + i);
+  const last = st.closed[st.closed.length - 1]?.ca;
+  const locked = kiens.some((k) => k.shiftIdx === st.shiftIdx);
+  const op = (go: boolean): DryerOp => ({ t: "receive", ca, halt, run: go });
+  const r = applyOp({ st, kiens }, op(true), { cfg: data.cfg, qc: session.qc, gates: session.gates }, now);
+  const send = (go: boolean) => { run(op(go)); onClose(); };
+  return (
+    <Sheet
+      title={t("receive", { c: ca })} sub={stopped ? t("waitStop") : t("waitRun", { n: boxes.length })} onClose={onClose}
+      footer={(
+        <>
+          {!r.ok && <div className={s.warnline}><span>{r.error}</span></div>}
+          <button type="button" className={cx("act", "green")} disabled={!r.ok} onClick={() => send(true)}><Play size={18} />{stopped || halt != null ? t("receiveRun") : t("receive", { c: ca })}</button>
+          {(stopped || halt != null) && <button type="button" className={cx("act", "ghost")} disabled={!r.ok} onClick={() => send(false)}>{t("receiveOnly")}</button>}
+        </>
+      )}
+    >
+      <div className={cx("warnline", "info")}><span>{t("receiveHint")}</span></div>
+      <Label icon={Sun}>{t("receiver")}</Label>
+      <div className={s.cas}>{CAS.map((c) => <button key={c} type="button" className={cx(c === ca && "sel")} disabled={c === last || (locked && c !== st.ca)} onClick={() => setCa(c)}>{t("ca")} {c}</button>)}</div>
+      {!stopped && (
+        <>
+          <Label icon={Clock}>{t("halted")}</Label>
+          <div className={s.cas}>
+            <button type="button" className={cx(halt == null && "sel")} onClick={() => setHalt(null)}>{t("ranAll")}</button>
+            <button type="button" className={cx(halt === "all" && "sel")} onClick={() => setHalt("all")}>{t("haltAll")}</button>
+          </div>
+          {boxes.length > 0 && (
+            <>
+              <Label>{t("haltFrom")}</Label>
+              <div className={s.bstrip}>{boxes.map((b) => <button key={b} type="button" className={cx("short", b === halt && "sel")} onClick={() => setHalt(b === halt ? null : b)}><b className={s.num}>{boxLabel(st, b)}</b><span className={s.num}>{hm(exitAt(st, b, now))}</span></button>)}</div>
+            </>
+          )}
+          <div className={s.hint}>{t("haltHint")}</div>
+        </>
+      )}
     </Sheet>
   );
 }

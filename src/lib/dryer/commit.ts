@@ -10,7 +10,7 @@ export type DryerSnapshot = { st: DryerState; kiens: DryerKien[] }
 
 export type DryerEventKind =
   | "stop" | "stop_reason" | "resume" | "late_stop" | "change_dry" | "set_cap" | "set_kiens" | "qc" | "gate"
-  | "scan" | "manual" | "delete_kien" | "auto_send" | "end_shift" | "close" | "adjust"
+  | "scan" | "manual" | "delete_kien" | "auto_send" | "end_shift" | "close" | "adjust" | "receive" | "edit_kien"
 
 export type DryerCommit = {
   clientId: string

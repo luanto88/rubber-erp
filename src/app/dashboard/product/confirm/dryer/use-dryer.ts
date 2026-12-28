@@ -5,7 +5,7 @@ import { getFreshAuthSession } from "@/lib/auth";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import { kienState } from "@/lib/dryer/pacing";
 import { loadOps, loadSnap, putOp, removeOp, saveSnap, type PendingOp } from "@/lib/dryer/queue-store";
-import { cancelDryer, deleteLooseDraft, runDryerOp, sendLooseDraft, startDryer, syncDryer, type DryerData, type DryerResult } from "@/app/dashboard/product/confirm/dryer-actions";
+import { cancelDryer, deleteLooseDraft, loadDryerKien, runDryerOp, saveDryerKien, sendLooseDraft, startDryer, syncDryer, type DryerData, type DryerResult } from "@/app/dashboard/product/confirm/dryer-actions";
 
 const POLL_MS = 20_000;
 const RETRY_MS = 5_000;
@@ -221,7 +221,23 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
     return r.ok ? null : r.error;
   }, [call, factoryId, serial]);
 
-  return { data, session, now, clock, pending: pending.length, connected, error, clearError: useCallback(() => setError(null), []), run, start, cancel, sync, loose };
+  const loadKien = useCallback(async (id: string) => {
+    try {
+      return await loadDryerKien(await token(), factoryId, id);
+    } catch {
+      return { ok: false as const, error: "Mất mạng — thử lại khi có mạng." };
+    }
+  }, [factoryId]);
+
+  /** Sửa thông tin kiện. Trả câu lỗi hoặc null. */
+  const saveKien = useCallback(async (p: Omit<Parameters<typeof saveDryerKien>[2], "clientId" | "clientAt">): Promise<string | null> => {
+    await flush();
+    const r = await serial(() => call(async () => saveDryerKien(await token(), factoryId, { ...p, clientId: crypto.randomUUID(), clientAt: clock() })));
+    if (!r) return "Mất mạng — thử lại khi có mạng.";
+    return r.ok ? null : r.error;
+  }, [call, clock, factoryId, flush, serial]);
+
+  return { loadKien, saveKien, data, session, now, clock, pending: pending.length, connected, error, clearError: useCallback(() => setError(null), []), run, start, cancel, sync, loose };
 }
 
 export type Dryer = ReturnType<typeof useDryer>;

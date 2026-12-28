@@ -134,11 +134,15 @@ const ring = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r + 3}" fill="#0b122
 function build() {
   const W = stage.clientWidth, H = stage.clientHeight, N = sim.n, s = N / GEO.soThung;
   const u = W / (N + 3), x0 = u * 1.35, X = (b) => x0 + b * s * u; // X nhận toạ độ lò 30 thùng
-  const top = H * .48, bh = Math.min(H * .34, 270), ch = Math.min(bh * .36, u * 1.15), cy = top + bh * .37, peak = Math.max(46, top - H * .33);
+  const top = H * .48, bh = Math.min(H * .34, 270), ch = Math.min(bh * .36, u * 1.15), cy = top + bh * .37, peak = Math.max(58, top - H * .33);
   G = { W, H, N, u, x0, X, top, bot: top + bh, ch, cy, peak, low: top - (top - peak) * GEO.hoodLow, s };
   const hood = (g) => `<path d="M${X(g.hood0)} ${top}V${G.low}L${X(g.peak)} ${peak}V${top}z" fill="url(#hood)" stroke="#64748b" stroke-width="1.5"/>`;
-  const room = (g, t) => { const a = Math.min(X(g.peak), X(g.back)), w = Math.abs(X(g.peak) - X(g.back)), r = Math.max(9, Math.min(w * .42, (top - peak) * .2)), cx = a + w / 2;
-    return `<rect x="${a}" y="${peak}" width="${w}" height="${top - peak}" fill="#1b2942" stroke="#94a3b8" stroke-width="1.5"/>${ring(cx, peak + r + 9, r)}${fan(cx, peak + r + 9, r, "main")}<path d="M${cx} ${peak + r * 2 + 18}V${top - 8}m-5 -8l5 8 5-8" class="down" fill="none" stroke="#fb923c" stroke-width="2.5" stroke-linecap="round"/><text class="lbl t" x="${cx}" y="${peak - 12}" text-anchor="middle">${t}</text>`; };
+  // Quạt chính: cánh gấp 3 lần khoang ống theo ảnh, có vỏ riêng ôm quanh, ống dẫn xuống thân lò giữ đúng vị trí đo
+  const room = (g, t) => { const a = Math.min(X(g.peak), X(g.back)), w = Math.abs(X(g.peak) - X(g.back)), r = 3 * Math.max(9, Math.min(w * .42, (top - peak) * .115)), cx = a + w / 2, cyF = peak + r + 4, R = r + 11;
+    return `<rect x="${a}" y="${cyF}" width="${w}" height="${top - cyF}" fill="#1b2942" stroke="#94a3b8" stroke-width="1.5"/>
+      <circle cx="${cx}" cy="${cyF}" r="${R}" fill="#1b2942" stroke="#94a3b8" stroke-width="2.5"/>${ring(cx, cyF, r)}<circle cx="${cx}" cy="${cyF}" r="${r * .7}" fill="none" stroke="#fb923c" stroke-opacity=".28" stroke-width="${r * .5}"/>
+      ${fan(cx, cyF, r, "main")}${[45, 135, 225, 315].map((d) => { const q = d * Math.PI / 180, z = R - 4; return `<circle cx="${cx + z * Math.cos(q)}" cy="${cyF + z * Math.sin(q)}" r="2" fill="#94a3b8"/>`; }).join("")}
+      <path d="M${cx} ${cyF + R + 8}V${top - 8}m-6 -9l6 9 6-9" class="down" fill="none" stroke="#fb923c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><text class="lbl t" x="${cx}" y="${cyF - R - 9}" text-anchor="middle">${t}</text>`; };
   const cools = GEO.cool.map((c) => { const a = X(c.x0), w = X(c.x1) - a, h = (top - peak) * c.h, r = Math.min(w / c.fans * .36, h * .36);
     return `<rect x="${a}" y="${top - h}" width="${w}" height="${h}" rx="3" fill="#17324a" stroke="#7dd3fc" stroke-width="1.5"/>` + Array.from({ length: c.fans }, (_, i) => { const cx = a + w * (i + .5) / c.fans; return ring(cx, top - h / 2, r) + fan(cx, top - h / 2, r, "cool"); }).join(""); }).join("");
   const e = GEO.exhaust, eh = (top - peak) * e.h, ex = X(e.x0), ew = X(e.x1) - ex, sw = Math.max(12, X(e.x2) - X(e.x1)), er = Math.min(ew * .4, eh * .38);
@@ -159,7 +163,7 @@ function build() {
     <text class="lbl d" x="${X(2.6)}" y="${top - (top - peak) * .47 - 12}" text-anchor="middle">Quạt nguội + hồi lưu</text>
     <text class="lbl d" x="${ex - 8}" y="${top - eh / 2 + 4}" text-anchor="end">Quạt thải</text>
     <text class="lbl" x="${x0 + 2}" y="${G.bot + 20}">◄ Cửa ra</text><text class="lbl" x="${x0 + N * u - 2}" y="${G.bot + 20}" text-anchor="end">Cửa vào ◄</text>
-    <g transform="translate(${X(16.55)} ${peak + 16})"><path d="M${u * s * 1.3} 0H${-u * s * 1.3}m9 -7l-9 7 9 7" fill="none" stroke="#4ade80" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" id="arrow"/></g>
+    <g transform="translate(${X(16.55)} ${peak + (top - peak) * .62})"><path d="M${u * s * 1.3} 0H${-u * s * 1.3}m9 -7l-9 7 9 7" fill="none" stroke="#4ade80" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" id="arrow"/></g>
     <g id="lots"></g>`;
   lots = svg.querySelector("#lots");
   const g = svg.querySelector("#cars"), w = u * .88, r = Math.min(6, u * .14);

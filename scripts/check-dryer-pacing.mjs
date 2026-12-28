@@ -608,5 +608,81 @@ test("28. Chốt MUỘN: kiện đã ra lò trọn sau mốc (chưa gửi) vẫn
   eq(names(r.kiens, E.pendingGates(r.kiens, r.st)), ["2300csA"])
 })
 
+const ctxOf = () => ({ cfg, qc: {}, gates: [] })
+
+test("29. Số bành mặc định từ thùng #3 trở đi: 15; thùng sửa riêng và thùng trước giữ nguyên; qua ca sau vẫn áp", () => {
+  const s = { st: { ...start(), caps: { 6: 12 } }, kiens: scan(2) }
+  const now = at(3) + MIN
+  const r = good(O.applyOp(s, { t: "box", box: 3, cap: 15, rest: true }, ctxOf(), now)).after
+  eq([1, 2, 3, 4, 5, 6, 7, 99].map((b) => E.capOf(r.st, cfg, b)), [14, 14, 15, 15, 15, 12, 15, 15])
+  eq(r.st.edited, [3])
+  // Đặt lại từ #5: 13, mốc #3 vẫn còn cho #4
+  const r2 = good(O.applyOp(r, { t: "box", box: 5, cap: 13, rest: true }, ctxOf(), at(4) + MIN)).after
+  eq([3, 4, 5, 7].map((b) => E.capOf(r2.st, cfg, b)), [15, 15, 13, 13])
+  // Bấm "áp dụng" mà không đổi số vẫn thành mặc định
+  const r3 = good(O.applyOp({ st: { ...start(), caps: { 3: 15 } }, kiens: [] }, { t: "box", box: 3, cap: 15, rest: true }, ctxOf(), now)).after
+  eq(E.capOf(r3.st, cfg, 4), 15)
+  bad(O.applyOp(s, { t: "box", box: 2, cap: 15, rest: true }, ctxOf(), now), /khoá/)
+  // Thùng sau đã gán tay 14 bành, đặt mặc định 10 ⇒ thùng đó giữ 14
+  const p = { ...start(), pins: { 5: [{ id: "2299csA", banh: 14 }] } }
+  const r4 = good(E.setBoxCap(p, scan(1), cfg, 3, 10, now, true)).st
+  eq([3, 4, 5, 6].map((b) => E.capOf(r4, cfg, b)), [10, 10, 14, 10])
+  // Rút gọn lịch sử: mốc đang áp dụng không mất
+  const old = { ...r2.st, lockTo: 45, base: 45, shiftIdx: 3, closed: [{ shiftIdx: 1, ca: "A", base: 0, to: 10 }, { shiftIdx: 2, ca: "B", base: 10, to: 45 }] }
+  const c = E.compact(old, [], cfg).st
+  eq([c.originBox, c.capFrom, E.capOf(c, cfg, 11), E.capOf(c, cfg, 50)], [10, [{ box: 5, banh: 13 }], 13, 13])
+})
+
+test("30. Chốt ca xong lò chờ ca sau NHẬN: chưa nhận thì chỉ dừng / chạy được", () => {
+  const { st, kiens, now } = endAt15(12)
+  eq([st.ca, st.wait, E.isStopped(st)], ["B", { from: now }, false])
+  const s = { st, kiens }
+  bad(O.applyOp(s, { t: "box", box: 16, cap: 13 }, ctxOf(), now), /chưa nhận lò/)
+  bad(O.applyOp(s, { t: "end_shift", cut: 16, banh: 14, nextCa: "C", confirmMissing: true }, ctxOf(), at(16) + MIN), /chưa nhận lò/)
+  // Lò chạy suốt lúc chờ: thùng #16, #17 ra lò thuộc ca B, nhận xong mới thao tác
+  const t2 = at(17) + MIN
+  const r = good(O.applyOp(s, { t: "receive", ca: "B", halt: null, run: true }, ctxOf(), t2)).after
+  eq([r.st.wait, E.exitedCount(r.st, t2), E.exitAt(r.st, 17)], [null, 17, at(17)])
+  good(O.applyOp(r, { t: "box", box: 17, cap: 13 }, ctxOf(), t2))
+  bad(O.applyOp(r, { t: "receive", ca: "B", halt: null, run: true }, ctxOf(), t2), /đã nhận/)
+  // Ca khác vào nhận: được khi chưa có kiện, không được là ca vừa chốt
+  const c = good(E.receiveShift(st, kiens, cfg, { ca: "C", halt: null, run: true, now: t2 })).st
+  eq([c.ca, c.splits.at(-1).caB, E.boxLabel(c, 16)], ["C", "C", "#02"])
+  bad(E.receiveShift(st, kiens, cfg, { ca: "A", halt: null, run: true, now: t2 }), /khác ca/)
+  bad(E.receiveShift(st, [...kiens, again("2300csB", 8)], cfg, { ca: "C", halt: null, run: true, now: t2 }), /đã có kiện/)
+})
+
+test("31. Dừng lò lúc giao ca, hoặc lò đã ngưng mà không ai bấm: giờ ra lò dời đúng khoảng nghỉ", () => {
+  const now = at(15) + MIN
+  const s = E.autoSend(gate(scan(6), ["2299csA", "2300csA"]), start(), cfg, now)
+  const e = good(E.applyEndShift(s.st, s.kiens, cfg, { cut: 15, banh: 14, nextCa: "B", now, stop: true }))
+  const back = now + 40 * MIN
+  eq([E.isStopped(e.st), E.exitedCount(e.st, back), e.st.stops.at(-1).reason], [true, 15, "doi_ca"])
+  const r = good(E.receiveShift(e.st, e.kiens, cfg, { ca: "B", halt: null, run: true, now: back })).st
+  eq([E.isStopped(r), E.exitAt(r, 16)], [false, at(16) + 40 * MIN])
+  // Nhận ca nhưng chưa chạy
+  eq(E.isStopped(good(E.receiveShift(e.st, e.kiens, cfg, { ca: "B", halt: null, run: false, now: back })).st), true)
+  // Không ai bấm dừng: app tưởng đã ra tới #19
+  const f = good(E.applyEndShift(s.st, s.kiens, cfg, { cut: 15, banh: 14, nextCa: "B", now }))
+  const all = good(E.receiveShift(f.st, f.kiens, cfg, { ca: "B", halt: "all", run: true, now: back })).st
+  eq([E.exitedCount(all, back), E.exitAt(all, 16)], [15, at(16) + 40 * MIN])
+  const from17 = good(E.receiveShift(f.st, f.kiens, cfg, { ca: "B", halt: 17, run: true, now: back })).st
+  eq([E.exitedCount(from17, back - 2000), E.exitAt(from17, 16), E.exitAt(from17, 17) - back], [16, at(16), 1000])
+  bad(E.receiveShift(f.st, f.kiens, cfg, { ca: "B", halt: 15, run: true, now: back }), /ca trước/)
+  // Tắt lò hết mùa: không chờ ai
+  eq(good(E.applyEndShift(s.st, s.kiens, cfg, { cut: 15, banh: 14, nextCa: null, now })).st.wait, null)
+})
+
+test("32. Sửa số bành kiện chưa gửi: kiện sau tự dồn / lùi; kiện đã gửi bị chặn", () => {
+  const kiens = scan(3)
+  const r = good(E.setKienBanh(start(), kiens, cfg, "2299csA", 30))
+  eq(E.allocate(r.kiens, r.st, cfg).slice(0, 2).map(sl), ["1:14 2:14 3:2", "3:12 4:14 5:10"])
+  const pinned = good(E.setBoxKiens(start(), kiens, cfg, 1, [{ id: "2299csC", banh: 14 }], at(1)))
+  const p = good(E.setKienBanh(pinned.st, pinned.kiens, cfg, "2299csC", 6))
+  eq(E.kiensInBox(1, p.kiens, p.st, cfg).map((x) => [x.id, x.banh]), [["2299csC", 6], ["2299csA", 8]])
+  bad(E.setKienBanh(start(), kiens, cfg, "2299csA", 0), /từ 1/)
+  bad(E.setKienBanh(start(), [{ ...kiens[0], sentAt: 1 }], cfg, "2299csA", 30), /đã gửi/)
+})
+
 console.log(failed ? `\n${failed} ca FAIL` : "\nTất cả PASS")
 process.exit(failed ? 1 : 0)

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
+import { Check, Ellipsis, PackageOpen, RefreshCw, Wrench, X, Zap, type LucideIcon } from "lucide-react";
 import type { DryerStop } from "@/lib/dryer/pacing";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import s from "./dryer.module.css";
@@ -19,8 +20,11 @@ export const dur = (ms: number) => {
 export const dec = (v: number, d = 2) => v.toFixed(d).replace(".", ",");
 export const minutes = (ms: number) => String(Math.round((ms / 60_000) * 100) / 100).replace(".", ",");
 
-const STOP_ICON: Record<string, string> = { hu_may: "🔧", mat_dien: "⚡", cho_nl: "📦", doi_ca: "🔄", khac: "•••" };
-export const stopIcon = (r: string) => STOP_ICON[r];
+const STOP_ICON: Record<string, LucideIcon> = { hu_may: Wrench, mat_dien: Zap, cho_nl: PackageOpen, doi_ca: RefreshCw, khac: Ellipsis };
+export function StopIcon({ reason }: { reason: string }) {
+  const I = STOP_ICON[reason];
+  return I ? <I size={20} /> : null;
+}
 export const stopText = (x: DryerStop, t: DryerText) =>
   `${t(x.reason ?? "needReason")}${x.assetName ? ` · ${x.assetName.split(" - ")[0]}` : ""}${x.note ? `: ${x.note}` : ""}`;
 
@@ -70,7 +74,7 @@ export function Stepper({ value, bad, big, disabled, noMinus, noPlus, onStep }: 
 }
 
 /** Tấm trượt từ đáy — tiêu đề và nút chân tấm cố định, phần giữa cuộn. */
-export function Sheet({ title, onClose, footer, children }: { title: ReactNode; onClose: () => void; footer?: ReactNode; children: ReactNode }) {
+export function Sheet({ title, sub, onClose, footer, children }: { title: ReactNode; sub?: ReactNode; onClose: () => void; footer?: ReactNode; children: ReactNode }) {
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", esc);
@@ -80,7 +84,7 @@ export function Sheet({ title, onClose, footer, children }: { title: ReactNode; 
     <>
       <div className={cx("scrim", "on")} onClick={onClose} />
       <div className={cx("sheet", "on")} role="dialog" aria-modal="true">
-        <div className={s.sh}><span>{title}</span><button type="button" className={s.x} onClick={onClose} aria-label="Đóng">✕</button></div>
+        <div className={s.sh}><div><h2>{title}</h2>{sub && <p className={s.num}>{sub}</p>}</div><button type="button" className={s.x} onClick={onClose} aria-label="Đóng"><X size={18} /></button></div>
         <div className={s.sbody}>{children}</div>
         {footer && <div className={s.sfoot}>{footer}</div>}
       </div>
@@ -88,20 +92,23 @@ export function Sheet({ title, onClose, footer, children }: { title: ReactNode; 
   );
 }
 
+/** Nhãn nhỏ có biểu tượng phía trên một khối — cùng kiểu ô nhập ở màn quét QR */
+export const Label = ({ icon: I, children }: { icon?: LucideIcon; children: ReactNode }) => <div className={s.lb}>{I && <I size={13} />}{children}</div>;
+
 /** Một dòng kiểm tra: biểu tượng · nhãn · giá trị. */
-export function Row({ icon, label, note, bad, right, children }: {
-  icon: string; label: string; note?: string; bad?: boolean; right: ReactNode; children?: ReactNode;
+export function Row({ icon: I, label, note, bad, right, children }: {
+  icon: LucideIcon; label: string; note?: string; bad?: boolean; right: ReactNode; children?: ReactNode;
 }) {
   return (
     <div className={cx("cr", bad && "bad")}>
-      <span className={s.ci}>{icon}</span>
+      <span className={s.ci}><I size={18} /></span>
       <span className={s.cl}>{label}{note && <small className={s.num}>{note}</small>}</span>
       {right}
       {children}
     </div>
   );
 }
-export const Mark = ({ ok }: { ok: boolean }) => <span className={ok ? s.ok1 : s.bad1}>{ok ? "✓" : "✗"}</span>;
+export const Mark = ({ ok }: { ok: boolean }) => <span className={ok ? s.ok1 : s.bad1}>{ok ? <Check size={18} /> : <X size={18} />}</span>;
 
 export const QrIcon = ({ size = 30 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">

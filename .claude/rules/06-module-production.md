@@ -1058,7 +1058,7 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 - CHƯA LÀM (đã chốt với người dùng): Đợt 2 chặn ngày SX lùi (chỉ admin nhập bù, mốc 05:00) và Đợt 3 gửi kiện theo công suất
   — `.claude/plans/ban-giao-man-quet-dot2-3-2026-12-16.md`.
 
-## 4.37. Lò sấy Mủ tạp + F05 / F13 (2026-12-25, chờ test tay; migration 20261280 → 20261284)
+## 4.37. Lò sấy Mủ tạp + F05 / F13 (2026-12-25, chờ test tay; migration 20261280 → 20261285)
 Đặc tả đầy đủ + test tay: `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md`. Màn quét → 🔥 Lò sấy.
 - Engine THUẦN `src/lib/dryer/` (`pacing.ts` giờ ra lò / phân bổ / chốt ca, `ops.ts` thao tác, `commit.ts` gói ghi); máy chủ `confirm/dryer-actions.ts` áp lại
   đúng engine rồi ghi bằng RPC `dryer_commit` (chống ghi đè bằng `version`). Sửa quy tắc thì sửa engine + `scripts/check-dryer-pacing.mjs`, không viết lại ở
@@ -1076,3 +1076,7 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
   `lot_admin_edits`) — ngoại lệ DUY NHẤT của quy tắc "đã gửi chỉ admin sửa" (mục 4.12); số bành khoá, Ngày / Ngăn chỉ admin.
 - F05 / F13: 1 phiếu = (ngày SX, ca), đọc bản chụp `dryer_shifts` lúc chốt ca; tab ở trang ngày (`?tab=F05&ca=A`); ca phê duyệt ⇒ bản cứng
   (`approval_snapshots`) + Phiếu hệ thống ISO.
+- Giao ca: chốt xong lò CHỜ ca sau bấm "Nhận ca" (`DryerState.wait`, `receiveShift`), chưa nhận thì chỉ dừng / chạy được; ca trước chọn lò vẫn chạy hay dừng chờ; ca nhận khai được
+  lò đã ngưng lúc chờ. Thùng ra lúc chờ thuộc ca nhận.
+- Số bành mặc định đổi từ 1 thùng trở đi (`capFrom`), thùng sửa riêng (`caps`) không đổi. Thùng đã chỉnh (`edited`) tô vàng nhạt.
+- Kiện đang ở lò sửa ngay trên màn lò (bành, bọc, pallet, nắp, chỉ thị, thảm, ghi chú) qua RPC `dryer_edit_kien` (20261285); bọc / thảm là của cả lô. Kiện đã gửi: quy tắc trên.

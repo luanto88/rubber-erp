@@ -4,7 +4,7 @@
  */
 import {
   adjustTime, applyEndShift, canDeleteKien, canGateEarly, canEditQc, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop,
-  previousShift, resume, setBoxCap, setBoxKiens, setStopReason, stopNow,
+  markEdited, previousShift, receiveShift, resume, setBoxCap, setBoxKiens, setKienBanh, setStopReason, stopNow,
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerStopReason, type F05Row, type F13Row,
 } from "./pacing"
 import type { DryerEventKind, DryerSnapshot } from "./commit"
@@ -14,13 +14,18 @@ export type DryerOp =
   | { t: "stop_reason"; reason: DryerStopReason; assetId: string | null; assetName: string | null; note: string }
   | { t: "resume" }
   | { t: "late_stop"; box: number }
-  /** LƯU tấm Thùng: chỉ gửi phần có đổi */
-  | { t: "box"; box: number; cap?: number; parts?: { id: string; banh: number }[]; qc?: BoxQc }
+  /** LƯU tấm Thùng: chỉ gửi phần có đổi. `rest` = `cap` là số mặc định cho cả các thùng sau */
+  | { t: "box"; box: number; cap?: number; rest?: boolean; parts?: { id: string; banh: number }[]; qc?: BoxQc }
   | { t: "gate"; kienId: string; gate: Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at"> }
   | { t: "delete_kien"; id: string }
   /** Kiện lô ngoại lệ vừa quét (id nháp) nhận `banh` bành của thùng */
   | { t: "manual"; id: string; box: number }
-  | { t: "end_shift"; cut: number; banh: number; nextCa: string | null; confirmMissing: boolean }
+  /** `stop` = dừng lò trong lúc chờ ca sau nhận */
+  | { t: "end_shift"; cut: number; banh: number; nextCa: string | null; confirmMissing: boolean; stop?: boolean }
+  /** Ca sau vào nhận lò */
+  | { t: "receive"; ca: string; halt: "all" | number | null; run: boolean }
+  /** Sửa số bành kiện chưa gửi — chỉ máy chủ gọi (đi kèm sửa nháp) */
+  | { t: "edit_kien"; id: string; banh: number }
   | { t: "change_dry"; dryMs: number }
   /** Bù giờ từ thùng `box` trở đi, ms âm = ra sớm hơn */
   | { t: "adjust"; box: number; ms: number }
@@ -47,6 +52,8 @@ export type DryerOpResult =
   | { ok: false; error: string }
 
 const no = (error: string): DryerOpResult => ({ ok: false, error })
+/** Việc làm được khi ca sau chưa nhận lò */
+const WHILE_WAITING = new Set<DryerOp["t"]>(["receive", "stop", "stop_reason", "resume", "change_dry"])
 
 export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now: number): DryerOpResult {
   const { st, kiens } = s
@@ -54,6 +61,7 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
   const done = (kind: DryerEventKind, after: Partial<DryerSnapshot>, extra: Partial<Extract<DryerOpResult, { ok: true }>> = {}): DryerOpResult =>
     ({ ok: true, kind, after: { st, kiens, ...after }, qc: [], gates: [], shift: null, close: false, ...extra })
 
+  if (st.wait && !WHILE_WAITING.has(op.t)) return no(`Ca ${st.ca} chưa nhận lò.`)
   switch (op.t) {
     case "stop": {
       const r = stopNow(st, now)
@@ -73,8 +81,8 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
     }
     case "box": {
       let cur: DryerSnapshot = s
-      if (op.cap != null && op.cap !== capOf(st, cfg, op.box)) {
-        const r = setBoxCap(cur.st, cur.kiens, cfg, op.box, op.cap, now)
+      if (op.cap != null && (op.rest || op.cap !== capOf(st, cfg, op.box))) {
+        const r = setBoxCap(cur.st, cur.kiens, cfg, op.box, op.cap, now, op.rest)
         if (!r.ok) return r
         cur = { ...cur, st: r.st }
       }
@@ -84,7 +92,7 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
         cur = { st: r.st, kiens: r.kiens }
       }
       if (op.qc && !canEditQc(op.box, st, now)) return no("Thùng chưa ra lò hoặc thuộc ca đã kết thúc.")
-      return done(op.parts ? "set_kiens" : op.cap != null ? "set_cap" : "qc", cur, { qc: op.qc ? [{ ...op.qc, box: op.box }] : [] })
+      return done(op.parts ? "set_kiens" : op.cap != null ? "set_cap" : "qc", { ...cur, st: markEdited(cur.st, op.box) }, { qc: op.qc ? [{ ...op.qc, box: op.box }] : [] })
     }
     case "gate": {
       const i = kiens.findIndex((k) => k.id === op.kienId)
@@ -120,7 +128,15 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
         over -= n
       }
       const r = setBoxKiens(st, list, cfg, op.box, [...parts.filter((p) => p.banh > 0), { id: op.id, banh: take }], now)
-      return r.ok ? done("manual", { st: r.st, kiens: r.kiens }) : r
+      return r.ok ? done("manual", { st: markEdited(r.st, op.box), kiens: r.kiens }) : r
+    }
+    case "receive": {
+      const r = receiveShift(st, kiens, cfg, { ...op, now })
+      return r.ok ? done("receive", { st: r.st, kiens: r.kiens }) : r
+    }
+    case "edit_kien": {
+      const r = setKienBanh(st, kiens, cfg, op.id, op.banh)
+      return r.ok ? done("edit_kien", { st: r.st, kiens: r.kiens }) : r
     }
     case "end_shift": {
       const r = applyEndShift(st, kiens, cfg, { ...op, now })
@@ -134,7 +150,7 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
     }
     case "adjust": {
       const r = adjustTime(st, kiens, cfg, op.box, op.ms, now)
-      return r.ok ? done("adjust", { st: r.st, kiens: r.kiens }) : r
+      return r.ok ? done("adjust", { st: markEdited(r.st, op.box), kiens: r.kiens }) : r
     }
     case "change_dry":
       return op.dryMs > 0 ? done("change_dry", { st: changeDry(st, op.dryMs, now) }) : no("Thời gian sấy không hợp lệ.")

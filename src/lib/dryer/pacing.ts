@@ -91,7 +91,14 @@ export type DryerState = {
   originBox: number
   dry: DryerDry[]
   stops: DryerStop[]
+  /** Số bành sửa riêng từng thùng */
   caps: Record<number, number>
+  /** Từ thùng `box` trở đi mặc định `banh` bành (trực ca đặt); thùng sửa riêng vẫn theo `caps`. Xếp theo `box` tăng dần. */
+  capFrom?: { box: number; banh: number }[]
+  /** Thùng trực ca đã sửa thông số (chỉ để tô khác màu) */
+  edited?: number[]
+  /** Ca trước đã chốt, ca `ca` CHƯA vào nhận lò: `from` = giờ chốt. Thùng ra trong lúc chờ thuộc ca nhận. */
+  wait?: { from: number } | null
   /** Thùng ≤ lockTo thuộc ca đã kết thúc: khoá mọi thứ */
   lockTo: number
   base: number
@@ -300,7 +307,13 @@ export const isStopped = (st: DryerState): boolean => st.stops.some((s) => s.to 
 
 /* ── Thùng ───────────────────────────────────────────────────────────────── */
 
-export const capOf = (st: DryerState, cfg: DryerConfig, k: number): number => st.caps[k] ?? cfg.banhMacDinh
+/** Số bành mặc định của thùng #k khi không sửa riêng */
+export const defaultCap = (st: DryerState, cfg: DryerConfig, k: number): number =>
+  st.capFrom?.filter((x) => x.box <= k).pop()?.banh ?? cfg.banhMacDinh
+export const capOf = (st: DryerState, cfg: DryerConfig, k: number): number => st.caps[k] ?? defaultCap(st, cfg, k)
+/** Đánh dấu thùng đã sửa thông số */
+export const markEdited = (st: DryerState, box: number): DryerState =>
+  st.edited?.includes(box) ? st : { ...st, edited: [...(st.edited ?? []), box] }
 
 export const kgPerTray = (cfg: DryerConfig, banh: number): number => (banh * cfg.loaiBanh) / cfg.soHoc
 export const checkCount = (banh: number): number => Math.ceil(banh / BANH_MOI_LAN_KIEM)
@@ -527,9 +540,12 @@ export function editableBox(k: number, kiens: DryerKien[], st: DryerState, cfg: 
   return !(layout(kiens, st, cfg).box.get(k) ?? []).some((x) => x.i != null && kiens[x.i].sentAt)
 }
 
-/** Sửa số bành thùng. Bành bỏ ra phế phẩm = giảm số này (KL/vỉ giảm theo, kiện tự lấy bù từ thùng sau). */
+/**
+ * Sửa số bành thùng. Bành bỏ ra phế phẩm = giảm số này (KL/vỉ giảm theo, kiện tự lấy bù từ thùng sau).
+ * `rest`: các thùng sau cũng mặc định số này, trừ thùng đã sửa riêng.
+ */
 export function setBoxCap(
-  st: DryerState, kiens: DryerKien[], cfg: DryerConfig, k: number, banh: number, now: number,
+  st: DryerState, kiens: DryerKien[], cfg: DryerConfig, k: number, banh: number, now: number, rest = false,
 ): { ok: true; st: DryerState } | Fail {
   if (!Number.isInteger(banh) || banh < 1 || banh > cfg.banhMax) return fail(`Số bành phải từ 1 đến ${cfg.banhMax}.`)
   if (!editableBox(k, kiens, st, cfg, now)) return fail("Thùng đã khoá, không sửa được số bành.")
@@ -544,7 +560,37 @@ export function setBoxCap(
     over -= n
   }
   const pins = old.flatMap((p) => (p.banh > cut.get(p)! ? [{ ...p, banh: p.banh - cut.get(p)! }] : []))
-  return { ok: true, st: { ...st, caps: { ...st.caps, [k]: banh }, pins: { ...st.pins, [k]: pins } } }
+  const next = { ...st, caps: { ...st.caps, [k]: banh }, pins: { ...st.pins, [k]: pins } }
+  if (!rest) return { ok: true, st: next }
+  // Thùng sau đã gán tay nhiều hơn số mới ⇒ giữ nguyên số bành cũ của thùng đó
+  for (const [b, list] of Object.entries(st.pins)) {
+    if (Number(b) > k && sumBanh(list) > banh) next.caps[Number(b)] ??= capOf(st, cfg, Number(b))
+  }
+  return { ok: true, st: { ...next, capFrom: [...(st.capFrom ?? []).filter((x) => x.box < k), { box: k, banh }] } }
+}
+
+/** Sửa số bành của kiện CHƯA gửi (quét nhầm số). Phần nằm ở thùng ca trước đã khoá thì giữ. */
+export function setKienBanh(
+  st: DryerState, kiens: DryerKien[], cfg: DryerConfig, id: string, banh: number,
+): { ok: true; st: DryerState; kiens: DryerKien[] } | Fail {
+  const i = kiens.findIndex((k) => k.id === id)
+  const k = kiens[i]
+  if (!k || k.shiftIdx !== st.shiftIdx) return fail("Không tìm thấy kiện trong ca này.")
+  if (k.sentAt) return fail("Kiện đã gửi vào Thành phẩm, không sửa được số bành.")
+  const locked = sumBanh(allocate(kiens, st, cfg)[i].filter((x) => x.box <= st.lockTo))
+  if (!Number.isInteger(banh) || banh < Math.max(1, locked)) return fail(`Số bành phải từ ${Math.max(1, locked)}.`)
+  const pins = { ...st.pins }
+  let over = Object.values(pins).flat().reduce((n, x) => n + (x.id === id ? x.banh : 0), 0) - banh
+  for (const b of Object.keys(pins).map(Number).filter((b) => b > st.lockTo).sort((x, y) => y - x)) {
+    if (over <= 0) break
+    pins[b] = pins[b].flatMap((x) => {
+      if (x.id !== id) return [x]
+      const n = Math.min(over, x.banh)
+      over -= n
+      return x.banh > n ? [{ ...x, banh: x.banh - n }] : []
+    })
+  }
+  return { ok: true, st: { ...st, pins }, kiens: kiens.map((x) => (x === k ? { ...x, banh } : x)) }
 }
 
 /**
@@ -772,11 +818,12 @@ export type EndShiftResult = {
 /**
  * Kết thúc ca (lò không dừng): thùng cuối `cut`, ca này lấy `banh` (≥ 1) bành trong thùng đó, phần còn lại là ca sau.
  * Ca nào chốt phần ca đó: kiện chưa gửi bị vắt chỉ gửi phần ca này, phần còn lại thành CHỖ GIỮ chờ ca sau quét lại tem.
+ * Ca sau phải NHẬN LÒ (`receiveShift`) mới thao tác tiếp được; `stop` = dừng lò trong lúc chờ.
  * `nextCa: null` = TẮT LÒ hết mùa (đã ra hết thùng mủ): phần kiện chưa ra không giữ lại, mùa sau quét nối như lô dở dang.
  */
 export function applyEndShift(
   st: DryerState, kiens: DryerKien[], cfg: DryerConfig,
-  p: { cut: number; banh: number; nextCa: string | null; now: number; confirmMissing?: boolean },
+  p: { cut: number; banh: number; nextCa: string | null; now: number; confirmMissing?: boolean; stop?: boolean },
 ): EndShiftResult | Fail {
   const cap = capOf(st, cfg, p.cut)
   if (p.cut <= st.lockTo || p.cut > exitedCount(st, p.now)) return fail("Thùng cuối của ca phải là thùng đã ra lò trong ca này.")
@@ -845,6 +892,9 @@ export function applyEndShift(
   const next: DryerState = {
     ...st,
     pins,
+    wait: p.nextCa == null ? null : { from: p.now },
+    // Dừng lò lúc giao ca: ca sau nhận lò rồi mới chạy tiếp
+    stops: p.nextCa != null && p.stop && !isStopped(st) ? [...st.stops, { from: p.now, to: null, reason: "doi_ca", pressedAt: p.now }] : st.stops,
     lockTo: p.cut,
     base: p.banh === cap ? p.cut : p.cut - 1,
     shiftIdx,
@@ -857,6 +907,34 @@ export function applyEndShift(
   const A = allocate(out, next, cfg)
   const done = out.map((k, i) => (k.shiftIdx === st.shiftIdx ? { ...k, sentExit: exitAt(next, lastBoxOf(A[i]), p.now) } : k))
   return { ok: true, st: next, kiens: done, plan, dropped: [...dropped] }
+}
+
+/**
+ * Ca sau nhận lò. `halt` = trong lúc chờ lò đã ngưng mà không ai bấm: "all" từ lúc giao ca, số = từ thùng đó (thùng đó và các thùng
+ * sau quay lại lò). `run` = chạy tiếp ngay (khi lò đang dừng). Đổi được ca nhận khi ca đó chưa có kiện nào.
+ */
+export function receiveShift(
+  st: DryerState, kiens: DryerKien[], cfg: DryerConfig, p: { ca: string; halt: "all" | number | null; run: boolean; now: number },
+): { ok: true; st: DryerState; kiens: DryerKien[]; retimed: Retimed } | Fail {
+  if (!st.wait) return fail("Ca này đã nhận lò rồi.")
+  let cur: DryerState = { ...st, wait: null }
+  if (p.ca !== st.ca) {
+    if (p.ca === previousShift(st)?.ca) return fail("Ca nhận phải khác ca vừa kết thúc.")
+    if (kiens.some((k) => k.shiftIdx === st.shiftIdx)) return fail(`Lò đã có kiện của Ca ${st.ca}, không đổi ca nhận được.`)
+    cur = { ...cur, ca: p.ca, splits: st.splits.map((x, i) => (i === st.splits.length - 1 ? { ...x, caB: p.ca } : x)) }
+  }
+  if (p.halt != null && !isStopped(cur)) {
+    if (p.halt === "all") {
+      cur = { ...cur, stops: [...cur.stops, { from: st.wait.from, to: null, reason: "doi_ca", late: true, pressedAt: p.now }] }
+    } else {
+      const r = lateStop(cur, kiens, cfg, p.halt, p.now)
+      if (!r.ok) return r
+      cur = r.st
+    }
+  }
+  cur = { ...cur, stops: cur.stops.map((x) => (x.to == null && !x.reason ? { ...x, reason: "doi_ca" } : x)) }
+  if (isStopped(cur) && p.run) return resume(cur, kiens, cfg, p.now)
+  return { ok: true, st: cur, kiens, retimed: [] }
 }
 
 /** Huỷ ca vừa bật nhầm: ca này chưa có thùng nào ra lò, chưa kiện nào gửi, không giữ phần thùng chia từ ca trước (bành thật phải có trong F05). */
@@ -886,6 +964,9 @@ export function compact(st: DryerState, kiens: DryerKien[], cfg: DryerConfig): {
   return {
     st: {
       ...st, t0, originBox: origin, pins, caps: after(st.caps),
+      // Giữ mốc mặc định đang áp dụng cho thùng `origin` trở đi
+      capFrom: (st.capFrom ?? []).filter((x, i, xs) => !(xs[i + 1]?.box <= origin + 1)),
+      edited: (st.edited ?? []).filter((b) => b > origin),
       dry: [{ from: t0, dryMs: cur.dryMs }, ...dry.filter((d) => d.from > t0)],
       stops: st.stops.filter((s) => s.to == null || s.to > t0),
       splits: st.splits.filter((s) => s.box > origin),
