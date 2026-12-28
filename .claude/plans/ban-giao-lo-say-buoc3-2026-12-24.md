@@ -328,7 +328,7 @@ trống / tốc độ / 30–18 thùng) chỉ có ở bản mẫu. Vị trí qu�
 - Viên nhiệt độ cạnh Ca không còn bị cắt; nút phụ "Nhận ca, lò vẫn dừng".
 - Đăng xuất treo 8 giây: hàm nghe `onAuthStateChange` ở `dashboard/layout.tsx` gọi lại getSession trong lúc signOut giữ khoá ⇒ chờ nhau. Nay hàm nghe trả về
   ngay (`setTimeout 0`), `isSigningOut()` trong `src/lib/auth.ts`, chờ tối đa 3 giây khi mạng chậm.
-- Bản mẫu máy tính theo `cung_cap_dl/lo_say_realtime.png`: 4 vách ngăn, motor các quạt, quạt T1 / T2 ngang trục motor (giữ cỡ), bỏ mũi tên xanh, chữ Inter,
+- Bản mẫu máy tính theo `cung_cap_dl/lo_say_realtime.png`: 4 vách ngăn, motor các quạt, quạt T1 / T2 giữ cỡ, nằm trọn trong buồng quạt (buồng cao như cũ), ngang trục motor, bỏ mũi tên xanh, chữ Inter,
   khí nóng / mát / khói theo từng khoang. CHỜ DUYỆT rồi mới viết vào app.
 - Đã kiểm: tsc, eslint, engine; PGlite (20261286 chạy 2 lần + ma trận quyền); supabase-js thật với mạng giả (bản cũ treo, bản mới xong ngay); Edge 360–670 px.
 - Nhánh đẩy lên origin để Vercel dựng Preview, CHƯA gộp `main` (production giữ `65654f6`; nhánh chưa có commit đó).

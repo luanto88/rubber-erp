@@ -104,8 +104,8 @@ const GEO = {
   soThung: 30,
   walls: [1.9, 4.9, 14.87, 26.87],              // vách ngăn treo từ nóc
   cool: [{ x0: .92, x1: 1.4 }, { x0: 2.81, x1: 3.31 }, { x0: 4.3, x1: 4.96 }], // miệng thổi của 3 quạt đầu ra
-  t2: { hood0: 8.1, peak: 14.08, side: 1, zone: [4.9, 14.87] },
-  t1: { hood0: 25, peak: 19.03, side: -1, zone: [14.87, 26.87] },
+  t2: { hood0: 8.1, peak: 13.75, wall: 14.4, side: 1, zone: [4.9, 14.87] },
+  t1: { hood0: 25, peak: 19.35, wall: 18.7, side: -1, zone: [14.87, 26.87] },
   exhaust: { in0: 26.98, in1: 28.2, x0: 28.37, x1: 28.95, x2: 29.25 },
 };
 const MIN = 60000, DRY = 9.5 * MIN, CAP = 14, KIEN = 36, RATE = 1000 / 30;
@@ -138,27 +138,28 @@ function build() {
   const W = stage.clientWidth, H = stage.clientHeight, N = sim.n, s = N / GEO.soThung;
   const u = W / (N + 3), x0 = u * 1.35, X = (b) => x0 + b * s * u; // X nhận toạ độ lò 30 thùng
   const top = H * .48, bh = Math.min(H * .34, 270), ch = Math.min(bh * .36, u * 1.15), cy = top + bh * .37, tall = Math.max(58, top - H * .33);
-  const su = s * u, box = 1.08 * su, shaft = top - .67 * box; // ô motor chính (vùng tô đỏ) và cao độ trục = tâm quạt
-  G = { W, H, N, u, x0, X, top, bot: top + bh, ch, cy, low: top - 1.05 * su, s };
+  const su = s * u;
+  G = { W, H, N, u, x0, X, top, bot: top + bh, ch, cy, shaft: 0, low: top - (top - tall) * .34, s };
   const r = 3 * Math.max(9, Math.min(.65 * su * .42, (top - tall) * .115)), ringR = r + 11; // cỡ quạt chính giữ như bản trước
-  G.peak = Math.min(G.low - 8, shaft - ringR * .9); G.shaft = shaft;
+  const shaft = top - ringR - 8; // quạt đứng trên sàn buồng, trục motor cùng cao độ
+  G.peak = tall; G.shaft = shaft; for (const g of [GEO.t1, GEO.t2]) g.fan = g.wall - g.side * (ringR + 7) / su;
   const metal = `fill="#263449" stroke="#94a3b8" stroke-width="1.5" stroke-linejoin="round"`;
-  const hood = (g) => `<path d="M${X(g.hood0)} ${top}V${G.low}L${X(g.peak)} ${G.peak}V${top}z" fill="url(#hood)" stroke="#64748b" stroke-width="1.5"/>`;
+  const hood = (g) => `<path d="M${X(g.hood0)} ${top}V${G.low}L${X(g.peak)} ${G.peak}H${X(g.wall)}V${top}z" fill="url(#hood)" stroke="#64748b" stroke-width="1.5"/>`;
   /** Motor điện nằm ngang: đầu trục ở a (phía quạt), đuôi ở b, thân có gân tản nhiệt + hộp điện + chân đế xuống nóc */
-  const motor = (a, b, h) => {
+  const motor = (a, b, h, axis = top - .67 * h) => {
     const d = Math.sign(b - a), L = Math.abs(b - a), at = (f) => a + d * L * f, rect = (f0, f1, y, hh, rx, fill, more = "") => `<rect x="${Math.min(at(f0), at(f1))}" y="${y}" width="${L * (f1 - f0)}" height="${hh}" rx="${rx}" fill="${fill}" stroke="#94a3b8" stroke-width="${h > 30 ? 1.3 : .9}" ${more}/>`;
-    const y0 = top - h, bh2 = h * .66, small = h <= 30, ribs = small ? 3 : 6;
+    const bh2 = h * .66, y0 = axis - bh2 / 2, small = h <= 30, ribs = small ? 3 : 6;
     return rect(.2, .9, top - h * .1, h * .1, 1, "#475569") + `<path d="M${at(.32)} ${top - h * .1}L${at(.38)} ${y0 + bh2 - 1}M${at(.78)} ${top - h * .1}L${at(.72)} ${y0 + bh2 - 1}" stroke="#94a3b8" stroke-width="${small ? 2 : 4}"/>`
       + rect(0, .16, y0 + bh2 * .4, bh2 * .2, 1, "#cbd5e1") + rect(.36, .66, y0 - (small ? 0 : h * .02), h * .16, 1.5, "#3f536f")
       + rect(.24, .82, y0 + bh2 * .14, bh2 * .86, 3, "url(#motor)") + Array.from({ length: ribs }, (_, i) => { const y = y0 + bh2 * (.14 + .86 * (i + 1) / (ribs + 1)); return `<path d="M${at(.27)} ${y}H${at(.79)}" stroke="#0f2a4a" stroke-width="${small ? .8 : 1.4}"/>`; }).join("")
       + rect(.14, .26, y0 + bh2 * .08, bh2 * .9, 2, "#5b7ba3") + rect(.82, 1, y0 + bh2 * .18, bh2 * .78, 4, "#33496a");
   };
   // Quạt chính: tâm ngang trục motor
-  const room = (g, t) => { const cx = X(g.peak), a = cx + g.side * (ringR - 1);  // motor sát mép quạt, phía giữa lò
-    return `${motor(a, a + g.side * 1.08 * su, box)}
+  const room = (g, t) => { const cx = X(g.fan), a = X(g.wall); // quạt trong buồng, motor ngoài vách buồng, trục xuyên vách
+    return `<path d="M${cx} ${shaft}H${a}" stroke="#cbd5e1" stroke-width="5"/>${motor(a, a + g.side * 1.2 * su, 1.08 * su, shaft)}
       <circle cx="${cx}" cy="${shaft}" r="${ringR}" fill="#1b2942" stroke="#94a3b8" stroke-width="2.5"/>${ring(cx, shaft, r)}<circle cx="${cx}" cy="${shaft}" r="${r * .7}" fill="none" stroke="#fb923c" stroke-opacity=".28" stroke-width="${r * .5}"/>
       ${fan(cx, shaft, r, "main")}${[45, 135, 225, 315].map((d) => { const q = d * Math.PI / 180, z = ringR - 4; return `<circle cx="${cx + z * Math.cos(q)}" cy="${shaft + z * Math.sin(q)}" r="2" fill="#94a3b8"/>`; }).join("")}
-      <text class="lbl t" x="${cx}" y="${shaft - ringR - 9}" text-anchor="middle">${t}</text>`; };
+      <text class="lbl t" x="${cx}" y="${G.peak - 10}" text-anchor="middle">${t}</text>`; };
   // Hộp quạt nhỏ trên nóc, h = chiều cao theo thùng
   const blower = (a, b, h, cls) => { const w = X(b) - X(a), hh = h * su, rr = Math.min(w * .36, hh * .36), y = top - hh / 2; return `<rect x="${X(a)}" y="${top - hh}" width="${w}" height="${hh}" rx="2" ${metal}/>${ring(X(a) + w / 2, y, rr)}${fan(X(a) + w / 2, y, rr, cls)}`; };
   const up = (n) => top - n * su, mSmall = .36 * su;
@@ -166,7 +167,7 @@ function build() {
     <path d="M${X(2.08)} ${top}V${up(.41)}Q${X(2.08)} ${up(.51)} ${X(2.18)} ${up(.51)}H${X(2.81)}V${top}z" ${metal}/>${motor(X(3.31), X(3.71), mSmall)}${blower(2.81, 3.31, .7, "cool")}
     <path d="M${X(4.39)} ${top}V${up(.2)}H${X(4.89)}V${top}z" ${metal}/><circle cx="${X(4.63)}" cy="${up(.4)}" r="${.38 * su}" ${metal}/>${ring(X(4.63), up(.4), .22 * su)}${fan(X(4.63), up(.4), .22 * su, "cool")}`;
   const e = GEO.exhaust, sw = Math.max(12, X(e.x2) - X(e.x1));
-  G.stack = { x: X(e.x1) + sw / 2, y: Math.max(22, Math.min(top - 3.6 * su, G.peak - 30)), from: (X(e.in0) + X(e.in1)) / 2 };
+  G.stack = { x: X(e.x1) + sw / 2, y: tall - 14, from: (X(e.in0) + X(e.in1)) / 2 };
   const thai = `<path d="M${X(e.x1)} ${top}V${G.stack.y}h${sw}V${top}z" ${metal}/><path d="M${X(e.in0)} ${top}V${up(.2)}L${X(e.in1)} ${up(.7)}V${top}z" ${metal}/><rect x="${X(e.in1)}" y="${up(.72)}" width="${X(e.x0) - X(e.in1)}" height="${.72 * su}" ${metal}/>${blower(e.x0, e.x1, .9, "ex")}`;
   const wall = 7, doorY = cy - 24;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -268,8 +269,8 @@ function drawFx(dt) {
     // Khí nóng: từ quạt chính chảy dọc chụp dốc rồi đi XUỐNG thân lò
     for (const d of duct) {
       d.at += dt * .42 * d.v * flow; if (d.at >= 1) newDuct(d);
-      const g = d.g, t = Math.min(1, d.at / .6), b = g.peak + (d.x1 - g.peak) * t, f = (b - g.peak) / (g.hood0 - g.peak);
-      const roof = G.peak + (G.low - G.peak) * f, y0 = roof + (top - roof) * (.2 + .6 * d.j);
+      const g = d.g, t = Math.min(1, d.at / .6), b = g.fan + (d.x1 - g.fan) * t, f = Math.max(0, (b - g.peak) / (g.hood0 - g.peak));
+      const roof = G.peak + (G.low - G.peak) * f, yr = roof + (top - roof) * (.2 + .6 * d.j), y0 = G.shaft + (yr - G.shaft) * Math.min(1, t * 2);
       const down = Math.max(0, (d.at - .6) / .4), y1 = d.lowLayer ? bot - 22 : top + 20, y = y0 + (y1 - y0) * down;
       const a = Math.sin(Math.PI * Math.min(1, d.at * 1.04)) * level * .2 * power(g === GEO.t1 ? HEAT.t1 : HEAT.t2) * (d.lowLayer && y > cy && y < cy + ch ? .35 : 1);
       puff(S.hot, X(b), y, d.r * su, d.r * su * (down ? 1 : .5), a);
