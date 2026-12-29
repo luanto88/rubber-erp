@@ -451,3 +451,15 @@ Fix "Chế độ sấy" (query 2 tầng + cảnh báo + bắt buộc CSR) mới 
 ## Công suất dây chuyền (2026-12-08, chờ chạy migration 20261250 + test tay)
 Ô "Công suất (tấn/giờ)" trên phiếu Thông số kỹ thuật (theo Dây chuyền + CSR, tự điền theo bản trước như chế độ sấy), cột ở bảng,
 thẻ "Công suất hiện hành" ở Tổng quan. Hồ Mủ nước chụp bản mới nhất để tính giờ cán mương (rule 32). Helper `src/lib/process-latest.ts`.
+
+## Quét nhãn lô — mẫu nóng nối với lò sấy (2026-12-29, migration 20261287 đã chạy, đã gộp main, chờ test production)
+Đặc tả + test tay: `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` mục 3o.
+- 1 lô 14 mẫu: A 1–3, B 4–7, C 8–10, D 11–14, mỗi mẫu 1 lớp 6 bành (kiện 36: lớp 1, 3, 5, thêm 6 ở B, D; kiện 60: 1, 3, 6, thêm 9). Bảng ở `src/lib/dryer/sample-plan.ts`,
+  phải khớp CHECK `qm_rows_mau_dung_kien`.
+- Dòng quét tem có `lo_key` + `kien` + `mau_so`; `thung` là số suy ra, KHÔNG phải dữ liệu gốc. `thung_nguon`: that | du_kien | tay (máy chủ không bao giờ đè dòng `tay`).
+  Hiển thị thùng / lô / mẫu ở mọi nơi qua `sampleParts` (`process-types.ts`).
+- `measurements/sample-actions.ts`: `lookupSampleKien` (process.create | edit), `syncSampleBoxes` (process.view). Dòng nhập tay không gửi cột mới.
+- Kiện từng chạy lò rồi bị xoá ở Thành phẩm: không lấy thùng của lần đó, coi như chưa quét ("Dự kiến").
+- Phiếu mới lấy ngày sản xuất (đổi lúc 05:00). Chi tiết lô có tab "Mẫu nóng".
+- Form tạo / sửa phiếu (Mẫu A): 1 mẫu = `_components/measurement-row-form.tsx` (dòng tem gọn + nút Sửa, dòng nhập tay đủ ô xếp cặp). Dòng trống chưa bấm "Nhập tay" (`mo`) không hiện, không lưu.
+  Thanh nút ghim đầu trang dùng `_components/pinned-bar.tsx`: `position: sticky` không chạy trong `<main>` của dashboard (cả trang cuộn, không phải `<main>`).

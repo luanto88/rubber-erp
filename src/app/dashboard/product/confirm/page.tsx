@@ -78,7 +78,7 @@ import { PACK_STALE_MS, useOfflineQueue } from "@/app/dashboard/product/confirm/
 import { NetworkStatusBar } from "@/app/dashboard/product/confirm/network-status-bar";
 import { OfflineQueueCard } from "@/app/dashboard/product/confirm/offline-queue-card";
 import { LatexTankStrip } from "@/app/dashboard/product/confirm/latex-tank-strip";
-import { buildProductLabelLookupPath, KIEN_LETTERS, type KienLetter } from "@/lib/product-label";
+import { buildProductLabelLookupPath, KIEN_LETTERS, parseScannedQr, type KienLetter } from "@/lib/product-label";
 import {
   deleteDraft,
   deleteShiftHistoryEntry,
@@ -204,22 +204,6 @@ function formatHMS(iso: string | null) {
 // Đợt 2: dùng chung hàm của server (giờ nhà máy, không theo múi giờ của điện thoại).
 function getDefaultNgaySx(d: Date): string {
   return getFactoryProductionDayISO(d);
-}
-
-// Đọc QR đã quét: nội dung là URL đầy đủ dạng ".../product-label?f=...&lo=...&kien=..." (xem
-// buildProductLabelLookupUrl trong src/lib/product-label.ts) — chỉ cần phần query string, không
-// cần new URL() (tránh lỗi nếu html5-qrcode trả về chuỗi không phải URL tuyệt đối hợp lệ).
-function parseScannedQr(text: string): { lo: string; kien: KienLetter; f?: string; csr?: string } | null {
-  const qIndex = text.indexOf("?");
-  if (qIndex === -1) return null;
-  const params = new URLSearchParams(text.substring(qIndex + 1));
-  const lo = (params.get("lo") || "").trim();
-  if (!lo) return null;
-  const kienRaw = (params.get("kien") || "A").toUpperCase();
-  const kien: KienLetter = (KIEN_LETTERS as string[]).includes(kienRaw) ? (kienRaw as KienLetter) : "A";
-  const f = params.get("f") || undefined;
-  const csr = (params.get("csr") || "").trim() || undefined;
-  return { lo, kien, f, csr };
 }
 
 // 2026-12-13 — Ô "Ghi chú" khi quét nhớ 5 ghi chú gần nhất theo tài khoản (localStorage, không lưu DB nghiệp vụ).
@@ -1812,7 +1796,7 @@ export default function ConfirmKienProductionPage() {
           userId={currentUser.id}
           userName={userDisplayName}
           isAdmin={isAdmin}
-          defaultCa={getDefaultCa()}
+          hubCa={historyCa}
           lang={lang}
           onLang={switchLang}
           hidden={view !== "dryer"}

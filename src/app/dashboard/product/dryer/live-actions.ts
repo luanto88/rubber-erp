@@ -6,7 +6,8 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access";
 import { loadLatestProcessParam } from "@/lib/process-latest";
 import { getFactoryProductionDayISO } from "@/lib/date-utils";
-import { DRYER_LINE, msOf, toBoxQcs, toDryerConfig, toDryerKien, toDryerMode, type DryerMode } from "@/lib/dryer/config";
+import { DRYER_LINE, msOf, ovenKiens, toBoxQcs, toDryerConfig, toDryerMode, type DryerMode } from "@/lib/dryer/config";
+import { loadBoxSamples } from "@/lib/dryer/sample-server";
 import type { LiveDay, LiveSession } from "@/lib/dryer/live";
 import type { DryerConfig, DryerGate, DryerState, DryerStop, F05Row } from "@/lib/dryer/pacing";
 
@@ -41,7 +42,7 @@ async function read(fid: string): Promise<DryerLive> {
 
   const [dayR, open] = await Promise.all([
     db.from("dryer_shifts").select("f05, closed_at").eq("factory_id", fid).eq("day_chuyen", DRYER_LINE).eq("ngay_sx", ngaySx).order("closed_at").limit(20),
-    ses ? readSession(fid, ses) : null,
+    ses ? readSession(fid, ses, cfg) : null,
   ]);
   const shifts = check(dayR) as { f05: F05Row[]; closed_at: string }[];
   const p = await loadLatestProcessParam(db, fid, DRYER_LINE, open?.csr ?? null);
@@ -60,17 +61,17 @@ async function read(fid: string): Promise<DryerLive> {
   };
 }
 
-async function readSession(fid: string, ses: { id: string; state: DryerState; ngay_sx: string }): Promise<{ session: LiveSession; csr: string | null }> {
+async function readSession(fid: string, ses: { id: string; state: DryerState; ngay_sx: string }, cfg: DryerConfig): Promise<{ session: LiveSession; csr: string | null }> {
   const db = getSupabaseAdmin();
-  const st = ses.state;
-  const pinned = new Set(Object.values(st.pins).flat().map((p) => p.id));
-  const [kR, qR, prevR, csrR] = await Promise.all([
-    db.from("dryer_kiens").select("*").eq("session_id", ses.id).gte("shift_idx", Math.min(st.shiftIdx, ...st.closed.map((x) => x.shiftIdx))).order("thu_tu").limit(1000),
-    db.from("dryer_box_qc").select("*").eq("session_id", ses.id).gt("box", st.originBox).limit(1000),
+  const saved = ses.state;
+  const [kR, qR, prevR, csrR, samples] = await Promise.all([
+    db.from("dryer_kiens").select("*").eq("session_id", ses.id).gte("shift_idx", Math.min(saved.shiftIdx, ...saved.closed.map((x) => x.shiftIdx))).order("thu_tu").limit(1000),
+    db.from("dryer_box_qc").select("*").eq("session_id", ses.id).gt("box", saved.originBox).limit(1000),
     db.from("dryer_shifts").select("f05").eq("session_id", ses.id).order("shift_idx", { ascending: false }).limit(1),
     db.from("product_confirm_drafts").select("loai_csr").eq("dryer_session_id", ses.id).eq("dryer_manual", false).order("created_at", { ascending: false }).limit(1),
+    loadBoxSamples(db, ses.id, saved.base - 40),
   ]);
-  const kiens = (check(kR) as Row[]).map(toDryerKien).filter((k) => k.shiftIdx >= st.shiftIdx || pinned.has(k.id));
+  const { st, kiens } = ovenKiens(saved, check(kR) as Row[], cfg);
   // Chỉ vài thùng cuối của ca trước còn nằm trong khung nhìn
   const prev = ((check(prevR) as { f05: F05Row[] }[])[0]?.f05 ?? []).filter((r) => r.box > st.lockTo - 6);
   const keys = [...new Set([...kiens.map((k) => k.key), ...prev.flatMap((r) => r.lots.map((l) => l.key))])];
@@ -80,7 +81,7 @@ async function readSession(fid: string, ses: { id: string; state: DryerState; ng
   return {
     csr: (check(csrR) as { loai_csr: string }[])[0]?.loai_csr ?? null,
     session: {
-      id: ses.id, ngaySx: ses.ngay_sx, st, kiens, prev, qc: toBoxQcs(check(qR) as Row[]),
+      id: ses.id, ngaySx: ses.ngay_sx, st, kiens, prev, qc: toBoxQcs(check(qR) as Row[]), samples,
       gates: Object.fromEntries(gates.map((g) => [g.lo_key, g.data])),
     },
   };

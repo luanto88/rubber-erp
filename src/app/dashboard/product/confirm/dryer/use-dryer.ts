@@ -9,6 +9,7 @@ import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
 import type { DryerData, DryerResult, saveDryerKien as SaveDryerKien } from "@/app/dashboard/product/confirm/dryer-actions";
 
 const POLL_MS = 20_000;
+const SAMPLE_WAIT_MS = 2_000;
 const RETRY_MS = 5_000;
 /** Bản đang hiện cũ hơn mức này (vừa mở lại máy) ⇒ chỉ xem tới khi tải được bản mới */
 const STALE_MS = 60_000;
@@ -97,6 +98,17 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
     return next;
   }, []);
 
+  // Máy chủ tính lại thùng của mẫu nóng SAU khi trả lời ⇒ lò có mẫu thì lấy thêm 1 bản, không đợi vòng 20 giây
+  const sampleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const refreshSamples = useCallback(() => {
+    clearTimeout(sampleTimer.current);
+    if (!dataRef.current?.session?.samples?.length) return;
+    sampleTimer.current = setTimeout(() => {
+      if (alive.current && !pendingRef.current.length) void serial(() => call(async () => syncDryer(await token(), factoryId)));
+    }, SAMPLE_WAIT_MS);
+  }, [call, factoryId, serial]);
+  useEffect(() => () => clearTimeout(sampleTimer.current), []);
+
   /** Gửi lần lượt các thao tác đang chờ. Trả lỗi nghiệp vụ theo id thao tác. */
   const flush = useCallback(() => serial(async () => {
     const failed: Record<string, string> = {};
@@ -111,9 +123,10 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
       }
       setQueue(pendingRef.current.filter((p) => p.id !== x.id));
       await removeOp(x.id);
+      refreshSamples();
     }
     return failed;
-  }), [call, factoryId, serial, setQueue]);
+  }), [call, factoryId, refreshSamples, serial, setQueue]);
 
   const sync = useCallback(async () => {
     if (pendingRef.current.length) {
@@ -260,8 +273,9 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
     await flush();
     const r = await serial(() => call(async () => saveDryerKien(await token(), factoryId, { ...p, clientId: crypto.randomUUID(), clientAt: clock() })));
     if (!r) return "Mất mạng — thử lại khi có mạng.";
+    refreshSamples();
     return r.ok ? null : r.error;
-  }, [call, clock, factoryId, flush, serial]);
+  }, [call, clock, factoryId, flush, refreshSamples, serial]);
 
   return { loadKien, saveKien, data, stale, session, now, clock, pending: pending.length, connected, error, clearError: useCallback(() => setError(null), []), run, start, cancel, sync, loose };
 }

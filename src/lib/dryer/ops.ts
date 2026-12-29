@@ -4,7 +4,7 @@
  */
 import {
   adjustTime, applyEndShift, canDeleteKien, canGateEarly, canEditQc, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop,
-  markEdited, previousShift, receiveShift, resume, setBoxCap, setBoxKiens, setKienBanh, setStopReason, stopNow,
+  markEdited, previousShift, receiveShift, resume, setBoxCap, setBoxKiens, setKienBanh, setPush, setStopReason, stopNow,
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerStopReason, type F05Row, type F13Row,
 } from "./pacing"
 import type { DryerEventKind, DryerSnapshot } from "./commit"
@@ -29,6 +29,8 @@ export type DryerOp =
   | { t: "change_dry"; dryMs: number }
   /** Bù giờ từ thùng `box` trở đi, ms âm = ra sớm hơn */
   | { t: "adjust"; box: number; ms: number }
+  /** Thời gian xích quay đẩy thùng, từ thùng kế trở đi */
+  | { t: "push"; ms: number }
 
 export type DryerOpContext = {
   cfg: DryerConfig
@@ -151,6 +153,10 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
     case "adjust": {
       const r = adjustTime(st, kiens, cfg, op.box, op.ms, now)
       return r.ok ? done("adjust", { st: markEdited(r.st, op.box), kiens: r.kiens }) : r
+    }
+    case "push": {
+      const r = setPush(st, op.ms, now)
+      return r.ok ? done("adjust", { st: r.st }) : r
     }
     case "change_dry":
       return op.dryMs > 0 ? done("change_dry", { st: changeDry(st, op.dryMs, now) }) : no("Thời gian sấy không hợp lệ.")

@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, Maximize, Pause, X } from "lucide-react";
-import { boxLabel, currentDryMs, exitAt, exitedCount, heldKiens, phase, type DryerConfig, type DryerStop } from "@/lib/dryer/pacing";
+import { boxLabel, currentDryMs, currentPushMs, exitAt, exitedCount, heldKiens, phase, type DryerConfig, type DryerStop } from "@/lib/dryer/pacing";
 import { boxDetail, dayTotals, kienQueue, liveBoxes, lotSegments, type LiveBox, type LivePart, type LiveSession } from "@/lib/dryer/live";
+import { sampleChip, samplesByBox, sampleValues, type BoxSample } from "@/lib/dryer/sample-plan";
 import { dryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import { dec, dur, hm, minutes } from "@/app/dashboard/product/confirm/dryer/ui";
 import { createScene, placeOf, rubberColor, type Scene, type SceneModel } from "./scene";
@@ -36,12 +37,14 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
     () => new Map(session && cfg ? liveBoxes(session, cfg, ex - 2, ex + cfg.soThung + 3).map((b) => [b.box, b]) : []),
     [session, cfg, ex],
   );
+  const samples = useMemo(() => samplesByBox(session?.samples), [session]);
+  const lastSample = session?.samples?.[0];
   // Thùng đang xem đã trôi khỏi màn hình thì tự đóng
   const selected = picked != null && boxes.has(picked) ? picked : null;
   const model = useMemo((): SceneModel | null => cfg ? {
-    mode, soThung: cfg.soThung, t1, t2, exited: ex, selected, boxes, segments: lotSegments([...boxes.values()]),
+    mode, soThung: cfg.soThung, t1, t2, exited: ex, selected, boxes, sampled: new Set(samples.keys()), segments: lotSegments([...boxes.values()]),
     pos: () => (st ? phase(st, clock()) : 0),
-  } : null, [cfg, mode, t1, t2, ex, selected, boxes, st, clock]);
+  } : null, [cfg, mode, t1, t2, ex, selected, boxes, samples, st, clock]);
 
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setPicked(null); };
@@ -52,6 +55,7 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
   const next = ex + 1;
   const wait = st?.wait ?? null;
   const day = data && cfg ? dayTotals(data.day, session, cfg, now) : null;
+  const pushMs = st ? currentPushMs(st) : 0;
   const dryMs = st ? currentDryMs(st) : data?.mode.dryMs;
   const left = st ? exitAt(st, next, now) - now : 0;
   const tipBox = hover ? boxes.get(hover.box) : undefined;
@@ -78,29 +82,29 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
           {data && (stale || error) && <span className={s.stale} title={error ?? undefined}>Số liệu lúc {hm(data.serverNow)}</span>}
           <span className={s.temp}><i>T1</i><b>{t1 ?? "—"}°</b></span>
           <span className={s.temp}><i>T2</i><b>{t2 ?? "—"}°</b></span>
-          {dryMs != null && <span className={`${s.temp} ${s.dry}`}><b>{minutes(dryMs)}′</b> <i>/ thùng</i></span>}
+          {dryMs != null && <span className={`${s.temp} ${s.dry}`}><b>{minutes(dryMs)}′{!!pushMs && ` + ${Math.round(pushMs / 1000)}″`}</b> <i>/ thùng</i></span>}
           <span className={s.clock}>{hm(now)}</span>
           <button type="button" className={s.ib} aria-label="Toàn màn hình" title="Toàn màn hình"
             onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : root.current?.requestFullscreen())}><Maximize size={17} /></button>
         </header>
 
-        <Stage model={model} onHover={setHover} onPick={setPicked}>
+        <Stage model={model} onHover={setHover} onPick={setPicked} boxText={(b) => `Thùng ${b.label}, ${kindOf(b).join(", ")}, ${b.box <= ex ? "đã ra lò" : "chưa ra lò"}`} boxes={boxes}>
           {!data && <div className={s.center}>{error ? <><span>{error}</span><button type="button" onClick={() => void reload()}>Tải lại</button></> : "Đang tải lò…"}</div>}
           {hover && tipBox && st && (
             <div className={s.tip} style={{ left: `clamp(150px, ${hover.x}px, calc(100% - 150px))`, top: hover.y }}>
               <b>{tipBox.label}</b> · {kindOf(tipBox).join(", ")} · {tipBox.box <= ex ? "đã ra" : "ra"} <b>{open && tipBox.box > ex ? "—" : hm(boxDetail(session!, cfg!, tipBox, now).ra)}</b>{tipBox.bad && " · lỗi kiểm tra chất lượng"}
             </div>
           )}
-          {selected != null && session && cfg && <Side session={session} cfg={cfg} box={boxes.get(selected)!} now={now} stopped={!!open} onClose={() => setPicked(null)} />}
+          {selected != null && session && cfg && <Side session={session} cfg={cfg} box={boxes.get(selected)!} samples={samples.get(selected) ?? []} now={now} stopped={!!open} onClose={() => setPicked(null)} />}
         </Stage>
 
         <div className={s.foot}>
           <section>
-            <h2>Vừa ra và sắp ra</h2>
+            <h2>Vừa ra và sắp ra{st && lastSample && <span className={s.smp}>Mẫu gần nhất: {boxLabel(st, lastSample.box)} · {lastSample.lo}·{lastSample.kien} · mẫu {lastSample.mau} · <b>{sampleValues(lastSample)}</b> · {hm(lastSample.at)}</span>}</h2>
             {session && cfg && st && (
               <div className={s.five}>
                 {[-2, -1, 0, 1, 2].map((d) => (
-                  <BigBox key={d} box={boxes.get(next + d)} d={d} place={placeOf(next + d, phase(st, now), cfg.soThung)}
+                  <BigBox key={d} box={boxes.get(next + d)} samples={samples.get(next + d)} d={d} place={placeOf(next + d, phase(st, now), cfg.soThung)}
                     time={d < 0 ? `ra ${hm(boxes.has(next + d) ? boxDetail(session, cfg, boxes.get(next + d)!, now).ra : NaN)}` : open ? (d ? "—" : "đang dừng") : d ? hm(exitAt(st, next + d, now)) : dur(left)}
                     onPick={() => setPicked(next + d)} />
                 ))}
@@ -128,8 +132,8 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
   );
 }
 
-function Stage({ model, onHover, onPick, children }: {
-  model: SceneModel | null; onHover: (h: { box: number; x: number; y: number } | null) => void; onPick: (box: number) => void; children: React.ReactNode;
+function Stage({ model, boxes, boxText, onHover, onPick, children }: {
+  model: SceneModel | null; boxes: Map<number, LiveBox>; boxText: (b: LiveBox) => string; onHover: (h: { box: number; x: number; y: number } | null) => void; onPick: (box: number) => void; children: React.ReactNode;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -152,9 +156,23 @@ function Stage({ model, onHover, onPick, children }: {
     };
   }, [ready, onHover, onPick]);
 
+  // Bàn phím: Tab vào hình lò 1 lần, ← → chuyển thùng, Esc đóng (nghe ở window)
+  const keys = [...boxes.keys()];
+  const [min, max] = [Math.min(...keys), Math.max(...keys)];
+  const cur = model?.selected ?? null;
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    const first = Math.min(max, (model?.exited ?? 0) + 1);
+    if (!keys.length || (!step && e.key !== "Enter")) return;
+    e.preventDefault();
+    onPick(cur == null ? first : Math.max(min, Math.min(max, cur + (step ?? 0))));
+  };
+
   return (
     <div ref={stage} className={s.stage}>
-      <svg ref={svg} className={s.svg} role="img" aria-label="Lò sấy, thùng chạy từ phải sang trái" />
+      <svg ref={svg} className={s.svg} onKeyDown={onKeyDown} {...(keys.length
+        ? { tabIndex: 0, role: "slider", "aria-label": "Chọn thùng trong lò sấy", "aria-valuemin": min, "aria-valuemax": max, "aria-valuenow": cur ?? min, "aria-valuetext": cur == null ? "Chưa chọn thùng" : boxText(boxes.get(cur)!) }
+        : { role: "img", "aria-label": "Lò sấy, thùng chạy từ phải sang trái" })} />
       <canvas ref={canvas} />
       {children}
     </div>
@@ -162,13 +180,14 @@ function Stage({ model, onHover, onPick, children }: {
 }
 
 /** Thẻ thùng phóng to. `d` = cách thùng sắp ra mấy thùng (âm = đã ra). */
-function BigBox({ box, d, place, time, onPick }: { box?: LiveBox; d: number; place: number; time: string; onPick: () => void }) {
+function BigBox({ box, samples, d, place, time, onPick }: { box?: LiveBox; samples?: BoxSample[]; d: number; place: number; time: string; onPick: () => void }) {
   const lines = !box ? [] : !box.parts.length ? [{ text: "chưa quét kiện", warn: true }]
     : box.parts.map((p) => (p.kind === "held" ? { text: `⟳ ${p.lo}·${p.kien} ${p.banh}b`, warn: true } : { text: partText(p), warn: false }));
   return (
     <button type="button" className={`${s.big} ${d === 0 ? s.now : d < 0 ? s.gone : ""}`} disabled={!box} onClick={onPick}>
       <div className={s.n}>{box?.label ?? "—"}</div>
       <div className={s.g}>{box ? time : ""}</div>
+      {samples && <span className={s.pm} title="Po / Mo mẫu nóng">{sampleChip(samples)}</span>}
       <svg viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden="true">
         <path d="M8 2V37q0 5 6 5H86q6 0 6-5V2" fill="#0b1220" stroke={d === 0 ? "#4ade80" : box?.gate ? "#ef4444" : box?.bad ? "#a78bfa" : "#94a3b8"} strokeWidth="3" vectorEffect="non-scaling-stroke" />
         {box && <rect x="11" y="13" width="78" height="27" fill={rubberColor(place)} />}
@@ -206,7 +225,7 @@ function Queue({ session, cfg, now, stopped, loading }: { session: LiveSession |
   );
 }
 
-function Side({ session, cfg, box, now, stopped, onClose }: { session: LiveSession; cfg: DryerConfig; box: LiveBox; now: number; stopped: boolean; onClose: () => void }) {
+function Side({ session, cfg, box, samples, now, stopped, onClose }: { session: LiveSession; cfg: DryerConfig; box: LiveBox; samples: BoxSample[]; now: number; stopped: boolean; onClose: () => void }) {
   const d = boxDetail(session, cfg, box, now);
   const { qc } = d;
   return (
@@ -231,6 +250,17 @@ function Side({ session, cfg, box, now, stopped, onClose }: { session: LiveSessi
         {d.buGiay !== 0 && <Row k="Bù giờ">{d.buGiay > 0 ? "+" : "−"}{Math.abs(d.buGiay)}″</Row>}
         {d.stops.map((x) => <Row key={x.from} k={`Ngưng ${hm(x.from)}`}>{stopMin(x, now)}′ · {stopLine(x)}</Row>)}
       </dl>
+
+      {samples.length > 0 && (
+        <>
+          <div className={s.sec}>Mẫu nóng</div>
+          <dl>
+            {samples.map((x) => (
+              <Row key={x.id} k={[`${x.lo}·${x.kien} mẫu ${x.mau}`, hm(x.at), x.duKien && "thùng dự kiến", x.ghi && `người đo ghi #${x.ghi}`].filter(Boolean).join(" · ")}>{sampleValues(x)}</Row>
+            ))}
+          </dl>
+        </>
+      )}
 
       {qc && (
         <>

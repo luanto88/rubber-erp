@@ -1,5 +1,5 @@
 // Dòng DB ⇒ kiểu của engine lò sấy. Dùng chung cho màn trực ca (dryer-actions) và màn máy tính (product/dryer/live-actions).
-import { DEFAULT_DRYER_CONFIG, type BoxQc, type DryerConfig, type DryerKien } from "@/lib/dryer/pacing";
+import { DEFAULT_DRYER_CONFIG, dropKiens, type BoxQc, type DryerConfig, type DryerKien, type DryerState } from "@/lib/dryer/pacing";
 import type { LatestProcessParam } from "@/lib/process-latest";
 
 type Row = Record<string, unknown>;
@@ -34,6 +34,16 @@ export const toDryerKien = (r: Row): DryerKien => ({
   gateAt: msOf(r.gate_at), sentAt: msOf(r.sent_at), sentExit: msOf(r.sent_exit),
   part: !!r.part, reCa: !!r.re_ca, manual: !!r.manual,
 });
+
+/** Kiện đã gửi mà giao dịch không còn ⇒ đã bị xoá ở Thành phẩm (gửi và ghi giao dịch luôn cùng 1 lần ghi DB) */
+export const isDeletedKien = (r: Row): boolean => !!r.sent_at && !r.transaction_id
+
+/** Dòng `dryer_kiens` của phiên ⇒ các kiện còn ở lò, đã bỏ kiện bị xoá ở Thành phẩm */
+export function ovenKiens(st: DryerState, rows: Row[], cfg: DryerConfig): { st: DryerState; kiens: DryerKien[] } {
+  const pinned = new Set(Object.values(st.pins).flat().map((p) => p.id))
+  const all = rows.map(toDryerKien).filter((k) => k.shiftIdx >= st.shiftIdx || pinned.has(k.id))
+  return dropKiens(st, all, cfg, new Set(rows.filter(isDeletedKien).map((r) => String(r.id))))
+}
 
 /** Các dòng `dryer_box_qc` ⇒ theo số thùng */
 export const toBoxQcs = (rows: Row[]): Record<number, BoxQc> => Object.fromEntries(rows.map((r) => [num(r.box), {

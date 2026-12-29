@@ -30,6 +30,8 @@ export type SceneModel = {
   boxes: Map<number, SceneBox>;
   segments: LotSegment[];
   selected: number | null;
+  /** Thùng có mẫu nóng Po / Mo */
+  sampled: Set<number>;
 };
 type Events = { onHover: (h: { box: number; x: number; y: number } | null) => void; onPick: (box: number) => void };
 
@@ -142,7 +144,7 @@ function drawFrame(W: number, H: number, N: number): { geo: Geo; html: string } 
   const w = u * 0.88;
   const wr = Math.min(6, u * 0.14);
   const car = `<g class="car"><rect y="-20" width="${u}" height="${ch + 40}" fill="transparent"/><text class="tag" x="${u / 2}" y="-6"></text>
-    <path class="bin" d="M${(u - w) / 2} 0V${ch - 5}q0 5 5 5h${w - 10}q5 0 5 -5V0"/><rect class="rub" x="${(u - w) / 2 + 2.5}" y="${ch * 0.3}" width="${w - 5}" height="${ch * 0.7 - 3}" rx="2"/><path class="mid" d="M${u / 2} 3V${ch}"/>
+    <path class="bin" d="M${(u - w) / 2} 0V${ch - 5}q0 5 5 5h${w - 10}q5 0 5 -5V0"/><rect class="rub" x="${(u - w) / 2 + 2.5}" y="${ch * 0.3}" width="${w - 5}" height="${ch * 0.7 - 3}" rx="2"/><path class="mid" d="M${u / 2} 3V${ch}"/><circle class="smp" cx="${u / 2}" cy="${ch * 0.16}" r="4"/>
     <circle class="wh" cx="${u * 0.27}" cy="${ch + 8}" r="${wr}"/><circle class="wh" cx="${u * 0.73}" cy="${ch + 8}" r="${wr}"/></g>`;
 
   const html = `<defs>
@@ -337,7 +339,7 @@ export function createScene(stage: HTMLElement, svg: SVGSVGElement, canvas: HTML
       c.el.style.display = model.mode === "empty" ? "none" : "";
       c.el.dataset.box = String(box);
       c.tag.textContent = b?.label.replace("#", "") ?? "";
-      c.el.setAttribute("class", ["car", box < 1 && "void", box === exited + 1 && "next", box <= exited && "out", b?.gate && "gate", b?.bad && "bad", box === selected && "sel"].filter(Boolean).join(" "));
+      c.el.setAttribute("class", ["car", box < 1 && "void", box === exited + 1 && "next", box <= exited && "out", b?.gate && "gate", b?.bad && "bad", model.sampled.has(box) && "sampled", box === selected && "sel"].filter(Boolean).join(" "));
       c.rub.setAttribute("fill", rubberColor(place));
     });
     lots!.innerHTML = model.mode === "empty" ? "" : lotsHtml(geo, model.segments, pos);

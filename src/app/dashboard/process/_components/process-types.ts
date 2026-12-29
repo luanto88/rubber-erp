@@ -1,6 +1,8 @@
 // Types và helpers cho module Kiểm soát quá trình
 
 import { getFactoryTodayISO } from "@/lib/date-utils"
+import type { SampleKien } from "@/lib/dryer/sample-plan"
+import type { MeasuredSample, SampleBoxInfo } from "../measurements/sample-actions"
 
 export type ProcessParam = {
   id: string
@@ -50,6 +52,21 @@ export type QuickMeasurementRow = {
   ghi_chu: string | null
   sort_order: number
   created_at: string
+  // Mẫu quét tem (migration 20261287); dòng nhập tay để trống
+  lo_key?: string | null
+  kien?: string | null
+  mau_so?: number | null
+  do_luc?: string | null
+  thung_nguon?: "that" | "du_kien" | "tay" | null
+  thung_that?: string | null
+  thung_ra?: string | null
+}
+
+type SampleText = Pick<QuickMeasurementRow, "thung" | "lo" | "mau" | "kien" | "thung_nguon">
+/** Thùng · lô·kiện · mẫu, vd ["47 (dự kiến)", "2349cs·A", "2"] */
+export function sampleParts(r: SampleText): string[] {
+  const note = !r.kien || !r.thung ? "" : r.thung_nguon === "du_kien" ? " (dự kiến)" : r.thung_nguon === "tay" ? " (sửa tay)" : ""
+  return [r.thung && `${r.thung}${note}`, r.lo && `${r.lo}${r.kien ? `·${r.kien}` : ""}`, r.mau].filter((x): x is string => !!x)
 }
 
 // Chỉ tiêu có sẵn theo chủng loại (cố định, mirror quality module)
@@ -167,7 +184,26 @@ export function emptyProcessParamForm(): EmptyProcessParamForm {
   }
 }
 
+/** Liên kết tem kiện của 1 dòng đo */
+export type SampleTem = {
+  loKey: string
+  kien: SampleKien
+  mauSo: number | null
+  doLuc: string
+  nguon: "that" | "du_kien" | "tay"
+  /** null / rỗng khi mở lại dòng đã lưu: máy chủ tính lại sau khi lưu */
+  perKien: number | null
+  boxes: Record<number, SampleBoxInfo> | null
+  measured: MeasuredSample[]
+  thungThat: string | null
+}
+
 export type MeasurementRowDraft = {
+  tem?: SampleTem | null
+  /** Vừa bỏ liên kết tem ⇒ xoá các cột liên kết khi lưu */
+  temBo?: boolean
+  /** Đã bấm "Nhập tay" (hoặc dòng đã lưu) ⇒ hiện form dù còn trống */
+  mo?: boolean
   id: string  // temp id for UI key
   chi_tieu: string[]
   thung: string

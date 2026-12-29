@@ -3,6 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Check, Ellipsis, Hourglass, PackageOpen, RefreshCw, Wrench, X, Zap, type LucideIcon } from "lucide-react";
 import type { DryerStop } from "@/lib/dryer/pacing";
+import { sampleValues, type BoxSample } from "@/lib/dryer/sample-plan";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import s from "./dryer.module.css";
 
@@ -11,8 +12,6 @@ export const cx = (...xs: (string | false | null | undefined)[]) => xs.filter(Bo
 const p2 = (n: number) => String(n).padStart(2, "0");
 const HM = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" });
 export const hm = (ms: number) => (Number.isFinite(ms) ? HM.format(ms) : "—");
-const HMS = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-export const hms = (ms: number) => HMS.format(ms);
 export const dur = (ms: number) => {
   const sec = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(sec / 60)}:${p2(sec % 60)}`;
@@ -94,6 +93,15 @@ export function Sheet({ title, sub, onClose, footer, children }: { title: ReactN
 
 /** Nhãn nhỏ có biểu tượng phía trên một khối — cùng kiểu ô nhập ở màn quét QR */
 export const Label = ({ icon: I, children }: { icon?: LucideIcon; children: ReactNode }) => <div className={s.lb}>{I && <I size={13} />}{children}</div>;
+
+/** Một mẫu nóng. `box` = nhãn thùng, bỏ trống khi đang xem đúng thùng đó. */
+export const SampleRow = ({ x, box, t }: { x: BoxSample; box?: string; t: DryerText }) => (
+  <div className={cx("smpRow", "num")}>
+    <span><b>{box && `${box} · `}{x.lo}·{x.kien} · {t("sampleNo", { n: x.mau })}</b>
+      <small>{[hm(x.at), x.by, x.duKien && t("planned"), x.ghi && t("wrote", { n: x.ghi })].filter(Boolean).join(" · ")}</small></span>
+    <span>{sampleValues(x)}</span>
+  </div>
+);
 
 /** Một dòng kiểm tra: biểu tượng · nhãn · giá trị. */
 export function Row({ icon: I, label, note, bad, right, children }: {
