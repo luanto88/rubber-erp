@@ -541,6 +541,12 @@ function qrTargetId(d: Pick<BatchSignDoc, "docId" | "kind">): string {
   return `qr:${d.docId}:${d.kind}`
 }
 
+const isChildIsoDoc = (d: Pick<IsoDocument, "phan_loai_tl" | "loai_tai_lieu">) =>
+  d.phan_loai_tl === "con" || (d.loai_tai_lieu || "").toUpperCase() === "F"
+
+const isExemptIsoDoc = (d: Pick<IsoDocument, "phan_loai_tl" | "loai_tai_lieu">) =>
+  isChildIsoDoc(d) || ["F", "HD", "PL"].includes((d.loai_tai_lieu || "").toUpperCase())
+
 export type BatchSignDoc = {
   docId: string
   kind: SignFileKind
@@ -549,6 +555,7 @@ export type BatchSignDoc = {
   typeCode: string
   url: string
   isParent: boolean
+  isExempt: boolean
   numPages: number
   pageDims: Record<number, { w: number; h: number }>
   pageThumbs: Record<number, string>
@@ -649,7 +656,8 @@ export function IsoBatchSignModal({
 
   // Canvas render
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const renderTaskRef = useRef<{ cancel: () => void } | null>(null)
+  const renderTaskRef = useRef<{ cancel: () => void; promise: Promise<unknown> } | null>(null)
+  const renderSeqRef = useRef(0)
   const pdfDocsCache = useRef<Record<string, unknown>>({})
   // Bộ tài liệu chờ dựng thumbnail — dựng sau khi trang chính vẽ xong lần đầu.
   const pendingThumbDocsRef = useRef<BatchSignDoc[] | null>(null)
@@ -813,21 +821,26 @@ export function IsoBatchSignModal({
           typeCode: string
           url: string
           isParent: boolean
+          isExempt: boolean
         }> = []
 
-        // File chính Quy trình cha
+        // File chính (có thể là tài liệu cha hoặc hồ sơ con đang mở trực tiếp)
         // Bước Soạn thảo luôn ký trên file GỐC (generate-pdf cũng dựng lại từ file gốc) — tránh hiện
         // chữ ký của vòng trước khi gửi lại sau Trả về.
         const parentPdf = isSoanThao ? (doc.file_goc_url || doc.file_signed_pdf_url) : (doc.file_signed_pdf_url || doc.file_goc_url)
         if (isPdfUrl(parentPdf)) {
+          const docIsChild = isChildIsoDoc(doc)
           rawDocs.push({
             docId: doc.id,
             kind: "main",
-            label: `Quy trình chính · ${doc.ma_tai_lieu || "Tài liệu"}`,
+            label: docIsChild
+              ? (doc.ma_tai_lieu || doc.ten_tai_lieu || "Biểu mẫu")
+              : `Quy trình chính · ${doc.ma_tai_lieu || "Tài liệu"}`,
             code: doc.ma_tai_lieu || "",
-            typeCode: doc.loai_tai_lieu || "QT",
+            typeCode: doc.loai_tai_lieu || (docIsChild ? "F" : "QT"),
             url: parentPdf!,
-            isParent: true,
+            isParent: !docIsChild,
+            isExempt: isExemptIsoDoc(doc),
           })
         }
 
@@ -845,6 +858,7 @@ export function IsoBatchSignModal({
               typeCode: "PYC",
               url: changeUrl!,
               isParent: false,
+              isExempt: true,
             })
           }
           const reviewUrl = isSoanThao
@@ -859,6 +873,7 @@ export function IsoBatchSignModal({
               typeCode: "DNSX",
               url: reviewUrl!,
               isParent: false,
+              isExempt: true,
             })
           }
         }
@@ -875,6 +890,7 @@ export function IsoBatchSignModal({
               typeCode: child.loai_tai_lieu || "F",
               url: childPdf!,
               isParent: false,
+              isExempt: true,
             })
           }
         }
@@ -897,18 +913,18 @@ export function IsoBatchSignModal({
         })
         if (cancelled) return
 
-        // Tải toàn bộ mẫu vị trí liên quan từ bảng `mau_vi_tri`
+        // Tải toàn bộ mẫu vị trí liên quan từ bảng `mau_vi_tri`.
+        // Lưu ý: Tài liệu ISO CHỈ dùng khóa iso:loai:* — KHÔNG query iso:code:* (namespace của
+        // phân hệ Thực hiện hồ sơ ISO) để tránh mẫu biểu mẫu thực hiện cướp quyền ghi đè.
         const tmplKeysToQuery = new Set<string>()
         rawDocs.forEach((d) => {
           if (d.code) {
-            tmplKeysToQuery.add(`iso:code:${d.code}`)
             tmplKeysToQuery.add(`iso:loai:${d.code}`)
             tmplKeysToQuery.add(`iso:${d.code}`)
             tmplKeysToQuery.add(d.code)
           }
-          if (d.typeCode) {
+          if (!d.isExempt && d.typeCode) {
             tmplKeysToQuery.add(`iso:loai:${d.typeCode}`)
-            tmplKeysToQuery.add(`iso:code:${d.typeCode}`)
             tmplKeysToQuery.add(`iso:${d.typeCode}`)
             tmplKeysToQuery.add(d.typeCode)
           }
@@ -973,13 +989,16 @@ export function IsoBatchSignModal({
           const rDoc = rawDocs[rIdx]
           const { numPages, dims } = metas[rIdx]
 
-          // Đối chiếu template: ưu tiên iso:code:..., fallback iso:loai:...
-          const tmpl = tmplMap[`iso:code:${rDoc.code}`]
-            || tmplMap[`iso:loai:${rDoc.code}`]
-            || tmplMap[rDoc.code]
-            || tmplMap[`iso:loai:${rDoc.typeCode}`]
-            || tmplMap[`iso:code:${rDoc.typeCode}`]
-            || tmplMap[rDoc.typeCode]
+          // Đối chiếu template Tài liệu ISO: chỉ dùng iso:loai:* (không đọc iso:code:* của Thực hiện hồ sơ ISO).
+          // Biểu mẫu/hồ sơ con (isExempt) không fallback sang iso:loai:F chung.
+          const tmpl = rDoc.isExempt
+            ? (tmplMap[`iso:loai:${rDoc.code}`] || tmplMap[`iso:${rDoc.code}`] || tmplMap[rDoc.code])
+            : (tmplMap[`iso:loai:${rDoc.code}`]
+                || tmplMap[`iso:${rDoc.code}`]
+                || tmplMap[rDoc.code]
+                || tmplMap[`iso:loai:${rDoc.typeCode}`]
+                || tmplMap[`iso:${rDoc.typeCode}`]
+                || tmplMap[rDoc.typeCode])
           const matchingBoxes: BatchBox[] = []
           let docQrConfig: BatchSignDoc["qrConfig"] = undefined
 
@@ -1097,8 +1116,9 @@ export function IsoBatchSignModal({
             })
           }
 
-          // Nếu là Quy trình chính mà chưa có khung trong template, tự động tạo 1 khung mặc định ở trang 1
-          if (rDoc.isParent && matchingBoxes.length === 0) {
+          // Chỉ tạo khung mặc định cho tài liệu cha KHÔNG miễn trừ khi chưa từng có mẫu nào.
+          // Biểu mẫu/hồ sơ con (isExempt) hoặc tài liệu đã có mẫu KHÔNG được tự đẻ khung ký giả.
+          if (rDoc.isParent && !rDoc.isExempt && !tmpl && matchingBoxes.length === 0) {
             matchingBoxes.push({
               id: `box-parent-default-${Date.now()}`,
               page: 1,
@@ -1114,9 +1134,9 @@ export function IsoBatchSignModal({
             })
           }
 
-          // Xác định tài liệu này có yêu cầu ký hay không
-          // Tài liệu cha luôn requiresSign. Tài liệu con chỉ requiresSign khi có khung của người này trong template!
-          const requiresSign = rDoc.isParent || matchingBoxes.length > 0
+          // Xác định tài liệu này có yêu cầu ký hay không.
+          // Tài liệu cha không miễn trừ luôn requiresSign; biểu mẫu/hồ sơ con chỉ requiresSign khi có khung ký trong mẫu.
+          const requiresSign = (rDoc.isParent && !rDoc.isExempt) || matchingBoxes.length > 0
 
           initializedDocs.push({
             ...rDoc,
@@ -1205,29 +1225,36 @@ export function IsoBatchSignModal({
   }
 
   // 3. Render trang PDF chính trên Canvas trung tâm
+  const activeDocUrl = activeDoc?.url || ""
   const renderCurrentPage = useCallback(async () => {
-    if (!activeDoc || !canvasRef.current) return
+    if (!activeDocUrl || !canvasRef.current) return
     const canvas = canvasRef.current
+    const mySeq = ++renderSeqRef.current
 
     if (renderTaskRef.current) {
-      try {
-        renderTaskRef.current.cancel()
-      } catch {}
+      const prevTask = renderTaskRef.current
       renderTaskRef.current = null
+      try {
+        prevTask.cancel()
+        await prevTask.promise.catch(() => {})
+      } catch {}
     }
+    if (renderSeqRef.current !== mySeq) return
 
     try {
       const pdfjsLib = await import("pdfjs-dist")
-      let pdf = pdfDocsCache.current[activeDoc.url] as { getPage: (p: number) => Promise<unknown> } | null
+      let pdf = pdfDocsCache.current[activeDocUrl] as { getPage: (p: number) => Promise<unknown> } | null
       if (!pdf) {
         pdf = await pdfjsLib.getDocument({
-          url: activeDoc.url,
+          url: activeDocUrl,
         }).promise
-        pdfDocsCache.current[activeDoc.url] = pdf
+        pdfDocsCache.current[activeDocUrl] = pdf
       }
+      if (renderSeqRef.current !== mySeq) return
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const page: any = await pdf.getPage(activePage)
+      if (renderSeqRef.current !== mySeq) return
       // Khung hiển thị 1.35 px/point; bitmap nét theo DPR (sửa 2026-11-30, PDF mờ trên mobile).
       const renderScale = 1.35
       const { viewport: vp, cssW: w, cssH: h } = prepareSharpCanvas(page, canvas, renderScale)
@@ -1236,10 +1263,12 @@ export function IsoBatchSignModal({
       const ctx = canvas.getContext("2d")
       if (ctx) {
         ctx.clearRect(0, 0, canvas.width, canvas.height)
-        const task = page.render({ canvasContext: ctx, viewport: vp })
+        const task = page.render({ canvasContext: ctx, viewport: vp }) as { cancel: () => void; promise: Promise<unknown> }
         renderTaskRef.current = task
         await task.promise
+        if (renderTaskRef.current === task) renderTaskRef.current = null
       }
+      if (renderSeqRef.current !== mySeq) return
       const pendingThumbs = pendingThumbDocsRef.current
       if (pendingThumbs) {
         pendingThumbDocsRef.current = null
@@ -1251,7 +1280,7 @@ export function IsoBatchSignModal({
       }
       console.error("Lỗi render PDF trang chính:", e)
     }
-  }, [activeDoc, activePage])
+  }, [activeDocUrl, activePage])
 
   useEffect(() => {
     void renderCurrentPage()
@@ -1349,8 +1378,8 @@ export function IsoBatchSignModal({
   const validationResult = useMemo(() => {
     if (docItems.length === 0) return { valid: false, reason: "Không có tài liệu nào", allBoxesViewed: false }
 
-    const parent = docItems.find((d) => d.isParent)
-    if (!parent || parent.boxes.length === 0) {
+    const requiredParent = docItems.find((d) => d.isParent && !d.isExempt)
+    if (requiredParent && requiredParent.boxes.length === 0) {
       return { valid: false, reason: "Quy trình chính chưa được đặt vị trí chữ ký", allBoxesViewed: false }
     }
 
@@ -1457,7 +1486,7 @@ export function IsoBatchSignModal({
       // (QR ở bước soạn thảo + dòng trạng thái footer của hồ sơ con) — trước 2026-12-06 bị bỏ sót
       // nên phụ lục chỉ có QR ra file không có QR.
       const docsToSign = docItems.filter(
-        (d) => (d.requiresSign && d.boxes.length > 0) || (d.kind === "main" && !d.isParent),
+        (d) => (d.requiresSign && d.boxes.length > 0) || d.kind === "main",
       )
       const completedPlacements: SignedFilePlacement[] = []
 
@@ -1664,21 +1693,25 @@ export function IsoBatchSignModal({
     if (doc.soan_thao_user_id) nameMap[doc.soan_thao_user_id] = doc.soan_thao || "Người soạn thảo"
     if (doc.xem_xet_user_id) nameMap[doc.xem_xet_user_id] = doc.xem_xet || "Người xem xét"
 
-    if (doc.ky_soan_thao_at && doc.soan_thao_placement && activeDoc.isParent) {
-      const p = doc.soan_thao_placement
-      list.push({
-        signerUserId: doc.soan_thao_user_id || "",
-        signerName: nameMap[doc.soan_thao_user_id || ""] || "Người soạn thảo",
-        page: p.page || 1,
-        x: p.x || 100,
-        y: p.y || 100,
-        width: p.width || 120,
-        height: p.height || 60,
-        nameX: p.nameX,
-        nameY: p.nameY,
-      })
+    const isActiveMainDoc = activeDoc.docId === doc.id && activeDoc.kind === "main"
+    if (doc.ky_soan_thao_at && doc.soan_thao_placement && isActiveMainDoc) {
+      const p = doc.soan_thao_placement as unknown as SignPlacement
+      if (p.showSignature !== false) {
+        list.push({
+          signerUserId: doc.soan_thao_user_id || "",
+          signerName: nameMap[doc.soan_thao_user_id || ""] || "Người soạn thảo",
+          page: p.page || 1,
+          x: p.x || 100,
+          y: p.y || 100,
+          width: p.width || 120,
+          height: p.height || 60,
+          nameX: p.nameX,
+          nameY: p.nameY,
+        })
+      }
       if (Array.isArray(p.extraPlacements)) {
         for (const ep of p.extraPlacements) {
+          if (ep.showSignature === false) continue
           list.push({
             signerUserId: doc.soan_thao_user_id || "",
             signerName: nameMap[doc.soan_thao_user_id || ""] || "Người soạn thảo",
@@ -1694,21 +1727,24 @@ export function IsoBatchSignModal({
       }
     }
 
-    if (isPheDuyet && doc.ky_xem_xet_at && doc.xem_xet_placement && activeDoc.isParent) {
-      const p = doc.xem_xet_placement
-      list.push({
-        signerUserId: doc.xem_xet_user_id || "",
-        signerName: nameMap[doc.xem_xet_user_id || ""] || "Người xem xét",
-        page: p.page || 1,
-        x: p.x || 250,
-        y: p.y || 100,
-        width: p.width || 120,
-        height: p.height || 60,
-        nameX: p.nameX,
-        nameY: p.nameY,
-      })
+    if (isPheDuyet && doc.ky_xem_xet_at && doc.xem_xet_placement && isActiveMainDoc) {
+      const p = doc.xem_xet_placement as unknown as SignPlacement
+      if (p.showSignature !== false) {
+        list.push({
+          signerUserId: doc.xem_xet_user_id || "",
+          signerName: nameMap[doc.xem_xet_user_id || ""] || "Người xem xét",
+          page: p.page || 1,
+          x: p.x || 250,
+          y: p.y || 100,
+          width: p.width || 120,
+          height: p.height || 60,
+          nameX: p.nameX,
+          nameY: p.nameY,
+        })
+      }
       if (Array.isArray(p.extraPlacements)) {
         for (const ep of p.extraPlacements) {
+          if (ep.showSignature === false) continue
           list.push({
             signerUserId: doc.xem_xet_user_id || "",
             signerName: nameMap[doc.xem_xet_user_id || ""] || "Người xem xét",
@@ -1737,7 +1773,7 @@ export function IsoBatchSignModal({
   // Chân màn ký (2026-12-06): dòng trên = tiến độ xem + Xem tiếp; dòng dưới = 3 nút đều nhau [Từ chối] · Hủy · Ký.
   const footerNode = (
       <div className="flex flex-col gap-1.5">
-        {!validationResult.valid && allBoxesViewed && (
+        {!loading && !validationResult.valid && allBoxesViewed && (
           <div className="flex items-center gap-1 text-red-600 font-semibold text-[11px] sm:text-xs">
             <AlertTriangle size={13} className="shrink-0" />
             <span className="line-clamp-2">{validationResult.reason}</span>

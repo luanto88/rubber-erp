@@ -359,10 +359,21 @@ type InferredDocFields = {
 }
 
 // Parse tên file kiểu "PHK-QT02 Quy trình kiểm soát sự thay đổi.pdf"
-// → { phong_ban: "PHK", loai_tai_lieu: "QT", so_hieu: "2", ten_tai_lieu: "Quy trình kiểm soát sự thay đổi" }
+// hoặc mã con kiểu "NMCB-QT01-F13 Sổ kiểm tra theo dõi thiết bị đo.pdf"
+// → { phong_ban, loai_tai_lieu, so_hieu, ten_tai_lieu }
 function parseDocNameFromFileName(fileName: string): InferredDocFields {
   const base = stripFileExtension(fileName).trim()
-  // Pattern: PHONGBAN-LOAI+SO TENTAILIEU (e.g. "PHK-QT02 Quy trình...")
+  // Pattern mã con: PHONGBAN-LOAICHA+SOCHA-LOAICON+SOCON TENTAILIEU (e.g. "NMCB-QT01-F13 Sổ...")
+  const mChild = base.match(/^([A-Z]{2,6})-[A-ZĐ]{1,3}0*\d{1,4}-([A-ZĐ]{1,3})0*(\d{1,4})\s+(.+)$/i)
+  if (mChild) {
+    return {
+      phong_ban: mChild[1].toUpperCase(),
+      loai_tai_lieu: mChild[2].toUpperCase(),
+      so_hieu: String(parseInt(mChild[3], 10)),
+      ten_tai_lieu: mChild[4].trim(),
+    }
+  }
+  // Pattern mã cha: PHONGBAN-LOAI+SO TENTAILIEU (e.g. "PHK-QT02 Quy trình...")
   const m = base.match(/^([A-Z]{2,6})-([A-ZĐ]{1,3})0*(\d{1,4})\s+(.+)$/i)
   if (m) {
     return {
@@ -528,10 +539,15 @@ export default function IsoDocumentDetailPage() {
         setTemplateChecked(true)
         return
       }
-      const keysFor = (d: Pick<IsoDocument, "ma_tai_lieu" | "loai_tai_lieu">) => {
+      // Tài liệu ISO chỉ dùng khóa iso:loai:* — không tra iso:code:* (của Thực hiện hồ sơ ISO).
+      // Hồ sơ con / loại miễn trừ (F/HD/PL) chỉ tra theo mã riêng, không fallback sang iso:loai:F chung.
+      const keysFor = (d: Pick<IsoDocument, "ma_tai_lieu" | "loai_tai_lieu" | "phan_loai_tl">) => {
         const ma = (d.ma_tai_lieu || "").trim()
         const loai = (d.loai_tai_lieu || "").trim()
-        return [ma ? `iso:code:${ma}` : "", ma ? `iso:loai:${ma}` : "", ma, loai ? `iso:loai:${loai}` : ""].filter(Boolean)
+        const isExemptItem = d.phan_loai_tl === "con" || ["F", "HD", "PL"].includes(loai.toUpperCase())
+        return isExemptItem
+          ? [ma ? `iso:loai:${ma}` : "", ma].filter(Boolean)
+          : [ma ? `iso:loai:${ma}` : "", ma, loai ? `iso:loai:${loai}` : ""].filter(Boolean)
       }
       const allKeys = Array.from(new Set(items.flatMap(keysFor)))
       const { data, error } = await supabase
@@ -955,8 +971,8 @@ export default function IsoDocumentDetailPage() {
   const canManageDraft = isNew || ((trangThai === "draft" || trangThai === "tra_ve") && (isNguoiTao || isDrafter || isAdmin))
   const isEditable = canManageDraft || (trangThai === "bi_tu_choi_phe_duyet" && canXemXet)
 
-  // Ký bước 1 (Soạn thảo): chỉ người được chỉ định là người soạn thảo hoặc admin
-  const canSignStep1 = !isNew && (trangThai === "draft" || trangThai === "tra_ve") && (isDrafter || isAdmin)
+  // Ký bước 1 (Soạn thảo): chỉ đúng người được chỉ định là người soạn thảo (khớp API iso-sign-auth.ts)
+  const canSignStep1 = !isNew && (trangThai === "draft" || trangThai === "tra_ve") && isDrafter
   // GĐ4 Thu hồi — chỉ để hiện nút; server (/api/iso/documents/[id]/recall) kiểm lại trên DB.
   const isRecordOwner = !!userId && (userId === doc?.created_by || userId === doc?.soan_thao_user_id)
   const canRecall = !isNew && !!doc && (isRecordOwner || isAdmin) && !doc.ky_xem_xet_at && !doc.ky_phe_duyet_at && (
@@ -1269,18 +1285,28 @@ export default function IsoDocumentDetailPage() {
     if (commonErrors.length > 0) return commonErrors[0] as string
 
     if (isReviewForm) {
-      // TH4: soát xét nhiều hồ sơ — validate childReviewRows
+      // TH4: soát xét hồ sơ con — validate childReviewRows khi TẠO MỚI; khi SỬA validate bản ghi hiện tại
       if (isConForm) {
         if (!reviewParentDocId) return "Vui lòng chọn tài liệu"
-        if (childReviewRows.length === 0) return "Vui lòng thêm ít nhất một hồ sơ cần soát xét"
-        const invalidRow = childReviewRows.find((row) => !row.old_doc_id || !row.lan_sua_doi || !row.ten_tai_lieu_moi.trim() || !row.file_url)
-        if (invalidRow) return "Vui lòng điền đủ mã hồ sơ, lần sửa đổi, tên mới và file cho từng dòng"
-        if (childReviewRows.some((row) => !isValidRevisionText(row.lan_sua_doi))) return "Lần sửa đổi của hồ sơ phải có dạng 2 chữ số hoặc NN/NN, ví dụ 01 hoặc 01/01"
-        const dupMa = childReviewRows.filter((row) => row.doi_ma && !row.ma_tai_lieu_moi.trim())
-        if (dupMa.length > 0) return "Vui lòng nhập mã hồ sơ mới cho các dòng có đổi mã"
-        const newCodes = childReviewRows.map((row) => normalizeDocumentCode(row.doi_ma ? row.ma_tai_lieu_moi : row.ma_tai_lieu_cu))
-        const hasDupNewCode = new Set(newCodes).size !== newCodes.length
-        if (hasDupNewCode) return "Có mã hồ sơ mới bị trùng nhau trong danh sách"
+        if (isNew) {
+          if (childReviewRows.length === 0) return "Vui lòng thêm ít nhất một hồ sơ cần soát xét"
+          const invalidRow = childReviewRows.find((row) => !row.old_doc_id || !row.lan_sua_doi || !row.ten_tai_lieu_moi.trim() || !row.file_url)
+          if (invalidRow) return "Vui lòng điền đủ mã hồ sơ, lần sửa đổi, tên mới và file cho từng dòng"
+          if (childReviewRows.some((row) => !isValidRevisionText(row.lan_sua_doi))) return "Lần sửa đổi của hồ sơ phải có dạng 2 chữ số hoặc NN/NN, ví dụ 01 hoặc 01/01"
+          const dupMa = childReviewRows.filter((row) => row.doi_ma && !row.ma_tai_lieu_moi.trim())
+          if (dupMa.length > 0) return "Vui lòng nhập mã hồ sơ mới cho các dòng có đổi mã"
+          const newCodes = childReviewRows.map((row) => normalizeDocumentCode(row.doi_ma ? row.ma_tai_lieu_moi : row.ma_tai_lieu_cu))
+          const hasDupNewCode = new Set(newCodes).size !== newCodes.length
+          if (hasDupNewCode) return "Có mã hồ sơ mới bị trùng nhau trong danh sách"
+        } else {
+          const editConErrors = [
+            requireValue(form.ten_tai_lieu, "tên hồ sơ mới"),
+            requireValue(form.lan_ban_hanh, "lần sửa đổi"),
+            !isValidRevisionText(form.lan_ban_hanh) ? "Lần sửa đổi của hồ sơ phải có dạng 2 chữ số hoặc NN/NN, ví dụ 01 hoặc 01/01" : null,
+            form.doi_ma_tai_lieu ? requireValue(form.ma_tai_lieu_moi, "mã hồ sơ mới") : null,
+          ].filter(Boolean)
+          if (editConErrors.length > 0) return editConErrors[0] as string
+        }
       } else {
         // TH3: soát xét tài liệu — validate single-row fields
         const reviewErrors = [
@@ -1315,13 +1341,20 @@ export default function IsoDocumentDetailPage() {
     }
 
     const draftErrors = isConForm
-      ? [
-          requireValue(selectedParentDocId, "tài liệu"),
-          requireValue(form.ma_tai_lieu_cha, "mã tài liệu"),
-          requireValue(form.loai_tai_lieu_cha, "loại tài liệu"),
-          requireValue(form.so_hieu_cha, "số hiệu tài liệu"),
-          childDraftRows.length === 0 ? "Vui lòng thêm ít nhất một hồ sơ" : null,
-        ]
+      ? isNew
+        ? [
+            requireValue(selectedParentDocId, "tài liệu"),
+            requireValue(form.ma_tai_lieu_cha, "mã tài liệu"),
+            requireValue(form.loai_tai_lieu_cha, "loại tài liệu"),
+            requireValue(form.so_hieu_cha, "số hiệu tài liệu"),
+            childDraftRows.length === 0 ? "Vui lòng thêm ít nhất một hồ sơ" : null,
+          ]
+        : [
+            requireValue(selectedParentDocId, "tài liệu"),
+            requireValue(form.ten_tai_lieu, "tên hồ sơ"),
+            requireValue(form.lan_ban_hanh, "lần ban hành"),
+            !isValidRevisionText(form.lan_ban_hanh) ? "Lần ban hành của hồ sơ phải có dạng 2 chữ số hoặc NN/NN, ví dụ 00 hoặc 01/01" : null,
+          ]
       : form.khong_co_ma
         ? []
         : [
@@ -1354,8 +1387,8 @@ export default function IsoDocumentDetailPage() {
         lan_ban_hanh: normalizeRevisionText(form.lan_ban_hanh),
         soan_thao: form.soan_thao || null,
         soan_thao_user_id: form.soan_thao_user_id || null,
-        xem_xet: form.xem_xet || null,
-        xem_xet_user_id: form.xem_xet_user_id || null,
+        xem_xet: form.cap_tl === "Cấp 2" ? null : (form.xem_xet || null),
+        xem_xet_user_id: form.cap_tl === "Cấp 2" ? null : (form.xem_xet_user_id || null),
         phe_duyet: form.phe_duyet || null,
         phe_duyet_user_id: form.phe_duyet_user_id || null,
         ghi_chu: form.ghi_chu || null,
@@ -1618,13 +1651,51 @@ export default function IsoDocumentDetailPage() {
         showToast(true, "Đã tạo tài liệu")
         router.replace(`/dashboard/iso/documents/${data.id}`)
       } else {
+        // Không ghi đè created_by khi cập nhật để giữ nguyên người tạo và không làm tách lô hồ sơ con.
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { created_by: _ignoreCreatedBy, ...updatePayload } = payload
         const { error } = await supabase
           .from("iso_documents")
-          .update(payload)
+          .update(updatePayload)
           .eq("id", docId)
           .eq("factory_id", factoryId)
         if (error) { setSaveError(error.message); return }
         await saveStandards(docId)
+
+        // Đồng bộ các trường cấp bộ/lô sang toàn bộ hồ sơ đi kèm (cả TH3 cha+con lẫn TH4 lô con)
+        // để tránh lệch nhân sự ký (lỗi 403) hoặc tách rời lô khi sửa.
+        if (childDocs.length > 0) {
+          const sharedBatchPayload: Record<string, unknown> = {
+            cap_tl: updatePayload.cap_tl,
+            soan_thao: updatePayload.soan_thao,
+            soan_thao_user_id: updatePayload.soan_thao_user_id,
+            xem_xet: updatePayload.xem_xet,
+            xem_xet_user_id: updatePayload.xem_xet_user_id,
+            phe_duyet: updatePayload.phe_duyet,
+            phe_duyet_user_id: updatePayload.phe_duyet_user_id,
+            ...(form.chon_quy_trinh === "Soát xét"
+              ? {
+                  ly_do_soat_xet: updatePayload.ly_do_soat_xet,
+                  noi_dung_soat_xet: updatePayload.noi_dung_soat_xet,
+                  file_soat_xet_url: updatePayload.file_soat_xet_url,
+                  file_phieu_yeu_cau_thay_doi_url: updatePayload.file_phieu_yeu_cau_thay_doi_url,
+                  file_de_nghi_soat_xet_url: updatePayload.file_de_nghi_soat_xet_url,
+                }
+              : {}),
+          }
+          const siblingIds = childDocs.map((c) => c.id)
+          const { error: batchSyncError } = await supabase
+            .from("iso_documents")
+            .update(sharedBatchPayload)
+            .in("id", siblingIds)
+            .eq("factory_id", factoryId)
+          if (batchSyncError) {
+            setSaveError("Đã lưu tài liệu chính nhưng chưa đồng bộ được các hồ sơ đi kèm: " + batchSyncError.message)
+            return
+          }
+          await Promise.all(siblingIds.map((id) => saveStandards(id)))
+        }
+
         const createdReviewChildIds = await saveChildReviewRecords(docId)
         if (createdReviewChildIds === null) return
         const createdIds = await saveChildDraftRecords(docId)
@@ -1691,6 +1762,7 @@ export default function IsoDocumentDetailPage() {
     if (!factoryId || !user || !doc) return
     const now = new Date().toISOString()
     let invalidatedIds: string[] = []
+    let invalidatedEntries: Array<{ id: string; code: string }> = []
     const childDocIds = childDocs.map((child) => child.id).filter(Boolean)
     const collectReviewCodesToInvalidate = () => {
       const docsToApprove = [doc, ...childDocs].filter((item): item is IsoDocument => !!item)
@@ -1871,10 +1943,10 @@ export default function IsoDocumentDetailPage() {
             return
           }
           const reviewCodeSet = new Set(reviewCodesToInvalidate)
-          invalidatedIds = ((toInvalidate || []) as Array<{ id: string; ma_tai_lieu: string | null }>)
-            .filter((item) => reviewCodeSet.has(normalizeDocumentCode(item.ma_tai_lieu)))
-            .map((item) => item.id)
-            .filter((id) => !approvingIds.includes(id))
+          invalidatedEntries = ((toInvalidate || []) as Array<{ id: string; ma_tai_lieu: string | null }>)
+            .filter((item) => reviewCodeSet.has(normalizeDocumentCode(item.ma_tai_lieu)) && !approvingIds.includes(item.id))
+            .map((item) => ({ id: item.id, code: normalizeDocumentCode(item.ma_tai_lieu) }))
+          invalidatedIds = invalidatedEntries.map((entry) => entry.id)
         }
         if (invalidatedIds.length > 0) {
           const { error: invalidateError } = await supabase
@@ -1949,12 +2021,18 @@ export default function IsoDocumentDetailPage() {
             body: JSON.stringify({ docId: cid, factoryId }),
           }).catch(() => {})
         }
-        // Trigger notify-obsolete cho các bản đã hết hiệu lực (soát xét)
-        for (const obsoleteId of invalidatedIds) {
+        // Trigger notify-obsolete cho các bản đã hết hiệu lực (soát xét) — trỏ đúng bản mới tương ứng từng mã
+        const approvedBatchDocs = [doc, ...childDocs]
+        for (const entry of invalidatedEntries) {
+          const matchedNewDoc = approvedBatchDocs.find((item) => {
+            const oldCode = normalizeDocumentCode(item.ma_tai_lieu_cu || item.ma_tai_lieu)
+            const curCode = normalizeDocumentCode(item.ma_tai_lieu)
+            return oldCode === entry.code || curCode === entry.code
+          })
           void authFetch("/api/iso/distribute/notify-obsolete", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ obsoleteDocId: obsoleteId, newDocId: docId, factoryId }),
+            body: JSON.stringify({ obsoleteDocId: entry.id, newDocId: matchedNewDoc?.id || docId, factoryId }),
           }).catch(() => {})
         }
 
@@ -2536,8 +2614,8 @@ export default function IsoDocumentDetailPage() {
   }
 
   const resolvedMainDocumentCode = () => {
-    if (form.chon_quy_trinh === "Soát xét" && form.phan_loai_tl !== "con") {
-      return formatDocumentCode(form.doi_ma_tai_lieu ? (form.ma_tai_lieu_moi || form.ma_tai_lieu) : form.ma_tai_lieu)
+    if (form.chon_quy_trinh === "Soát xét" && (form.phan_loai_tl !== "con" || !isNew)) {
+      return formatDocumentCode(form.doi_ma_tai_lieu ? (form.ma_tai_lieu_moi || form.ma_tai_lieu) : (form.ma_tai_lieu_cu || form.ma_tai_lieu))
     }
     return formatDocumentCode(form.ma_tai_lieu)
   }
@@ -2577,9 +2655,8 @@ export default function IsoDocumentDetailPage() {
       const inferred = parseDocNameFromFileName(file.name)
       setChildReviewRows((rows) => rows.map((row) => {
         if (row.id !== rowId) return row
-        const tenMoi = (!row.ten_tai_lieu_moi && inferred.ten_tai_lieu)
-          ? inferred.ten_tai_lieu
-          : row.ten_tai_lieu_moi
+        // Soát xét: override tên hồ sơ mới từ tên file nếu parse được (đồng bộ TH3 trong rule 17)
+        const tenMoi = inferred.ten_tai_lieu || row.ten_tai_lieu_moi
         return { ...row, file_url: urlData.publicUrl, file_name: file.name, ten_tai_lieu_moi: tenMoi }
       }))
       if (hasVietnameseOrNonAsciiName(file.name)) showToast(false, `Đã chuẩn hoá tên file: ${safeName}`)
@@ -2665,19 +2742,35 @@ export default function IsoDocumentDetailPage() {
       }
       setDoc((prev) => prev ? { ...prev, file_goc_url: uploadedFileUrl, file_signed_pdf_url: null, file_signed_office_url: null } : prev)
     }
-    const result = await fetchSecureUrl(`/api/iso/documents/${docId}/file-url?variant=main`)
+    // Nếu tài liệu đang mở không phải PDF (vd TH3 cha là DOCX/XLSX còn con là PDF),
+    // mở màn cài đặt vị trí bằng hồ sơ con PDF đầu tiên trong bộ.
+    let setupTarget: Pick<IsoDocument, "id" | "ma_tai_lieu" | "ten_tai_lieu" | "loai_tai_lieu" | "phan_loai_tl"> = doc || {
+      id: docId,
+      ma_tai_lieu: form.ma_tai_lieu,
+      ten_tai_lieu: form.ten_tai_lieu,
+      loai_tai_lieu: form.loai_tai_lieu,
+      phan_loai_tl: form.phan_loai_tl,
+    }
+    const currentMainUrl = uploadedFileUrl || doc?.file_signed_pdf_url || doc?.file_goc_url
+    if (!isPdfUrl(currentMainUrl)) {
+      const firstPdfChild = childDocs.find((c) => isPdfUrl(c.file_goc_url || c.file_signed_pdf_url))
+      if (firstPdfChild) {
+        setupTarget = firstPdfChild
+      }
+    }
+    const result = await fetchSecureUrl(`/api/iso/documents/${setupTarget.id}/file-url?variant=main`)
     if (!result.ok) {
       setSaveError(result.error)
       return
     }
-    // M\u1eabu v\u1ecb tr\u00ed c\u1ee7a t\u00e0i li\u1ec7u cha l\u01b0u theo M\u00c3 t\u00e0i li\u1ec7u (vd QLCL-QT01), kh\u00f4ng theo lo\u1ea1i (QT) \u2014
-    // kho\u00e1 theo lo\u1ea1i d\u00f9ng chung cho m\u1ecdi quy tr\u00ecnh c\u1ee7a nh\u00e0 m\u00e1y (l\u1ed7i 2026-12-06). Lo\u1ea1i ch\u1ec9 l\u00e0
-    // kho\u00e1 d\u1ef1 ph\u00f2ng \u0111\u1ec3 n\u1ea1p m\u1eabu c\u0169.
-    const typeLoai = doc?.loai_tai_lieu || form.loai_tai_lieu || ""
-    const loai = doc?.ma_tai_lieu || typeLoai
-    const label = doc?.ma_tai_lieu ? `${doc.ma_tai_lieu} \u00b7 ${doc.ten_tai_lieu || ""}` : (doc?.ten_tai_lieu || loai)
-    const fallbackParam = typeLoai && typeLoai !== loai ? `&fallbackLoai=${encodeURIComponent(typeLoai)}` : ""
-    const url = `/dashboard/ky/mau-vi-tri?modun=iso&docId=${docId}&loaiTaiLieu=${encodeURIComponent(loai)}${fallbackParam}&pdfUrl=${encodeURIComponent(result.url)}&docLabel=${encodeURIComponent(label)}&returnTo=${encodeURIComponent(`/dashboard/iso/documents/${docId}`)}`
+    // Mẫu vị trí lưu theo MÃ tài liệu (iso:loai:<MA>), không theo loại chung (QT/F).
+    const typeLoai = setupTarget.loai_tai_lieu || form.loai_tai_lieu || ""
+    const loai = setupTarget.ma_tai_lieu || typeLoai
+    const label = setupTarget.ma_tai_lieu ? `${setupTarget.ma_tai_lieu} · ${setupTarget.ten_tai_lieu || ""}` : (setupTarget.ten_tai_lieu || loai)
+    const isTargetExempt = setupTarget.phan_loai_tl === "con" || ["F", "HD", "PL"].includes(typeLoai.toUpperCase())
+    const skipFallback = isTargetExempt && loai.includes("-")
+    const fallbackParam = !skipFallback && typeLoai && typeLoai !== loai ? `&fallbackLoai=${encodeURIComponent(typeLoai)}` : ""
+    const url = `/dashboard/ky/mau-vi-tri?modun=iso&docId=${setupTarget.id}&loaiTaiLieu=${encodeURIComponent(loai)}${fallbackParam}&pdfUrl=${encodeURIComponent(result.url)}&docLabel=${encodeURIComponent(label)}&returnTo=${encodeURIComponent(`/dashboard/iso/documents/${docId}`)}`
     router.push(url)
   }
 
@@ -3363,6 +3456,36 @@ export default function IsoDocumentDetailPage() {
                 <p className="mt-1 text-[11px] text-slate-400">Chọn tài liệu để lọc danh sách hồ sơ bên dưới.</p>
               </div>
             )}
+            {/* Chỉnh sửa trực tiếp hồ sơ con đã lưu (!isNew && isCon) */}
+            {!isNew && isCon && (
+              <>
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1.5">Mã hồ sơ cũ</label>
+                  <input type="text" value={form.ma_tai_lieu_cu || form.ma_tai_lieu} readOnly className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none bg-slate-50 text-slate-600 font-mono" />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1.5">Lần sửa đổi <span className="text-red-500">*</span></label>
+                  <input type="text" value={form.lan_ban_hanh} onChange={(e) => setForm((f) => ({ ...f, lan_ban_hanh: e.target.value }))} disabled={!isEditable} placeholder="VD: 01 hoặc 01/01" className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 disabled:bg-slate-50 font-mono" />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1.5">Thay đổi mã hồ sơ</label>
+                  <select value={form.doi_ma_tai_lieu ? "co" : "khong"} onChange={(e) => setForm((f) => ({ ...f, doi_ma_tai_lieu: e.target.value === "co", ma_tai_lieu_moi: e.target.value === "co" ? f.ma_tai_lieu_moi : "" }))} disabled={!isEditable} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 disabled:bg-slate-50">
+                    <option value="khong">Không</option>
+                    <option value="co">Có</option>
+                  </select>
+                </div>
+                {form.doi_ma_tai_lieu && (
+                  <div>
+                    <label className="text-xs font-bold text-slate-600 block mb-1.5">Mã hồ sơ mới <span className="text-red-500">*</span></label>
+                    <input type="text" value={form.ma_tai_lieu_moi} onChange={(e) => setForm((f) => ({ ...f, ma_tai_lieu_moi: e.target.value.toUpperCase() }))} disabled={!isEditable} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 disabled:bg-slate-50 font-mono" />
+                  </div>
+                )}
+                <div className="sm:col-span-2">
+                  <label className="text-xs font-bold text-slate-600 block mb-1.5">Tên hồ sơ mới <span className="text-red-500">*</span></label>
+                  <input type="text" value={form.ten_tai_lieu} onChange={(e) => setForm((f) => ({ ...f, ten_tai_lieu: e.target.value }))} disabled={!isEditable} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 disabled:bg-slate-50" />
+                </div>
+              </>
+            )}
             {/* TH3 only: single mã tài liệu dropdown + tên cũ + lần sửa đổi + đổi mã */}
             {!isCon && (
               <>
@@ -3419,12 +3542,29 @@ export default function IsoDocumentDetailPage() {
           </>
         )}
 
-        {/* Lần ban hành — chỉ cho TH1 (cha soạn thảo); TH2/TH4 dùng per-row; TH3 đã có trong !isCon block */}
+        {/* Lần ban hành — chỉ cho TH1 (cha soạn thảo); TH2 mới dùng per-row; TH3 đã có trong !isCon block */}
         {!isReviewForm && !isCon && (
           <div>
           <label className="text-xs font-bold text-slate-600 block mb-1.5">Lần ban hành <span className="text-red-500">*</span></label>
           <input type="text" value={form.lan_ban_hanh} onChange={(e) => setForm((f) => ({ ...f, lan_ban_hanh: e.target.value }))} disabled={!isEditable} placeholder="VD: 00 hoặc 01/01" className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 disabled:bg-slate-50 font-mono" />
           </div>
+        )}
+
+        {!isReviewForm && isCon && !isNew && (
+          <>
+            <div>
+              <label className="text-xs font-bold text-slate-600 block mb-1.5">Mã hồ sơ</label>
+              <input type="text" value={form.ma_tai_lieu} readOnly className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none bg-slate-50 text-slate-600 font-mono" />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-600 block mb-1.5">Lần ban hành <span className="text-red-500">*</span></label>
+              <input type="text" value={form.lan_ban_hanh} onChange={(e) => setForm((f) => ({ ...f, lan_ban_hanh: e.target.value }))} disabled={!isEditable} placeholder="VD: 00 hoặc 01/01" className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 disabled:bg-slate-50 font-mono" />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="text-xs font-bold text-slate-600 block mb-1.5">{titleLabel} <span className="text-red-500">*</span></label>
+              <input type="text" value={form.ten_tai_lieu} onChange={(e) => setForm((f) => ({ ...f, ten_tai_lieu: e.target.value }))} disabled={!isEditable} placeholder={`Nhập ${titleLabel.toLowerCase()}...`} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-brand-500 disabled:bg-slate-50" />
+            </div>
+          </>
         )}
 
         {!isReviewForm && !isCon && (
@@ -4496,6 +4636,72 @@ export default function IsoDocumentDetailPage() {
             )}
             {/* Hướng dẫn tag cho TH2 (soạn thảo hồ sơ con mới) */}
             {isNew && form.phan_loai_tl === "con" && form.chon_quy_trinh !== "Soát xét" && renderOfficeTagGuide()}
+
+            {/* Các hồ sơ trong lô soát xét — hiển thị trên trang hồ sơ con soát xét đã lưu */}
+            {!isNew && isCon && form.chon_quy_trinh === "Soát xét" && doc && childDocs.length > 0 && (
+              <div className="bg-white rounded-xl border border-brand-200 shadow-sm p-4">
+                <p className="text-sm font-extrabold text-brand-800 mb-2">Các hồ sơ trong lô soát xét</p>
+                <div className="space-y-2">
+                  {[doc, ...childDocs].map((sib) => {
+                    const sibUrl = sib.file_signed_pdf_url || sib.file_signed_office_url || sib.file_goc_url
+                    const canOpenSib = canOpenIsoFile(sib.trang_thai, user, sib, userId)
+                    const isSelf = sib.id === docId
+                    const statusColor = (TRANG_THAI_COLOR as Record<string, string>)[sib.trang_thai] || "bg-slate-100 text-slate-600"
+                    return (
+                      <div key={sib.id} className={`rounded-lg border px-3 py-2 space-y-1.5 ${isSelf ? "border-brand-300 bg-brand-50/70" : "border-slate-100 bg-slate-50"}`}>
+                        <div className="flex items-center gap-2">
+                          <FileText size={14} className="shrink-0 text-brand-600" />
+                          <div className="min-w-0 flex-1">
+                            {isSelf ? (
+                              <p className="truncate font-mono text-[11px] font-bold text-slate-800">{sib.ma_tai_lieu}</p>
+                            ) : (
+                              <Link href={`/dashboard/iso/documents/${sib.id}`} className="truncate block font-mono text-[11px] font-bold text-brand-700 hover:underline">
+                                {sib.ma_tai_lieu}
+                              </Link>
+                            )}
+                            <p className="truncate text-[11px] text-slate-500">{sib.ten_tai_lieu}</p>
+                          </div>
+                          <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${statusColor}`}>
+                            {(TRANG_THAI_LABEL as Record<string, string>)[sib.trang_thai] || sib.trang_thai}
+                          </span>
+                          {sibUrl && !canOpenSib && <ExpiredFileNotice />}
+                          {sibUrl && canOpenSib && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void openSecureFile(`/api/iso/documents/${sib.id}/file-url?variant=main`)}
+                                className="shrink-0 rounded-lg p-1 text-brand-700 hover:bg-brand-100"
+                                title="Xem file"
+                              >
+                                <Eye size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void openSecureFile(`/api/iso/documents/${sib.id}/file-url?variant=main&download=1`)}
+                                className="shrink-0 rounded-lg p-1 text-slate-700 hover:bg-slate-200"
+                                title="Tải file"
+                              >
+                                <Download size={13} />
+                              </button>
+                            </>
+                          )}
+                          {isEditable && (
+                            <button
+                              type="button"
+                              onClick={() => isSelf ? fileInputRef.current?.click() : openChildFilePicker(sib.id)}
+                              disabled={fileUploading}
+                              className="shrink-0 rounded-lg border border-dashed border-brand-300 px-2 py-1 text-[10px] font-bold text-brand-700 hover:border-brand-500 hover:bg-brand-50 disabled:opacity-50"
+                            >
+                              Thay file
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Các hồ sơ trong bộ — hiển thị trên trang hồ sơ con đã lưu */}
             {!isNew && isCon && form.chon_quy_trinh !== "Soát xét" && siblingDocs.length > 0 && (

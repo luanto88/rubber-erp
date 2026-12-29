@@ -178,19 +178,28 @@ export default function IsoMyTasksPage() {
     return code.replace(suffix, "") || "quy trình cha"
   }
 
-  const taskGroups = tasks.filter(isMyPendingDoc).reduce<IsoTaskGroup[]>((groups, item) => {
-    const groupKey = item.parent_doc_id || item.id
-    const existing = groups.find((group) => (group.doc.parent_doc_id || group.doc.id) === groupKey || group.doc.id === groupKey)
+  const pendingTasks = tasks.filter(isMyPendingDoc)
+  const pendingParentIds = new Set(pendingTasks.filter((t) => !t.parent_doc_id).map((t) => t.id))
+  const taskGroupsMap = new Map<string, IsoTaskGroup>()
+  for (const item of pendingTasks) {
     const isChild = !!item.parent_doc_id || item.phan_loai_tl === "con"
+    // Nếu tài liệu cha nằm trong danh sách chờ xử lý thì gom con theo cha;
+    // nếu là lô hồ sơ con độc lập (cha không có trong pendingTasks) thì gom đúng theo khóa lô như trang chi tiết.
+    const groupKey = item.parent_doc_id
+      ? (pendingParentIds.has(item.parent_doc_id)
+          ? `parent:${item.parent_doc_id}`
+          : `batch:${item.parent_doc_id}|${item.trang_thai}|${item.soan_thao_user_id || ""}|${item.xem_xet_user_id || ""}|${item.phe_duyet_user_id || ""}|${item.created_by || ""}`)
+      : `parent:${item.id}`
+    const existing = taskGroupsMap.get(groupKey)
     if (!existing) {
-      groups.push({ doc: item, total: 1, childCount: isChild ? 1 : 0 })
-      return groups
+      taskGroupsMap.set(groupKey, { doc: item, total: 1, childCount: isChild ? 1 : 0 })
+      continue
     }
     existing.total += 1
     if (isChild) existing.childCount += 1
     if (!item.parent_doc_id && existing.doc.parent_doc_id) existing.doc = item
-    return groups
-  }, [])
+  }
+  const taskGroups = Array.from(taskGroupsMap.values())
 
   return (
     <IsoShell>

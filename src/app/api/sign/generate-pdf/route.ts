@@ -1592,6 +1592,15 @@ export async function POST(req: NextRequest) {
 
             for (const { signerUserId, placement } of allPlacements) {
               if (!signerUserId || !placement) continue
+              // Hồ sơ chỉ đóng QR/footer (không vẽ chữ ký/tên/chức vụ/bản sao) ⇒ bỏ qua, không báo thiếu ảnh chữ ký giả.
+              if (
+                placement.showSignature === false &&
+                placement.showSignerName === false &&
+                placement.showChucVu !== true &&
+                !placement.extraPlacements?.length
+              ) {
+                continue
+              }
               const pageIndex = placement.page - 1
               if (pageIndex < 0 || pageIndex >= originalPages.getPageCount()) {
                 pageOutOfRangeFor.push(signerUserId)
@@ -1833,6 +1842,15 @@ export async function POST(req: NextRequest) {
 
       for (const { signerUserId, placement } of allPlacements) {
         if (!signerUserId || !placement) continue
+        // Hồ sơ chỉ đóng QR/footer (không vẽ chữ ký/tên/chức vụ/bản sao) ⇒ bỏ qua, không báo thiếu ảnh chữ ký giả.
+        if (
+          placement.showSignature === false &&
+          placement.showSignerName === false &&
+          placement.showChucVu !== true &&
+          !placement.extraPlacements?.length
+        ) {
+          continue
+        }
         const pageIndex = placement.page - 1
         if (pageIndex < 0 || pageIndex >= originalPages.getPageCount()) {
           pageOutOfRangeFor.push(signerUserId)

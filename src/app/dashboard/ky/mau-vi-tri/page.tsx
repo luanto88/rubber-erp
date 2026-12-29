@@ -74,6 +74,8 @@ import { ResizeHandleIcon } from "@/app/dashboard/_components/resize-handle-icon
 import { ModalShell } from "@/app/dashboard/_components/modal-shell"
 import { ensurePdfjsWorker } from "@/app/dashboard/_components/doc-ui/pdfjs-worker"
 
+const isPdfUrlStr = (u?: string | null) => !!u && /\.pdf$/i.test(u.split("?")[0])
+
 // ── Vai trò gốc — cấu hình cho module "documents" (Văn bản) và "iso" (ISO). Vai trò khác free-text,
 // người dùng có thể "Nhân bản" (duplicate) bất kỳ vai trò đã đặt nào để tạo thêm vị trí
 // (vd nhiều bước ký phòng ban khác nhau) — mirror đúng cơ chế mockup, không hardcode
@@ -646,6 +648,9 @@ export default function SignTemplateEditorPage() {
     loai_tai_lieu: string | null
     cap_tl: string | null
     phan_loai_tl: string | null
+    parent_doc_id?: string | null
+    trang_thai?: string | null
+    created_by?: string | null
     soan_thao_user_id: string | null
     xem_xet_user_id: string | null
     phe_duyet_user_id: string | null
@@ -1055,12 +1060,17 @@ export default function SignTemplateEditorPage() {
         const keyToLoad = isIso ? formatIsoTemplateKey(activeLoai) : activeLoai
         const childObj = isIso && isoChildDocs.length > 0 ? isoChildDocs.find((c) => c.id === activeDocId) : null
         // Tài liệu cha lưu theo mã (iso:loai:QLCL-QT01); mẫu cũ theo loại (iso:loai:QT) chỉ là dự phòng.
+        // Với thẻ con/biểu mẫu đã có mã riêng (chứa "-"), không fallback sang iso:loai:F để tránh nạp nhầm mẫu khác.
+        const activeCodeClean = activeLoai.replace(/^iso:(?:loai|code):/i, "")
+        const skipFallback = isIso && !formInstanceId && isExemptIsoDoc && activeCodeClean.includes("-")
         const parentFallback = isIso && activeDocId === docId
           ? (paramFallbackLoai || isoDocData?.loai_tai_lieu || "")
           : ""
-        const fallbackLoai = childObj?.loai_tai_lieu
-          ? formatIsoTemplateKey(childObj.loai_tai_lieu)
-          : parentFallback ? formatIsoTemplateKey(parentFallback) : undefined
+        const fallbackLoai = skipFallback
+          ? undefined
+          : childObj?.loai_tai_lieu
+            ? formatIsoTemplateKey(childObj.loai_tai_lieu)
+            : parentFallback ? formatIsoTemplateKey(parentFallback) : undefined
         const fallbackQuery = fallbackLoai && fallbackLoai !== keyToLoad ? `&fallbackLoai=${encodeURIComponent(fallbackLoai)}` : ""
         const res = await fetch(
           `/api/signing/templates?factoryId=${factoryId}&loaiTaiLieu=${encodeURIComponent(keyToLoad)}${isIso ? "&modun=iso" : ""}${fallbackQuery}`,
@@ -1309,7 +1319,7 @@ export default function SignTemplateEditorPage() {
           if (!docId) return
           const { data, error: fetchErr } = await supabase
             .from("iso_documents")
-            .select("id, ma_tai_lieu, ten_tai_lieu, loai_tai_lieu, cap_tl, phan_loai_tl, soan_thao_user_id, xem_xet_user_id, phe_duyet_user_id, soan_thao, xem_xet, phe_duyet, file_signed_pdf_url, file_goc_url")
+            .select("id, ma_tai_lieu, ten_tai_lieu, loai_tai_lieu, cap_tl, phan_loai_tl, parent_doc_id, trang_thai, created_by, soan_thao_user_id, xem_xet_user_id, phe_duyet_user_id, soan_thao, xem_xet, phe_duyet, file_signed_pdf_url, file_goc_url")
             .eq("id", docId)
             .eq("factory_id", factoryId)
             .single()
@@ -1322,7 +1332,7 @@ export default function SignTemplateEditorPage() {
           setIsoDocData(data)
           if (!activePdfUrl) {
             const pdfToLoad = data.file_signed_pdf_url || data.file_goc_url || ""
-            if (pdfToLoad && pdfToLoad.split("?")[0].toLowerCase().endsWith(".pdf")) {
+            if (isPdfUrlStr(pdfToLoad)) {
               const fileRes = await fetchSecureUrl(`/api/iso/documents/${docId}/file-url?variant=main`)
               if (!cancelled && fileRes.ok) {
                 setActivePdfUrl(fileRes.url)
@@ -1333,79 +1343,120 @@ export default function SignTemplateEditorPage() {
           const defaultLabel = data.ma_tai_lieu ? `${data.ma_tai_lieu} · ${data.ten_tai_lieu || ""}` : (data.ten_tai_lieu || data.loai_tai_lieu || "")
           if (defaultLabel) setActiveDocLabel((prev) => prev || defaultLabel)
 
-          // Nạp các hồ sơ con nếu đây là tài liệu cha
-          if (data.phan_loai_tl !== "con") {
-            const { data: children } = await supabase
+          // Nạp các tài liệu PDF đi kèm trong bộ:
+          // - Tài liệu cha: nạp toàn bộ hồ sơ con thuộc parent_doc_id = docId
+          // - Hồ sơ con (lô soát xét / soạn thảo độc lập): nạp các hồ sơ anh em cùng lô
+          const isMainChild = data.phan_loai_tl === "con" || (data.loai_tai_lieu || "").toUpperCase() === "F"
+          let relatedRows: Array<{
+            id: string
+            ma_tai_lieu: string | null
+            ten_tai_lieu: string | null
+            loai_tai_lieu: string | null
+            phan_loai_tl: string | null
+            file_signed_pdf_url: string | null
+            file_goc_url: string | null
+          }> = []
+
+          if (!isMainChild) {
+            let childrenQuery = supabase
               .from("iso_documents")
               .select("id, ma_tai_lieu, ten_tai_lieu, loai_tai_lieu, phan_loai_tl, file_signed_pdf_url, file_goc_url")
               .eq("factory_id", factoryId)
               .eq("parent_doc_id", docId)
               .order("ma_tai_lieu")
-            if (!cancelled && children) {
-              const validChildren = children
-                .filter((c) => !!(c.file_signed_pdf_url || c.file_goc_url))
-                .map((c) => ({
-                  id: c.id,
-                  ma_tai_lieu: c.ma_tai_lieu,
-                  ten_tai_lieu: c.ten_tai_lieu,
-                  loai_tai_lieu: c.loai_tai_lieu,
-                  url: (c.file_signed_pdf_url || c.file_goc_url) as string,
-                }))
-              setIsoChildDocs(validChildren)
+            if (data.trang_thai === "co_hieu_luc") {
+              childrenQuery = childrenQuery.eq("trang_thai", "co_hieu_luc")
             }
-
-            // Trạng thái mẫu của cả bộ tài liệu — đọc PHIÊN BẢN MỚI NHẤT mỗi khoá (trước đây chỉ kiểm
-            // "có dòng nào", nên phiên bản mới nhất bị ghi rỗng vẫn báo "Đã đặt").
-            const { data: tmplRows } = await supabase
-              .from("mau_vi_tri")
-              .select("loai_tai_lieu, phien_ban, khung")
+            const { data: children } = await childrenQuery
+            relatedRows = (children || []) as typeof relatedRows
+          } else if (data.parent_doc_id) {
+            let siblingsQuery = supabase
+              .from("iso_documents")
+              .select("id, ma_tai_lieu, ten_tai_lieu, loai_tai_lieu, phan_loai_tl, file_signed_pdf_url, file_goc_url")
               .eq("factory_id", factoryId)
-              .like("loai_tai_lieu", "iso:%")
-              .order("phien_ban", { ascending: false })
-            if (!cancelled) {
-              const latestByKey = new Map<string, { n: number; hasQr: boolean }>()
-              for (const t of (tmplRows || []) as Array<{ loai_tai_lieu: string; khung: unknown }>) {
-                if (!latestByKey.has(t.loai_tai_lieu)) {
-                  const khung = Array.isArray(t.khung) ? (t.khung as Array<{ vai_tro?: string; loai?: string }>) : []
-                  latestByKey.set(t.loai_tai_lieu, {
-                    n: khung.length,
-                    hasQr: khung.some((k) => k.vai_tro === "qr" || k.loai === "qr"),
-                  })
-                }
-              }
-              // Cùng thứ tự khoá mà màn ký hàng loạt dùng (mã trước, loại sau).
-              const statusOf = (item: { ma_tai_lieu: string | null; loai_tai_lieu: string | null }) => {
-                const keys = [
-                  item.ma_tai_lieu ? `iso:code:${item.ma_tai_lieu}` : "",
-                  item.ma_tai_lieu ? `iso:loai:${item.ma_tai_lieu}` : "",
-                  item.loai_tai_lieu ? `iso:loai:${item.loai_tai_lieu}` : "",
-                ].filter(Boolean)
-                for (const k of keys) {
-                  const st = latestByKey.get(k)
-                  if (st !== undefined) return st
-                }
-                return null
-              }
-              const statusMap: Record<string, "co_khung" | "rong"> = {}
-              const qrMap: Record<string, boolean> = {}
-              const mainStatus = statusOf(data)
-              if (mainStatus) {
-                statusMap[data.id] = mainStatus.n > 0 ? "co_khung" : "rong"
-                qrMap[data.id] = mainStatus.hasQr
-              }
-              if (children) {
-                children.forEach((c) => {
-                  const st = statusOf(c)
-                  if (st) {
-                    statusMap[c.id] = st.n > 0 ? "co_khung" : "rong"
-                    qrMap[c.id] = st.hasQr
-                  }
+              .eq("parent_doc_id", data.parent_doc_id)
+              .eq("trang_thai", data.trang_thai)
+              .neq("id", docId)
+              .order("ma_tai_lieu")
+            siblingsQuery = data.soan_thao_user_id
+              ? siblingsQuery.eq("soan_thao_user_id", data.soan_thao_user_id)
+              : siblingsQuery.is("soan_thao_user_id", null)
+            siblingsQuery = data.xem_xet_user_id
+              ? siblingsQuery.eq("xem_xet_user_id", data.xem_xet_user_id)
+              : siblingsQuery.is("xem_xet_user_id", null)
+            siblingsQuery = data.phe_duyet_user_id
+              ? siblingsQuery.eq("phe_duyet_user_id", data.phe_duyet_user_id)
+              : siblingsQuery.is("phe_duyet_user_id", null)
+            if (data.created_by) {
+              siblingsQuery = siblingsQuery.eq("created_by", data.created_by)
+            }
+            const { data: siblings } = await siblingsQuery
+            relatedRows = (siblings || []) as typeof relatedRows
+          }
+
+          const pdfRelatedRows = relatedRows.filter((c) => isPdfUrlStr(c.file_goc_url || c.file_signed_pdf_url))
+          if (!cancelled) {
+            const validChildren = pdfRelatedRows.map((c) => ({
+              id: c.id,
+              ma_tai_lieu: c.ma_tai_lieu,
+              ten_tai_lieu: c.ten_tai_lieu,
+              loai_tai_lieu: c.loai_tai_lieu,
+              url: (c.file_signed_pdf_url || c.file_goc_url) as string,
+            }))
+            setIsoChildDocs(validChildren)
+          }
+
+          // Trạng thái mẫu của cả bộ tài liệu — đọc PHIÊN BẢN MỚI NHẤT mỗi khoá cho CẢ 2 nhánh (cha+con và lô con).
+          const { data: tmplRows } = await supabase
+            .from("mau_vi_tri")
+            .select("loai_tai_lieu, phien_ban, khung")
+            .eq("factory_id", factoryId)
+            .like("loai_tai_lieu", "iso:%")
+            .order("phien_ban", { ascending: false })
+          if (!cancelled) {
+            const latestByKey = new Map<string, { n: number; hasQr: boolean }>()
+            for (const t of (tmplRows || []) as Array<{ loai_tai_lieu: string; khung: unknown }>) {
+              if (!latestByKey.has(t.loai_tai_lieu)) {
+                const khung = Array.isArray(t.khung) ? (t.khung as Array<{ vai_tro?: string; loai?: string }>) : []
+                latestByKey.set(t.loai_tai_lieu, {
+                  n: khung.length,
+                  hasQr: khung.some((k) => k.vai_tro === "qr" || k.loai === "qr"),
                 })
               }
-              // Gộp, không ghi đè trạng thái mà bộ nạp mẫu đã xác định cho thẻ đang mở.
-              setDocTemplateStatus((prev) => ({ ...statusMap, ...prev }))
-              setDocQrStatus((prev) => ({ ...qrMap, ...prev }))
             }
+            const isExemptItem = (item: { phan_loai_tl?: string | null; loai_tai_lieu?: string | null }) =>
+              item.phan_loai_tl === "con" || ["F", "HD", "PL"].includes((item.loai_tai_lieu || "").toUpperCase())
+            // Tài liệu ISO (!formInstanceId) chỉ tra khóa iso:loai:* — không để iso:code:* (của Thực hiện hồ sơ ISO) ghi đè.
+            const statusOf = (item: { ma_tai_lieu: string | null; loai_tai_lieu: string | null; phan_loai_tl?: string | null }) => {
+              const keys = isExemptItem(item)
+                ? [item.ma_tai_lieu ? `iso:loai:${item.ma_tai_lieu}` : ""].filter(Boolean)
+                : [
+                    item.ma_tai_lieu ? `iso:loai:${item.ma_tai_lieu}` : "",
+                    item.loai_tai_lieu ? `iso:loai:${item.loai_tai_lieu}` : "",
+                  ].filter(Boolean)
+              for (const k of keys) {
+                const st = latestByKey.get(k)
+                if (st !== undefined) return st
+              }
+              return null
+            }
+            const statusMap: Record<string, "co_khung" | "rong"> = {}
+            const qrMap: Record<string, boolean> = {}
+            const mainStatus = statusOf(data)
+            if (mainStatus) {
+              statusMap[data.id] = mainStatus.n > 0 ? "co_khung" : "rong"
+              qrMap[data.id] = mainStatus.hasQr
+            }
+            pdfRelatedRows.forEach((c) => {
+              const st = statusOf(c)
+              if (st) {
+                statusMap[c.id] = st.n > 0 ? "co_khung" : "rong"
+                qrMap[c.id] = st.hasQr
+              }
+            })
+            // Gộp, không ghi đè trạng thái mà bộ nạp mẫu đã xác định cho thẻ đang mở.
+            setDocTemplateStatus((prev) => ({ ...statusMap, ...prev }))
+            setDocQrStatus((prev) => ({ ...qrMap, ...prev }))
           }
 
           setDocFetchOk(true)
@@ -3084,7 +3135,11 @@ export default function SignTemplateEditorPage() {
               activeDocId === docId ? "bg-emerald-500 text-white font-bold shadow-xs" : "bg-white/10 text-white/80 hover:bg-white/20"
             }`}
           >
-            <span>📄 Quy trình chính ({isoDocData?.ma_tai_lieu || "Tài liệu"})</span>
+            <span>
+              {isoDocData && (isoDocData.phan_loai_tl === "con" || (isoDocData.loai_tai_lieu || "").toUpperCase() === "F")
+                ? `📑 Biểu mẫu: ${isoDocData.ma_tai_lieu || isoDocData.ten_tai_lieu || "Hồ sơ"}`
+                : `📄 Quy trình chính (${isoDocData?.ma_tai_lieu || "Tài liệu"})`}
+            </span>
             {activeDocId === docId ? renderActiveDocBadge(docId) : renderSetTabBadge(docId)}
           </button>
           {isoChildDocs.map((child, idx) => (

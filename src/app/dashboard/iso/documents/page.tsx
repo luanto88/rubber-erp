@@ -67,14 +67,19 @@ type DeleteBlockInfo = {
 export default function IsoDocumentsPage() {
   const router = useRouter()
 
-  const goToMauViTri = async (targetId: string, loaiTaiLieu: string) => {
+  const goToMauViTri = async (targetId: string, loaiTaiLieu: string, fallbackLoai?: string | null) => {
     const result = await fetchSecureUrl(`/api/iso/documents/${targetId}/file-url?variant=main`)
     if (!result.ok) {
       alert(result.error)
       return
     }
+    const isExempt = ["F", "HD", "PL"].includes((fallbackLoai || "").toUpperCase())
+    const skipFallback = isExempt && loaiTaiLieu.includes("-")
+    const fallbackParam = !skipFallback && fallbackLoai && fallbackLoai !== loaiTaiLieu
+      ? `&fallbackLoai=${encodeURIComponent(fallbackLoai)}`
+      : ""
     router.push(
-      `/dashboard/ky/mau-vi-tri?modun=iso&docId=${targetId}&loaiTaiLieu=${encodeURIComponent(loaiTaiLieu)}&pdfUrl=${encodeURIComponent(result.url)}&returnTo=${encodeURIComponent("/dashboard/iso/documents")}`,
+      `/dashboard/ky/mau-vi-tri?modun=iso&docId=${targetId}&loaiTaiLieu=${encodeURIComponent(loaiTaiLieu)}${fallbackParam}&pdfUrl=${encodeURIComponent(result.url)}&returnTo=${encodeURIComponent("/dashboard/iso/documents")}`,
     )
   }
 
@@ -776,7 +781,7 @@ export default function IsoDocumentsPage() {
                                   icon={FileSignature}
                                   label="Cài đặt mẫu vị trí ký"
                                   tone="brand"
-                                  onClick={() => void goToMauViTri(d.id, d.loai_tai_lieu || d.ma_tai_lieu || "")}
+                                  onClick={() => void goToMauViTri(d.id, d.ma_tai_lieu || d.loai_tai_lieu || "", d.loai_tai_lieu)}
                                 />
                               )}
                               {canDeleteDoc && (
