@@ -5,29 +5,28 @@ import { getFreshAuthSession } from "@/lib/auth"
 import { DocViewer } from "@/app/dashboard/_components/doc-ui/doc-viewer"
 import { loadDryerSheet, type DryerSheet } from "@/app/dashboard/product/confirm/dryer-sheet-actions"
 import { duyetStampOf, resolveApprovedPdf, type ApprovedPdfResult } from "@/lib/approval-snapshots/client"
-import { DRYER_DOC_CODE, type DryerSheetForm } from "@/lib/dryer/sheet-doc"
+import type { DryerLine } from "@/lib/dryer/config"
+import { DRYER_DOC_CODE, DRYER_SHEETS, type DryerSheetForm } from "@/lib/dryer/sheet-doc"
 
-export async function fetchDryerSheet(factoryId: string, ngay: string): Promise<DryerSheet | null> {
-  return loadDryerSheet((await getFreshAuthSession())?.access_token ?? null, factoryId, ngay)
+export async function fetchDryerSheet(factoryId: string, ngay: string, line: DryerLine): Promise<DryerSheet | null> {
+  return loadDryerSheet((await getFreshAuthSession())?.access_token ?? null, factoryId, ngay, line)
 }
 
 export const dryerSheetFileName = (form: DryerSheetForm, s: DryerSheet) =>
-  `${DRYER_DOC_CODE[form]} ngày ${s.ngaySx.split("-").reverse().join("-")}`
+  `${DRYER_DOC_CODE[DRYER_SHEETS[form].loai]}${form === "F13MN" ? " Mủ nước" : ""} ngày ${s.ngaySx.split("-").reverse().join("-")}`
 
 /** Mọi ca của ngày đã phê duyệt ⇒ bản cứng có dấu (chưa có thì lưu luôn); chưa ⇒ bản dựng sống ghi "BẢN CHƯA DUYỆT". */
 export function resolveDryerSheetPdf(factoryId: string, form: DryerSheetForm, s: DryerSheet): Promise<ApprovedPdfResult> {
   return resolveApprovedPdf({
     factoryId,
-    loai: form === "F05" ? "dryer_f05" : "dryer_f13",
+    loai: DRYER_SHEETS[form].kind,
     nguonId: s.ngaySx,
     fileName: `${dryerSheetFileName(form, s)}.pdf`,
     localEvents: [],
     build: async (events, verifyToken) => {
-      const { buildF05PdfBytes, buildF13PdfBytes } = await import("@/lib/dryer/sheet-pdf")
-      const approval = duyetStampOf(events)
-      return form === "F05"
-        ? buildF05PdfBytes({ ...s, approval }, verifyToken)
-        : buildF13PdfBytes({ ...s, approval }, verifyToken)
+      const { buildF05PdfBytes, buildF06PdfBytes, buildF13PdfBytes } = await import("@/lib/dryer/sheet-pdf")
+      const build = { F05: buildF05PdfBytes, F06: buildF06PdfBytes, F13: buildF13PdfBytes }[DRYER_SHEETS[form].loai]
+      return build({ ...s, approval: duyetStampOf(events) }, verifyToken)
     },
   })
 }

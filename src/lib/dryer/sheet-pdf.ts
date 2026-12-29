@@ -1,5 +1,5 @@
 /**
- * Phiếu lò sấy Mủ tạp: F05 "Theo dõi cán sấy" và F13 "Kiểm tra thiết bị đo", song ngữ Khmer – Việt. CHỈ chạy ở trình duyệt.
+ * Phiếu lò sấy: F05 (Mủ tạp) / F06 (Mủ nước) "Theo dõi cán sấy" và F13 "Kiểm tra thiết bị đo", song ngữ Khmer – Việt. CHỈ chạy ở trình duyệt.
  * jsPDF không ghép được chữ Khmer ⇒ vẽ từng trang bằng Canvas rồi ghép ảnh vào PDF (như F01 / F02).
  * 1 phiếu = 1 ngày sản xuất: 1 bảng, mỗi lần chốt ca là 1 khối có dải tên ca + tổng ca, cuối bảng là tổng ngày.
  * Dữ liệu lấy từ `dryer_shifts` (chụp lúc kết thúc ca), không tính lại.
@@ -7,7 +7,8 @@
 import QRCode from "qrcode"
 import { FACTORY_TIME_ZONE } from "@/lib/date-utils"
 import { appAbsoluteUrl, buildSnapshotVerifyUrl, drawApprovalStampCanvas, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
-import { DRYER_DOC_CODE, dryerSheetPath, type SheetNgan } from "./sheet-doc"
+import { DRYER_DOC_CODE, DRYER_SHEETS, dryerSheetPath, type DryerSheetForm, type SheetNgan } from "./sheet-doc"
+import { muongName, type F06Row } from "./trough"
 import { checkCount, COM_VUA, type DryerStop, type F05Row, type F13Row } from "./pacing"
 
 type SheetBase = {
@@ -17,6 +18,7 @@ type SheetBase = {
   ngaySx: string
   approval?: ApprovalStamp | null
 }
+type LineRow = F05Row & Partial<Pick<F06Row, "muong">>
 type SheetShift = { ca: string; lan: number; caTruong: string | null }
 export type F05Model = SheetBase & {
   shifts: (SheetShift & { f05: F05Row[] })[]
@@ -24,7 +26,20 @@ export type F05Model = SheetBase & {
   /** `lots[].key` + "-" + kiện ⇒ ngăn nguồn */
   ngans: Record<string, SheetNgan>
 }
-export type F13Model = SheetBase & { shifts: (SheetShift & { f13: F13Row[] })[]; mau: { fe: string; nonfe: string; sus: string }; mc2: [number, number]; mc5: [number, number] }
+export type F06Model = SheetBase & {
+  shifts: (SheetShift & { f05: LineRow[]; f13: F13Row[] })[]
+  mc3?: [number, number]
+  /** Bành / thùng mặc định của từng loại bành */
+  capByBale?: Record<string, number>
+}
+export type F13Model = SheetBase & {
+  shifts: (SheetShift & { f13: F13Row[] })[]
+  mau: { fe: string; nonfe: string; sus: string }
+  mc2: [number, number]
+  mc5: [number, number]
+  /** Mủ nước: chỉ đo ở máy cán số 3 */
+  mc3?: [number, number]
+}
 
 const SCALE = 3
 const FONT = `"Times New Roman", Times, "NotoSansKhmer", "Khmer OS", serif`
@@ -191,7 +206,7 @@ function table<R>(p: Painter, cols: Col<R>[], blocks: Block<R>[]) {
   }
 }
 
-async function heading(p: Painter, m: SheetBase, form: "F05" | "F13", km: string, vi: string): Promise<string> {
+async function heading(p: Painter, m: SheetBase, form: DryerSheetForm, km: string, vi: string): Promise<string> {
   const url = appAbsoluteUrl(dryerSheetPath(m.ngaySx, form))
   const qr = new Image()
   qr.src = await QRCode.toDataURL(url, { width: 300, margin: 1 })
@@ -232,7 +247,7 @@ function notes(p: Painter, lines: string[]) {
   for (const l of all) { p.text(l, MX, p.y, 10.5); p.y += 14 }
 }
 
-async function finish(p: Painter, m: SheetBase, form: "F05" | "F13", url: string, verifyToken?: string | null): Promise<Uint8Array> {
+async function finish(p: Painter, m: SheetBase, form: DryerSheetForm, url: string, verifyToken?: string | null): Promise<Uint8Array> {
   let link: { page: number; box: { x: number; y: number; w: number; h: number } } | null = null
   if (m.approval) {
     if (!p.fits(30)) p.newPage()
@@ -240,7 +255,7 @@ async function finish(p: Painter, m: SheetBase, form: "F05" | "F13", url: string
   }
   p.pages.forEach((c, i) => {
     p.ctx = c.getContext("2d")!
-    p.text(DRYER_DOC_CODE[form], MX, p.h - 28, 11)
+    p.text(DRYER_DOC_CODE[DRYER_SHEETS[form].loai], MX, p.h - 28, 11)
     p.text(`${i + 1}/${p.pages.length}`, p.w - MX, p.h - 28, 11, { align: "right" })
   })
   const { default: JsPDF } = await import("jspdf")
@@ -256,7 +271,7 @@ async function finish(p: Painter, m: SheetBase, form: "F05" | "F13", url: string
     doc.setPage(link.page)
     doc.link(link.box.x * k, link.box.y * k, link.box.w * k, link.box.h * k, { url: verifyToken ? buildSnapshotVerifyUrl(verifyToken) : url })
   }
-  doc.setProperties({ title: `${form} ${vnDate(m.ngaySx)}` })
+  doc.setProperties({ title: `${DRYER_SHEETS[form].loai} ${vnDate(m.ngaySx)}` })
   return new Uint8Array(doc.output("arraybuffer"))
 }
 
@@ -328,16 +343,87 @@ export async function buildF05PdfBytes(m: F05Model, verifyToken?: string | null)
   return finish(p, m, "F05", url, verifyToken)
 }
 
+const MU = ["", "Vừa", "Mềm", "Cháo", "Cứng"]
+/** "csrcv60|07cs/26" ⇒ "CV60" */
+const hangOf = (key: string) => key.split("|")[0].toUpperCase().replace(/^[CS]VR|^CSR/, "")
+const kgOf = (r: F05Row) => r.kg ?? r.banh * 35
+
+/** Mủ nước: mẫu 16 cột, thêm phần cán mương; thùng lẫn loại bành ghi "8×35 + 10×20" */
+export async function buildF06PdfBytes(m: F06Model, verifyToken?: string | null): Promise<Uint8Array> {
+  await ensureKhmerFont()
+  const p = new Painter(true)
+  const url = await heading(p, m, "F06", "តាមដានអនុវត្តការងារកិននឹងសម្ងួត", "THEO DÕI CÁN SẤY CSR L, 3L, 5, CV50, 60")
+  const all = m.shifts.flatMap((x) => x.f05)
+  const gates = m.shifts.flatMap((x) => x.f13)
+  const seen = (get: (g: F13Row) => string) => uniq(gates.map(get)) || "—"
+  infoRow(p, [
+    ["ថ្ងៃផលិត/ Ngày SX", vnDate(m.ngaySx)],
+    ["សីតុណ្ហភាព/ Nhiệt độ sấy", seen((g) => `${g.t1}–${g.t2}°`)],
+    ["រយៈពេលសម្ងួត/ Thời gian sấy", seen((g) => `${minutes(g.dryMs)}′`)],
+    ["ធុង/ Số thùng", vn(all.length)],
+    ["ដុំ/ Số bành", vn(sumBanh(all))],
+  ])
+  p.y += 2
+  const bale = (v: number) => String(v).replace(".", ",")
+  const loi = (n: number) => ({ t: `${n} lỗi`, color: RED, italic: true })
+  const band = (x: F06Model["shifts"][number]) => [
+    `${shiftName(x)} · ${hm(x.f05[0].ra)}–${hm(x.f05[x.f05.length - 1].ra)} · ធុង/ Số thùng: ${x.f05.length} · ដុំ/ Số bành: ${vn(sumBanh(x.f05))} · ${vn(Math.round(x.f05.reduce((n, r) => n + kgOf(r), 0)))} kg`,
+  ]
+  // 5 cột mương chỉ in đủ ở thùng đầu của mương, các thùng sau ghi dấu "
+  const again = new Set(m.shifts.flatMap((x) => x.f05.filter((r, i) => {
+    const a = r.muong, b = x.f05[i - 1]?.muong
+    return !!a && !!b && a.at === b.at && a.ho === b.ho && a.muong === b.muong
+  })))
+  const mg = (get: (g: NonNullable<LineRow["muong"]>) => Cell | string) => (r: LineRow): Cell => {
+    if (!r.muong) return { t: "—" }
+    const v = get(r.muong)
+    const c = typeof v === "string" ? { t: v } : v
+    return again.has(r) ? { ...c, t: "\"", full: c.t } : { ...c }
+  }
+  const banhCell = (r: LineRow): Cell => {
+    if ((r.bales?.length ?? 0) > 1) return { t: r.bales!.map((b) => `${b.banh}×${bale(b.loai)}`).join(" + ") + (r.banh < r.banhThung ? ` (${r.banh})` : ""), bold: true }
+    const std = m.capByBale?.[String(r.bales?.[0]?.loai ?? 35)]
+    return { t: r.banh < r.banhThung ? `${r.banh}/${r.banhThung}` : String(r.banh), italic: std != null && r.banhThung !== std }
+  }
+  table<LineRow>(p, [
+    { w: 42, km: "ម៉ោងកិន", vi: "Giờ cán", get: mg((g) => hm(g.at)) },
+    { w: 58, km: "លេខប្រឡាយ", vi: "Mương số", get: mg((g) => ({ t: muongName(g), bold: true })) },
+    { w: 48, km: "ស្ថានភាព កៅស៊ូកក", vi: "Tình trạng mủ đông", get: mg((g) => MU[g.mu]) },
+    { w: 48, km: "កម្រាស់ សន្លឹកកៅស៊ូ", vi: "Bề dày tờ mủ (mm)", get: mg((g) => ({ t: dec(g.mc3, 1), color: m.mc3 && (g.mc3 < m.mc3[0] || g.mc3 > m.mc3[1]) ? RED : undefined })) },
+    { w: 44, km: "ស្ថានភាព ជ័រជិញ្ច្រាំ", vi: "Tình trạng cốm", get: (r) => ({ t: COM[r.com ?? COM_VUA], italic: (r.com ?? COM_VUA) !== COM_VUA }) },
+    { w: 44, km: "រយៈពេល សម្រក់ទឹក", vi: "Thời gian để ráo", get: mg((g) => `${minutes(g.raoMs)}′`) },
+    { w: 36, km: "ឡាំងលេខ", vi: "Thùng số", get: (r) => String(r.so).padStart(2, "0") },
+    { w: 42, km: "ម៉ោង ចូលឡ", vi: "Giờ vào lò", get: (r) => hm(r.vao) },
+    { w: 42, km: "ម៉ោង ចេញឡ", vi: "Giờ ra lò", get: (r) => ({ t: hm(r.ra), italic: !!r.buGiay }) },
+    { w: 44, km: "ទម្ងន់", vi: "Khối lượng /vỉ mủ", get: (r) => dec(r.kgVi, 1) },
+    { w: 86, km: "ចំនួនដុំ/ធុង", vi: "SL bành/ thùng", get: banhCell },
+    { w: 46, km: "ថ្លឹងសាថ្មី", vi: "Cân lại bành mủ", get: (r) => ({ t: dec(r.canLai), color: r.canLech ? RED : undefined, italic: !r.canDienSan }) },
+    { w: 46, km: "កាត់ ត្រួតពិនិត្យ", vi: "Cắt kiểm tra", get: (r) => (r.catLoi ? loi(r.catLoi) : "Đạt") },
+    { w: 48, km: "ទំនិញ គ្រោងទុក", vi: "Hạng dự kiến CSR", get: (r) => uniq(r.lots.map((l) => hangOf(l.key))) || "—" },
+    { w: 108, km: "ឡូ", vi: "Lô TP", align: "left", get: lotsText },
+    { w: 106, km: "កំណត់សម្គាល់", vi: "Ghi chú", align: "left", get: (r) => [r.klLoi ? `Dò kim loại: ${r.klLoi} lỗi (${r.klMau.join(", ")})` : "", noteText(r)].filter(Boolean).join("; ") },
+  ], m.shifts.map((x) => ({ band: band(x), rows: x.f05 })))
+  notes(p, [`Bề dày tờ mủ đo ở máy cán số 3${m.mc3 ? `: ${m.mc3.map(bale).join("–")} mm` : ""}. Dấu " = cùng mương với dòng trên. Chữ nghiêng = trực ca nhập hoặc chỉnh, chữ đỏ = ngoài mức cho phép.`])
+  return finish(p, m, "F06", url, verifyToken)
+}
+
 export async function buildF13PdfBytes(m: F13Model, verifyToken?: string | null): Promise<Uint8Array> {
   await ensureKhmerFont()
   const p = new Painter(true)
-  const url = await heading(p, m, "F13", "សៀវភៅត្រួតពិនិត្យ និងតាមដានឧបករណ៍វាស់", "SỔ KIỂM TRA THEO DÕI THIẾT BỊ ĐO")
-  infoRow(p, [["ថ្ងៃផលិត/ Ngày SX", vnDate(m.ngaySx)], ["ចំនួនដង/ Tổng số lần kiểm", String(m.shifts.reduce((n, x) => n + x.f13.length, 0))]])
+  const form = m.mc3 ? "F13MN" : "F13"
+  const url = await heading(p, m, form, "សៀវភៅត្រួតពិនិត្យ និងតាមដានឧបករណ៍វាស់", "SỔ KIỂM TRA THEO DÕI THIẾT BỊ ĐO")
+  infoRow(p, [["ថ្ងៃផលិត/ Ngày SX", vnDate(m.ngaySx)], ["ខ្សែសង្វាក់/ Dây chuyền", m.mc3 ? "Mủ nước" : "Mủ tạp"], ["ចំនួនដង/ Tổng số lần kiểm", String(m.shifts.reduce((n, x) => n + x.f13.length, 0))]])
   p.y += 2
   const kl = { km: "តេស្តម៉ាស៊ីនរកលោហៈ", vi: "Test máy dò kim loại" }
   const mc = { km: "កម្រាស់ជ័រ", vi: "Bề dày tờ mủ (mm)" }
   const thick = (v: number | undefined, bad: boolean): Cell => (v == null ? { t: "—" } : num(dec(v, Number.isInteger(v) ? 0 : 1), bad))
-  const range = ([a, b]: [number, number]) => `${a}–${b}`
+  const range = ([a, b]: [number, number]) => `${a}–${b}`.replaceAll(".", ",")
+  const thickCols: Col<F13Row>[] = m.mc3
+    ? [{ w: 86, km: mc.km, vi: `Bề dày tờ mủ MC3 (${range(m.mc3)} mm)`, get: (r) => thick(r.mc3, !!r.bad.mc3) }]
+    : [
+        { w: 58, km: "", vi: `MC2 (${range(m.mc2)})`, group: mc, get: (r) => thick(r.mc2, r.bad.mc2) },
+        { w: 58, km: "", vi: `MC5 (${range(m.mc5)})`, group: mc, get: (r) => thick(r.mc5, r.bad.mc5) },
+      ]
   const ts = { km: "ត្រួតពិនិត្យប៉ារ៉ាម៉ែត្របច្ចេកទេស", vi: "Kiểm tra thông số kỹ thuật" }
   const ok = (v: boolean): Cell => (v ? { t: "Đạt" } : { t: "Không đạt", color: RED, bold: true })
   const num = (t: string, bad: boolean): Cell => (bad ? { t, color: RED, bold: true } : { t })
@@ -351,10 +437,9 @@ export async function buildF13PdfBytes(m: F13Model, verifyToken?: string | null)
     { w: 56, km: "សីតុណ្ហភាព", vi: "T1", group: ts, get: (r) => num(`${r.t1}°`, r.bad.t1) },
     { w: 56, km: "សីតុណ្ហភាព", vi: "T2", group: ts, get: (r) => num(`${r.t2}°`, r.bad.t2) },
     { w: 70, km: "រយៈពេលសម្ងួត", vi: "Thời gian sấy", group: ts, get: (r) => `${minutes(r.dryMs)}′` },
-    { w: 58, km: "", vi: `MC2 (${range(m.mc2)})`, group: mc, get: (r) => thick(r.mc2, r.bad.mc2) },
-    { w: 58, km: "", vi: `MC5 (${range(m.mc5)})`, group: mc, get: (r) => thick(r.mc5, r.bad.mc5) },
+    ...thickCols,
     { w: 100, km: "អ្នកត្រួតពិនិត្យ", vi: "Người kiểm tra", get: (r) => r.by },
   ], m.shifts.map((x) => ({ band: [`${shiftName(x)} · ចំនួនដង/ Số lần kiểm: ${x.f13.length}`], rows: x.f13 })))
   notes(p, ["ភាពញឹកញាប់/ Tần suất kiểm tra: 1 lô / 1 lần trong mỗi ca. Chữ đỏ = không đạt hoặc ngoài dung sai."])
-  return finish(p, m, "F13", url, verifyToken)
+  return finish(p, m, form, url, verifyToken)
 }

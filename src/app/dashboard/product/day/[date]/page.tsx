@@ -40,6 +40,8 @@ import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 import { authFetch } from "@/lib/auth-fetch"
 import { fetchSecureUrl, openSecureFile } from "@/app/dashboard/_components/secure-file-open"
 import { DryerSheetViewer, dryerSheetFileName, fetchDryerSheet, resolveDryerSheetPdf } from "./_components/dryer-sheet-viewer"
+import { DRYER_LINES, type DryerLine } from "@/lib/dryer/config"
+import { DRYER_SHEET_FORMS, DRYER_SHEETS, isDryerSheetForm, type DryerSheetForm } from "@/lib/dryer/sheet-doc"
 import type { DryerSheet } from "@/app/dashboard/product/confirm/dryer-sheet-actions"
 import { ProductReportSignDialog } from "@/app/dashboard/product/_components/report-sign-dialog"
 
@@ -121,15 +123,15 @@ export default function ProductDayDetailPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [mobileTab, setMobileTab] = useState<"doc" | "info">("doc")
-  const [docTab, setDocTab] = useState<"file" | "F11" | "F12" | "F05" | "F13" | "lots">("file")
-  // Phiếu lò sấy Mủ tạp F05 / F13: 1 phiếu / ngày gom mọi ca. undefined = đang tải, null = ngày không có.
-  const [dryerSheet, setDryerSheet] = useState<DryerSheet | null | undefined>(undefined)
+  const [docTab, setDocTab] = useState<"file" | "F11" | "F12" | DryerSheetForm | "lots">("file")
+  // Phiếu lò sấy từng dây chuyền (F05 + F13, F06 + F13): 1 phiếu / ngày gom mọi ca. undefined = đang tải, null = ngày không có.
+  const [dryerSheets, setDryerSheets] = useState<Partial<Record<DryerLine, DryerSheet | null>>>({})
   const [dryerError, setDryerError] = useState<string | null>(null)
-  // ?tab=F11 | F12 | F05 | F13 | lots (chip ký ở danh sách, thanh xem trước, QR trên phiếu) — đọc 1 lần.
+  // ?tab=F11 | F12 | F05 | F06 | F13 | F13MN | lots (chip ký ở danh sách, thanh xem trước, QR trên phiếu) — đọc 1 lần.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search)
     const t = q.get("tab")?.toUpperCase()
-    if (t === "F11" || t === "F12" || t === "F05" || t === "F13") setDocTab(t)
+    if (t === "F11" || t === "F12" || isDryerSheetForm(t)) setDocTab(t)
     else if (t === "LOTS") setDocTab("lots")
   }, [])
   const [bundle, setBundle] = useState<ShiftReportBundle | null>(null)
@@ -207,10 +209,13 @@ export default function ProductDayDetailPage() {
       setLockState(lock)
       void loadSigning()
       setDryerError(null)
-      fetchDryerSheet(fid, date).then(setDryerSheet, (err) => {
-        setDryerSheet(null)
-        setDryerError(err instanceof Error ? err.message : "Không tải được phiếu lò sấy.")
-      })
+      for (const line of DRYER_LINES) {
+        const put = (s: DryerSheet | null) => setDryerSheets((cur) => ({ ...cur, [line]: s }))
+        fetchDryerSheet(fid, date, line).then(put, (err) => {
+          put(null)
+          setDryerError(err instanceof Error ? err.message : "Không tải được phiếu lò sấy.")
+        })
+      }
       const nganIds = [...new Set(rows.map((r) => r.ngan_id).filter((v): v is string => Boolean(v)))]
       if (nganIds.length) {
         const { data } = await supabase.from("ngans").select("id, ten_ngan, ma_ngan").eq("factory_id", fid).in("id", nganIds)
@@ -403,13 +408,17 @@ export default function ProductDayDetailPage() {
     else q.set("tab", tab)
     window.history.replaceState(window.history.state, "", `${window.location.pathname}?${q}`.replace(/\?$/, ""))
   }
-  const isDryerTab = docTab === "F05" || docTab === "F13"
+  const dryerForm = isDryerSheetForm(docTab) ? docTab : null
+  const dryerSheet = dryerForm ? dryerSheets[DRYER_SHEETS[dryerForm].line] : null
+  /** Ngày chạy cả 2 lò ⇒ nhãn phiếu ghi rõ dây chuyền */
+  const dryerForms = DRYER_SHEET_FORMS.filter((f) => f === dryerForm || dryerSheets[DRYER_SHEETS[f].line])
+  const dryerTabLabel = (f: DryerSheetForm) => (new Set(dryerForms.map((x) => DRYER_SHEETS[x].line)).size > 1 ? `${DRYER_SHEETS[f].tab} · ${DRYER_SHEETS[f].line}` : DRYER_SHEETS[f].tab)
 
   // Sửa sau test GĐ5: Tải PDF / Chia sẻ ảnh theo TAB đang xem (F09 / F11 / F12), cùng nguồn với khung xem:
   // file ký hiện tại → bản cứng → bản xem trước (người có "báo cáo ngày").
   const resolveTabPdf = async (tab: typeof docTab): Promise<ShiftReportBundle | null> => {
     if (tab === "file") return ensureBundle()
-    if (tab === "F05" || tab === "F13") {
+    if (isDryerSheetForm(tab)) {
       if (!factoryId || !dryerSheet) return null
       const { bytes } = await resolveDryerSheetPdf(factoryId, tab, dryerSheet)
       return { doc: new Blob([bytes.slice()], { type: "application/pdf" }), fileName: dryerSheetFileName(tab, dryerSheet) }
@@ -489,11 +498,11 @@ export default function ProductDayDetailPage() {
     ? canDownloadF09
     : docTab === "F11" || docTab === "F12"
       ? !!tabDocItem?.request?.file_hien_tai || !!tabDocItem?.snapshotId || canReportDaily
-      : isDryerTab && !!dryerSheet
+      : !!dryerSheet
   const tabPdfName =
     docTab === "file"
       ? f09Legacy || f09Lines.length < 2 ? "F09" : `F09 ${f09Line}`
-      : docTab === "F11" || docTab === "F12" ? docTab : isDryerTab ? docTab : ""
+      : docTab === "F11" || docTab === "F12" ? docTab : dryerForm ? DRYER_SHEETS[dryerForm].loai : ""
   if (canTabPdf) {
     secondary.push({ key: "download", label: `Tải PDF ${tabPdfName}`, icon: <Download size={16} />, onClick: () => void handleDownload(), disabled: busy })
     secondary.push({ key: "share", label: `Chia sẻ ảnh ${tabPdfName}`, icon: <Share2 size={16} />, onClick: () => void handleShare(), disabled: busy })
@@ -703,12 +712,7 @@ export default function ProductDayDetailPage() {
                 { key: "file", label: "F09 Phiếu TP", icon: FileText },
                 { key: "F11", label: "F11 Báo cáo lô", icon: FileText },
                 { key: "F12", label: "F12 Báo cáo SX", icon: FileText },
-                ...(dryerSheet || isDryerTab
-                  ? [
-                      { key: "F05" as const, label: "F05 Cán sấy", icon: FileText },
-                      { key: "F13" as const, label: "F13 Thiết bị đo", icon: FileText },
-                    ]
-                  : []),
+                ...dryerForms.map((f) => ({ key: f, label: dryerTabLabel(f), icon: FileText })),
                 { key: "lots", label: "Danh sách lô", icon: Boxes, count: lotCount },
               ]}
             />
@@ -750,11 +754,11 @@ export default function ProductDayDetailPage() {
                   xác nhận sản xuất hoặc phê duyệt ca xem được. Xem danh sách lô ở tab bên cạnh.
                 </div>
               )
-            ) : docTab === "F11" || docTab === "F12" ? reportViewer(docTab) : docTab === "F05" || docTab === "F13" ? (
+            ) : docTab === "F11" || docTab === "F12" ? reportViewer(docTab) : dryerForm ? (
               dryerSheet && factoryId ? (
                 <DryerSheetViewer
                   factoryId={factoryId}
-                  form={docTab}
+                  form={dryerForm}
                   sheet={dryerSheet}
                   active={isDesktop || mobileTab === "doc"}
                 />
