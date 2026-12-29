@@ -260,3 +260,11 @@ Migration `20261274_latex_fixes_after_test.sql` (chạy SAU 20261273; mọi `CRE
   `use-arrow-nav.ts`.
 - TSC dữ liệu cũ: `scripts/fill-latex-tsc.mjs` (xem trước → `--apply`): TSC = DRC ÷ hệ số ÷ 10 (2 số lẻ), DRC tính lại, tính lại
   `ngans.tong_kho`. ĐÃ `--apply` 2026-12-14: 1 hồ + 17 xe (sao lưu `../rubber-erp-backups/fill-latex-tsc-*.json`).
+
+## Lò sấy Mủ nước (2026-12-29, chờ test Preview; migration 20261291 đã chạy)
+Đặc tả + test tay: `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` mục 3r. Engine chung với Mủ tạp (rule 06 mục 4.37), khác ở cấu hình `defaultDryerConfig("Mủ nước")`:
+- 18 thùng, 28 hộc; bành/thùng 35 kg = 14, 33,33 kg = 15, 20 kg = 24. Thùng lẫn 2 loại bành tính theo phần chiếm chỗ (8 bành 35 kg còn chỗ cho 10 bành 20 kg). Cân lại ±20 g, bành 20 kg ±10 g.
+- Bề dày tờ mủ chỉ MC3 7,5–10,5 mm. Để ráo tối thiểu = thời gian ra lò 1 thùng của chế độ đang chạy, tối đa 60 phút.
+- Trực ca ghi 1 lần / mương ở tấm "Cán mương" (`dryer_troughs`, quy tắc ở `src/lib/dryer/trough.ts`); mương của thùng = mương đang cán lúc (giờ vào lò − để ráo). Trigger ghi
+  giờ cán về `latex_tank_troughs.gio_can_thuc_te`. Chưa ghi mương ⇒ chỉ nhắc, cột mương F06 trống. Sửa được tới khi chốt ca.
+- Mủ nước KHÔNG còn "Gửi tất cả" / "Kết thúc ca" ở màn quét. Phiếu: F06 (cán sấy) và F13 riêng của lò Mủ nước.
