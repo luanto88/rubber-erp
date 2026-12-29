@@ -114,7 +114,7 @@ import { DailyReportInputForm } from "@/app/dashboard/product/confirm/daily-repo
 import type { DailyReportInputs } from "@/app/dashboard/product/confirm/daily-report-pdf";
 import { loadStoredLang, storeLang, t, tUnit, palletLabel, LANG_OPTIONS, type Lang } from "@/app/dashboard/product/confirm/i18n";
 import { KpiLinkPrompt } from "@/app/dashboard/_components/kpi-link-prompt";
-import { dayChuyenForCsr } from "@/lib/product-lot-config";
+import { banhToKg, dayChuyenForCsr, effectiveBaleKg } from "@/lib/product-lot-config";
 
 const LAST_CA_STORAGE_KEY = "product_confirm_last_ca";
 
@@ -852,7 +852,7 @@ export default function ConfirmKienProductionPage() {
         const cur = adjustedBalances[q.nganId];
         adjustedBalances[q.nganId] = {
           ...cur,
-          pendingDraftKg: Math.round((cur.pendingDraftKg + q.soBanh * q.loaiBanh) * 100) / 100,
+          pendingDraftKg: Math.round((cur.pendingDraftKg + banhToKg(q.soBanh, q.loaiBanh)) * 100) / 100,
         };
       }
     }
@@ -1034,7 +1034,7 @@ export default function ConfirmKienProductionPage() {
   const effectiveNganId = lookup?.nganId || manualNganId || "";
 
   const maxPerKien = lookup?.maxPerKien || 36;
-  const loaiBanhNum = Math.max(0.01, Number(lookup?.loaiBanh) || 35);
+  const loaiBanhNum = Math.max(0.01, effectiveBaleKg(Number(lookup?.loaiBanh) || 35));
   const kienRemaining = lookup?.status === "partial_kien"
     ? Math.max(0, lookup.remainingBanh ?? maxPerKien)
     : Math.max(0, lookup?.remainingBanh ?? maxPerKien);
@@ -2812,7 +2812,7 @@ export default function ConfirmKienProductionPage() {
             loaiBanh: editingQueueItem.loaiBanh,
             dayChuyen: editingQueueItem.dayChuyen,
             soBanh: editingQueueItem.soBanh,
-            soKg: Math.round(editingQueueItem.soBanh * editingQueueItem.loaiBanh * 100) / 100,
+            soKg: banhToKg(editingQueueItem.soBanh, editingQueueItem.loaiBanh),
             maxPerKien: getLoaiBanhConfig(editingQueueItem.loaiCsr, editingQueueItem.loaiBanh, grade).max_per_kien,
             ngaySx: editingQueueItem.ngaySx,
             ca: editingQueueItem.ca,

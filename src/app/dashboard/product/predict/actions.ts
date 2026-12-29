@@ -6,7 +6,7 @@
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { resolveTankSuffix, type SuffixWithCert } from "@/lib/lot-source";
-import { getLoaiBanhConfig, kienWeightKg as calcKienWeightKg } from "@/lib/product-lot-config";
+import { banhToKg, getLoaiBanhConfig, kienWeightKg as calcKienWeightKg } from "@/lib/product-lot-config";
 import { loadGradeConfigServer } from "@/lib/product-grade-server";
 import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import {
@@ -1252,7 +1252,7 @@ export async function loadNganLabelFillLookup(
         }
       }
       if (sum > 0 && sum < cfg.max_per_kien && originNganId && nganIdSet.has(originNganId)) {
-        const missingKg = (cfg.max_per_kien - sum) * Number(lot.loai_banh);
+        const missingKg = banhToKg(cfg.max_per_kien - sum, Number(lot.loai_banh));
         const nMap = ensureNganMap(originNganId);
         const key = `${lot.ma_lo}|${L}`;
         const existing = nMap.get(key);

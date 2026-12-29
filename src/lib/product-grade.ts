@@ -45,6 +45,35 @@ export const GRADE_SELECT = "id, day_chuyen, loai_csr, loai_banh, max_per_kien, 
 export const normCsr = (s: string | null | undefined) => String(s ?? "").replace(/\s+/g, "").toUpperCase()
 export const roundBanh = (n: number) => Math.round(Number(n) * 100) / 100
 
+/**
+ * Quy ước ngành cao su: loại bành 33,33 kg có khối lượng thực là 100/3 kg
+ * (3 bành = 100 kg, 30 bành = 1.000 kg, 36 bành/kiện = 1.200 kg, 144 bành/lô = 4.800 kg).
+ * Giá trị lưu DB / hiển thị nhãn vẫn là 33.33; chỉ quy đổi khi nhân/chia khối lượng.
+ */
+export const isBanh3333 = (loaiBanh: number | string | null | undefined): boolean =>
+  roundBanh(Number(loaiBanh) || 0) === 33.33
+
+/** Khối lượng thực (kg) của 1 bành dùng cho phép chia dung lượng (33.33 ⇒ 100/3). */
+export function effectiveBaleKg(loaiBanh: number | string | null | undefined): number {
+  const w = Number(loaiBanh) || 0
+  if (!(w > 0)) return 0
+  return isBanh3333(w) ? 100 / 3 : w
+}
+
+/** Tính khối lượng (kg, làm tròn 2 chữ số thập phân) từ số bành và loại bành. */
+export function banhToKg(soBanh: number, loaiBanh: number | string | null | undefined): number {
+  const b = Number(soBanh) || 0
+  const w = Number(loaiBanh) || 0
+  if (b === 0 || w === 0) return 0
+  if (isBanh3333(w)) return Math.round((b * 10000) / 3) / 100
+  return Math.round(b * w * 100) / 100
+}
+
+/** Tính khối lượng (tấn) từ số bành và loại bành (30 bành 33.33 = 1 tấn, 144 bành = 4,8 tấn). */
+export function banhToTan(soBanh: number, loaiBanh: number | string | null | undefined): number {
+  return banhToKg(soBanh, loaiBanh) / 1000
+}
+
 /** factories.prefix → CSR/SVR; thiếu thì suy từ tên (dữ liệu cũ: "cuaparis" = SVR). */
 export function resolveFactoryPrefix(prefix: string | null | undefined, name?: string | null): CsrPrefix {
   const p = normCsr(prefix)

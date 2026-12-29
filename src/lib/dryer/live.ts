@@ -7,6 +7,7 @@ import {
   pendingGates, qcBad, reweighOff, type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState, type DryerStop, type F05Row,
 } from "./pacing"
 import type { BoxSample } from "./sample-plan"
+import { banhToTan } from "@/lib/product-grade"
 
 export type LiveSession = {
   id: string
@@ -129,7 +130,7 @@ export function dayTotals(day: LiveDay, s: LiveSession | null, cfg: DryerConfig,
     for (const x of st.stops) if (x.from >= since || stops.has(x.from)) stops.set(x.from, x)
   }
   const list = [...stops.values()].sort((a, b) => a.from - b.from)
-  return { banh, tan: (banh * cfg.loaiBanh) / 1000, stops: list, stopMs: list.reduce((n, x) => n + Math.max(0, (x.to ?? now) - x.from), 0) }
+  return { banh, tan: banhToTan(banh, cfg.loaiBanh), stops: list, stopMs: list.reduce((n, x) => n + Math.max(0, (x.to ?? now) - x.from), 0) }
 }
 
 export type BoxDetail = {

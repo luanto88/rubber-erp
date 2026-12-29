@@ -4,16 +4,21 @@
 
 import { DEFAULT_PACKAGING, resolveBocOptions, type PackagingConfig } from "@/lib/product-packaging"
 import {
+  banhToKg,
+  banhToTan,
+  effectiveBaleKg,
   gradeLoaiBanhConfig,
   gradeLoaiBanhOptions,
   gradeLoaiCSRByDayChuyen,
   gradeDayChuyenOf,
+  isBanh3333,
   type CsrPrefix,
   type GradeConfig,
   type LoaiBanhConfig,
 } from "@/lib/product-grade"
 
 export type { LoaiBanhConfig } from "@/lib/product-grade"
+export { banhToKg, banhToTan, effectiveBaleKg, isBanh3333 }
 
 export function getLoaiBanhConfig(loai_csr: string, selected_banh?: number, cfg?: GradeConfig | null): LoaiBanhConfig {
   return gradeLoaiBanhConfig(cfg, loai_csr, selected_banh)
@@ -56,5 +61,5 @@ export function buildShortLotLabel(num: number, suffix: string): string {
 }
 
 export function kienWeightKg(cfg: LoaiBanhConfig): number {
-  return Math.round(cfg.max_per_kien * cfg.loai_banh * 100) / 100
+  return banhToKg(cfg.max_per_kien, cfg.loai_banh)
 }

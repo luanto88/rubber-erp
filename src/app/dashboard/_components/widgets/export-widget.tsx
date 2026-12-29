@@ -17,6 +17,7 @@ import {
   type WidgetProps,
 } from "./widget-shared"
 import { AnimatedNumber } from "./animated-number"
+import { banhToKg } from "@/lib/product-lot-config"
 
 export function ExportWidget({ factoryId, user }: WidgetProps) {
   const canView = hasPermission(user, "export.view")
@@ -98,7 +99,7 @@ export function ExportWidget({ factoryId, user }: WidgetProps) {
 
       totalOrders++
       totalBanh += banh
-      totalKg += banh * loaiBanh
+      totalKg += banhToKg(banh, loaiBanh)
 
       const mKey = o.ngay.slice(0, 7)
       if (monthMap[mKey]) {

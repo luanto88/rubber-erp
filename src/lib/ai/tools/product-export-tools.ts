@@ -4,6 +4,7 @@
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { dedupeLotsByMaLo, normalizeLotCode, normalizeLotStatus } from "@/app/dashboard/product/shared"
+import { banhToKg } from "@/lib/product-lot-config"
 import {
   EXPORT_STATUS,
   LOT_STATUS,
@@ -318,7 +319,7 @@ function getKienWeightKg(lot: LotDbRow, kienLabel: string): number {
     return round2((totalKg * bales) / totalBales)
   }
   const baleWeight = Number(lot.loai_banh || 33.33)
-  return round2(bales * baleWeight)
+  return banhToKg(bales, baleWeight)
 }
 
 async function fetchLatestQcMap(factoryId: string): Promise<{
@@ -965,7 +966,7 @@ async function handleQueryExportOrders(
       const lotCodes = [...new Set(assignments.map((a) => (a.ma_lo || "").trim()).filter(Boolean))]
       const bales = Number(o.tong_banh || 0)
       const baleWeight = Number(o.loai_banh || 33.33)
-      const kg = round2(bales * baleWeight)
+      const kg = banhToKg(bales, baleWeight)
       return {
         order: o,
         customerCode: cust?.ma_kh || "",

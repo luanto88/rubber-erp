@@ -3,6 +3,7 @@ import { ensurePdfFont, addQrImage, safeName, PDF_FONT_NAME } from "@/lib/pdf-qr
 import { formatDateDisplay } from "@/lib/date-utils"
 import { fetchImageForPdf, isPdfImageFailure, type PdfImage } from "@/lib/image-format"
 import { drawStampEventPdf, linkStampPdf } from "@/lib/pdf-approval-stamp"
+import { banhToTan } from "@/lib/product-lot-config"
 
 export type ExportOrderPdfVehicle = {
   id: string
@@ -202,7 +203,7 @@ async function buildExportOrderDoc(order: ExportOrderPdfInput, factoryName?: str
   doc.setLineWidth(0.2)
   doc.roundedRect(MARGIN, y, CONTENT_W, infoBoxH, 2, 2, "FD")
 
-  const tanTotal = ((order.tong_banh * order.loai_banh) / 1000).toLocaleString("vi-VN")
+  const tanTotal = banhToTan(order.tong_banh, order.loai_banh).toLocaleString("vi-VN")
   const infoRows: [string, string][] = [
     [`Khách hàng: ${order.customerName || "—"}`, `Mã đơn: ${order.ma_don}`],
     [`Số hóa đơn / Hợp đồng: ${order.so_hoa_don || "—"} / ${order.so_hop_dong || "—"}`, `Số thông báo: ${order.so_thong_bao || "—"}`],

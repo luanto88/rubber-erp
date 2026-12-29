@@ -10,6 +10,8 @@
  * - So ca bằng `shiftIdx` (tăng dần trong phiên lò), chữ A/B/C chỉ để hiển thị.
  */
 
+import { effectiveBaleKg } from "@/lib/product-grade"
+
 export type DryerConfig = {
   soThung: number
   banhMacDinh: number
@@ -362,7 +364,7 @@ export const capOf = (st: DryerState, cfg: DryerConfig, k: number): number => st
 export const markEdited = (st: DryerState, box: number): DryerState =>
   st.edited?.includes(box) ? st : { ...st, edited: [...(st.edited ?? []), box] }
 
-export const kgPerTray = (cfg: DryerConfig, banh: number): number => (banh * cfg.loaiBanh) / cfg.soHoc
+export const kgPerTray = (cfg: DryerConfig, banh: number): number => (banh * effectiveBaleKg(cfg.loaiBanh)) / cfg.soHoc
 export const checkCount = (banh: number): number => Math.ceil(banh / BANH_MOI_LAN_KIEM)
 
 export const currentShift = (st: DryerState, now: number): DryerShift => ({

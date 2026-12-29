@@ -14,6 +14,7 @@ import {
   normalizeStorageStatus,
 } from "@/lib/storage-status"
 import { STORAGE_STATUS, type StatusTone } from "@/app/dashboard/_components/doc-ui/status-registry"
+import { effectiveBaleKg } from "@/lib/product-lot-config"
 import type {
   AssistantCard,
   AssistantExcelAction,
@@ -1072,7 +1073,7 @@ async function handleQueryRawToFinishedRatio(
         for (const [nid, kiens] of kiensByNgan) {
           const kienW = Number(pl.kien_weight_kg || 0)
           const loaiB = Number(pl.loai_banh || 33.33)
-          const balesPerKien = loaiB > 0 ? Math.round(kienW / loaiB) : 0
+          const balesPerKien = loaiB > 0 ? Math.round(kienW / effectiveBaleKg(loaiB)) : 0
           const predictedKg = round2(kienW * kiens.length)
           const list = tempByNgan.get(nid) || []
           list.push({

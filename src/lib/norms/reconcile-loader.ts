@@ -8,7 +8,7 @@ import { LEGACY_LABEL, legacyExportsNotInReal, loadLegacyMovements } from "@/lib
 import { addDaysISO } from "@/lib/date-utils"
 import { loadDispatchEntriesWithResolvedRows, toISODate } from "@/lib/dispatch-entry-rows"
 import { makeNguonResolver, type LotSuffixRow } from "@/lib/lot-source"
-import { dayChuyenForCsr } from "@/lib/product-lot-config"
+import { banhToKg, dayChuyenForCsr } from "@/lib/product-lot-config"
 import { loadGradeConfig } from "@/lib/product-grade-client"
 import { loadNormItems, loadNormMeterReadings, loadNormMeters, loadNormVersionDetail, loadNormVersions } from "./client"
 import { loadMovementDocumentInfo, movementNoteText } from "@/app/dashboard/inventory/_components/inventory-data"
@@ -218,7 +218,7 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
       const csr = (l?.loai_csr || "").trim()
       if (!l || !csr) continue
       const nguon = nguonOf(l.suffix)
-      thayBoc.push({ ngay: x.ngay, dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon, kg: x.bales * (Number(l.loai_banh) || 0), group: normGroupOf({ kyHieu: l.ghi_chu, nguon }) })
+      thayBoc.push({ ngay: x.ngay, dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon, kg: banhToKg(x.bales, Number(l.loai_banh) || 0), group: normGroupOf({ kyHieu: l.ghi_chu, nguon }) })
     }
   }
 

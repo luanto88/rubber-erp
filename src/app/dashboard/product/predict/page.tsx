@@ -28,6 +28,8 @@ import { ModalShell } from "@/app/dashboard/_components/modal-shell";
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper";
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select";
 import {
+  banhToKg,
+  effectiveBaleKg,
   getLoaiBanhConfig,
   getLoaiBanhOptions,
   getLoaiCSRByDayChuyen,
@@ -593,7 +595,7 @@ export default function ProductPredictPage() {
     [loaiCsr, loaiBanh, grade],
   );
   const activeMaxPerKien = activeGradeCfg?.max_per_kien ?? 36;
-  const activeKienWeightKg = activeGradeCfg ? calcKienWeightKg(activeGradeCfg) : Math.round(loaiBanh * 36 * 100) / 100;
+  const activeKienWeightKg = activeGradeCfg ? calcKienWeightKg(activeGradeCfg) : banhToKg(36, loaiBanh);
 
   // Số kiện / khối lượng sẽ được RPC gán cho ngăn tiêu thụ đầu tiên nếu người dùng chọn "Tiếp tục lô dở dang".
   const continuationOpenKienCount = useMemo(
@@ -787,8 +789,8 @@ export default function ProductPredictPage() {
     };
   }, [factoryId, loaiCsr, loaiBanh, suffix, overrideStartNum, carryResolution]);
 
-  // "Hết dung lượng": Mủ nước cần tối thiểu 1 bành (loaiBanh kg); Mủ tạp cần tối thiểu 1 kiện (kienWeightKg).
-  const minUnitKg = preview ? (isLatexLine ? preview.loaiBanh : preview.kienWeightKg) : 0;
+  // "Hết dung lượng": Mủ nước cần tối thiểu 1 bành (effectiveBaleKg kg); Mủ tạp cần tối thiểu 1 kiện (kienWeightKg).
+  const minUnitKg = preview ? (isLatexLine ? effectiveBaleKg(preview.loaiBanh) : preview.kienWeightKg) : 0;
   const outOfCapacity =
     !previewLoading && !!preview && continuationOpenKienCount === 0 && preview.availableKg < minUnitKg;
 
@@ -1600,7 +1602,7 @@ export default function ProductPredictPage() {
                           const newLotsKg =
                             preview.suggestedLotCount * preview.lotWeightKg +
                             preview.suggestedTrailingKien * preview.kienWeightKg +
-                            preview.suggestedTrailingBanh * preview.loaiBanh;
+                            banhToKg(preview.suggestedTrailingBanh, preview.loaiBanh);
                           const unit = isLatexLine ? "hồ" : "ngăn";
                           return (
                             <div className="mt-2 space-y-0.5 rounded-lg border border-emerald-200 bg-white/70 px-3 py-2 text-xs text-slate-700">
@@ -1706,7 +1708,7 @@ export default function ProductPredictPage() {
                                   </button>
                                 </div>
                                 <div className="mt-0.5 text-[11px] text-emerald-700/80">
-                                  tối đa {liveCalc.maxTrailingBanh} bành (~{Math.round(liveCalc.trailingBanhClamped * preview.loaiBanh).toLocaleString("vi-VN")} kg)
+                                  tối đa {liveCalc.maxTrailingBanh} bành (~{Math.round(banhToKg(liveCalc.trailingBanhClamped, preview.loaiBanh)).toLocaleString("vi-VN")} kg)
                                 </div>
                               </div>
                             )}
@@ -2262,7 +2264,7 @@ export default function ProductPredictPage() {
                   ? [
                       [
                         "Bành lẻ cuối",
-                        `${liveCalc.trailingBanhClamped} bành (${Math.round(liveCalc.trailingBanhClamped * preview.loaiBanh).toLocaleString("vi-VN")} kg)`,
+                        `${liveCalc.trailingBanhClamped} bành (${Math.round(banhToKg(liveCalc.trailingBanhClamped, preview.loaiBanh)).toLocaleString("vi-VN")} kg)`,
                       ],
                     ]
                   : []),
