@@ -491,7 +491,7 @@ Người dùng chốt: đồng hồ lò đếm lại từ lúc xích DỪNG; đ�
 | 7 | Xoá hết kiện của ca, tài khoản quản trị viên: Ca ▾ → Huỷ ca, không lưu F05 | Bấm 2 lần, lò tắt, không có F05 của ca. Trực ca không thấy nút |
 | 8 | Đo nhanh: quét kiện chưa vào lò ca này nhưng từng chạy lò rồi bị xoá | "Dự kiến", không phải "Thật" |
 
-## 3q. Sửa sau test production + bành 33,33 kg (2026-12-29, nhánh `fix/lo-say-sau-production`, chờ chạy 2 migration + test Preview)
+## 3q. Sửa sau test production + bành 33,33 kg (2026-12-29, đã chạy 2 migration, test Preview đạt 12/12, đã gộp `main` 2026-12-29)
 Migration, đúng thứ tự: chạy LẠI cả file `20261288_banh_3333_exact_weight.sql` (bản trước có lỗi gõ: dự đoán `cs` nối nhầm lô dở dang hậu tố khác) → `20261290_dryer_com_ngan_tinh_trang.sql`.
 - Kiện "mất" ở màn quét: không mất, đã tự vào lò mà không báo. Nay báo thùng + giờ ra, có khối "Đang ở lò", lỗi có nút Thử lại.
 - Nút Lò sấy hiện trên điện thoại, mở màn xem phủ kín màn hình nằm ngang; trực ca có nút Điều khiển.
@@ -514,7 +514,9 @@ Migration, đúng thứ tự: chạy LẠI cả file `20261288_banh_3333_exact_w
 | 11 | Quét kiện bành 33,33, 36 bành | 1.200 kg |
 | 12 | Hỏi trợ lý AI "2413cs kiện B đang ở đâu?" | Đúng thùng, giờ ra như màn lò |
 
-Đạt hết ⇒ người dùng đồng ý mới gộp `main`. Sau đó: Phần 4 Mủ nước (đã trả lời: lò riêng chạy song song, 18 thùng, 28 hộc, bành/thùng 35 = 14, 33,33 = 15, 20 = 24, bề dày chỉ máy cán số 3: 7,5–10,5 mm).
+Quay lui: `git revert -m 1 <commit gộp 2026-12-29 lần 3>` rồi đẩy `main`; không gỡ migration.
+Mẫu trống F05 / F13 (PDF, chừa chỗ QR, chân trang "<mã> (Lần ban hành, Ngày hiệu lực) Tình trạng"): `cung_cap_dl/mau_F05_F13/` trên máy người dùng, không commit. Phiếu do app in chân trang vẫn chỉ có mã.
+Kế tiếp: Phần 4 Mủ nước (đã trả lời: lò riêng chạy song song, 18 thùng, 28 hộc, bành/thùng 35 = 14, 33,33 = 15, 20 = 24, bề dày chỉ máy cán số 3: 7,5–10,5 mm).
 Biểu mẫu ISO F05 / F13 đang hiệu lực (03-01/8/2026) khác phiếu trong app ⇒ cần soát xét lại.
 
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
@@ -534,9 +536,8 @@ RPC `submit_confirm_draft_batch` chưa tự kiểm ngày SX lùi (mới chặn �
 
 ## 5. Prompt mở đầu phiên sau
 > Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3q, 4), `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md` (Phần 4), rule 06 mục 4.37.
-> Nhánh `fix/lo-say-sau-production`. Migration 20261288 (chạy lại) và 20261290: [đã chạy / chưa].
-> Kết quả test Preview mục 3q (bước 1–12): [từng bước, kèm ảnh nếu lỗi]. [Đồng ý / chưa đồng ý] gộp `main`.
-> Việc 1: sửa bước chưa đạt, rồi gộp `main` nếu tôi đồng ý.
+> Phần sửa sau production + bành 33,33 đã ở `main`, migration tới 20261290 đã chạy. Lỗi gặp trên production: [không / kèm ảnh].
+> Việc 1: sửa lỗi production nếu có.
 > Việc 2: dọn số liệu lò thử ngày 29/12: liệt kê cho tôi xem, sao lưu, tôi đồng ý mới xoá.
 > Việc 3: Phần 4 Mủ nước, trình kế hoạch trước (câu trả lời ở cuối mục 3q).
 > Không `npm run build`. Không stage: verify-rls-lockdown, output-converter-view, output-import, 20261278, CLAUDE.md, ban-giao-man-quet-dot2-3, cung_cap_dl, previews.
