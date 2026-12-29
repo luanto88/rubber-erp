@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, Maximize, Pause, X } from "lucide-react";
-import { boxLabel, currentDryMs, exitAt, exitedCount, heldKiens, phase, type DryerConfig, type DryerStop } from "@/lib/dryer/pacing";
+import { boxLabel, currentDryMs, currentPushMs, exitAt, exitedCount, heldKiens, phase, type DryerConfig, type DryerStop } from "@/lib/dryer/pacing";
 import { boxDetail, dayTotals, kienQueue, liveBoxes, lotSegments, type LiveBox, type LivePart, type LiveSession } from "@/lib/dryer/live";
 import { sampleChip, samplesByBox, sampleValues, type BoxSample } from "@/lib/dryer/sample-plan";
 import { dryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
@@ -55,6 +55,7 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
   const next = ex + 1;
   const wait = st?.wait ?? null;
   const day = data && cfg ? dayTotals(data.day, session, cfg, now) : null;
+  const pushMs = st ? currentPushMs(st) : 0;
   const dryMs = st ? currentDryMs(st) : data?.mode.dryMs;
   const left = st ? exitAt(st, next, now) - now : 0;
   const tipBox = hover ? boxes.get(hover.box) : undefined;
@@ -81,7 +82,7 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
           {data && (stale || error) && <span className={s.stale} title={error ?? undefined}>Số liệu lúc {hm(data.serverNow)}</span>}
           <span className={s.temp}><i>T1</i><b>{t1 ?? "—"}°</b></span>
           <span className={s.temp}><i>T2</i><b>{t2 ?? "—"}°</b></span>
-          {dryMs != null && <span className={`${s.temp} ${s.dry}`}><b>{minutes(dryMs)}′</b> <i>/ thùng</i></span>}
+          {dryMs != null && <span className={`${s.temp} ${s.dry}`}><b>{minutes(dryMs)}′{!!pushMs && ` + ${Math.round(pushMs / 1000)}″`}</b> <i>/ thùng</i></span>}
           <span className={s.clock}>{hm(now)}</span>
           <button type="button" className={s.ib} aria-label="Toàn màn hình" title="Toàn màn hình"
             onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : root.current?.requestFullscreen())}><Maximize size={17} /></button>

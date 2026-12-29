@@ -1,10 +1,10 @@
 // Kiểm engine lò sấy (src/lib/dryer/pacing.ts) bằng số cụ thể.
 // Chạy tại gốc repo: node --experimental-strip-types scripts/check-dryer-pacing.mjs
 import assert from "node:assert/strict"
-import { registerHooks } from "node:module"
-import * as E from "../src/lib/dryer/pacing.ts"
+import { register } from "node:module"
 
-registerHooks({ resolve: (s, c, n) => n(s === "./pacing" ? "./pacing.ts" : s, c) })
+register("./_ts-alias-hook.mjs", import.meta.url)
+const E = await import("../src/lib/dryer/pacing.ts")
 const O = await import("../src/lib/dryer/ops.ts")
 const A = await import("../src/lib/dryer/access.ts")
 const K = await import("../src/lib/dryer/commit.ts")
@@ -789,6 +789,60 @@ test("36. Quyền: trực ca / người quét / ban giám đốc / người ngo�
   const b = { boss: false, cas: ["B"], mine: [] }
   eq([A.denyOp(truc, w, { t: "stop" }), A.denyOp(b, w, { t: "stop" }), A.denyOp(b, w, { t: "receive", ca: "B" })], [null, null, null])
   eq([A.denyOp(truc, w, { t: "receive", ca: "B" }), A.denyOp(b, w, { t: "receive", ca: "C" })].map(Boolean), [true, true])
+})
+
+test("37. Thời gian xích: không có = y hệt cũ; 30″ cộng vào mọi lượt; thời gian sấy in ra không đổi", () => {
+  const p0 = start({ pushMs: 0 })
+  eq([1, 2, 70].map((k) => E.exitAt(p0, k)), [1, 2, 70].map(at))
+  const P = 30_000
+  const s = E.startState({ firstExit: T0 + DRY + P, dryMs: DRY, pushMs: P, ca: "A", prevCa: "C" })
+  eq([1, 70].map((k) => E.exitAt(s, k)), [T0 + DRY + P, T0 + 70 * (DRY + P)])
+  eq([E.currentDryMs(s), E.currentPushMs(s), E.currentPitch(s)], [DRY, P, DRY + P])
+  eq(E.exitedCount(s, T0 + 10 * DRY), 9) // cũ tính là 10
+  eq(E.exitAt(E.changeDry(s, 12 * MIN, E.exitAt(s, 5)), 6), E.exitAt(s, 5) + 12 * MIN + P) // đổi giờ sấy giữ giờ xích
+  const e = E.startEmptyState({ loadAt: T0, dryMs: DRY, pushMs: P, ca: "A" }, cfg)
+  eq(E.exitAt(e, 1), T0 + 30 * (DRY + P))
+})
+
+test("38. Đổi thời gian xích giữa ca: áp từ thùng kế, thùng đã ra đứng yên, qua lần dừng / cúp điện / bù giờ / gọn lịch sử", () => {
+  const s = start({ pushMs: 0 })
+  const now = at(5) + 3 * MIN
+  const r = good(E.setPush(s, 45_000, now)).st
+  eq([5, 6, 7].map((k) => E.exitAt(r, k)), [at(5), at(6) + 45_000, at(7) + 90_000])
+  const r2 = good(E.setPush(r, 20_000, now + MIN)).st
+  eq([5, 6].map((k) => E.exitAt(r2, k)), [at(5), at(6) + 20_000])
+  eq(r2.dry.length, 2)
+  const slow = good(E.setPush(E.changeDry(s, 12 * MIN, at(5) + MIN), 30_000, now)).st // giờ sấy vừa đổi trong lượt này
+  assert.ok(E.exitAt(slow, 7) - E.exitAt(slow, 6) === 12 * MIN + 30_000)
+  const paused = pause(r, [], now, now + 10 * MIN).st
+  eq(E.exitAt(paused, 6), at(6) + 45_000 + 10 * MIN)
+  const adj = good(E.adjustTime(r, [], cfg, 6, 20_000, now)).st
+  eq(E.exitAt(adj, 6), at(6) + 65_000)
+  let last = 0
+  for (let x = at(4); x <= at(9); x += 7000) { const p = E.phase(r, x); assert.ok(p >= last - 1e-9); last = p }
+  for (const v of [-1, 90_001, 1.5]) bad(E.setPush(s, v, now), /Thời gian xích/)
+  const e = E.startEmptyState({ loadAt: T0, dryMs: DRY, pushMs: 0, ca: "A" }, cfg)
+  assert.ok(Math.abs(E.exitAt(good(E.setPush(e, 30_000, T0 + 2.5 * DRY)).st, 1) - (T0 + 30 * DRY + 28 * 30_000)) <= 2)
+  const op = O.applyOp({ st: s, kiens: [] }, { t: "push", ms: 30_000 }, { cfg, qc: {}, gates: [] }, now)
+  eq([op.ok, op.kind], [true, "adjust"])
+})
+
+test("39. Xoá kiện đã gửi ở Thành phẩm: kiện khác giữ nguyên thùng, quét lại vào đúng chỗ trống; huỷ ca theo quyền", () => {
+  const now = at(6) + MIN
+  const g = gate(scan(4), ["2299csA"])
+  const s = E.autoSend(g, start(), cfg, now)
+  eq(s.kiens.filter((k) => k.sentAt).map((k) => k.id), ["2299csA"])
+  const before = E.allocate(s.kiens, s.st, cfg).map(sl)
+  const d = E.dropKiens(s.st, s.kiens, cfg, new Set(["2299csA"]))
+  eq(d.kiens.map((k) => k.id), ["2299csB", "2299csC", "2299csD"])
+  eq(E.allocate(d.kiens, d.st, cfg).map(sl), before.slice(1))
+  const again = [...d.kiens, { ...scan(1)[0], id: "moi" }]
+  eq(sl(E.allocate(again, d.st, cfg)[3]), before[0])
+  eq(E.dropKiens(d.st, again, cfg, new Set(["2299csA"])), { st: d.st, kiens: again }) // dấu cũ trong DB không ảnh hưởng nữa
+  eq(E.dropKiens(s.st, s.kiens, cfg, new Set()), { st: s.st, kiens: s.kiens })
+  bad(E.canCancelShift(s.kiens, s.st, now, true), /đã có thùng ra lò/)
+  bad(E.canCancelShift([], s.st, now), /đã có thùng ra lò/)
+  good(E.canCancelShift([], s.st, now, true))
 })
 
 console.log(failed ? `\n${failed} ca FAIL` : "\nTất cả PASS")

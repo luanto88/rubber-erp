@@ -1796,7 +1796,7 @@ export default function ConfirmKienProductionPage() {
           userId={currentUser.id}
           userName={userDisplayName}
           isAdmin={isAdmin}
-          defaultCa={getDefaultCa()}
+          hubCa={historyCa}
           lang={lang}
           onLang={switchLang}
           hidden={view !== "dryer"}

@@ -1,6 +1,6 @@
 // Mẫu nóng ↔ lò, phần đọc / ghi DB (chỉ máy chủ, KHÔNG phải server action). Quy tắc suy thùng ở sample-plan.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { DRYER_LINE, msOf, toDryerConfig, toDryerKien } from "@/lib/dryer/config";
+import { DRYER_LINE, isDeletedKien, msOf, ovenKiens, toDryerConfig } from "@/lib/dryer/config";
 import type { DryerConfig, DryerState, F05Row } from "@/lib/dryer/pacing";
 import { forecastKien, liveParts, locateSample, type BoxSample, type KienPart, type LiveOven, type SampleBox, type SampleKien } from "@/lib/dryer/sample-plan";
 import { getLoaiBanhConfig } from "@/lib/product-lot-config";
@@ -28,11 +28,15 @@ export async function loadOvenFacts(db: SupabaseClient, fid: string, keys: strin
   const [cfgR, sesR, ...kR] = await Promise.all([
     db.from("dryer_line_configs").select("*").eq("factory_id", fid).eq("day_chuyen", DRYER_LINE).maybeSingle(),
     db.from("dryer_sessions").select("id, state").eq("factory_id", fid).eq("day_chuyen", DRYER_LINE).eq("trang_thai", "dang_chay").maybeSingle(),
-    ...chunks(keys).map((x) => db.from("dryer_kiens").select("session_id, shift_idx").eq("factory_id", fid).in("lo_key", x).limit(1000)),
+    ...chunks(keys).map((x) => db.from("dryer_kiens").select("session_id, shift_idx, lo_key, kien, sent_at, transaction_id").eq("factory_id", fid).in("lo_key", x).limit(1000)),
   ]);
   const cfg = toDryerConfig(check(cfgR) as Row | null);
   const ses = check(sesR) as { id: string; state: DryerState } | null;
-  const seen = kR.flatMap((r) => check(r) as { session_id: string; shift_idx: number }[]);
+  const seen = kR.flatMap((r) => check(r) as { session_id: string; shift_idx: number; lo_key: string; kien: string; sent_at: string | null; transaction_id: string | null }[]);
+  // Kiện đã xoá ở Thành phẩm vẫn còn trong F05 đã chốt, nhưng không còn là kiện thật
+  const keyOf = (x: (typeof seen)[number]) => `${x.session_id}:${x.shift_idx}:${id2(x.lo_key, x.kien)}`;
+  const alive = new Set(seen.filter((x) => !isDeletedKien(x)).map(keyOf));
+  const deleted = new Set(seen.map(keyOf).filter((k) => !alive.has(k)));
   const wanted = new Set(seen.map((x) => `${x.session_id}:${x.shift_idx}`));
   const [shR, liveR] = await Promise.all([
     seen.length
@@ -49,15 +53,12 @@ export async function loadOvenFacts(db: SupabaseClient, fid: string, keys: strin
       for (const l of r.lots) {
         if (!want.has(l.key)) continue;
         const id = id2(l.key, l.lo.slice(l.lo.lastIndexOf("-") + 1));
+        if (deleted.has(`${x.session_id}:${x.shift_idx}:${id}`)) continue;
         closed.set(id, [...(closed.get(id) ?? []), { sessionId: x.session_id, box: r.box, so: r.so, ca: x.ca, ra: r.ra, banh: l.banh, closed: true }]);
       }
     }
   }
-  const pinned = ses && new Set(Object.values(ses.state.pins).flat().map((p) => p.id));
-  const oven = ses && {
-    id: ses.id, st: ses.state,
-    kiens: (check(liveR!) as Row[]).map(toDryerKien).filter((k) => k.shiftIdx >= ses.state.shiftIdx || pinned!.has(k.id)),
-  };
+  const oven = ses && { id: ses.id, ...ovenKiens(ses.state, check(liveR!) as Row[], cfg) };
   return { cfg, oven, closed };
 }
 

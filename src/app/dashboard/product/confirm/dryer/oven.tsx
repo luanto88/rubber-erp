@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import {
-  boxLabel, capOf, defaultCap, defaultQc, dueKien, exitAt, exitedCount, isStopped, kiensInBox, needsGate, phase, qcBad, allocate,
+  boxLabel, capOf, currentPitch, currentPushMs, defaultCap, defaultQc, dueKien, exitAt, exitedCount, isStopped, kiensInBox, needsGate, phase, qcBad, allocate,
   type DryerConfig,
 } from "@/lib/dryer/pacing";
 import { sampleChip, samplesByBox } from "@/lib/dryer/sample-plan";
-import { Pause } from "lucide-react";
+import { Link2, Pause } from "lucide-react";
 import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import { cx, dur, hm } from "@/app/dashboard/product/confirm/dryer/ui";
@@ -112,15 +112,15 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
 
   const next = ex + 1;
   const left = st ? exitAt(st, next, now) - now : 0;
-  const dryMs = st ? [...st.dry].sort((a, b) => b.from - a.from)[0].dryMs : 1;
+  const pitch = st ? currentPitch(st) : 1;
 
   return (
     <section className={cx("oven", stopped && "stopped")}>
       <div className={s.ohead}>
         <span className={s.nx}>{t("out")} {st ? boxLabel(st, next) : "#01"}</span>
-        <span className={cx("cd", "num")}>{!st ? "" : stopped ? <Pause size={15} /> : `${dur(left)} · ${hm(now + left)}`}</span>
-        {st && !stopped && onAdjust && <button type="button" className={s.adjBtn} aria-label={t("adjust")} title={t("adjust")} onClick={onAdjust}>±s</button>}
-        <div className={s.prog}><i style={{ width: !st ? 0 : `${Math.max(0, Math.min(100, pos >= 0 ? (pos - ex) * 100 : 100 - (left / (dryMs * cfg.soThung)) * 100))}%` }} /></div>
+        <span className={cx("cd", "num")}>{!st ? "" : stopped ? <Pause size={15} /> : left <= currentPushMs(st) ? `${t("pushing")} ${dur(left)}` : `${dur(left)} · ${hm(now + left)}`}</span>
+        {st && !stopped && onAdjust && <button type="button" className={s.adjBtn} aria-label={t("push")} title={t("push")} onClick={onAdjust}><Link2 size={14} /> {Math.round(currentPushMs(st) / 1000)}″</button>}
+        <div className={s.prog}><i style={{ width: !st ? 0 : `${Math.max(0, Math.min(100, pos >= 0 ? (pos - ex) * 100 : 100 - (left / (pitch * cfg.soThung)) * 100))}%` }} /></div>
       </div>
       <div className={s.flow}><b>T2 {mode.t2 ?? "—"}°</b><span className={s.arw}>←</span>{st && <span className={cx("capd", "num")}>{t("capDefault", { n: defaultCap(st, cfg, next) })}</span>}<span className={s.arw}>←</span><b>T1 {mode.t1 ?? "—"}°</b></div>
       <div

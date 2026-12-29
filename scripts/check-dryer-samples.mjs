@@ -145,5 +145,20 @@ eq("thùng chia 2 ca tính là 1 thùng, ghi ca nhiều bành hơn", (({ box, ca
 }
 eq("chip 1 mẫu", S.sampleChip([{ po: 36.5, mo: 78 }]), "36,5/78")
 eq("chip 3 mẫu: mẫu mới nhất + số còn lại", S.sampleChip([{ po: 36, mo: 77 }, { po: 38, mo: 80 }, { po: 1, mo: 1 }]), "36/77 +2")
+{
+  // Kiện đã gửi mà giao dịch không còn = đã xoá ở Thành phẩm: ca đang chạy gỡ khỏi lò, ca đã chốt không lấy thùng của nó
+  const C = await import("../src/lib/dryer/config.ts")
+  const iso = new Date(at(4)).toISOString()
+  const row = (i, x = {}) => ({ id: `k${i}`, lo_key: key(2299), lo: "2299cs", kien: "ABCD"[i], banh: 36, ca: "A", session_id: "s1", shift_idx: 1, scan_shift_idx: 1, sent_at: null, transaction_id: null, ...x })
+  const live = C.ovenKiens({ ...st0, pins: { 1: [{ id: "k0", banh: 14 }], 2: [{ id: "k0", banh: 14 }], 3: [{ id: "k0", banh: 8 }] } }, [row(0, { sent_at: iso }), row(1)], cfg)
+  eq("gỡ kiện đã xoá, kiện sau đứng yên", [live.kiens.map((k) => k.id), E.allocate(live.kiens, live.st, cfg)[0][0]], [["k1"], { box: 3, banh: 6 }])
+  const f05 = E.f05Rows(st0, [kien(0), kien(1)], cfg, {}, { shiftIdx: 1, ca: "A", base: 0, to: 6 }, at(8))
+  const fake = (rows) => ({ from: (t) => {
+    const q = { data: t === "dryer_kiens" ? rows : t === "dryer_shifts" ? [{ session_id: "s1", shift_idx: 1, ca: "A", f05 }] : null, error: null }
+    return new Proxy(q, { get: (o, k, p) => (k === "then" ? undefined : k in o ? o[k] : () => (k === "limit" || k === "maybeSingle" ? Promise.resolve(o) : p)) })
+  } })
+  const keys = async (rows) => [...(await V.loadOvenFacts(fake(rows), "f", [key(2299)])).closed.keys()].map((x) => x.slice(-1))
+  eq("ca đã chốt: bỏ thùng của kiện đã xoá", await keys([row(0, { sent_at: iso }), row(1, { sent_at: iso, transaction_id: "t" })]), ["B"])
+}
 console.log(bad ? `\n${bad} LỖI` : "\nTất cả PASS")
 process.exit(bad ? 1 : 0)

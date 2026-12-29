@@ -1,4 +1,4 @@
-# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3–12 test ĐẠT, đã gộp `main` (2026-12-29). Phần 2 mẫu nóng quét tem ĐÃ CODE, chờ test (mục 3o)
+# Bàn giao Lò sấy Mủ tạp + F05 / F13 — Bước 3–12 test ĐẠT, đã gộp `main` (2026-12-29). Phần 2 mẫu nóng quét tem + thời gian xích ĐÃ gộp `main` 2026-12-29, chờ test lại trên production (mục 3o, 3p)
 
 Nhánh: `feature/f05-lo-say`, ĐÃ gộp `main` 2026-12-29. Bản mẫu đã được người dùng duyệt qua 8 vòng thử trên điện thoại thật.
 Kế hoạch tổng: `C:\Users\Software\.claude\plans\l-n-k-ho-ch-th-c-concurrent-chipmunk-of-e94f7fc7-cc72-49d1-9e16-063e880d6796.md`
@@ -470,6 +470,27 @@ Nhánh `feature/mau-nong-quet-tem`. Kế hoạch đã duyệt: `C:\Users\Softwar
 | 8 | Đo 2 mẫu cùng 1 thùng, rồi đổi số bành 1 thùng phía trước | Chip có "+1", chuyển thùng sau khoảng 2–3 giây |
 | 9 | Màn lò máy tính: Tab vào hình lò, ← →, Esc | Chọn thùng, mở / đóng chi tiết |
 
+## 3p. Tấm Chạy lò gọn, thời gian xích, gỡ kiện đã xoá (2026-12-29, ĐÃ gộp `main`, chờ test production)
+Người dùng chốt: đồng hồ lò đếm lại từ lúc xích DỪNG; đặt 1 số giây xích, bỏ nút ±s; Chạy lò 1 câu hỏi 1 nút; ca đã ra thùng chỉ quản trị viên, GĐ / PGĐ huỷ.
+- 1 lượt = thời gian sấy + xích (`DryerDry.pushMs`, không có = 0 ⇒ phiên cũ y nguyên). Đổi xích (`setPush`, op `push`, nhật ký loại `adjust`) áp từ thùng kế. Lò bật mới: số của lần chạy trước, chưa có ⇒ 30″.
+  F05 / F13 vẫn in thời gian sấy, không in giây xích. "#N vừa ra NGAY BÂY GIỜ" dùng lại `adjustTime`.
+- Ca chạy lò = ca của kiện mình vừa Lưu tạm trong ngày SX, chưa có thì ca ở màn quét. Câu "Còn 30 thùng: 25 Ca B, 5 Ca C" đếm theo ca phả (`leftInOven`).
+- Kiện đã xoá ở Thành phẩm = `sent_at` có, `transaction_id` trống (`isDeletedKien`). `ovenKiens` (config.ts) là chỗ DUY NHẤT đọc kiện của phiên lò: gỡ kiện đó, kiện khác đứng yên, quét lại vào đúng chỗ trống.
+  Mẫu nóng bỏ thùng của kiện đã xoá ở ca đã chốt; F05 đã chốt không sửa.
+- Huỷ ca đã ra thùng: `canCancelShift(…, boss)` khi ca không còn kiện nào. Cần migration `20261289_dryer_cancel_deleted_kiens.sql` (người dùng tự chạy, sau 20261287); chưa chạy thì chỉ nút này báo lỗi khi ca có kiện đã xoá.
+- Kiểm: pacing 39 ca, live, samples PASS; Edge 360 px Việt + Khmer bằng dữ liệu giả.
+
+| # | Làm | Phải thấy |
+|---|---|---|
+| 1 | Hub chọn Ca C → Lò sấy → Chạy lò Ca C | Không hỏi ca; "Còn 30 thùng: …" đúng số từng ca; #01 ra = bây giờ + sấy + 30″ |
+| 2 | Quét Lưu tạm ở Hub lúc lò tắt, vào Lò sấy | Dòng "Đã lưu 2410cs·A. Bấm Chạy lò…", nút ghi đúng ca của kiện |
+| 3 | Chạm nút 30″ → 45 → Lưu | Thùng kế ra trễ thêm 15 giây, thùng đã ra giữ giờ |
+| 4 | Chờ những giây cuối của lượt | "Xích đang quay 0:xx" rồi sang thùng kế |
+| 5 | Lò thật ra thùng mà app lệch: bấm "#N vừa ra NGAY BÂY GIỜ" | Đếm lại từ lúc bấm |
+| 6 | Xoá 1 kiện đã gửi ở Thành phẩm, mở lại lò | Kiện biến khỏi lò, kiện khác không đổi thùng; quét lại thì vào chỗ cũ |
+| 7 | Xoá hết kiện của ca, tài khoản quản trị viên: Ca ▾ → Huỷ ca, không lưu F05 | Bấm 2 lần, lò tắt, không có F05 của ca. Trực ca không thấy nút |
+| 8 | Đo nhanh: quét kiện chưa vào lò ca này nhưng từng chạy lò rồi bị xoá | "Dự kiến", không phải "Thật" |
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
 **Gộp `main` 2026-12-29:** người dùng test Preview đạt 13 mục 3n, Vercel Functions đều ở SIN1. Trước khi gộp đã rà lại máy chủ lò, route quét, hàng đợi mất mạng, bản cứng / ISO, quyền: không thấy lỗi.
 Supabase dùng CHUNG cho localhost / Preview / production ⇒ 20261280 → 20261286 đã có sẵn trên production. Lúc gộp: lò đang tắt, 0 nháp Mủ tạp.
@@ -480,20 +501,22 @@ Từ lúc deploy, trên production:
 - Ngày SX khoá theo ngày sản xuất (đổi lúc 05:00), nhập bù chỉ admin.
 - Quay lui: `git revert -m 1 <commit gộp>` rồi đẩy `main`; KHÔNG cần gỡ migration.
 
-Thứ tự tiếp: test + gộp Phần 2 mẫu nóng (mục 3o) → Phần 4 Mủ nước (cần người dùng trả lời 5 câu ở cuối Phần 4 của kế hoạch).
+Quay lui riêng phần mẫu nóng + xích: `git revert -m 1 <commit gộp 2026-12-29 lần 2>`.
+Thứ tự tiếp: test 3o + 3p trên production → Phần 4 Mủ nước (cần người dùng trả lời 5 câu ở cuối Phần 4 của kế hoạch).
 Còn: người dùng soát biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch); màn Cài đặt cho `dryer_line_configs` (số thùng 28–30); cột Tình trạng NL / cốm;
 RPC `submit_confirm_draft_batch` chưa tự kiểm ngày SX lùi (mới chặn ở server action).
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3o, 4), `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md` (Phần 4), rule 06 mục 4.37, rule 23 mục cuối.
-> Nhánh `feature/mau-nong-quet-tem` đã đẩy lên Preview. Migration 20261287 ĐÃ CHẠY.
-> Kết quả test lại mục 3o "Sửa sau test Preview": [từng bước 1–9, kèm ảnh nếu lỗi].
-> Lỗi trên production (Lò sấy đang chạy ở `main`): [mô tả + ảnh].
-> Việc 1: lỗi production — tìm nguyên nhân, trình kế hoạch cho tôi duyệt rồi mới sửa, làm trên nhánh riêng tách từ `origin/main`, không trộn với mẫu nóng.
-> Việc 2: sửa các bước test chưa đạt của mẫu nóng; đạt hết thì hỏi tôi rồi mới gộp `main`.
-> Việc 3 (khi mẫu nóng đã gộp): Phần 4 Mủ nước, trình kế hoạch trước; trả lời 5 câu ở cuối Phần 4: [...].
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3o, 3p, 4), `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md` (Phần 4), rule 06 mục 4.37, rule 23 mục cuối.
+> Mẫu nóng quét tem + thời gian xích ĐÃ gộp `main` 2026-12-29. Migration 20261287 đã chạy; 20261289: [đã chạy / chưa].
+> Kết quả test production mục 3p (bước 1–8) và 3o (bước 1–9): [từng bước, kèm ảnh nếu lỗi].
+> Lỗi production khác tôi gặp: [mô tả + ảnh].
+> Việc 1: sửa các bước chưa đạt — tìm nguyên nhân, trình kế hoạch cho tôi duyệt rồi mới sửa, nhánh riêng tách từ `origin/main`.
+> Việc 2: dọn số liệu lò thử ngày 29/12 (phiên lò, kiện đã xoá, F05 thử, phiếu MT-291226/001): liệt kê cho tôi xem, sao lưu, tôi đồng ý mới xoá.
+> Việc 3: Phần 4 Mủ nước, trình kế hoạch trước; trả lời 5 câu ở cuối Phần 4: [...].
+> Còn: duyệt chữ Khmer máy dịch, soát biểu mẫu F05 / F13, màn Cài đặt số thùng lò.
 > Kiểm: `scripts/check-dryer-samples.mjs`, `check-dryer-pacing.mjs`, `check-dryer-live.mjs`, `npx tsc --noEmit`, `npx eslint <file>`, Edge 360 px Việt + Khmer.
-> Không `npm run build`. Không stage file đang sửa dở (verify-rls-lockdown, output-converter-view, output-import, 20261278, CLAUDE.md, ban-giao-man-quet-dot2-3, cung_cap_dl, previews). Chỉ push nhánh để có Preview; gộp `main` khi tôi đồng ý.
+> Không `npm run build`. Không stage file đang sửa dở (bành 33,33 + 20261288, verify-rls-lockdown, output-converter-view, output-import, 20261278, CLAUDE.md, ban-giao-man-quet-dot2-3, cung_cap_dl, previews). Gộp `main` khi tôi đồng ý.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
 Chạy: `npx serve ui-prototypes/dryer-realtime-sim` → điện thoại cùng Wi-Fi mở `http://<IP máy>:3000`. ⚙ chỉnh tốc độ ×60 / ×300,

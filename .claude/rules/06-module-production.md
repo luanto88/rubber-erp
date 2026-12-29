@@ -1075,7 +1075,10 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
   người quét, GĐ / PGĐ, admin. Quy tắc duy nhất ở `src/lib/dryer/access.ts` (`denyOp`), máy chủ + màn hình cùng dùng.
 - Ngưng lùi "sau thùng k" = k đã ra, k+1 đủ 1 lượt mới ra. MẤT ĐIỆN: thời gian cúp vẫn tính là sấy cho thùng sắp ra (`powerBack`, `DryerAdjust.power`), đủ giờ ⇒ trực ca bấm tay cho ra.
 - Trang Thành phẩm: GĐ / PGĐ sửa thông tin kiện qua lò bằng form chung `confirm/edit-entry-modal.tsx`; admin giữ form riêng.
-- Bù giờ ± giây từ thùng vừa ra / sắp ra trở đi (`DryerState.adjusts`), in Ghi chú F05. Huỷ ca khi chưa có thùng ra lò: RPC `dryer_cancel`, nháp không mất.
+- 1 lượt = thời gian sấy + xích quay (`DryerDry.pushMs`, đồng hồ lò đếm lại khi xích dừng); trực ca đổi số giây ở nút xích, áp từ thùng kế. Lệch lò thật ⇒ "#N vừa ra NGAY BÂY GIỜ" (`DryerState.adjusts`, in Ghi chú F05).
+- Huỷ ca (RPC `dryer_cancel`, nháp không mất): khi chưa có thùng ra lò; đã ra thùng thì chỉ quản trị viên / GĐ / PGĐ và ca không còn kiện nào (migration 20261289).
+- Kiện đã gửi bị xoá ở Thành phẩm (`sent_at` có, `transaction_id` trống) tự rời lò; đọc kiện của phiên lò LUÔN qua `ovenKiens` (`src/lib/dryer/config.ts`).
+- Chạy lò không hỏi ca: theo kiện mình vừa Lưu tạm, chưa có thì ca ở màn quét.
 - Quyền sửa thông tin kiện (đang ở lò lẫn đã gửi): người quét tới khi KẾT THÚC CA (`dryer_shift_is_closed`), Giám đốc / Phó giám đốc nhà máy (`product_is_plant_director`) tới khi
   ca phê duyệt, admin cả sau phê duyệt, người khác chỉ xem; bọc / thảm (cả lô), pallet (cả kiện) chạm ca đã kết thúc thì xét theo ca đó. RPC `shift_update_lot_transaction_info`
   (đã gửi), `dryer_edit_kien` (đang ở lò) — về sau chép từ 20261286. Kiện đã gửi sửa Ca, Bọc, Pallet, Nắp, Chỉ thị, Thảm, Ghi chú (ngoại lệ DUY NHẤT của "đã gửi chỉ admin sửa",
