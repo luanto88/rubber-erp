@@ -10,7 +10,7 @@ import {
   isStopped, kiensInBox, latestGates, maxBanh, weighTol, lateStop, powerBack, reweighOff, checkStopReason,
   type BoxQc, type DryerGate, type DryerKien, type DryerStop, type DryerStopReason,
 } from "@/lib/dryer/pacing";
-import { caoChuan, defaultCao, PACK_MAX_TEMP, PACK_MOULD, PACK_SIZE_TOL, packBad, packMissing, recentLots, THAM_CU, THAM_CU_LO, type PackInput } from "@/lib/dryer/pack";
+import { caoChuan, defaultCao, PACK_MOULD, PACK_SIZE_TOL, packBad, packMaxTemp, packMissing, recentLots, THAM_CU, THAM_CU_LO, type PackInput } from "@/lib/dryer/pack";
 import { muongName, raoRange, troughError, troughOfBox, type DryerTrough, type MuDong } from "@/lib/dryer/trough";
 import { matchesSearchQuery } from "@/lib/text-normalize";
 import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
@@ -546,7 +546,7 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run, latex }:
   const setG = (f: (x: typeof g) => typeof g) => { setGate(f); setDirty(true); setWarned(false); };
   const setP = (p: Partial<PackInput>) => { setEp((x) => ({ ...x, ...p })); setDirty(true); setWarned(false); };
   const loaiBanh = baleOf(k, cfg);
-  const epBad = packBad(ep, loaiBanh);
+  const epBad = packBad(ep, loaiBanh, !!cfg.mc3);
   const missing = packMissing(ep);
   const size = (key: "dai" | "ngang" | "cao", by1: number) => (d: 1 | -1) => setP({ [key]: r2(Math.max(1, ep[key] + d * by1)), ...(key === "cao" ? { caoNhap: true } : {}) });
   const cm = (v: number) => String(v).replace(".", ",");
@@ -595,7 +595,7 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run, latex }:
       {tab === "ep" && (
         <>
           <div className={s.group}>
-            <Row icon={Thermometer} label={t("nhietEp")} note={t("maxTemp", { n: PACK_MAX_TEMP })} bad={!!ep.nhiet && epBad.nhiet}
+            <Row icon={Thermometer} label={t("nhietEp")} note={t("maxTemp", { n: packMaxTemp(!!cfg.mc3) })} bad={!!ep.nhiet && epBad.nhiet}
               right={<Stepper value={ep.nhiet ? `${ep.nhiet}°` : "—"} bad={!!ep.nhiet && epBad.nhiet} onStep={(d) => setP({ nhiet: ep.nhiet ? Math.max(10, ep.nhiet + d) : 40 })} />} />
             <Row icon={Ruler} label={t("cao")} note={t("caoNote", { n: caoChuan(loaiBanh) })} bad={epBad.cao} right={<Stepper value={cm(ep.cao)} bad={epBad.cao} onStep={size("cao", 0.5)} />} />
             <Row icon={Ruler} label={t("daiNgang")} note={`${PACK_MOULD.dai} × ${PACK_MOULD.ngang} ±${PACK_SIZE_TOL} cm`} bad={epBad.dai || epBad.ngang} right={null}>

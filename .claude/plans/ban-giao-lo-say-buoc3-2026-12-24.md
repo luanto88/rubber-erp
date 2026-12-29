@@ -562,7 +562,7 @@ Chuẩn bị: 1 hồ Mủ nước "Đang sản xuất" có số mương, dự đ
 ## 3s. Phiếu F07 "Sổ theo dõi cân ép bao gói" cả 2 lò + sửa nút tải (2026-12-30, 20261292 ĐÃ CHẠY, chờ test Preview)
 Người dùng chốt: gộp vào nút KT thiết bị, 2 tab, thiếu thì không lưu được; số lô bọc / thảm gợi ý lô gần nhất; chiều cao điền sẵn ngẫu nhiên 17–20 cm; dài × ngang theo khuôn 67 × 33.
 - Quy tắc thuần `src/lib/dryer/pack.ts`. Số liệu nằm trong `DryerGate.ep` (cột `dryer_gates.data`), chụp vào `dryer_shifts.f13[].ep` lúc chốt ca ⇒ F07 lọc từ F13, KHÔNG đổi RPC.
-- Bành 20 kg: chiều cao điền sẵn 11–13 cm (người dùng xác nhận 2026-12-30). Nhiệt độ trước ép: bắt buộc, điền sẵn số lần trước, quá 45° chỉ báo đỏ.
+- Bành 20 kg: chiều cao điền sẵn 11–13 cm (người dùng xác nhận 2026-12-30). Nhiệt độ trước ép: bắt buộc, điền sẵn số lần trước, quá 50° (Mủ tạp) / 45° (Mủ nước) báo đỏ, vẫn lưu được.
 - Chiều cao: số trực ca chỉnh in nghiêng, số điền sẵn in đứng, chân phiếu ghi rõ (như số cân lại ở F05). Lệch quá 17 ±0,5 (bành 20 kg: 11 ±0,5) vẫn lưu được, tô đỏ ở màn nhập và trên phiếu.
 - Phiếu bỏ cột "Thùng chứa" (loại pallet đã có ở F09, F11), thêm dài × ngang. Thảm Cũ in "C", số lô mặc định "Tận dụng". Kho chưa quản lý số lô bọc / thảm ⇒ lần đầu phải gõ tay.
 - Sửa số đã lưu: chạm kiện của lô → "Sửa KT thiết bị" (tới khi kết thúc ca; ghi thêm 1 dòng `fix`, `latestGates` lấy dòng sau cùng).

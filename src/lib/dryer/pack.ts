@@ -23,8 +23,9 @@ export type PackCheck = PackInput & { /** "CV60" */ csr: string; loai: number }
 
 /** Theo khuôn ép (cm) */
 export const PACK_MOULD = { dai: 67, ngang: 33 } as const
-/** Mức yêu cầu 5.1: nhiệt độ trước khi ép không quá 45 °C; dài, ngang ±2 cm */
-export const PACK_MAX_TEMP = 45
+/** Nhiệt độ bành trước khi ép tối đa (°C); vượt vẫn lưu được nhưng tô đỏ */
+export const packMaxTemp = (latex: boolean): number => (latex ? 45 : 50)
+/** Dài, ngang (cm) */
 export const PACK_SIZE_TOL = 2
 export const THAM_CU = "Cũ"
 /** Thảm cũ tận dụng không còn số lô */
@@ -55,11 +56,11 @@ export function packMissing(p: Partial<PackInput> | null | undefined): "bocLo" |
   return inside(p.nhiet, 10, 120) ? null : "nhiet"
 }
 
-export const packBad = (p: Pick<PackInput, "dai" | "ngang" | "cao" | "nhiet">, loai: number) => ({
+export const packBad = (p: Pick<PackInput, "dai" | "ngang" | "cao" | "nhiet">, loai: number, latex: boolean) => ({
   cao: Math.abs(p.cao - caoChuan(loai)) > PACK_CAO_TOL,
   dai: Math.abs(p.dai - PACK_MOULD.dai) > PACK_SIZE_TOL,
   ngang: Math.abs(p.ngang - PACK_MOULD.ngang) > PACK_SIZE_TOL,
-  nhiet: p.nhiet > PACK_MAX_TEMP,
+  nhiet: p.nhiet > packMaxTemp(latex),
 })
 
 /** Số lô bọc / thảm vừa dùng cho đúng loại này, mới nhất trước. `recent`: mới → cũ */
