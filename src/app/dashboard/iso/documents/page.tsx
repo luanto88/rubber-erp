@@ -115,6 +115,7 @@ export default function IsoDocumentsPage() {
 
   // Bộ lọc
   const [search, setSearch] = useState("")
+  const [filterQuyTrinh, setFilterQuyTrinh] = useState("")
   const [filterLoai, setFilterLoai] = useState("")
   const [filterTrangThai, setFilterTrangThai] = useState<IsoTrangThai | "">("")
   const [filterCap, setFilterCap] = useState("")
@@ -128,7 +129,7 @@ export default function IsoDocumentsPage() {
         supabase
           .from("iso_documents")
           .select(
-            "id, ma_tai_lieu, ten_tai_lieu, loai_tai_lieu, phong_ban, cap_tl, loai_vb, lan_ban_hanh, trang_thai, soan_thao, soan_thao_user_id, created_by, xem_xet_user_id, phe_duyet_user_id, phe_duyet, ngay_hieu_luc, phan_loai_tl, parent_doc_id, updated_at, created_at, file_signed_pdf_url, file_signed_office_url, file_goc_url",
+            "id, ma_tai_lieu, ten_tai_lieu, loai_tai_lieu, phong_ban, cap_tl, chon_quy_trinh, loai_vb, lan_ban_hanh, trang_thai, soan_thao, soan_thao_user_id, created_by, xem_xet_user_id, phe_duyet_user_id, phe_duyet, ngay_hieu_luc, phan_loai_tl, parent_doc_id, updated_at, created_at, file_signed_pdf_url, file_signed_office_url, file_goc_url",
           )
           .eq("factory_id", fid)
           .order("updated_at", { ascending: false }),
@@ -198,6 +199,8 @@ export default function IsoDocumentsPage() {
         }
         const pb = sp.get("pb")
         if (pb) setFilterPhongBan(pb)
+        const qt = sp.get("qt") || sp.get("quy_trinh")
+        if (qt === "Soạn thảo" || qt === "Soát xét") setFilterQuyTrinh(qt)
         const loai = sp.get("loai")
         if (loai) setFilterLoai(loai)
         const cap = sp.get("cap")
@@ -253,6 +256,8 @@ export default function IsoDocumentsPage() {
       if (tabParam === "distribution" || tabParam === "stats" || tabParam === "list") setActiveTab(tabParam)
       else setActiveTab("list")
       setFilterPhongBan(sp.get("pb") || "")
+      const qt = sp.get("qt") || sp.get("quy_trinh") || ""
+      setFilterQuyTrinh(qt === "Soạn thảo" || qt === "Soát xét" ? qt : "")
       setFilterLoai(sp.get("loai") || "")
       setFilterCap(sp.get("cap") || "")
       setSearch(sp.get("q") || "")
@@ -399,6 +404,7 @@ export default function IsoDocumentsPage() {
 
       const q = search.toLowerCase()
       if (q && !d.ma_tai_lieu?.toLowerCase().includes(q) && !d.ten_tai_lieu.toLowerCase().includes(q)) return false
+      if (filterQuyTrinh && d.chon_quy_trinh !== filterQuyTrinh) return false
       if (filterStandard && !(d.standards || []).some((s) => String(s.id) === filterStandard)) return false
       if (filterLoai && d.loai_tai_lieu !== filterLoai) return false
       if (filterTrangThai && d.trang_thai !== filterTrangThai) return false
@@ -406,7 +412,7 @@ export default function IsoDocumentsPage() {
       if (filterPhongBan && d.phong_ban !== filterPhongBan) return false
       return true
     })
-  }, [docs, statusTab, isMyTurnToAct, search, filterStandard, filterLoai, filterTrangThai, filterCap, filterPhongBan])
+  }, [docs, statusTab, isMyTurnToAct, search, filterQuyTrinh, filterStandard, filterLoai, filterTrangThai, filterCap, filterPhongBan])
 
   const phongBanOptions = useMemo(
     () => [...new Set(docs.map((d) => d.phong_ban).filter((pb): pb is string => !!pb))].sort(),
@@ -474,6 +480,22 @@ export default function IsoDocumentsPage() {
     return (
       <span className="inline-flex rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700">
         {loai}
+      </span>
+    )
+  }
+
+  const renderQuyTrinhBadge = (qt: string | null | undefined) => {
+    if (!qt) return null
+    if (qt === "Soát xét") {
+      return (
+        <span className="rounded border border-amber-200/70 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+          Soát xét
+        </span>
+      )
+    }
+    return (
+      <span className="rounded border border-emerald-200/70 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+        Soạn thảo
       </span>
     )
   }
@@ -589,92 +611,115 @@ export default function IsoDocumentsPage() {
         {/* Tab Danh sách */}
         {activeTab === "list" && hasLibraryPerm && (
           <>
-            <FilterBar
-              activeCount={[search, filterStandard, filterLoai, filterTrangThai, filterCap, filterPhongBan].filter(Boolean).length}
-            >
-              <div className="relative min-w-[200px] flex-1">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Tìm mã, tên tài liệu..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 py-2 pl-8 pr-3 text-sm outline-none focus:border-brand-500"
-                />
-              </div>
-              <select
-                value={filterStandard}
-                onChange={(e) => setFilterStandard(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500"
-              >
-                <option value="">Tất cả tiêu chuẩn</option>
-                {standards.map((standard) => (
-                  <option key={standard.id} value={standard.id}>
-                    {standard.tieu_chuan}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={filterLoai}
-                onChange={(e) => setFilterLoai(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500"
-              >
-                <option value="">Tất cả loại</option>
-                {typeOptions.map((l) => (
-                  <option key={l} value={l}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={filterTrangThai}
-                onChange={(e) => setFilterTrangThai(e.target.value as IsoTrangThai | "")}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500"
-              >
-                {trangThaiOptions.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={filterCap}
-                onChange={(e) => setFilterCap(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500"
-              >
-                <option value="">Tất cả cấp</option>
-                <option value="Cấp 1">Cấp 1</option>
-                <option value="Cấp 2">Cấp 2</option>
-              </select>
-              <select
-                value={filterPhongBan}
-                onChange={(e) => setFilterPhongBan(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500"
-              >
-                <option value="">Tất cả phòng ban</option>
-                {phongBanOptions.map((pb) => (
-                  <option key={pb} value={pb}>
-                    {pb}
-                  </option>
-                ))}
-              </select>
-              {(search || filterStandard || filterLoai || filterTrangThai || filterCap || filterPhongBan) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearch("")
-                    setFilterStandard("")
-                    setFilterLoai("")
-                    setFilterTrangThai("")
-                    setFilterCap("")
-                    setFilterPhongBan("")
-                  }}
-                  className="rounded-xl px-3 py-2 text-sm font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-700"
-                >
-                  Xóa lọc
-                </button>
-              )}
-            </FilterBar>
+            {(() => {
+              const activeFilterCount = [search, filterQuyTrinh, filterStandard, filterLoai, filterTrangThai, filterCap, filterPhongBan].filter(Boolean).length
+              const hasActiveFilters = activeFilterCount > 0
+              const selectCls = "h-10 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-[13px] text-slate-700 outline-none focus:border-brand-500 2xl:px-3 2xl:text-sm"
+              return (
+                <FilterBar layout="grid" gridCols="md:grid-cols-3 lg:grid-cols-6" activeCount={activeFilterCount}>
+                  <div className="col-span-full flex items-center gap-3">
+                    <div className="relative flex-1">
+                      <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        placeholder="Tìm mã, tên tài liệu..."
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-brand-500"
+                      />
+                    </div>
+                    {hasActiveFilters && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearch("")
+                          setFilterQuyTrinh("")
+                          setFilterStandard("")
+                          setFilterLoai("")
+                          setFilterTrangThai("")
+                          setFilterCap("")
+                          setFilterPhongBan("")
+                        }}
+                        className="h-10 shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-bold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-800"
+                      >
+                        Xóa lọc
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    aria-label="Lọc theo quy trình"
+                    value={filterQuyTrinh}
+                    onChange={(e) => setFilterQuyTrinh(e.target.value)}
+                    className={selectCls}
+                  >
+                    <option value="">Tất cả quy trình</option>
+                    <option value="Soạn thảo">Soạn thảo</option>
+                    <option value="Soát xét">Soát xét</option>
+                  </select>
+                  <select
+                    aria-label="Lọc theo tiêu chuẩn"
+                    value={filterStandard}
+                    onChange={(e) => setFilterStandard(e.target.value)}
+                    className={selectCls}
+                  >
+                    <option value="">Tất cả tiêu chuẩn</option>
+                    {standards.map((standard) => (
+                      <option key={standard.id} value={standard.id}>
+                        {standard.tieu_chuan}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Lọc theo loại tài liệu"
+                    value={filterLoai}
+                    onChange={(e) => setFilterLoai(e.target.value)}
+                    className={selectCls}
+                  >
+                    <option value="">Tất cả loại</option>
+                    {typeOptions.map((l) => (
+                      <option key={l} value={l}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Lọc theo trạng thái"
+                    value={filterTrangThai}
+                    onChange={(e) => setFilterTrangThai(e.target.value as IsoTrangThai | "")}
+                    className={selectCls}
+                  >
+                    {trangThaiOptions.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Lọc theo cấp tài liệu"
+                    value={filterCap}
+                    onChange={(e) => setFilterCap(e.target.value)}
+                    className={selectCls}
+                  >
+                    <option value="">Tất cả cấp</option>
+                    <option value="Cấp 1">Cấp 1</option>
+                    <option value="Cấp 2">Cấp 2</option>
+                  </select>
+                  <select
+                    aria-label="Lọc theo phòng ban"
+                    value={filterPhongBan}
+                    onChange={(e) => setFilterPhongBan(e.target.value)}
+                    className={selectCls}
+                  >
+                    <option value="">Tất cả phòng ban</option>
+                    {phongBanOptions.map((pb) => (
+                      <option key={pb} value={pb}>
+                        {pb}
+                      </option>
+                    ))}
+                  </select>
+                </FilterBar>
+              )
+            })()}
 
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
               {loading ? (
@@ -814,6 +859,11 @@ export default function IsoDocumentsPage() {
                                   </td>
                                   <td>
                                     <div className="line-clamp-1 font-medium text-slate-700">{child.ten_tai_lieu}</div>
+                                    {child.chon_quy_trinh && (
+                                      <div className="mt-1 flex flex-wrap gap-1">
+                                        {renderQuyTrinhBadge(child.chon_quy_trinh)}
+                                      </div>
+                                    )}
                                   </td>
                                   <td className="hidden sm:table-cell">{renderLoaiBadge(child.loai_tai_lieu)}</td>
                                   <td className="hidden text-center font-mono text-xs text-slate-600 lg:table-cell">
@@ -867,8 +917,9 @@ export default function IsoDocumentsPage() {
                                 {doc.ten_tai_lieu}
                               </Link>
                               {doc.soan_thao && <div className="mt-0.5 text-xs text-slate-400">ST: {doc.soan_thao}</div>}
-                              {(doc.standards || []).length > 0 && (
+                              {(doc.chon_quy_trinh || (doc.standards || []).length > 0) && (
                                 <div className="mt-1 flex flex-wrap gap-1">
+                                  {renderQuyTrinhBadge(doc.chon_quy_trinh)}
                                   {(doc.standards || []).map((standard) => (
                                     <span
                                       key={standard.id}
