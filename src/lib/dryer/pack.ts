@@ -33,7 +33,8 @@ export const THAM_CU_LO = "Tận dụng"
 /** "csrcv60|07cs/26" ⇒ "CV60" */
 export const hangOf = (key: string): string => key.split("|")[0].toUpperCase().replace(/^[CS]VR|^CSR/, "")
 
-/** Chiều cao yêu cầu TRƯỚC KHI XUẤT HÀNG (±0,5 cm). Lúc vừa ép còn cao hơn nên không dùng để báo đỏ. */
+/** Chiều cao yêu cầu (cm). Lệch quá `PACK_CAO_TOL` vẫn lưu được nhưng tô đỏ. */
+export const PACK_CAO_TOL = 0.5
 export const caoChuan = (loai: number): number => (loai <= 20 ? 11 : 17)
 
 /** Chiều cao điền sẵn: 17–20 cm (bành 20 kg: 11–13 cm), bước 0,5, cố định theo lô. */
@@ -54,7 +55,8 @@ export function packMissing(p: Partial<PackInput> | null | undefined): "bocLo" |
   return inside(p.nhiet, 10, 120) ? null : "nhiet"
 }
 
-export const packBad = (p: Pick<PackInput, "dai" | "ngang" | "nhiet">) => ({
+export const packBad = (p: Pick<PackInput, "dai" | "ngang" | "cao" | "nhiet">, loai: number) => ({
+  cao: Math.abs(p.cao - caoChuan(loai)) > PACK_CAO_TOL,
   dai: Math.abs(p.dai - PACK_MOULD.dai) > PACK_SIZE_TOL,
   ngang: Math.abs(p.ngang - PACK_MOULD.ngang) > PACK_SIZE_TOL,
   nhiet: p.nhiet > PACK_MAX_TEMP,

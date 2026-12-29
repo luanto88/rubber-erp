@@ -204,6 +204,9 @@ test("13. Chiều cao điền sẵn 17–20 (bành 20 kg: 11–13), cố định
     const v = Array.from({ length: 300 }, (_, i) => P.defaultCao(`csr10|${i}cs/26`, loai))
     eq([Math.min(...v), Math.max(...v), v.every((x) => x * 2 === Math.round(x * 2))], [a, b, true])
   }
+  const cao = (c, loai) => P.packBad({ ...EP, cao: c }, loai).cao
+  eq([[17.5, 35], [18, 35], [16.5, 33.33], [16, 33.33], [11.5, 20], [12, 20]].map(([c, l]) => cao(c, l)), [false, true, false, true, false, true])
+  assert.equal(P.packMissing({ ...EP, cao: 20 }), null) // lệch vẫn lưu được
   eq(P.defaultCao("k", 35), P.defaultCao("k", 35))
   const r = [{ boc: "A", bocLo: "3" }, { boc: "B", bocLo: "9" }, { boc: "A", bocLo: "3" }, { boc: "A", bocLo: "1" }]
   eq([P.recentLots(r, "boc", "A"), P.recentLots(r, "boc", "C")], [["3", "1"], []])

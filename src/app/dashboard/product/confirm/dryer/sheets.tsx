@@ -546,7 +546,7 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run, latex }:
   const setG = (f: (x: typeof g) => typeof g) => { setGate(f); setDirty(true); setWarned(false); };
   const setP = (p: Partial<PackInput>) => { setEp((x) => ({ ...x, ...p })); setDirty(true); setWarned(false); };
   const loaiBanh = baleOf(k, cfg);
-  const epBad = packBad(ep);
+  const epBad = packBad(ep, loaiBanh);
   const missing = packMissing(ep);
   const size = (key: "dai" | "ngang" | "cao", by1: number) => (d: 1 | -1) => setP({ [key]: r2(Math.max(1, ep[key] + d * by1)), ...(key === "cao" ? { caoNhap: true } : {}) });
   const cm = (v: number) => String(v).replace(".", ",");
@@ -597,7 +597,7 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run, latex }:
           <div className={s.group}>
             <Row icon={Thermometer} label={t("nhietEp")} note={t("maxTemp", { n: PACK_MAX_TEMP })} bad={!!ep.nhiet && epBad.nhiet}
               right={<Stepper value={ep.nhiet ? `${ep.nhiet}°` : "—"} bad={!!ep.nhiet && epBad.nhiet} onStep={(d) => setP({ nhiet: ep.nhiet ? Math.max(10, ep.nhiet + d) : 40 })} />} />
-            <Row icon={Ruler} label={t("cao")} note={t("caoNote", { n: caoChuan(loaiBanh) })} right={<Stepper value={cm(ep.cao)} onStep={size("cao", 0.5)} />} />
+            <Row icon={Ruler} label={t("cao")} note={t("caoNote", { n: caoChuan(loaiBanh) })} bad={epBad.cao} right={<Stepper value={cm(ep.cao)} bad={epBad.cao} onStep={size("cao", 0.5)} />} />
             <Row icon={Ruler} label={t("daiNgang")} note={`${PACK_MOULD.dai} × ${PACK_MOULD.ngang} ±${PACK_SIZE_TOL} cm`} bad={epBad.dai || epBad.ngang} right={null}>
               <div className={cx("pair", "full")}>
                 {(["dai", "ngang"] as const).map((key) => <div key={key}><span className={s.k}>{t(key)}</span><Stepper value={cm(ep[key])} bad={epBad[key]} onStep={size(key, 0.5)} /></div>)}
