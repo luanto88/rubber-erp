@@ -1062,7 +1062,7 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 Đặc tả đầy đủ + test tay: `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md`. Màn quét → 🔥 Lò sấy.
 - Engine THUẦN `src/lib/dryer/` (`pacing.ts` giờ ra lò / phân bổ / chốt ca, `ops.ts` thao tác, `commit.ts` gói ghi); máy chủ `confirm/dryer-actions.ts` áp lại
   đúng engine rồi ghi bằng RPC `dryer_commit` (chống ghi đè bằng `version`). Sửa quy tắc thì sửa engine + `scripts/check-dryer-pacing.mjs`, không viết lại ở
-  UI / SQL. Mọi `CREATE OR REPLACE dryer_commit` về sau chép từ `20261284_dryer_lot_key.sql`.
+  UI / SQL. Mọi `CREATE OR REPLACE dryer_commit` về sau chép từ `20261290_dryer_com_ngan_tinh_trang.sql`.
 - Mủ tạp CHỈ gửi kiện và chốt ca ở lò (máy chủ từ chối đường cũ, trừ admin). Kiện "Lưu tạm" của ca đang chạy tự vào lò, tự gửi khi thùng cuối đã ra + thùng kế
   đã ra + lô đã KT thiết bị; `lot_transactions.quet_luc` = giờ ra lò. Mủ nước giữ "Gửi tất cả" + "Kết thúc ca".
 - 1 thùng chứa nhiều lô / chủng loại, mỗi kiện chỉ tính đúng số bành của nó (10 CSR10 + 2 CSR20 + 2 ngoại lệ = 14, KL/vỉ theo 14; dư tự sang thùng kế).
@@ -1093,7 +1093,12 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
   lò đã ngưng lúc chờ. Thùng ra lúc chờ thuộc ca nhận.
 - Số bành mặc định đổi từ 1 thùng trở đi (`capFrom`), thùng sửa riêng (`caps`) không đổi. Thùng đã chỉnh (`edited`) tô vàng nhạt.
 - Kiện đang ở lò sửa ngay trên màn lò (bành, bọc, pallet, nắp, chỉ thị, thảm, ghi chú) qua RPC `dryer_edit_kien`; bọc / thảm là của cả lô; quyền như trên.
-- Màn máy tính `/dashboard/product/dryer` (quyền `product.view`, chỉ xem): `src/lib/dryer/live.ts` (thuần) + `product/dryer/`; `loadDryerLive` chỉ đọc, không gọi
+- F05 / F13 từ 20261290: số bành kiểm = 10% cộng dồn trong ca (`checkCount(before, banh)` / `boxCheckCount`, tính lúc in, không chụp); F05 có Ngăn lưu (mã đầy đủ), Tình trạng NL
+  (`ngans.tinh_trang_nl` T | TB | D), Cốm (`dryer_box_qc.com` 1 cứng, 2 vừa, 3 mềm); bề dày tờ mủ MC2 / MC5 chỉ ở F13.
+- Màn quét: kiện của ca đang chạy tự vào lò ⇒ rời danh sách chờ, hiện ở khối "Đang ở lò" (`ovenBrief`, `src/lib/dryer/live.ts`); lỗi đưa vào lò phải hiện ra, không nuốt.
+- Màn xem trên điện thoại phủ kín màn hình, luôn nằm ngang: máy dựng dọc thì XOAY khung bằng CSS (`live.module.css` cuối file). Phóng toàn màn hình gọi trên `document.documentElement`,
+  KHÔNG gọi trên khung (trình duyệt sẽ bỏ phép xoay). Trợ lý AI đọc lò qua `query_dryer_status` ← `src/lib/dryer/live-server.ts`.
+- Màn xem `/dashboard/product/dryer` (quyền `product.view`, chỉ xem): `src/lib/dryer/live.ts` (thuần) + `product/dryer/`; `loadDryerLive` chỉ đọc, không gọi
   `syncDryer`. Đổi quy tắc ở `pacing.ts` ⇒ chạy thêm `scripts/check-dryer-live.mjs`.
 - Mẫu nóng Po / Mo (2026-12-29, chờ test, migration 20261287): số thùng của mẫu SUY từ lô + kiện + số mẫu (`src/lib/dryer/sample-plan.ts`, `sample-server.ts`),
   tính lại sau mỗi lần lò ghi thay đổi, chốt khi kết thúc ca. Đổi quy tắc ở `pacing.ts` / F05 ⇒ chạy thêm `scripts/check-dryer-samples.mjs`. Chi tiết: rule 23 mục cuối.

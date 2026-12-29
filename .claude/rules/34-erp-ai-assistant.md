@@ -5,7 +5,7 @@ Bổ sung và mở rộng trực tiếp từ `.claude/rules/33-iso-vanban-ai-ass
 
 ---
 
-## 1. Kiến trúc Modular Tool Registry (33 Typed Tools / 9 Domain Modules / 17 Phân hệ)
+## 1. Kiến trúc Modular Tool Registry (34 Typed Tools / 9 Domain Modules / 17 Phân hệ)
 
 | Giai đoạn | File Tool | Danh sách Typed Tools | Điều kiện phân quyền |
 |---|---|---|---|
@@ -14,6 +14,7 @@ Bổ sung và mở rộng trực tiếp từ `.claude/rules/33-iso-vanban-ai-ass
 | **GĐ 3 — Quản lý kho** | `src/lib/ai/tools/inventory-tools.ts` | `query_inventory_usage`, `query_inventory_stock`, `query_inventory_documents` | `inventory.view` |
 | **GĐ 4 — Nguyên liệu** | `src/lib/ai/tools/raw-material-tools.ts` | `query_raw_material_output`, `query_raw_material_storage`, `query_raw_to_finished_ratio` | `output.view` / `storage.view` / (`storage.view` + `product.view`) |
 | **GĐ 5 — TP, Kho TP & Xuất kho** | `src/lib/ai/tools/product-export-tools.ts` | `query_finished_lots`, `query_finished_warehouse`, `query_export_orders`, `query_lot_traceability` | `product.view` / `warehouse.view` / `export.view` (+ `quality.view` khi ghép KQKN) |
+| **GĐ 5 bổ sung — Lò sấy** | `src/lib/ai/tools/dryer-tools.ts` | `query_dryer_status` (chỉ đọc, không `syncDryer`, không điều khiển lò) | `product.view` |
 | **GĐ 6 — Điều xe & Mua vật tư** | `src/lib/ai/tools/dispatch-purchase-tools.ts` | `query_dispatch_plan`, `query_dispatch_vehicles`, `query_purchase_requests`, `query_purchase_shortages` | `dispatch.view` / `purchase.view` (+ phạm vi `purchase.view_all` & khóa giá) |
 | **GĐ 7 — Chất lượng, Quá trình & Định mức** | `src/lib/ai/tools/quality-process-norms-tools.ts` | `query_quality_analytics`, `query_quality_lot_metrics`, `query_process_measurements`, `query_tech_norms_comparison` | `quality.view` / `process.view` / `norms.view` |
 | **GĐ 8 — Chấm công & KPI** | `src/lib/ai/tools/hr-kpi-tools.ts` | `query_attendance_summary`, `query_attendance_leave`, `query_kpi_tasks`, `query_kpi_scores` | `attendance.view` (+ `attendance.mark_all`/`audit`/`approve`) / `kpi.view` (+ `kpi.view_all`/`evaluate`) |
