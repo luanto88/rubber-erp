@@ -519,6 +519,16 @@ Mẫu trống F05 / F13 (PDF, chừa chỗ QR, chân trang "<mã> (Lần ban hà
 Kế tiếp: Phần 4 Mủ nước (đã trả lời: lò riêng chạy song song, 18 thùng, 28 hộc, bành/thùng 35 = 14, 33,33 = 15, 20 = 24, bề dày chỉ máy cán số 3: 7,5–10,5 mm).
 Biểu mẫu ISO F05 / F13 đang hiệu lực (03-01/8/2026) khác phiếu trong app ⇒ cần soát xét lại.
 
+## 3r. Phần 4 Mủ nước (nhánh `feature/lo-say-mu-nuoc`, CHƯA push) + dọn 29/12
+Kế hoạch đã duyệt: `C:\Users\Software\.claude\plans\vi-c-ti-p-theo-s-wise-cascade-of-8ace9ffd-d8c4-44af-a765-bb6546195c51.md` (quyết định, file phải sửa, thứ tự 4a → 4e).
+- **Dọn 29/12**: đã sao lưu `../rubber-erp-backups/dryer-test-2026-12-29-2026-12-29T14-20-55-620Z.json`; người dùng chạy tay
+  `scripts/cleanup-dryer-test-2026-12-29.sql` lúc lò tắt, trước khi sản xuất thật lô 2410–2413, 2415cs. Chạy xong:
+  `node --env-file=.env.local scripts/cleanup-dryer-test-2026-12-29.mjs --verify "<file sao lưu>"`. CHƯA chạy ⇒ DB còn số liệu thử.
+- **4a Engine** xong (0541db0): sức chứa thùng theo phần chiếm chỗ của từng loại bành (`capByBale`), kiện tách 2 hồ (`phan`), thùng ⇒ mương
+  (`src/lib/dryer/trough.ts`). Kiểm: `scripts/check-dryer-latex.mjs` + 3 bộ cũ. Mủ tạp khớp bản cũ khi so ngẫu nhiên.
+- **Ảnh mẫu** `ui-prototypes/dryer-latex/` (`tao-mau.mjs` dựng từ engine thật): CHỜ NGƯỜI DÙNG DUYỆT, chưa làm 4b.
+- Chờ trả lời: thời gian để ráo thường dùng; dung sai cân lại bành 20 / 33,33 kg (tạm ±0,02).
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
 **Gộp `main` 2026-12-29:** người dùng test Preview đạt 13 mục 3n, Vercel Functions đều ở SIN1. Trước khi gộp đã rà lại máy chủ lò, route quét, hàng đợi mất mạng, bản cứng / ISO, quyền: không thấy lỗi.
 Supabase dùng CHUNG cho localhost / Preview / production ⇒ 20261280 → 20261286 đã có sẵn trên production. Lúc gộp: lò đang tắt, 0 nháp Mủ tạp.
@@ -535,11 +545,9 @@ Còn: người dùng soát biểu mẫu F05, F13; duyệt chữ Khmer (máy dị
 RPC `submit_confirm_draft_batch` chưa tự kiểm ngày SX lùi (mới chặn ở server action).
 
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3q, 4), `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md` (Phần 4), rule 06 mục 4.37.
-> Phần sửa sau production + bành 33,33 đã ở `main`, migration tới 20261290 đã chạy. Lỗi gặp trên production: [không / kèm ảnh].
-> Việc 1: sửa lỗi production nếu có.
-> Việc 2: dọn số liệu lò thử ngày 29/12: liệt kê cho tôi xem, sao lưu, tôi đồng ý mới xoá.
-> Việc 3: Phần 4 Mủ nước, trình kế hoạch trước (câu trả lời ở cuối mục 3q).
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3r), kế hoạch nêu ở mục 3r, rule 06 mục 4.37, rule 32.
+> Dọn 29/12: [đã / chưa chạy SQL]. Ảnh mẫu Mủ nước: [đồng ý / cần sửa gì]. Để ráo: [phút]. Dung sai cân 20 và 33,33 kg: [kg].
+> Làm tiếp 4b (migration 20261291 + máy chủ) → 4c → 4d → 4e trên nhánh `feature/lo-say-mu-nuoc`.
 > Không `npm run build`. Không stage: verify-rls-lockdown, output-converter-view, output-import, 20261278, CLAUDE.md, ban-giao-man-quet-dot2-3, cung_cap_dl, previews.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
