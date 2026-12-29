@@ -45,6 +45,7 @@
 .app[data-mode="empty"] .svg :global(.fan) { animation-play-state: paused; }
 .app[data-mode="empty"] .svg :global(.heat) { opacity: 0.18; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.stage svg.svg:focus-visible { outline: 2px solid #67e8f9; outline-offset: -3px; }
 .svg :global(.car) { cursor: pointer; }
 .svg :global(.car .tag) { font-size: 12.5px; font-weight: 700; fill: #94a3b8; text-anchor: middle; }
 .svg :global(.car .bin) { fill: #0d1626; stroke: #94a3b8; stroke-width: 2; }

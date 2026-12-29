@@ -143,5 +143,7 @@ eq("thùng chia 2 ca tính là 1 thùng, ghi ca nhiều bành hơn", (({ box, ca
   eq("đã chốt: không tính lại", await run(rows({ thung_nguon: "that", thung_chot: true }), { sheetId: "x" }), [[], []])
   eq("Mủ nước: không đụng", await run(rows({ thung_nguon: "tay", lo_key: "csrcv60|01cs/26" })), [[], []])
 }
+eq("chip 1 mẫu", S.sampleChip([{ po: 36.5, mo: 78 }]), "36,5/78")
+eq("chip 3 mẫu: mẫu mới nhất + số còn lại", S.sampleChip([{ po: 36, mo: 77 }, { po: 38, mo: 80 }, { po: 1, mo: 1 }]), "36/77 +2")
 console.log(bad ? `\n${bad} LỖI` : "\nTất cả PASS")
 process.exit(bad ? 1 : 0)

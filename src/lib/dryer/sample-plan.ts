@@ -130,8 +130,8 @@ export type BoxSample = {
 const vn = (v: number | null) => (v == null ? "—" : String(v).replace(".", ","))
 /** "Po 36,5 · Mo 78" */
 export const sampleValues = (x: Pick<BoxSample, "po" | "mo">) => [x.po != null && `Po ${vn(x.po)}`, x.mo != null && `Mo ${vn(x.mo)}`].filter(Boolean).join(" · ") || "—"
-/** Chip nhỏ trên thùng: mẫu đo sau cùng */
-export const sampleChip = (x: Pick<BoxSample, "po" | "mo">) => `${vn(x.po)}/${vn(x.mo)}`
+/** Chip nhỏ trên thùng: mẫu đo sau cùng, "+1" = còn 1 mẫu nữa. `list` theo thứ tự mới đo trước (`samplesByBox`). */
+export const sampleChip = (list: Pick<BoxSample, "po" | "mo">[]) => `${vn(list[0].po)}/${vn(list[0].mo)}${list.length > 1 ? ` +${list.length - 1}` : ""}`
 /** Mẫu theo thùng, mới đo trước */
 export function samplesByBox(list: BoxSample[] | undefined): Map<number, BoxSample[]> {
   const out = new Map<number, BoxSample[]>()

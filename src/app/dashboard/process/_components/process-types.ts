@@ -202,6 +202,8 @@ export type MeasurementRowDraft = {
   tem?: SampleTem | null
   /** Vừa bỏ liên kết tem ⇒ xoá các cột liên kết khi lưu */
   temBo?: boolean
+  /** Đã bấm "Nhập tay" (hoặc dòng đã lưu) ⇒ hiện form dù còn trống */
+  mo?: boolean
   id: string  // temp id for UI key
   chi_tieu: string[]
   thung: string

@@ -450,6 +450,26 @@ Nhánh `feature/mau-nong-quet-tem`. Kế hoạch đã duyệt: `C:\Users\Softwar
 | 11 | Chi tiết lô → Mẫu nóng | 14 ô theo kiện, trung bình Po / Mo so với kiểm nghiệm |
 | 12 | Tải PDF, In phiếu | Có kiện, "(dự kiến)" / "(sửa tay)" |
 
+### Sửa sau test Preview (2026-12-29, chờ test lại, KHÔNG migration)
+20261287 ĐÃ CHẠY. Luồng quét, số thùng, chặn quyền sửa phiếu: test đúng.
+- Form phiếu đo nhanh làm lại theo Mẫu A người dùng chọn: Quét nhãn lô | Nhập tay ở đầu trang (ghim khi cuộn), dòng quét tem chỉ để lộ số mẫu, Po, Mo, ảnh, ghi chú; ca / chế độ sấy / ngăn / thùng thu 1 dòng + nút Sửa.
+  File: `process/measurements/_components/measurement-row-form.tsx`, `pinned-bar.tsx`. Dòng trống chưa bấm Nhập tay KHÔNG hiện và KHÔNG lưu (`isPendingRow`). Nội dung lưu của phiếu nhập tay + sửa phiếu đã so trước / sau: giống hệt.
+- Trang in: bỏ đọc `factories.address` (cột không có, từng báo lỗi 400).
+- Chip 2 mẫu cùng thùng: `36/77 +1`. Đổi lò xong màn điện thoại tự lấy lại số thùng sau 2 giây (trước 20 giây).
+- Hình lò máy tính: Tab, ← →, Esc.
+
+| # | Làm | Phải thấy |
+|---|---|---|
+| 1 | Điện thoại: Tạo phiếu | 3 ô ngày / dây chuyền / CSR 1 hàng, 2 nút Quét / Nhập tay bằng nhau, chưa có ô trống nào |
+| 2 | Quét nhãn lô | Tự cuộn tới mẫu, 1 mẫu gần vừa 1 màn hình, Lưu ở đáy không bị nút AI che |
+| 3 | Bấm Sửa, đổi ca / thùng, bấm Xong | Dòng tóm tắt đổi theo; thùng thành "Sửa tay" |
+| 4 | Quét tiếp 2 kiện, cuộn xuống | 2 nút Quét / Nhập tay ghim đầu màn hình |
+| 5 | Nhập tay, lưu; Sửa phiếu cũ; Thêm mẫu | Đủ ô, xếp cặp, lưu đúng như trước |
+| 6 | Máy tính: làm lại bước 1–5 | 2 nửa trái / phải bằng nhau, Lưu ở góc phải |
+| 7 | In phiếu | Không còn lỗi 400 trong Console |
+| 8 | Đo 2 mẫu cùng 1 thùng, rồi đổi số bành 1 thùng phía trước | Chip có "+1", chuyển thùng sau khoảng 2–3 giây |
+| 9 | Màn lò máy tính: Tab vào hình lò, ← →, Esc | Chọn thùng, mở / đóng chi tiết |
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
 **Gộp `main` 2026-12-29:** người dùng test Preview đạt 13 mục 3n, Vercel Functions đều ở SIN1. Trước khi gộp đã rà lại máy chủ lò, route quét, hàng đợi mất mạng, bản cứng / ISO, quyền: không thấy lỗi.
 Supabase dùng CHUNG cho localhost / Preview / production ⇒ 20261280 → 20261286 đã có sẵn trên production. Lúc gộp: lò đang tắt, 0 nháp Mủ tạp.
@@ -466,8 +486,8 @@ RPC `submit_confirm_draft_batch` chưa tự kiểm ngày SX lùi (mới chặn �
 
 ## 5. Prompt mở đầu phiên sau
 > Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3o, 4), `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md` (Phần 4), rule 06 mục 4.37, rule 23 mục cuối.
-> Nhánh `feature/mau-nong-quet-tem` đã đẩy lên Preview. Migration 20261287: [đã chạy / chưa].
-> Kết quả test mục 3o: [từng bước 1–12, kèm ảnh nếu lỗi].
+> Nhánh `feature/mau-nong-quet-tem` đã đẩy lên Preview. Migration 20261287 ĐÃ CHẠY.
+> Kết quả test lại mục 3o "Sửa sau test Preview": [từng bước 1–9, kèm ảnh nếu lỗi].
 > Lỗi trên production (Lò sấy đang chạy ở `main`): [mô tả + ảnh].
 > Việc 1: lỗi production — tìm nguyên nhân, trình kế hoạch cho tôi duyệt rồi mới sửa, làm trên nhánh riêng tách từ `origin/main`, không trộn với mẫu nóng.
 > Việc 2: sửa các bước test chưa đạt của mẫu nóng; đạt hết thì hỏi tôi rồi mới gộp `main`.

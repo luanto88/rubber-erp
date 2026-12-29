@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import {
   Activity, AlertTriangle, Camera, ChevronLeft, ClipboardCheck, FlaskConical, Layers, Plus,
-  QrCode, Search, Share2, Trash2, Unlink, X, ImageIcon, Upload,
+  QrCode, Save, Search, Share2, X,
 } from "lucide-react"
 import { getActiveFactoryId, getFreshAuthSession, hasPermission, hydrateActiveSession, type SessionUser } from "@/lib/auth"
 import { supabase } from "@/lib/supabase"
@@ -32,6 +32,8 @@ import {
   CHI_TIEU_BY_CSR, ALL_CSR_TYPES, CSR_BY_DAY_CHUYEN,
   getMaPhieuPrefix, formatDdMmYy, calcSoNgayLuu, emptyMeasurementRow, resolveCheDoSuggestion, sampleParts,
 } from "../_components/process-types"
+import { PinnedBar } from "./_components/pinned-bar"
+import { boxPatch, MeasurementRowForm } from "./_components/measurement-row-form"
 import { lookupSampleKien, syncSampleBoxes, type SampleKienInfo } from "./sample-actions"
 
 type NganItem = {
@@ -85,18 +87,12 @@ function fmtCheDo(t1: number | null, t2: number | null, tg: number | null): stri
   return parts.join("-")
 }
 
-function shortNganStatus(trang_thai: string): string {
-  if (trang_thai.includes("Chờ")) return "Chờ SX"
-  if (trang_thai.includes("Đang")) return "Đang SX"
-  if (trang_thai.includes("Đã")) return "Đã SX"
-  return trang_thai.slice(0, 5)
-}
-
 // Chuyển 1 dòng đã lưu trong DB thành draft để nạp lại vào form sửa —
 // giữ nguyên id thật (dùng để phân biệt UPDATE với INSERT lúc lưu) và giữ nguyên
 // nguoi_do gốc (không ghi đè bằng người đang sửa).
 function rowToDraft(row: QuickMeasurementRow): MeasurementRowDraft {
   return {
+    mo: true,
     id: row.id,
     chi_tieu: row.chi_tieu || [],
     thung: row.thung || "",
@@ -158,13 +154,8 @@ function rowDraftToFields(row: MeasurementRowDraft) {
 const isBlankRow = (r: MeasurementRowDraft) =>
   !r.tem && !r.temBo && !r.thung && !r.lo && !r.mau && !r.ghi_chu && !r.image_urls.length && !Object.values(r.ket_qua).some(Boolean)
 
-/** Thùng + ca của dòng quét tem theo số mẫu đang chọn */
-function boxPatch(tem: SampleTem, mauSo: number): Partial<MeasurementRowDraft> {
-  const at = tem.boxes?.[mauSo]
-  const next: SampleTem = { ...tem, mauSo, thungThat: at?.thung ?? null }
-  if (tem.nguon === "tay") return { tem: next, mau: String(mauSo) }
-  return { tem: { ...next, nguon: at?.nguon ?? "du_kien" }, mau: String(mauSo), ...(tem.boxes ? { thung: at?.thung ?? "" } : {}), ...(at ? { ca_sx: `Ca ${at.ca}` } : {}) }
-}
+/** Dòng trống chưa bấm "Nhập tay": không hiện form, không lưu */
+const isPendingRow = (r: MeasurementRowDraft) => !r.mo && isBlankRow(r)
 
 function rowDraftToPayload(row: MeasurementRowDraft, sheetId: string, factoryId: string, sortOrder: number) {
   return {
@@ -553,8 +544,26 @@ export default function MeasurementsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, currentUser, sheets])
 
+  // Vừa quét / thêm mẫu ⇒ cuộn tới mẫu đó
+  const [scrollTo, setScrollTo] = useState<string | null>(null)
+  useEffect(() => {
+    if (scrollTo) document.getElementById(`mau-${scrollTo}`)?.scrollIntoView({ block: "start", behavior: "smooth" })
+  }, [scrollTo])
+
+  const visibleRows = rows.filter(r => !isPendingRow(r))
+
+  /** "Nhập tay": mở dòng trống có sẵn (đã gợi ý ngăn, chế độ sấy), hết thì thêm dòng mới */
   const addRow = () => {
-    setRows(r => [...r, emptyMeasurementRow(currentUserName, defaultCheDo, chiTieuForCsr)])
+    const waiting = rows.find(isPendingRow)
+    const empty = emptyMeasurementRow(currentUserName, defaultCheDo, chiTieuForCsr)
+    const row: MeasurementRowDraft = {
+      ...empty,
+      ...(waiting && { id: waiting.id }),
+      ...(waiting && formDayChuyen === "Mủ tạp" && { ngan_id: waiting.ngan_id, so_ngay_luu: waiting.so_ngay_luu }),
+      mo: true,
+    }
+    setRows(prev => waiting ? prev.map(r => r.id === row.id ? row : r) : [...prev, row])
+    setScrollTo(row.id)
   }
 
   /** Tem hợp lệ ⇒ thêm dòng (hoặc thay dòng trống), tự điền theo kiện */
@@ -593,6 +602,7 @@ export default function MeasurementsPage() {
       ...(spot ? boxPatch(tem, spot.mau) : {}),
     }
     setRows(prev => [...prev.filter(r => !isBlankRow(r) || existingRowIds.has(r.id)), row])
+    setScrollTo(row.id)
     setSaveError(null)
   }
 
@@ -606,7 +616,7 @@ export default function MeasurementsPage() {
       else if (r.choices?.length) setTemChoice({ maLo, kien, csrs: r.choices })
       else setSaveError(r.error)
     } catch {
-      setSaveError("Không tới được máy chủ — kiểm tra mạng rồi quét lại, hoặc bấm Thêm dòng để nhập tay.")
+      setSaveError("Không tới được máy chủ — kiểm tra mạng rồi quét lại, hoặc bấm Nhập tay.")
     } finally {
       setTemBusy(false)
     }
@@ -643,9 +653,10 @@ export default function MeasurementsPage() {
 
   const handleSave = async () => {
     if (!factoryId) return
+    const list = visibleRows
     if (!formNgay) { setSaveError("Vui lòng chọn ngày."); return }
-    if (rows.length === 0) { setSaveError("Cần ít nhất 1 dòng đo."); return }
-    const noMau = rows.findIndex(r => r.tem && r.tem.mauSo == null)
+    if (list.length === 0) { setSaveError("Cần ít nhất 1 mẫu đo: quét nhãn lô hoặc bấm Nhập tay."); return }
+    const noMau = list.findIndex(r => r.tem && r.tem.mauSo == null)
     if (noMau >= 0) { setSaveError(`Mẫu #${noMau + 1}: chọn số mẫu.`); return }
 
     setSaving(true)
@@ -653,7 +664,7 @@ export default function MeasurementsPage() {
     try {
       if (editingSheetId && addRowsMode) {
         // Chỉ thêm mẫu mới vào phiếu đã có — không đụng header, không đụng dòng cũ
-        const rowPayloads = rows.map((row, i) =>
+        const rowPayloads = list.map((row, i) =>
           rowDraftToPayload(row, editingSheetId, factoryId, existingRowCount + i)
         )
         const { data: insertedRows, error } = await supabase.from("quick_measurement_rows").insert(rowPayloads).select("id")
@@ -676,17 +687,17 @@ export default function MeasurementsPage() {
           .eq("id", editingSheetId)
         if (headerErr) { setSaveError(headerErr.message); return }
 
-        const currentIds = new Set(rows.map(r => r.id))
+        const currentIds = new Set(list.map(r => r.id))
         const removedIds = [...existingRowIds].filter(id => !currentIds.has(id))
         if (removedIds.length) {
           const { error: delErr } = await supabase.from("quick_measurement_rows").delete().in("id", removedIds)
           if (delErr) { setSaveError(delErr.message); return }
         }
 
-        const toUpdate = rows
+        const toUpdate = list
           .map((row, i) => ({ row, sortOrder: i }))
           .filter(({ row }) => existingRowIds.has(row.id))
-        const toInsert = rows
+        const toInsert = list
           .map((row, i) => ({ row, sortOrder: i }))
           .filter(({ row }) => !existingRowIds.has(row.id))
 
@@ -748,7 +759,7 @@ export default function MeasurementsPage() {
           const { error: renameErr } = await supabase.from("quick_measurements").update({ ma_phieu: maPhieu }).eq("id", sheetId)
           if (renameErr) break
         }
-        const rowPayloads = rows.map((row, i) => rowDraftToPayload(row, sheetId, factoryId, i))
+        const rowPayloads = list.map((row, i) => rowDraftToPayload(row, sheetId, factoryId, i))
         const { data: insertedRows, error: rowsErr } = await supabase.from("quick_measurement_rows").insert(rowPayloads).select("id")
         if (rowsErr) { setSaveError(rowsErr.message); return }
         setKpiPrompt({ recordId: (insertedRows || []).map((r) => r.id), recordLabel: `Phiếu đo nhanh ${maPhieu}` })
@@ -757,7 +768,7 @@ export default function MeasurementsPage() {
       setView("list")
       resetEditingState()
       // Dòng quét tem vừa sửa: máy chủ tính lại thùng rồi mới tải danh sách
-      if (rows.some(r => r.tem)) await syncSampleBoxes(await accessToken(), factoryId).catch(() => null)
+      if (list.some(r => r.tem)) await syncSampleBoxes(await accessToken(), factoryId).catch(() => null)
       void loadSheets(factoryId)
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Lỗi không xác định")
@@ -1065,6 +1076,8 @@ export default function MeasurementsPage() {
     </div>
   ) : null
 
+  const headField = "h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-2 text-sm outline-none focus:border-teal-500 lg:px-3"
+
   if (view === "create") {
     return (
       <ProcessShell>
@@ -1077,7 +1090,7 @@ export default function MeasurementsPage() {
           </div>
         )}
         {ocrToast && (
-          <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-5 py-3 rounded-xl shadow-lg text-white text-sm font-bold bg-emerald-600">
+          <div className="fixed bottom-24 lg:bottom-6 right-6 z-50 flex items-center gap-2 px-5 py-3 rounded-xl shadow-lg text-white text-sm font-bold bg-emerald-600">
             <Camera size={14} /> {ocrToast}
           </div>
         )}
@@ -1095,76 +1108,86 @@ export default function MeasurementsPage() {
           </ModalShell>
         )}
 
-        <div className="flex items-center gap-3 mb-4">
-          <button onClick={() => { setView("list"); resetEditingState() }}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">
-            <ChevronLeft size={16} /> Quay lại
-          </button>
-          <h2 className="text-xl font-extrabold text-slate-800">
-            {addRowsMode ? "Thêm mẫu vào phiếu" : editingSheetId ? "Sửa phiếu đo nhanh" : "Tạo phiếu đo nhanh"}
-          </h2>
-          {maPhieuBadge && (
-            <span className="ml-2 px-3 py-1 bg-teal-50 border border-teal-200 text-teal-700 font-mono text-sm font-bold rounded-xl">
-              {maPhieuBadge}
-            </span>
-          )}
+        <div className="lg:rounded-2xl lg:border lg:border-slate-200 lg:bg-white lg:p-4 lg:shadow-sm">
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => { setView("list"); resetEditingState() }} aria-label="Quay lại danh sách" title="Quay lại danh sách"
+              className="-ml-1 flex h-10 shrink-0 items-center gap-1 rounded-xl px-2 text-sm font-bold text-slate-600 hover:bg-slate-100">
+              <ChevronLeft size={20} /> <span className="hidden lg:inline">Quay lại</span>
+            </button>
+            <h2 className="min-w-0 flex-1 truncate text-lg font-extrabold text-slate-800 lg:flex-none lg:text-xl">
+              {addRowsMode ? "Thêm mẫu" : editingSheetId ? "Sửa phiếu đo" : "Tạo phiếu đo"}
+            </h2>
+            {maPhieuBadge && (
+              <span className="shrink-0 whitespace-nowrap rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 font-mono text-xs font-bold text-teal-700 lg:text-sm">
+                {maPhieuBadge}
+              </span>
+            )}
+            <button type="button" onClick={handleSave} disabled={saving}
+              className="ml-auto hidden h-11 items-center gap-2 rounded-xl bg-teal-600 px-6 font-bold text-white shadow-md transition-colors hover:bg-teal-700 disabled:opacity-60 lg:flex">
+              <Save size={16} /> {saveButtonLabel}
+            </button>
+          </div>
+
+          <div className="lg:mt-3 lg:grid lg:grid-cols-2 lg:items-end lg:gap-6">
+            {addRowsMode ? (
+              <p className="mt-2 text-sm font-semibold text-slate-700 lg:mt-0 lg:self-center">
+                {[formatDate(formNgay), formDayChuyen, formLoaiCsr && `CSR ${formLoaiCsr}`].filter(Boolean).join(" · ")}
+              </p>
+            ) : (
+              <div className="mt-2 grid grid-cols-[1.35fr_1fr_0.8fr] gap-2 lg:mt-0 lg:gap-3">
+                <label className="block min-w-0">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">Ngày <span className="text-red-500">*</span></span>
+                  <input type="date" value={formNgay} onChange={e => changeFormNgay(e.target.value)} className={headField} />
+                </label>
+                <label className="block min-w-0">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">Dây chuyền</span>
+                  <select value={formDayChuyen} onChange={e => { setFormDayChuyen(e.target.value); setFormLoaiCsr("") }} className={headField}>
+                    <option value="">— Chọn —</option>
+                    <option value="Mủ tạp">Mủ tạp</option>
+                    <option value="Mủ nước">Mủ nước</option>
+                  </select>
+                </label>
+                <label className="block min-w-0">
+                  <span className="mb-1 block text-xs font-bold text-slate-600">CSR</span>
+                  <select value={formLoaiCsr} onChange={e => setFormLoaiCsr(e.target.value)} className={headField}>
+                    <option value="">—</option>
+                    {(CSR_BY_DAY_CHUYEN[formDayChuyen] ?? ALL_CSR_TYPES).map(o => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                </label>
+              </div>
+            )}
+            <div className="mt-3 lg:mt-0">
+            <PinnedBar extra={(
+              <button type="button" onClick={handleSave} disabled={saving}
+                className="hidden h-11 shrink-0 items-center gap-2 rounded-xl bg-teal-600 px-6 font-bold text-white hover:bg-teal-700 disabled:opacity-60 lg:flex">
+                <Save size={16} /> {saveButtonLabel}
+              </button>
+            )}>
+              <button type="button" onClick={() => setTemScan(true)} disabled={temBusy}
+                className="flex h-11 items-center justify-center gap-2 rounded-xl border border-teal-600 bg-teal-50 px-2 text-sm font-bold text-teal-800 transition-colors hover:bg-teal-100 disabled:opacity-60">
+                <QrCode size={18} /> {temBusy ? "Đang tra kiện..." : "Quét nhãn lô"}
+              </button>
+              <button type="button" onClick={addRow}
+                className="flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-2 text-sm font-bold text-slate-700 transition-colors hover:bg-slate-50">
+                <Plus size={16} /> Nhập tay
+              </button>
+            </PinnedBar>
+            </div>
+          </div>
         </div>
 
-        {/* Header form */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 mb-4">
-          <h3 className="text-sm font-extrabold text-slate-700 mb-4">Thông tin phiếu</h3>
-          {addRowsMode ? (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
-              <div>
-                <span className="text-xs font-bold text-slate-500 block mb-1">Ngày</span>
-                <span className="font-bold text-slate-800">{formatDate(formNgay)}</span>
-              </div>
-              <div>
-                <span className="text-xs font-bold text-slate-500 block mb-1">Dây chuyền</span>
-                <span className="font-bold text-slate-800">{formDayChuyen || "—"}</span>
-              </div>
-              <div>
-                <span className="text-xs font-bold text-slate-500 block mb-1">Loại CSR</span>
-                <span className="font-bold text-slate-800">{formLoaiCsr || "—"}</span>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-              <div>
-                <label className="text-xs font-bold text-slate-600 block mb-1.5">Ngày <span className="text-red-500">*</span></label>
-                <input type="date" value={formNgay} onChange={e => changeFormNgay(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-slate-600 block mb-1.5">Dây chuyền</label>
-                <select value={formDayChuyen}
-                  onChange={e => { setFormDayChuyen(e.target.value); setFormLoaiCsr("") }}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500">
-                  <option value="">— Chọn —</option>
-                  <option value="Mủ tạp">Mủ tạp</option>
-                  <option value="Mủ nước">Mủ nước</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-xs font-bold text-slate-600 block mb-1.5">Loại CSR</label>
-                <select value={formLoaiCsr} onChange={e => setFormLoaiCsr(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500">
-                  <option value="">— Chọn —</option>
-                  {(CSR_BY_DAY_CHUYEN[formDayChuyen] ?? ALL_CSR_TYPES).map(o => <option key={o} value={o}>{o}</option>)}
-                </select>
-              </div>
-            </div>
-          )}
-          {cheDoWarning && (
-            <p className="mt-3 text-xs font-semibold text-amber-600 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-              ⚠ {cheDoWarning}
-            </p>
-          )}
-        </div>
+        {cheDoWarning && (
+          <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-700">⚠ {cheDoWarning}</p>
+        )}
 
-        {/* Row form */}
-        <div className="space-y-4 mb-4">
-          {rows.map((row, i) => (
+        <div className="mt-3 space-y-4">
+          {visibleRows.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-600">
+              <QrCode size={36} className="mx-auto mb-3 text-teal-600" />
+              Quét nhãn lô để bắt đầu, hoặc bấm Nhập tay.
+            </div>
+          )}
+          {visibleRows.map((row, i) => (
             <MeasurementRowForm
               key={row.id}
               row={row}
@@ -1173,11 +1196,8 @@ export default function MeasurementsPage() {
               caSxOptions={caSxOptions}
               selectableNgans={row.ngan_id && !selectableNgans.some(n => n.id === row.ngan_id) ? [...ngans.filter(n => n.id === row.ngan_id), ...selectableNgans] : selectableNgans}
               isMatTap={formDayChuyen === "Mủ tạp"}
-              ngay={formNgay}
-              uploadingRowId={uploadingRowId}
-              ocrLoadingKey={ocrLoadingKey}
-              fileInputRef={fileInputRef}
-              activeRowRef={activeRowRef}
+              uploading={uploadingRowId === row.id}
+              ocrLoading={ocrLoadingKey?.startsWith(`${row.id}-`) ?? false}
               onChange={(patch) => updateRow(row.id, patch)}
               onRemove={() => removeRow(row.id)}
               onPickImage={() => {
@@ -1221,18 +1241,13 @@ export default function MeasurementsPage() {
           }}
         />
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button type="button" onClick={() => setTemScan(true)} disabled={temBusy}
-            className="flex items-center gap-1.5 px-4 py-2 border border-teal-300 bg-teal-50 hover:bg-teal-100 disabled:opacity-60 text-teal-800 font-bold rounded-xl transition-all text-sm">
-            <QrCode size={16} /> {temBusy ? "Đang tra kiện..." : "Quét nhãn lô"}
-          </button>
-          <button onClick={addRow}
-            className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition-all text-sm">
-            <Plus size={14} /> Thêm dòng
-          </button>
-          <button onClick={handleSave} disabled={saving}
-            className="flex items-center gap-2 px-6 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white font-bold rounded-xl shadow-md transition-all">
-            {saveButtonLabel}
+        {/* Điện thoại: Lưu ghim đáy, chừa góc phải cho nút Trợ lý AI */}
+        <div className="h-20 lg:hidden" aria-hidden />
+        <div className="fixed inset-x-0 bottom-0 z-30 flex items-center gap-3 border-t border-slate-200 bg-white pb-[max(0.875rem,env(safe-area-inset-bottom))] pl-4 pr-[84px] pt-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.08)] lg:hidden">
+          <span className="shrink-0 text-sm font-bold text-slate-600">{visibleRows.length} mẫu</span>
+          <button type="button" onClick={handleSave} disabled={saving}
+            className="flex h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-teal-600 px-3 font-bold text-white shadow-md disabled:opacity-60">
+            <Save size={17} /> <span className="truncate">{saveButtonLabel}</span>
           </button>
         </div>
       </ProcessShell>
@@ -1479,257 +1494,5 @@ export default function MeasurementsPage() {
         </ModalShell>
       )}
     </ProcessShell>
-  )
-}
-
-// ── Sub-component: dòng đo ────────────────────────────────────────────────────
-
-type MeasurementRowFormProps = {
-  row: MeasurementRowDraft
-  index: number
-  chiTieuOptions: string[]
-  caSxOptions: string[]
-  selectableNgans: NganItem[]
-  isMatTap: boolean
-  ngay: string
-  uploadingRowId: string | null
-  ocrLoadingKey: string | null
-  fileInputRef: React.RefObject<HTMLInputElement | null>
-  activeRowRef: React.RefObject<string | null>
-  onChange: (patch: Partial<MeasurementRowDraft>) => void
-  onRemove: () => void
-  onPickImage: () => void
-  onOcrImagesAuto: () => void
-  onZoomImage: (url: string) => void
-}
-
-function MeasurementRowForm({
-  row, index, chiTieuOptions, caSxOptions, selectableNgans, isMatTap,
-  uploadingRowId, ocrLoadingKey, onChange, onRemove, onPickImage, onOcrImagesAuto, onZoomImage
-}: MeasurementRowFormProps) {
-  const [showUploadMenu, setShowUploadMenu] = useState(false)
-
-  const toggleCT = (ct: string) => {
-    const current = row.chi_tieu || []
-    const next = current.includes(ct)
-      ? current.filter(c => c !== ct)
-      : [...current, ct]
-    onChange({ chi_tieu: next })
-  }
-
-  const tem = row.tem ?? null
-  const spots = tem ? samplesOfKien(tem.kien, tem.perKien) : []
-  const spot = spots.find(x => x.mau === tem?.mauSo)
-  const doneBefore = tem ? tem.measured.filter(m => m.mau === tem.mauSo) : []
-  const box = tem?.mauSo != null ? tem.boxes?.[tem.mauSo] : undefined
-  const fmt = (v: number | null) => (v == null ? "—" : String(v).replace(".", ","))
-
-  const isRowUploading = uploadingRowId === row.id
-  const isRowOcrLoading = ocrLoadingKey?.startsWith(`${row.id}-`) ?? false
-
-  const handleTileClick = () => {
-    if (row.chi_tieu.length === 0) {
-      onPickImage()
-    } else {
-      setShowUploadMenu(v => !v)
-    }
-  }
-
-  return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-      <div className="flex items-center justify-between px-5 py-3 bg-teal-50 border-b border-teal-100">
-        <span className="text-sm font-extrabold text-teal-700">Mẫu #{index + 1}</span>
-        <button onClick={onRemove} className="p-1 hover:bg-red-50 text-slate-400 hover:text-red-500 rounded-lg">
-          <Trash2 size={14} />
-        </button>
-      </div>
-      <div className="p-5 space-y-4">
-        {tem && (
-          <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-base font-extrabold text-slate-800">{row.lo} · Kiện {tem.kien}</span>
-              <button type="button" onClick={() => onChange({ tem: null, temBo: true })}
-                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-white hover:text-red-600">
-                <Unlink size={13} /> Bỏ liên kết tem
-              </button>
-            </div>
-            <div className="mt-2 text-xs font-bold text-slate-600">Số mẫu <span className="text-red-500">*</span></div>
-            <div className="mt-1 flex flex-wrap gap-2">
-              {spots.map(x => {
-                const on = x.mau === tem.mauSo
-                const done = tem.measured.some(m => m.mau === x.mau)
-                return (
-                  <button key={x.mau} type="button" aria-pressed={on} onClick={() => onChange(boxPatch(tem, x.mau))}
-                    className={"h-11 min-w-[3rem] rounded-xl border px-3 text-base font-bold transition-colors " + (on ? "border-teal-600 bg-teal-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-teal-400")}>
-                    {x.mau}{done && <span className={on ? "ml-1 text-xs" : "ml-1 text-xs text-teal-600"}>✓</span>}
-                  </button>
-                )
-              })}
-            </div>
-            {spot?.lop && <div className="mt-2 text-xs text-slate-600">Lớp {spot.lop}, bành {spot.tu}–{spot.den}</div>}
-            {doneBefore.length > 0 && (
-              <div className="mt-1 text-xs font-semibold text-amber-700">Mẫu {tem.mauSo} đã đo {doneBefore.map(m => `${fmt(m.po)} / ${fmt(m.mo)}`).join(", ")}. Lưu tiếp là đo lần nữa.</div>
-            )}
-          </div>
-        )}
-        {/* Row 1: chi_tieu + thung/lo/mau/che_do_say/ca_sx — cùng breakpoint 2→3 cột với header phiếu, nới rộng thêm ở màn hình lớn.
-            xl:grid-cols-7 vì Chỉ tiêu chiếm 2 cột + 5 field còn lại (Thùng/Lô/Mẫu/Chế độ sấy/Ca SX) mỗi field 1 cột = 7,
-            để Ca SX nằm cùng dòng với Chỉ tiêu thay vì tràn xuống dòng riêng. */}
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-7 gap-4">
-          <div className="col-span-2 md:col-span-1 xl:col-span-2">
-            <label className="text-xs font-bold text-slate-600 block mb-1.5">Chỉ tiêu</label>
-            {chiTieuOptions.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {chiTieuOptions.map(ct => (
-                  <button key={ct} type="button"
-                    onClick={() => toggleCT(ct)}
-                    className={
-                      "px-3 py-1 rounded-lg text-sm font-bold border transition-all " +
-                      (row.chi_tieu.includes(ct)
-                        ? "bg-teal-600 text-white border-teal-600"
-                        : "bg-white text-slate-600 border-slate-300 hover:border-teal-400")
-                    }
-                  >
-                    {ct}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <span className="text-xs text-slate-400">Chọn loại CSR ở trên</span>
-            )}
-          </div>
-          <div>
-            <label className="text-xs font-bold text-slate-600 block mb-1.5">Thùng</label>
-            <input value={row.thung} onChange={e => onChange({ thung: e.target.value, ...(tem ? { tem: { ...tem, nguon: "tay" as const } } : {}) })}
-              placeholder="Số thùng" className="w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
-            {tem && isMatTap && (
-              <span className={"mt-1 block text-xs font-semibold " + (tem.nguon === "that" ? "text-emerald-700" : tem.nguon === "tay" ? "text-slate-600" : "text-amber-700")}>
-                {tem.nguon === "that" ? (box && !box.ra ? "Thật, chưa ra lò" : "Thật") : tem.nguon === "tay" ? "Sửa tay" : row.thung ? "Dự kiến" : "Chờ kiện vào lò"}
-                {tem.nguon === "tay" && tem.thungThat && tem.thungThat !== row.thung && `, theo lò là ${tem.thungThat}`}
-              </span>
-            )}
-          </div>
-          <div>
-            <label className="text-xs font-bold text-slate-600 block mb-1.5">Lô</label>
-            <input value={row.lo} readOnly={!!tem} onChange={e => onChange({ lo: e.target.value })}
-              placeholder="Số lô" className="read-only:bg-slate-50 w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
-          </div>
-          <div>
-            <label className="text-xs font-bold text-slate-600 block mb-1.5">Mẫu</label>
-            <input value={row.mau} readOnly={!!tem} onChange={e => onChange({ mau: e.target.value })}
-              placeholder="Số mẫu" className="read-only:bg-slate-50 w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
-          </div>
-          <div>
-            <label className="text-xs font-bold text-slate-600 block mb-1.5">Chế độ sấy</label>
-            <input value={row.che_do_say} onChange={e => onChange({ che_do_say: e.target.value })}
-              placeholder="VD: 122-119-9,5" className="w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
-          </div>
-          <div>
-            <label className="text-xs font-bold text-slate-600 block mb-1.5">Ca SX</label>
-            <select value={row.ca_sx} onChange={e => onChange({ ca_sx: e.target.value })}
-              className="w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500">
-              <option value="">—</option>
-              {caSxOptions.map(o => <option key={o} value={o}>{o}</option>)}
-            </select>
-          </div>
-        </div>
-
-        {/* Row 2: ket_qua + ngan (if mat tap, mở rộng col-span-2 cho dễ đọc tên ngăn dài) + ghi_chu.
-            "Người đo" đã bỏ khỏi form — luôn tự điền theo tài khoản đăng nhập (row.nguoi_do), không
-            cần hiển thị/sửa tay; vẫn hiện ở cột "Người đo" trong bảng danh sách/chi tiết phiếu. */}
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
-          {row.chi_tieu.map(ct => (
-            <div key={ct}>
-              <label className="text-xs font-bold text-slate-600 block mb-1.5">Kết quả {ct}</label>
-              <input type="number" step="0.1"
-                value={row.ket_qua[ct] || ""}
-                onChange={e => onChange({ ket_qua: { ...row.ket_qua, [ct]: e.target.value } })}
-                placeholder={`${ct}...`}
-                className="w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
-            </div>
-          ))}
-          {isMatTap && (
-            <div className="col-span-2">
-              <label className="text-xs font-bold text-slate-600 block mb-1.5">Ngăn lưu (Mủ tạp)</label>
-              <select value={row.ngan_id} onChange={e => onChange({ ngan_id: e.target.value })}
-                className="w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500">
-                <option value="">— Chọn ngăn —</option>
-                {selectableNgans.map(n => (
-                  <option key={n.id} value={n.id}>
-                    {n.ma_ngan} – {n.ten_ngan}{n.trang_thai && ` (${shortNganStatus(n.trang_thai)} · ${Number(n.tong_kho || 0).toLocaleString("vi-VN")} kg)`}
-                  </option>
-                ))}
-              </select>
-              {row.ngan_id && row.so_ngay_luu != null && (
-                <span className="text-xs text-teal-600 font-bold mt-1 block">{row.so_ngay_luu} ngày lưu</span>
-              )}
-            </div>
-          )}
-          <div>
-            <label className="text-xs font-bold text-slate-600 block mb-1.5">Ghi chú</label>
-            <input value={row.ghi_chu} onChange={e => onChange({ ghi_chu: e.target.value })}
-              placeholder="Ghi chú..." className="w-full px-2 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-teal-500" />
-          </div>
-        </div>
-
-        {/* Row 3: hình ảnh — 1 khối upload duy nhất, hỗ trợ OCR ngay khi thêm ảnh */}
-        <div>
-          <label className="text-xs font-bold text-slate-600 block mb-1.5">Hình ảnh / OCR (tối đa 6)</label>
-          <div className="flex flex-wrap gap-2 items-center">
-            {row.image_urls.map((url, j) => (
-              <div key={j} className="relative group">
-                <button type="button" onClick={() => onZoomImage(url)} className="focus:outline-none">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={url} alt={`Ảnh ${j + 1}`}
-                    className="w-14 h-14 object-cover rounded-xl border border-slate-200 hover:opacity-80 transition-opacity" />
-                </button>
-                <button
-                  onClick={() => onChange({ image_urls: row.image_urls.filter((_, k) => k !== j) })}
-                  className="absolute -top-1.5 -right-1.5 p-0.5 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
-                >
-                  <X size={10} />
-                </button>
-              </div>
-            ))}
-            {row.image_urls.length < 6 && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={handleTileClick}
-                  disabled={isRowUploading || isRowOcrLoading}
-                  title={row.chi_tieu.length > 0 ? "Chụp/tải ảnh — có thể OCR tự điền kết quả" : "Tải ảnh"}
-                  className="w-14 h-14 flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-teal-400 rounded-xl text-slate-400 hover:text-teal-500 transition-all disabled:opacity-50"
-                >
-                  {isRowUploading || isRowOcrLoading ? (
-                    <Upload size={14} className="animate-pulse" />
-                  ) : (
-                    <ImageIcon size={14} />
-                  )}
-                </button>
-                {showUploadMenu && (
-                  <>
-                    <div className="fixed inset-0 z-10" onClick={() => setShowUploadMenu(false)} />
-                    <div className="absolute z-20 bottom-full mb-2 left-0 w-64 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 space-y-0.5">
-                      <button type="button"
-                        onClick={() => { setShowUploadMenu(false); onOcrImagesAuto() }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-700 rounded-lg transition-colors"
-                      >
-                        <Camera size={13} /> OCR ảnh ({row.chi_tieu.join(" + ")}) — chọn nhiều ảnh cùng lúc, AI tự nhận dạng
-                      </button>
-                      <button type="button"
-                        onClick={() => { setShowUploadMenu(false); onPickImage() }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
-                      >
-                        <ImageIcon size={13} /> Ảnh khác (không OCR)
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
   )
 }

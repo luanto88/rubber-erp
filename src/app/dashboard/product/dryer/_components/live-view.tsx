@@ -87,7 +87,7 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
             onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : root.current?.requestFullscreen())}><Maximize size={17} /></button>
         </header>
 
-        <Stage model={model} onHover={setHover} onPick={setPicked}>
+        <Stage model={model} onHover={setHover} onPick={setPicked} boxText={(b) => `Thùng ${b.label}, ${kindOf(b).join(", ")}, ${b.box <= ex ? "đã ra lò" : "chưa ra lò"}`} boxes={boxes}>
           {!data && <div className={s.center}>{error ? <><span>{error}</span><button type="button" onClick={() => void reload()}>Tải lại</button></> : "Đang tải lò…"}</div>}
           {hover && tipBox && st && (
             <div className={s.tip} style={{ left: `clamp(150px, ${hover.x}px, calc(100% - 150px))`, top: hover.y }}>
@@ -103,7 +103,7 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
             {session && cfg && st && (
               <div className={s.five}>
                 {[-2, -1, 0, 1, 2].map((d) => (
-                  <BigBox key={d} box={boxes.get(next + d)} sample={samples.get(next + d)?.[0]} d={d} place={placeOf(next + d, phase(st, now), cfg.soThung)}
+                  <BigBox key={d} box={boxes.get(next + d)} samples={samples.get(next + d)} d={d} place={placeOf(next + d, phase(st, now), cfg.soThung)}
                     time={d < 0 ? `ra ${hm(boxes.has(next + d) ? boxDetail(session, cfg, boxes.get(next + d)!, now).ra : NaN)}` : open ? (d ? "—" : "đang dừng") : d ? hm(exitAt(st, next + d, now)) : dur(left)}
                     onPick={() => setPicked(next + d)} />
                 ))}
@@ -131,8 +131,8 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
   );
 }
 
-function Stage({ model, onHover, onPick, children }: {
-  model: SceneModel | null; onHover: (h: { box: number; x: number; y: number } | null) => void; onPick: (box: number) => void; children: React.ReactNode;
+function Stage({ model, boxes, boxText, onHover, onPick, children }: {
+  model: SceneModel | null; boxes: Map<number, LiveBox>; boxText: (b: LiveBox) => string; onHover: (h: { box: number; x: number; y: number } | null) => void; onPick: (box: number) => void; children: React.ReactNode;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -155,9 +155,23 @@ function Stage({ model, onHover, onPick, children }: {
     };
   }, [ready, onHover, onPick]);
 
+  // Bàn phím: Tab vào hình lò 1 lần, ← → chuyển thùng, Esc đóng (nghe ở window)
+  const keys = [...boxes.keys()];
+  const [min, max] = [Math.min(...keys), Math.max(...keys)];
+  const cur = model?.selected ?? null;
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    const first = Math.min(max, (model?.exited ?? 0) + 1);
+    if (!keys.length || (!step && e.key !== "Enter")) return;
+    e.preventDefault();
+    onPick(cur == null ? first : Math.max(min, Math.min(max, cur + (step ?? 0))));
+  };
+
   return (
     <div ref={stage} className={s.stage}>
-      <svg ref={svg} className={s.svg} role="img" aria-label="Lò sấy, thùng chạy từ phải sang trái" />
+      <svg ref={svg} className={s.svg} onKeyDown={onKeyDown} {...(keys.length
+        ? { tabIndex: 0, role: "slider", "aria-label": "Chọn thùng trong lò sấy", "aria-valuemin": min, "aria-valuemax": max, "aria-valuenow": cur ?? min, "aria-valuetext": cur == null ? "Chưa chọn thùng" : boxText(boxes.get(cur)!) }
+        : { role: "img", "aria-label": "Lò sấy, thùng chạy từ phải sang trái" })} />
       <canvas ref={canvas} />
       {children}
     </div>
@@ -165,14 +179,14 @@ function Stage({ model, onHover, onPick, children }: {
 }
 
 /** Thẻ thùng phóng to. `d` = cách thùng sắp ra mấy thùng (âm = đã ra). */
-function BigBox({ box, sample, d, place, time, onPick }: { box?: LiveBox; sample?: BoxSample; d: number; place: number; time: string; onPick: () => void }) {
+function BigBox({ box, samples, d, place, time, onPick }: { box?: LiveBox; samples?: BoxSample[]; d: number; place: number; time: string; onPick: () => void }) {
   const lines = !box ? [] : !box.parts.length ? [{ text: "chưa quét kiện", warn: true }]
     : box.parts.map((p) => (p.kind === "held" ? { text: `⟳ ${p.lo}·${p.kien} ${p.banh}b`, warn: true } : { text: partText(p), warn: false }));
   return (
     <button type="button" className={`${s.big} ${d === 0 ? s.now : d < 0 ? s.gone : ""}`} disabled={!box} onClick={onPick}>
       <div className={s.n}>{box?.label ?? "—"}</div>
       <div className={s.g}>{box ? time : ""}</div>
-      {sample && <span className={s.pm} title="Po / Mo mẫu nóng">{sampleChip(sample)}</span>}
+      {samples && <span className={s.pm} title="Po / Mo mẫu nóng">{sampleChip(samples)}</span>}
       <svg viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden="true">
         <path d="M8 2V37q0 5 6 5H86q6 0 6-5V2" fill="#0b1220" stroke={d === 0 ? "#4ade80" : box?.gate ? "#ef4444" : box?.bad ? "#a78bfa" : "#94a3b8"} strokeWidth="3" vectorEffect="non-scaling-stroke" />
         {box && <rect x="11" y="13" width="78" height="27" fill={rubberColor(place)} />}

@@ -10,7 +10,7 @@ import { sampleParts, type QuickMeasurementSheet, type QuickMeasurementRow } fro
 import { syncSampleBoxes } from "../measurements/sample-actions"
 
 type NganInfo = { id: string; ten_ngan: string; ma_ngan: string; loai_nl: string; ngay_bd: string }
-type FactoryInfo = { name: string; address?: string }
+type FactoryInfo = { name: string }
 type SheetFull = QuickMeasurementSheet & { rows: QuickMeasurementRow[] }
 
 function formatDate(d: string) {
@@ -98,7 +98,7 @@ export default function ProcessPrintPage() {
 
       const { data: fData } = await supabase
         .from("factories")
-        .select("name, address")
+        .select("name")
         .eq("id", s.factory_id)
         .single()
       if (fData) setFactory(fData as FactoryInfo)

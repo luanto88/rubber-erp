@@ -65,7 +65,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
       return {
         box,
         label: cur ? boxLabel(cur, box) : `#${String(box).padStart(2, "0")}`,
-        pm: samples.has(box) ? sampleChip(samples.get(box)![0]) : "",
+        pm: samples.has(box) ? sampleChip(samples.get(box)!) : "",
         name: wait ? `⟳ ${wait.lo}${wait.kien}` : last ? last.lo + last.kien : "",
         cls: cx("car", cur && capOf(cur, cfg, box) > cfg.banhChuan && "over", red.has(box) && "red",
           qcBad(session?.qc[box] ?? defaultQc(box, cfg), cfg) && "err", !last && "nok", wait && "held", cur?.edited?.includes(box) && "edited"),
