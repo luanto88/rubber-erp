@@ -441,7 +441,7 @@ export default function DocViewerImpl({
           onClick={async () => {
             setOfficeError(null)
             if (!endpoint) return
-            const r = await openSecureFile(endpoint)
+            const r = await openSecureFile(endpoint, { notify: false })
             if (!r.ok) setOfficeError(r.error)
           }}
           className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white px-4 text-[13px] font-bold text-slate-900 hover:bg-slate-100"
