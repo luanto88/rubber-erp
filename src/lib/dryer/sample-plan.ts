@@ -98,7 +98,7 @@ export function forecastKien(s: LiveOven, cfg: DryerConfig, key: string, kien: S
   if (banh <= 0) return []
   const mine = s.kiens.filter((k) => k.shiftIdx === st.shiftIdx && !k.manual)
   const last = mine[mine.length - 1]
-  const held = Object.values(st.pins).flat().some((p) => p.due === `${key}|${kien}`)
+  const held = Object.values(st.pins).flat().some((p) => p.due === `${key}|${kien}` || p.due?.startsWith(`${key}|${kien}|`))
   const fake = (k: string, letter: SampleKien, n: number, i: number): DryerKien => ({
     id: `du-kien-${i}`, key: k, lo: stripYear(k.split("|")[1]), kien: letter, banh: n, ca: st.ca, shiftIdx: st.shiftIdx, scanShiftIdx: st.shiftIdx,
   })

@@ -1,5 +1,5 @@
 /**
- * Lò sấy Mủ tạp — engine THUẦN tính nhịp thùng / kiện / ca (F05, F13).
+ * Lò sấy — engine THUẦN tính nhịp thùng / kiện / ca (F05, F13).
  * Không import gì: dùng chung cho trình duyệt và server action. Mọi hàm trả dữ liệu mới, không sửa đầu vào.
  *
  * Quy ước:
@@ -19,7 +19,10 @@ export type DryerConfig = {
   banhMax: number
   maxCho: number
   soHoc: number
+  /** Loại bành mặc định (kg); kiện có loại riêng ở `DryerKien.loaiBanh` */
   loaiBanh: number
+  /** Số bành đầy 1 thùng theo loại bành. Không có = mọi loại đều `banhMacDinh`. */
+  capByBale?: Record<string, number>
   bocKg: number
   canDungSai: number
   tempTol: number
@@ -91,7 +94,7 @@ export type DryerSplit = { box: number; a: number; b: number; shiftIdx: number; 
  * Phần của thùng đã ghim cho 1 kiện; id null = bành ra lò không có kiện, đã xác nhận bỏ trống.
  * id null + `due` = CHỖ GIỮ: phần còn lại của kiện vắt 2 ca, chờ ca sau quét lại đúng kiện đó (`dueOf`).
  */
-export type DryerPin = { id: string | null; banh: number; due?: string }
+export type DryerPin = { id: string | null; banh: number; due?: string; /** Loại bành của phần id null, khi khác mặc định */ loai?: number }
 
 /** Ca gồm các thùng base+1 … to */
 export type DryerShift = { shiftIdx: number; ca: string; base: number; to: number }
@@ -106,8 +109,10 @@ export type DryerState = {
   stops: DryerStop[]
   /** Số bành sửa riêng từng thùng */
   caps: Record<number, number>
+  /** Số bành ở `caps` tính theo loại bành nào, khi khác mặc định */
+  capLoai?: Record<number, number>
   /** Từ thùng `box` trở đi mặc định `banh` bành (trực ca đặt); thùng sửa riêng vẫn theo `caps`. Xếp theo `box` tăng dần. */
-  capFrom?: { box: number; banh: number }[]
+  capFrom?: { box: number; banh: number; loai?: number }[]
   /** Thùng trực ca đã sửa thông số (chỉ để tô khác màu) */
   edited?: number[]
   /** Ca trước đã chốt, ca `ca` CHƯA vào nhận lò: `from` = giờ chốt. Thùng ra trong lúc chờ thuộc ca nhận. */
@@ -138,6 +143,10 @@ export type DryerKien = {
   lo: string
   kien: "A" | "B" | "C" | "D"
   banh: number
+  /** Loại bành (kg); không có = mặc định của dây chuyền */
+  loaiBanh?: number
+  /** Kiện lấy mủ từ 2 hồ: mỗi hồ là 1 phần riêng (id hồ), để ca sau quét lại vào đúng chỗ giữ */
+  phan?: string | null
   ca: string
   shiftIdx: number
   /** Ca đã quét kiện (chỉ ca này được xoá kiện quét dư) */
@@ -190,7 +199,7 @@ const fail = (error: string): Fail => ({ ok: false, error })
 
 export const stripYear = (maLo: string): string => maLo.replace(/\/\d+$/, "")
 export const lotKey = (loaiCsr: string, maLo: string): string => `${loaiCsr.trim()}|${maLo.trim()}`.toLowerCase()
-const dueOf = (k: Pick<DryerKien, "key" | "kien">): string => `${k.key}|${k.kien}`
+export const dueOf = (k: Pick<DryerKien, "key" | "kien" | "phan">): string => `${k.key}|${k.kien}${k.phan ? `|${k.phan}` : ""}`
 /** Chỗ giữ ⇒ tên kiện để hiển thị */
 export function dueKien(due: string): { lo: string; kien: string } {
   const [, maLo, kien] = due.split("|")
@@ -361,28 +370,52 @@ export const isStopped = (st: DryerState): boolean => st.stops.some((s) => s.to 
 
 /* ── Thùng ───────────────────────────────────────────────────────────────── */
 
-/** Số bành mặc định của thùng #k khi không sửa riêng */
-export const defaultCap = (st: DryerState, cfg: DryerConfig, k: number): number =>
-  st.capFrom?.filter((x) => x.box <= k).pop()?.banh ?? cfg.banhMacDinh
-export const capOf = (st: DryerState, cfg: DryerConfig, k: number): number => st.caps[k] ?? defaultCap(st, cfg, k)
+/*
+ * Thùng chứa được nhiều loại bành: mỗi loại có số bành đầy thùng riêng, bành loại nào chiếm 1 / số đó. Vd 8 bành 35 kg (đầy = 14) và
+ * 10 bành 20 kg (đầy = 24) vừa 1 thùng. Dây chuyền không khai `capByBale` ⇒ mọi loại như nhau, tức chỉ đếm số bành.
+ */
+const EPS = 1e-6
+export const baleOf = (k: Pick<DryerKien, "loaiBanh">, cfg: DryerConfig): number => k.loaiBanh ?? cfg.loaiBanh
+const capGroup = (cfg: DryerConfig, loai: number): number => (cfg.capByBale ? loai : cfg.loaiBanh)
+const fullCap = (cfg: DryerConfig, loai: number): number => cfg.capByBale?.[String(loai)] ?? cfg.banhMacDinh
+const loaiTag = (cfg: DryerConfig, loai: number) => (loai === cfg.loaiBanh ? {} : { loai })
+
+/** Số bành mặc định của thùng #k khi không sửa riêng, nếu chỉ chứa bành loại `loai` */
+export const defaultCap = (st: DryerState, cfg: DryerConfig, k: number, loai = cfg.loaiBanh): number =>
+  st.capFrom?.filter((x) => x.box <= k && (x.loai ?? cfg.loaiBanh) === capGroup(cfg, loai)).pop()?.banh ?? fullCap(cfg, loai)
+/** Số bành loại `loai` đầy thùng #k, có thể lẻ khi thùng được sửa theo loại khác */
+function rawCap(st: DryerState, cfg: DryerConfig, k: number, loai: number): number {
+  if (st.caps[k] == null) return defaultCap(st, cfg, k, loai)
+  const own = st.capLoai?.[k] ?? cfg.loaiBanh
+  return own === capGroup(cfg, loai) ? st.caps[k] : (st.caps[k] * fullCap(cfg, loai)) / fullCap(cfg, own)
+}
+/** Số bành đầy thùng #k nếu chỉ chứa 1 loại bành. Số bành THẬT của thùng (có thể lẫn loại): `boxBanh`. */
+export const capOf = (st: DryerState, cfg: DryerConfig, k: number, loai = cfg.loaiBanh): number => Math.floor(rawCap(st, cfg, k, loai) + EPS)
+/** Phần thùng đã chiếm (1 = đầy) */
+const shareOf = (st: DryerState, cfg: DryerConfig, k: number, xs: { banh: number; loai: number }[]): number =>
+  xs.reduce((n, x) => n + x.banh / rawCap(st, cfg, k, x.loai), 0)
+/** Còn chỗ cho bao nhiêu bành loại `loai` khi thùng đã có `xs` */
+export const boxRoom = (st: DryerState, cfg: DryerConfig, k: number, xs: { banh: number; loai: number }[], loai: number): number =>
+  Math.max(0, Math.floor(rawCap(st, cfg, k, loai) * (1 - shareOf(st, cfg, k, xs)) + EPS))
 /** Đánh dấu thùng đã sửa thông số */
 export const markEdited = (st: DryerState, box: number): DryerState =>
   st.edited?.includes(box) ? st : { ...st, edited: [...(st.edited ?? []), box] }
 
-export const kgPerTray = (cfg: DryerConfig, banh: number): number => (banh * effectiveBaleKg(cfg.loaiBanh)) / cfg.soHoc
+export const kgPerTray = (cfg: DryerConfig, banh: number, loai = cfg.loaiBanh): number => (banh * effectiveBaleKg(loai)) / cfg.soHoc
 /** Số bành phải kiểm ở một thùng, cộng dồn trong ca: `before` = bành ca này đã ra trước thùng đó. 4 thùng 14 bành ⇒ 2, 1, 2, 1. */
 export const checkCount = (before: number, banh: number): number =>
   Math.ceil((before + banh) / BANH_MOI_LAN_KIEM) - Math.ceil(before / BANH_MOI_LAN_KIEM)
 /** Như trên cho thùng `box` đang mở ở màn lò; `cap` = số bành đang nhập (chưa lưu) */
-export function boxCheckCount(st: DryerState, cfg: DryerConfig, box: number, cap = capOf(st, cfg, box)): number {
+export function boxCheckCount(st: DryerState, cfg: DryerConfig, box: number, cap?: number, kiens: DryerKien[] = []): number {
+  const L = layout(kiens, st, cfg)
   const sh = box > st.base ? null : [...st.closed].reverse().find((x) => box > x.base)
   const own = (b: number, n: number) => {
     const s = st.splits.find((x) => x.box === b)
     return !s ? n : s.shiftIdx === (sh?.shiftIdx ?? st.shiftIdx) ? s.a : s.b
   }
   let before = 0
-  for (let b = (sh?.base ?? st.base) + 1; b < box; b++) before += own(b, capOf(st, cfg, b))
-  return checkCount(before, own(box, cap))
+  for (let b = (sh?.base ?? st.base) + 1; b < box; b++) before += own(b, L.total(b))
+  return checkCount(before, own(box, cap ?? L.total(box)))
 }
 
 export const currentShift = (st: DryerState, now: number): DryerShift => ({
@@ -416,8 +449,15 @@ export function caPhaOf(st: DryerState, cfg: DryerConfig, k: number): string {
 /* ── Phân bổ kiện ────────────────────────────────────────────────────────── */
 
 /** Một phần của thùng. `due` = lấy từ chỗ giữ: `i` null là chưa ai quét, khác null là kiện đã quét lại nhận chỗ. */
-type Entry = { i: number | null; banh: number; pinned?: boolean; due?: string }
-type Layout = { kien: BoxSlice[][]; box: Map<number, Entry[]> }
+type Entry = { i: number | null; banh: number; loai: number; pinned?: boolean; due?: string }
+type Layout = {
+  kien: BoxSlice[][]
+  box: Map<number, Entry[]>
+  /** Loại bành của chỗ còn trống trong thùng: theo phần cuối của thùng, thùng trống thì theo thùng có kiện gần nhất phía trước */
+  main: (box: number) => number
+  /** Số bành thùng `box` khi đầy = phần đã xếp + chỗ trống */
+  total: (box: number) => number
+}
 
 const sumBanh = (xs: { banh: number }[]) => xs.reduce((n, x) => n + x.banh, 0)
 
@@ -430,9 +470,9 @@ function layout(kiens: DryerKien[], st: DryerState, cfg: DryerConfig): Layout {
   const box: Layout["box"] = new Map()
   for (const [b, pins] of Object.entries(st.pins)) {
     box.set(Number(b), pins.flatMap((p): Entry[] => {
-      if (p.id == null) return [{ i: null, banh: p.banh, due: p.due }]
+      if (p.id == null) return [{ i: null, banh: p.banh, loai: p.loai ?? cfg.loaiBanh, due: p.due }]
       const i = index.get(p.id)
-      return i === undefined ? [] : [{ i, banh: p.banh, pinned: true }]
+      return i === undefined ? [] : [{ i, banh: p.banh, loai: baleOf(kiens[i], cfg), pinned: true }]
     }))
   }
   const pinned = kiens.map(() => 0)
@@ -444,22 +484,24 @@ function layout(kiens: DryerKien[], st: DryerState, cfg: DryerConfig): Layout {
   const boxes = [...box.keys()].sort((a, b) => a - b)
   for (const x of open) {
     const due = dueOf(kiens[x.i])
+    const loai = baleOf(kiens[x.i], cfg)
     for (const b of boxes) {
       box.set(b, box.get(b)!.flatMap((e): Entry[] => {
         const n = e.i == null && e.due === due ? Math.min(x.need, e.banh) : 0
         if (!n) return [e]
         x.need -= n
-        return [{ ...e, i: x.i, banh: n }, ...(e.banh > n ? [{ ...e, banh: e.banh - n }] : [])]
+        return [{ ...e, i: x.i, banh: n, loai }, ...(e.banh > n ? [{ ...e, banh: e.banh - n }] : [])]
       }))
     }
   }
   let b = Math.max(1, st.lockTo)
   for (const x of open) {
+    const loai = baleOf(kiens[x.i], cfg)
     while (x.need > 0) {
       const list = box.get(b) ?? []
-      const n = Math.min(x.need, capOf(st, cfg, b) - sumBanh(list))
+      const n = Math.min(x.need, boxRoom(st, cfg, b, list, loai))
       if (n > 0) {
-        box.set(b, [...list, { i: x.i, banh: n }])
+        box.set(b, [...list, { i: x.i, banh: n, loai }])
         x.need -= n
       }
       if (x.need > 0) b++
@@ -474,8 +516,58 @@ function layout(kiens: DryerKien[], st: DryerState, cfg: DryerConfig): Layout {
       else kien[x.i].push({ box: b, banh: x.banh })
     }
   }
-  return { kien, box }
+  const used = [...box].flatMap(([b, list]) => (list.length ? [b] : [])).sort((p, q) => p - q)
+  const main = (k: number) => {
+    const near = box.get(k)?.length ? k : used.filter((b) => b < k).pop() ?? used[0]
+    return near == null ? cfg.loaiBanh : box.get(near)![near < k || near === k ? box.get(near)!.length - 1 : 0].loai
+  }
+  const total = (k: number) => {
+    const list = box.get(k) ?? []
+    return sumBanh(list) + boxRoom(st, cfg, k, list, main(k))
+  }
+  return { kien, box, main, total }
 }
+
+/** Các loại bành trong thùng #k khi đầy, loại vào trước đứng trước */
+export type BoxBale = { loai: number; banh: number }
+function balesOf(L: Layout, k: number): BoxBale[] {
+  const out: BoxBale[] = []
+  const list = L.box.get(k) ?? []
+  for (const x of [...list, { loai: L.main(k), banh: L.total(k) - sumBanh(list) }]) {
+    const same = out.find((y) => y.loai === x.loai)
+    if (same) same.banh += x.banh
+    else if (x.banh > 0) out.push({ loai: x.loai, banh: x.banh })
+  }
+  return out
+}
+/** Khối lượng `n` bành của thùng #k tính từ bành thứ `skip` + 1 */
+function partKg(L: Layout, k: number, skip: number, n: number): number {
+  const list = L.box.get(k) ?? []
+  let from = skip
+  let left = n
+  return [...list, { loai: L.main(k), banh: L.total(k) - sumBanh(list) }].reduce((kg, x) => {
+    const pass = Math.min(from, x.banh)
+    from -= pass
+    const take = Math.min(left, x.banh - pass)
+    left -= take
+    return kg + take * effectiveBaleKg(x.loai)
+  }, 0)
+}
+/** Loại nhiều bành nhất: bành cân lại lấy theo loại này */
+export const topBale = (bales: BoxBale[], cfg: DryerConfig): number => bales.reduce((m, x) => (x.banh > m.banh ? x : m), { loai: cfg.loaiBanh, banh: 0 }).loai
+export const balesKg = (bales: BoxBale[]): number => bales.reduce((n, x) => n + x.banh * effectiveBaleKg(x.loai), 0)
+
+export type BoxFill = { banh: number; bales: BoxBale[]; kgVi: number; /** Loại bành để so số cân lại */ loai: number }
+/** Thùng #k chứa gì khi đầy */
+export function boxFill(k: number, kiens: DryerKien[], st: DryerState, cfg: DryerConfig): BoxFill {
+  const L = layout(kiens, st, cfg)
+  const bales = balesOf(L, k)
+  return { banh: L.total(k), bales, kgVi: balesKg(bales) / cfg.soHoc, loai: topBale(bales, cfg) }
+}
+/** Số bành của thùng #k khi đầy */
+export const boxBanh = (k: number, kiens: DryerKien[], st: DryerState, cfg: DryerConfig): number => layout(kiens, st, cfg).total(k)
+/** Nhiều bành nhất cho phép nếu thùng chỉ chứa loại `loai` */
+export const maxBanh = (cfg: DryerConfig, loai = cfg.loaiBanh): number => Math.floor((cfg.banhMax * fullCap(cfg, loai)) / cfg.banhMacDinh + EPS)
 
 /** Lát thùng của từng kiện. */
 export function allocate(kiens: DryerKien[], st: DryerState, cfg: DryerConfig): BoxSlice[][] {
@@ -563,12 +655,13 @@ function pinAll(kiens: DryerKien[], st: DryerState, cfg: DryerConfig, ids: Set<s
   for (const [b, list] of layout(kiens, st, cfg).box) {
     pins[b] = list.flatMap((x): DryerPin[] => {
       if (x.i != null && (x.pinned || ids.has(kiens[x.i].id))) return [{ id: kiens[x.i].id, banh: x.banh }]
-      return x.i == null || x.due ? [emptyPin(x)] : []
+      return x.i == null || x.due ? [emptyPin(x, cfg)] : []
     })
   }
   return { ...st, pins }
 }
-const emptyPin = (x: { banh: number; due?: string }): DryerPin => ({ id: null, banh: x.banh, ...(x.due ? { due: x.due } : {}) })
+const emptyPin = (x: { banh: number; loai: number; due?: string }, cfg: DryerConfig): DryerPin =>
+  ({ id: null, banh: x.banh, ...(x.due ? { due: x.due } : {}), ...loaiTag(cfg, x.loai) })
 
 /**
  * Bỏ các kiện đã gửi mà giao dịch bên Thành phẩm đã bị xoá. Các kiện còn lại giữ nguyên thùng (không dồn lên), chỗ trống chờ
@@ -630,7 +723,22 @@ export function editableBox(k: number, kiens: DryerKien[], st: DryerState, cfg: 
 export function setBoxCap(
   st: DryerState, kiens: DryerKien[], cfg: DryerConfig, k: number, banh: number, now: number, rest = false,
 ): { ok: true; st: DryerState } | Fail {
-  if (!Number.isInteger(banh) || banh < 1 || banh > cfg.banhMax) return fail(`Số bành phải từ 1 đến ${cfg.banhMax}.`)
+  // Thùng lẫn loại: giữ `banh` bành đầu của thùng, quy ra phần chiếm chỗ `full` (1 = thùng đầy theo mặc định)
+  const L = layout(kiens, st, cfg)
+  const parts: BoxBale[] = []
+  let need = banh
+  for (const x of [...(L.box.get(k) ?? []), { loai: L.main(k), banh: Infinity }]) {
+    const n = Math.min(x.banh, need)
+    if (n > 0) parts.push({ loai: capGroup(cfg, x.loai), banh: n })
+    need -= n
+  }
+  const loai = parts[parts.length - 1]?.loai ?? cfg.loaiBanh
+  const mixed = parts.some((x) => x.loai !== loai)
+  const full = parts.reduce((n, x) => n + x.banh / fullCap(cfg, x.loai), 0)
+  if (!Number.isInteger(banh) || banh < 1 || (mixed ? full > cfg.banhMax / cfg.banhMacDinh + EPS : banh > maxBanh(cfg, loai))) {
+    return fail(mixed ? "Số bành vượt sức chứa của thùng." : `Số bành phải từ 1 đến ${maxBanh(cfg, loai)}.`)
+  }
+  if (rest && mixed) return fail("Thùng lẫn 2 loại bành: chỉ sửa được riêng thùng này.")
   if (!editableBox(k, kiens, st, cfg, now)) return fail("Thùng đã khoá, không sửa được số bành.")
   // Giảm bành dưới phần đã gán ⇒ bớt từ kiện chính trước, lô khác sau (lô khác mất bành thì không tự lấy bù được)
   const manual = new Set(kiens.filter((x) => x.manual).map((x) => x.id))
@@ -643,13 +751,24 @@ export function setBoxCap(
     over -= n
   }
   const pins = old.flatMap((p) => (p.banh > cut.get(p)! ? [{ ...p, banh: p.banh - cut.get(p)! }] : []))
-  const next = { ...st, caps: { ...st.caps, [k]: banh }, pins: { ...st.pins, [k]: pins } }
+  const capLoai = { ...st.capLoai }
+  delete capLoai[k]
+  if (loai !== cfg.loaiBanh) capLoai[k] = loai
+  const next: DryerState = {
+    ...st, caps: { ...st.caps, [k]: mixed ? full * fullCap(cfg, loai) : banh }, pins: { ...st.pins, [k]: pins },
+    ...(st.capLoai || Object.keys(capLoai).length ? { capLoai } : {}),
+  }
   if (!rest) return { ok: true, st: next }
   // Thùng sau đã gán tay nhiều hơn số mới ⇒ giữ nguyên số bành cũ của thùng đó
-  for (const [b, list] of Object.entries(st.pins)) {
-    if (Number(b) > k && sumBanh(list) > banh) next.caps[Number(b)] ??= capOf(st, cfg, Number(b))
+  const sameLoai = (x: { loai?: number }) => (x.loai ?? cfg.loaiBanh) === loai
+  const after = { ...next, capFrom: [...(st.capFrom ?? []).filter((x) => x.box < k || !sameLoai(x)), { box: k, banh, ...loaiTag(cfg, loai) }] }
+  for (const [key, list] of L.box) {
+    const pinned = list.filter((x) => x.pinned || x.i == null)
+    if (key <= k || after.caps[key] != null || shareOf(after, cfg, key, pinned) <= 1 + EPS) continue
+    after.caps[key] = defaultCap(st, cfg, key, loai)
+    if (after.capLoai) after.capLoai[key] = loai
   }
-  return { ok: true, st: { ...next, capFrom: [...(st.capFrom ?? []).filter((x) => x.box < k), { box: k, banh }] } }
+  return { ok: true, st: after }
 }
 
 /** Sửa số bành của kiện CHƯA gửi (quét nhầm số). Phần nằm ở thùng ca trước đã khoá thì giữ. */
@@ -685,16 +804,19 @@ export function setBoxKiens(
   st: DryerState, kiens: DryerKien[], cfg: DryerConfig, box: number, parts: { id: string; banh: number }[], now: number,
 ): { ok: true; st: DryerState; kiens: DryerKien[]; retimed: Retimed } | Fail {
   if (box <= st.lockTo) return fail("Thùng thuộc ca đã kết thúc.")
-  const cap = capOf(st, cfg, box)
   if (parts.some((p) => !Number.isInteger(p.banh) || p.banh < 1)) return fail("Số bành phải từ 1.")
-  if (sumBanh(parts) > cap) return fail(`Thùng chỉ có ${cap} bành.`)
+  const byId = new Map(kiens.map((k) => [k.id, k]))
+  const mine = parts.map((p) => ({ banh: p.banh, loai: byId.has(p.id) ? baleOf(byId.get(p.id)!, cfg) : cfg.loaiBanh }))
+  if (shareOf(st, cfg, box, mine) > 1 + EPS) {
+    return fail(new Set(mine.map((x) => x.loai)).size > 1 ? "Thùng không đủ chỗ cho số bành này." : `Thùng chỉ có ${capOf(st, cfg, box, mine[0].loai)} bành.`)
+  }
   if (new Set(parts.map((p) => p.id)).size !== parts.length) return fail("Kiện bị chọn 2 lần.")
   // Chỗ giữ trong thùng chỉ còn khi kiện của nó chưa ai quét, và thùng còn chỗ
   const scanned = new Set(kiens.filter((k) => k.shiftIdx === st.shiftIdx).map(dueOf))
-  let room = cap - sumBanh(parts)
   const held = (st.pins[box] ?? []).flatMap((p) => {
-    const n = p.due && !scanned.has(p.due) ? Math.min(p.banh, room) : 0
-    room -= n
+    const loai = p.loai ?? cfg.loaiBanh
+    const n = p.due && !scanned.has(p.due) ? Math.min(p.banh, boxRoom(st, cfg, box, mine, loai)) : 0
+    mine.push({ banh: n, loai })
     return n > 0 ? [{ ...p, banh: n }] : []
   })
   const pins = { ...st.pins, [box]: [...parts.map((p): DryerPin => ({ id: p.id, banh: p.banh })), ...held] }
@@ -904,7 +1026,7 @@ export function endShiftPlan(
   for (let b = Math.max(1, st.lockTo); b <= cut; b++) {
     // Thùng chia đôi ở đầu ca: phần ca trước đã ghim trọn nên chỗ trống còn lại là của ca này
     const list = L.box.get(b) ?? []
-    let left = b === cut ? banh : capOf(st, cfg, b)
+    let left = b === cut ? banh : L.total(b)
     for (const x of list) {
       const n = Math.min(x.banh, left)
       left -= n
@@ -947,7 +1069,8 @@ export function applyEndShift(
   st: DryerState, kiens: DryerKien[], cfg: DryerConfig,
   p: { cut: number; banh: number; nextCa: string | null; now: number; confirmMissing?: boolean; stop?: boolean },
 ): EndShiftResult | Fail {
-  const cap = capOf(st, cfg, p.cut)
+  const L = layout(kiens, st, cfg)
+  const cap = L.total(p.cut)
   if (p.cut <= st.lockTo || p.cut > exitedCount(st, p.now)) return fail("Thùng cuối của ca phải là thùng đã ra lò trong ca này.")
   if (!Number.isInteger(p.banh) || p.banh < 1 || p.banh > cap) return fail(`Số bành phải từ 1 đến ${cap}.`)
   if (p.nextCa === st.ca) return fail("Ca nhận phải khác ca đang kết thúc.")
@@ -981,14 +1104,13 @@ export function applyEndShift(
   })
 
   // Ghim cứng mọi thùng tới mốc: phần ca này, bành bỏ trống, rồi phần ca sau trong thùng chia đôi
-  const L = layout(kiens, st, cfg)
   const pins: DryerState["pins"] = {}
   /** Phần của thùng sau mốc: kiện vắt / chỗ chưa ai nhận ⇒ chỗ giữ; kiện chuyển sang ca sau ⇒ ghim (trong thùng mốc luôn ghim) */
   const later = (x: Entry, banh: number, cutBox: boolean): DryerPin[] => {
     if (p.nextCa == null || banh <= 0) return []
-    if (x.i != null && rescan.has(x.i)) return [{ id: null, banh, due: dueOf(kiens[x.i]) }]
+    if (x.i != null && rescan.has(x.i)) return [emptyPin({ banh, loai: x.loai, due: dueOf(kiens[x.i]) }, cfg)]
     if (x.i != null && bN.has(x.i)) return cutBox || x.pinned || x.due ? [{ id: idB(x.i), banh }] : []
-    return x.due || (x.i == null && !cutBox) ? [emptyPin({ banh, due: x.due })] : []
+    return x.due || (x.i == null && !cutBox) ? [emptyPin({ banh, loai: x.loai, due: x.due }, cfg)] : []
   }
   for (const [b, list] of L.box) {
     if (b < st.lockTo) pins[b] = st.pins[b]
@@ -998,16 +1120,16 @@ export function applyEndShift(
     }
   }
   for (let b = Math.max(1, st.lockTo); b <= p.cut; b++) {
-    let left = b === p.cut ? p.banh : capOf(st, cfg, b)
+    let left = b === p.cut ? p.banh : L.total(b)
     const mine: DryerPin[] = []
     const theirs: DryerPin[] = []
     for (const x of L.box.get(b) ?? []) {
       const n = Math.min(x.banh, left)
       left -= n
-      if (n > 0) mine.push({ id: x.i == null ? null : kiens[x.i].id, banh: n })
+      if (n > 0) mine.push(x.i == null ? emptyPin({ banh: n, loai: x.loai }, cfg) : { id: kiens[x.i].id, banh: n })
       theirs.push(...later(x, x.banh - n, true))
     }
-    if (left > 0) mine.push({ id: null, banh: left })
+    if (left > 0) mine.push(emptyPin({ banh: left, loai: L.main(b) }, cfg))
     pins[b] = [...mine, ...theirs]
   }
 
@@ -1087,9 +1209,9 @@ export function compact(st: DryerState, kiens: DryerKien[], cfg: DryerConfig): {
   const used = new Set(Object.values(pins).flat().map((p) => p.id))
   return {
     st: {
-      ...st, t0, originBox: origin, pins, caps: after(st.caps),
+      ...st, t0, originBox: origin, pins, caps: after(st.caps), ...(st.capLoai ? { capLoai: after(st.capLoai) } : {}),
       // Giữ mốc mặc định đang áp dụng cho thùng `origin` trở đi
-      capFrom: (st.capFrom ?? []).filter((x, i, xs) => !(xs[i + 1]?.box <= origin + 1)),
+      capFrom: (st.capFrom ?? []).filter((x, i, xs) => !xs.some((y, j) => j > i && y.loai === x.loai && y.box <= origin + 1)),
       edited: (st.edited ?? []).filter((b) => b > origin),
       dry: [dryOf(t0, cur), ...dry.filter((d) => d.from > t0)],
       stops: st.stops.filter((s) => s.to == null || s.to > t0),
@@ -1109,17 +1231,17 @@ const off = (v: number, ref: number, tol: number) => Math.abs(v - ref) > tol + 1
 const outOf = (v: number, r: [number, number]) => v < r[0] || v > r[1]
 
 /** Số cân lại điền sẵn (bành + bọc, lệch −/0/+ dung sai), cố định theo thùng. KHÔNG phải số cân thật. */
-export function defaultReweigh(box: number, cfg: DryerConfig): number {
+export function defaultReweigh(box: number, cfg: DryerConfig, loai = cfg.loaiBanh): number {
   const step = (((box * 2654435761) >>> 0) % 3) - 1
-  return r2(cfg.loaiBanh + cfg.bocKg + step * cfg.canDungSai)
+  return r2(loai + cfg.bocKg + step * cfg.canDungSai)
 }
 
-export const defaultQc = (box: number, cfg: DryerConfig): BoxQc => ({
-  cut: true, cutN: 1, kg: defaultReweigh(box, cfg), fe: true, nonfe: true, sus: true, metN: 1,
+export const defaultQc = (box: number, cfg: DryerConfig, loai = cfg.loaiBanh): BoxQc => ({
+  cut: true, cutN: 1, kg: defaultReweigh(box, cfg, loai), fe: true, nonfe: true, sus: true, metN: 1,
 })
 
-export const reweighOff = (kg: number, cfg: DryerConfig): boolean => off(kg, cfg.loaiBanh + cfg.bocKg, cfg.canDungSai)
-export const qcBad = (q: BoxQc, cfg: DryerConfig): boolean => !q.cut || reweighOff(q.kg, cfg) || !(q.fe && q.nonfe && q.sus)
+export const reweighOff = (kg: number, cfg: DryerConfig, loai = cfg.loaiBanh): boolean => off(kg, loai + cfg.bocKg, cfg.canDungSai)
+export const qcBad = (q: BoxQc, cfg: DryerConfig, loai = cfg.loaiBanh): boolean => !q.cut || reweighOff(q.kg, cfg, loai) || !(q.fe && q.nonfe && q.sus)
 
 /** Các mục KT thiết bị sai (chỉ tô đỏ, không chặn). */
 export function gateBad(g: Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at" | "by">, cfg: DryerConfig) {
@@ -1145,6 +1267,10 @@ export type F05Row = {
   /** Số bành của ca này; khác `banhThung` khi thùng chia đôi giữa 2 ca */
   banh: number
   banhThung: number
+  /** Có khi thùng chứa bành khác loại mặc định: số bành từng loại của cả thùng */
+  bales?: BoxBale[]
+  /** Khối lượng phần ca này (kg); chỉ có cùng `bales` */
+  kg?: number
   canLai: number
   /** true = số điền sẵn, trực ca chưa nhập */
   canDienSan: boolean
@@ -1165,14 +1291,18 @@ export type F05Row = {
 export function f05Rows(
   st: DryerState, kiens: DryerKien[], cfg: DryerConfig, qc: Record<number, BoxQc>, shift: DryerShift, now: number,
 ): F05Row[] {
-  const A = allocate(kiens, st, cfg)
+  const L = layout(kiens, st, cfg)
+  const A = L.kien
   const rows: F05Row[] = []
   for (let box = shift.base + 1; box <= shift.to; box++) {
-    const cap = capOf(st, cfg, box)
+    const cap = L.total(box)
+    const bales = balesOf(L, box)
+    const loai = topBale(bales, cfg)
     const ra = exitAt(st, box, now)
     const raTruoc = exitAt(st, box - 1, now)
     const split = st.splits.find((s) => s.box === box)
-    const q = qc[box] ?? defaultQc(box, cfg)
+    const own = !split ? cap : split.shiftIdx === shift.shiftIdx ? split.a : split.b
+    const q = qc[box] ?? defaultQc(box, cfg, loai)
     const bu = manualAdjust(st, box)
     const klMau: F05Row["klMau"] = []
     if (!q.fe) klMau.push("Fe")
@@ -1183,12 +1313,13 @@ export function f05Rows(
       box,
       vao: inAt(st, cfg, box, now),
       ra,
-      kgVi: kgPerTray(cfg, cap),
-      banh: !split ? cap : split.shiftIdx === shift.shiftIdx ? split.a : split.b,
+      kgVi: balesKg(bales) / cfg.soHoc,
+      banh: own,
       banhThung: cap,
+      ...(bales.some((x) => x.loai !== cfg.loaiBanh) ? { bales, kg: partKg(L, box, split && split.shiftIdx !== shift.shiftIdx ? split.a : 0, own) } : {}),
       canLai: q.kg,
       canDienSan: !q.kgManual,
-      canLech: reweighOff(q.kg, cfg),
+      canLech: reweighOff(q.kg, cfg, loai),
       catLoi: q.cut ? 0 : q.cutN,
       klLoi: klMau.length ? q.metN : 0,
       klMau,

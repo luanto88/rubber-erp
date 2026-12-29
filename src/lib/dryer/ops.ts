@@ -3,7 +3,7 @@
  * áp lại đúng hàm này trên dữ liệu mới nhất rồi mới ghi DB — kết quả máy chủ là kết quả đúng.
  */
 import {
-  adjustTime, applyEndShift, canDeleteKien, canGateEarly, canEditQc, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop,
+  adjustTime, applyEndShift, canDeleteKien, canGateEarly, canEditQc, baleOf, boxBanh, boxRoom, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop,
   markEdited, previousShift, receiveShift, resume, setBoxCap, setBoxKiens, setKienBanh, setPush, setStopReason, stopNow,
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerStopReason, type F05Row, type F13Row,
 } from "./pacing"
@@ -38,7 +38,7 @@ export type DryerOpContext = {
   /** KT thiết bị của ca đang chạy */
   gates: DryerGate[]
   /** Máy chủ nạp: nháp chưa vào lò (cho thao tác `manual`) */
-  drafts?: Record<string, Pick<DryerKien, "key" | "lo" | "kien" | "banh">>
+  drafts?: Record<string, Pick<DryerKien, "key" | "lo" | "kien" | "banh" | "loaiBanh" | "phan">>
 }
 
 export type DryerOpResult =
@@ -83,7 +83,7 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
     }
     case "box": {
       let cur: DryerSnapshot = s
-      if (op.cap != null && (op.rest || op.cap !== capOf(st, cfg, op.box))) {
+      if (op.cap != null && (op.rest || op.cap !== boxBanh(op.box, kiens, st, cfg))) {
         const r = setBoxCap(cur.st, cur.kiens, cfg, op.box, op.cap, now, op.rest)
         if (!r.ok) return r
         cur = { ...cur, st: r.st }
@@ -118,16 +118,17 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
       const d = ctx.drafts?.[op.id]
       if (!d) return no("Kiện lô khác chưa lưu xong — thử lại.")
       const list: DryerKien[] = [...kiens, { id: op.id, ...d, ca: st.ca, shiftIdx: st.shiftIdx, scanShiftIdx: st.shiftIdx, manual: true }]
-      const cap = capOf(st, cfg, op.box)
-      const take = Math.min(d.banh, cap)
+      const loai = baleOf(d, cfg)
+      const take = Math.min(d.banh, capOf(st, cfg, op.box, loai))
       // Lấy bành từ kiện chính trước (nhiều bành nhất), lô khác đã gán chỉ bớt khi không còn kiện nào khác
       const isManual = (id: string) => Number(!!kiens.find((k) => k.id === id)?.manual)
-      const parts = kiensInBox(op.box, list, st, cfg).flatMap((p) => (p.id && p.id !== op.id ? [{ id: p.id, banh: p.banh }] : []))
-      let over = parts.reduce((n, p) => n + p.banh, 0) + take - cap
+      const inBox = new Map<string, number>() // 1 kiện có thể nằm 2 phần trong thùng (phần đã ghim + phần tự xếp)
+      for (const p of kiensInBox(op.box, list, st, cfg)) if (p.id && p.id !== op.id) inBox.set(p.id, (inBox.get(p.id) ?? 0) + p.banh)
+      const parts = [...inBox].map(([id, banh]) => ({ id, banh }))
+      const bale = new Map(list.map((k) => [k.id, baleOf(k, cfg)]))
+      const others = (skip: string) => parts.filter((p) => p.id !== skip).map((p) => ({ banh: p.banh, loai: bale.get(p.id)! }))
       for (const p of [...parts].sort((a, b) => isManual(a.id) - isManual(b.id) || b.banh - a.banh)) {
-        const n = Math.min(p.banh, Math.max(0, over))
-        p.banh -= n
-        over -= n
+        p.banh = Math.min(p.banh, boxRoom(st, cfg, op.box, [{ banh: take, loai }, ...others(p.id)], bale.get(p.id)!))
       }
       const r = setBoxKiens(st, list, cfg, op.box, [...parts.filter((p) => p.banh > 0), { id: op.id, banh: take }], now)
       return r.ok ? done("manual", { st: markEdited(r.st, op.box), kiens: r.kiens }) : r
@@ -163,4 +164,4 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
   }
 }
 
-export const qcOf = (qc: Record<number, BoxQc>, box: number, cfg: DryerConfig): BoxQc => qc[box] ?? defaultQc(box, cfg)
+export const qcOf = (qc: Record<number, BoxQc>, box: number, cfg: DryerConfig, loai?: number): BoxQc => qc[box] ?? defaultQc(box, cfg, loai)
