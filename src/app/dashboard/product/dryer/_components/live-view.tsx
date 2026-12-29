@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, Maximize, Pause, SlidersHorizontal, X } from "lucide-react";
+import { LATEX_LINE, type DryerLine } from "@/lib/dryer/config";
 import { boxLabel, currentDryMs, currentPushMs, exitAt, exitedCount, heldKiens, phase, type DryerConfig, type DryerStop } from "@/lib/dryer/pacing";
 import { boxDetail, dayTotals, kienQueue, liveBoxes, lotSegments, type LiveBox, type LivePart, type LiveSession } from "@/lib/dryer/live";
 import { sampleChip, samplesByBox, sampleValues, type BoxSample } from "@/lib/dryer/sample-plan";
@@ -19,8 +20,8 @@ const stopMin = (x: DryerStop, now: number) => Math.max(1, Math.round(((x.to ?? 
 const partText = (p: LivePart) => (p.kind === "drop" ? `bỏ trống ${p.banh}b` : `${p.lo}·${p.kien} ${p.banh}b${p.kind === "held" ? " chờ quét lại" : ""}`);
 const kindOf = (b: LiveBox) => (b.parts.length ? b.parts.map(partText) : ["chưa quét kiện"]);
 
-export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canScan: boolean }) {
-  const { data, error, now, clock, reload, stale } = useDryerLive(factoryId);
+export function DryerLiveView({ factoryId, line, canScan }: { factoryId: string; line: DryerLine; canScan: boolean }) {
+  const { data, error, now, clock, reload, stale } = useDryerLive(factoryId, line);
   const [picked, setPicked] = useState<number | null>(null);
   /** Điện thoại: khối chân trang đang mở (máy tính luôn hiện đủ 3 khối) */
   const [tab, setTab] = useState<number | null>(null);
@@ -65,8 +66,8 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
   return (
     <div className={`${s.app} font-doc`} data-mode={mode}>
       <header className={s.head}>
-        <Link href="/dashboard/product" className={s.ib} aria-label="Về Thành phẩm" title="Về Thành phẩm"><ChevronLeft size={18} /></Link>
-        <span className={s.ca}>{st ? `Ca ${st.ca}` : "Lò sấy Mủ tạp"}</span>
+        <Link href={`/dashboard/product?dc=${encodeURIComponent(line)}`} className={s.ib} aria-label="Về Thành phẩm" title="Về Thành phẩm"><ChevronLeft size={18} /></Link>
+        <span className={s.ca}>{line}{st && ` · Ca ${st.ca}`}</span>
         {data && !session && <span className={`${s.state} ${s.off}`}>Lò chưa chạy</span>}
         {wait && <span className={`${s.state} ${s.wait}`}>Chờ nhận ca {dur(now - wait.from)}</span>}
         {st && !wait && !open && <span className={`${s.state} ${s.on}`}>Đang chạy</span>}
@@ -80,7 +81,7 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
         <span className={s.temp}><i>T2</i><b>{t2 ?? "—"}°</b></span>
         {dryMs != null && <span className={`${s.temp} ${s.dry}`}><b>{minutes(dryMs)}′{!!pushMs && ` + ${Math.round(pushMs / 1000)}″`}</b> <i>/ thùng</i></span>}
         <span className={s.clock}>{hm(now)}</span>
-        {canScan && <Link href="/dashboard/product/confirm?view=dryer" className={s.ctl}><SlidersHorizontal size={15} /> Điều khiển</Link>}
+        {canScan && <Link href={`/dashboard/product/confirm?view=dryer${line === LATEX_LINE ? `&dc=${encodeURIComponent(line)}` : ""}`} className={s.ctl}><SlidersHorizontal size={15} /> Điều khiển</Link>}
         {/* iPhone không cho trang web phóng toàn màn hình. Phóng cả trang (không phải khung này) để khung vẫn xoay ngang được */}
         {document.fullscreenEnabled && (
           <button type="button" className={s.ib} aria-label="Toàn màn hình" title="Toàn màn hình"
@@ -287,7 +288,7 @@ function Side({ session, cfg, box, samples, now, stopped, onClose }: { session: 
                 <>
                   <Row k={`${hm(gate.at)} · ${gate.by}`} ok={!metal} bad={!!metal}>{metal ? `Máy dò sai ${metal}` : "Máy dò đạt"}</Row>
                   <Row k="T1 · T2">{gate.t1}° · {gate.t2}°</Row>
-                  <Row k="MC2 · MC5">{gate.mc2} · {gate.mc5}</Row>
+                  {gate.mc3 == null ? <Row k="MC2 · MC5">{gate.mc2} · {gate.mc5}</Row> : <Row k="MC3">{dec(gate.mc3, 1)} mm</Row>}
                 </>
               ) : <Row k="Chưa kiểm">{null}</Row>}
             </dl>

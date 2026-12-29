@@ -586,9 +586,8 @@ export default function MeasurementsPage() {
       const n = info.ngan
       setNgans(prev => prev.some(x => x.id === n.id) ? prev : [...prev, { ...n, tong_kho: 0, trang_thai: "", loai_nl: "" }])
     }
-    const latex = info.dayChuyen === "Mủ nước"
     const tem: SampleTem = {
-      loKey: info.loKey, kien: info.kien, mauSo: null, doLuc: new Date().toISOString(), nguon: latex ? "tay" : "du_kien",
+      loKey: info.loKey, kien: info.kien, mauSo: null, doLuc: new Date().toISOString(), nguon: "du_kien",
       perKien: info.perKien, boxes: info.boxes, measured: info.measured, thungThat: null,
     }
     const taken = new Set([...info.measured.map(m => m.mau), ...rows.filter(r => r.tem?.loKey === info.loKey).map(r => r.tem!.mauSo)])

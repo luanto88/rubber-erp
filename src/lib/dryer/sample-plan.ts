@@ -100,8 +100,10 @@ export function forecastKien(s: LiveOven, cfg: DryerConfig, key: string, kien: S
   const last = mine[mine.length - 1]
   const held = Object.values(st.pins).flat().some((p) => p.due === `${key}|${kien}` || p.due?.startsWith(`${key}|${kien}|`))
   const fake = (k: string, letter: SampleKien, n: number, i: number): DryerKien => ({
-    id: `du-kien-${i}`, key: k, lo: stripYear(k.split("|")[1]), kien: letter, banh: n, ca: st.ca, shiftIdx: st.shiftIdx, scanShiftIdx: st.shiftIdx,
+    id: `du-kien-${i}`, key: k, lo: stripYear(k.split("|")[1]), kien: letter, banh: n, ca: st.ca, shiftIdx: st.shiftIdx, scanShiftIdx: st.shiftIdx, ...(loai == null ? {} : { loaiBanh: loai }),
   })
+  // Lò Mủ nước: bành/thùng theo loại bành, kiện dự kiến lấy theo lô của nó hoặc kiện quét cuối
+  const loai = s.kiens.find((k) => k.key === key)?.loaiBanh ?? last?.loaiBanh
   const add: DryerKien[] = []
   if (!held) {
     const a = last && seriesOf(last.key, last.kien)

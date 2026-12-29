@@ -1,11 +1,12 @@
-// Domain Tool: Lò sấy Mủ tạp (GĐ 5 bổ sung). Chỉ đọc: không đồng bộ, không điều khiển lò.
+// Domain Tool: Lò sấy Mủ tạp + Mủ nước (GĐ 5 bổ sung). Chỉ đọc: không đồng bộ, không điều khiển lò.
 // Mọi con số lấy từ engine `src/lib/dryer` — cùng nguồn với màn Lò sấy.
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
-import { DRYER_LINE } from "@/lib/dryer/config"
+import { DRYER_LINE, LATEX_LINE, type DryerLine } from "@/lib/dryer/config"
 import { dayTotals, kienQueue } from "@/lib/dryer/live"
 import { readDryerLive } from "@/lib/dryer/live-server"
 import { allocate, boxLabel, currentDryMs, currentShift, exitAt, exitedCount, pendingGates, stripYear, type DryerStop } from "@/lib/dryer/pacing"
+import { dayChuyenForCsr } from "@/lib/product-lot-config"
 import type { AssistantCardItem } from "@/lib/ai/doc-assistant-types"
 import { sanitizeStr, type AssistantActorContext, type ToolExecutionOutput } from "./shared"
 
@@ -17,10 +18,11 @@ export function getDryerFunctionDeclarations(ctx: AssistantActorContext): Array<
   return [{
     name: NAME,
     description:
-      "Trạng thái lò sấy Mủ tạp NGAY LÚC NÀY: lò chạy / dừng / chờ ca nào nhận, thùng sắp ra, nhiệt độ T1 T2, số thùng và số bành từng ca hôm nay, các lần ngưng và lý do, lô chưa kiểm tra thiết bị. Cho mã lô (và kiện A-D) để biết kiện đó đang ở thùng nào, mấy giờ ra lò, đã gửi vào Thành phẩm chưa hoặc vì sao chưa vào lò.",
+      "Trạng thái lò sấy (Mủ tạp hoặc Mủ nước, mỗi dây chuyền 1 lò riêng) NGAY LÚC NÀY: lò chạy / dừng / chờ ca nào nhận, thùng sắp ra, nhiệt độ T1 T2, số thùng và số bành từng ca hôm nay, các lần ngưng và lý do, lô chưa kiểm tra thiết bị. Cho mã lô (và kiện A-D) để biết kiện đó đang ở thùng nào, mấy giờ ra lò, đã gửi vào Thành phẩm chưa hoặc vì sao chưa vào lò.",
     parameters: {
       type: "OBJECT",
       properties: {
+        day_chuyen: { type: "STRING", enum: [DRYER_LINE, LATEX_LINE], description: "Lò của dây chuyền nào. Không nói rõ thì bỏ trống = Mủ tạp; hỏi cả 2 lò thì gọi 2 lần." },
         ma_lo: { type: "STRING", description: "Mã lô cần tìm, có hoặc không có năm (vd: 2413cs, 2413cs/26)." },
         kien: { type: "STRING", enum: ["A", "B", "C", "D"], description: "Kiện của lô." },
       },
@@ -44,7 +46,9 @@ export async function executeDryerTool(ctx: AssistantActorContext, toolName: str
   const kien = sanitizeStr(args.kien, 1).toUpperCase()
   if (lo && !LOT_RE.test(lo)) return fail("Mã lô không đúng dạng (vd: 2413cs).")
 
-  const { session, cfg, mode, day, serverNow: now } = await readDryerLive(ctx.actor.factoryId)
+  const line: DryerLine = args.day_chuyen === LATEX_LINE ? LATEX_LINE : DRYER_LINE
+  const href = `/dashboard/product/dryer${line === LATEX_LINE ? `?dc=${encodeURIComponent(line)}` : ""}`
+  const { session, cfg, mode, day, serverNow: now } = await readDryerLive(ctx.actor.factoryId, line)
   const total = dayTotals(day, session, cfg, now)
   const st = session?.st
   const open = st?.stops.find((s) => s.to == null) ?? null
@@ -53,10 +57,11 @@ export async function executeDryerTool(ctx: AssistantActorContext, toolName: str
   const daChot = (day.shifts ?? []).reduce((n, s) => n + s.banh, 0)
   const status = !st ? "Lò chưa chạy" : st.wait ? `Ca trước đã chốt, chờ Ca ${st.ca} nhận lò` : open ? `Đang dừng: ${reasonText(open)}` : `Ca ${st.ca} đang chạy`
 
-  const found = lo ? await findLot(ctx.actor.factoryId, lo, kien, { session, cfg, now, stopped: !!open }) : null
+  const found = lo ? await findLot(ctx.actor.factoryId, line, lo, kien, { session, cfg, now, stopped: !!open }) : null
   const queue = session ? kienQueue(session, cfg, now) : []
 
   const modelResponse: Record<string, unknown> = {
+    lo_say: line,
     luc: hm(now),
     trang_thai: status,
     ngay_san_xuat: day.ngaySx,
@@ -82,27 +87,27 @@ export async function executeDryerTool(ctx: AssistantActorContext, toolName: str
     ? found.map((f, i) => ({
         id: `dryer-${i}`, code: f.kien, title: f.trang_thai,
         subtitle: [f.thung && `Thùng ${f.thung}`, f.gio_ra_lo && `ra ${f.gio_ra_lo}`, `${f.so_banh} bành`, f.ca && `Ca ${f.ca}`].filter(Boolean).join(" · "),
-        href: "/dashboard/product/dryer",
+        href,
       }))
     : queue.slice(0, 8).map((k) => ({
         id: k.id, code: k.name, title: open && !(k.exit <= now) ? "Lò đang dừng, chưa biết giờ ra" : `Ra lò ${hm(k.exit) ?? "—"}`,
-        subtitle: k.red ? "Chờ kiểm tra thiết bị" : null, href: "/dashboard/product/dryer",
+        subtitle: k.red ? "Chờ kiểm tra thiết bị" : null, href,
       }))
   return {
     toolName,
     modelResponse,
     cards: [{
-      id: "dryer-status", title: found ? `Lô ${lo}${kien ? ` kiện ${kien}` : ""}` : "Lò sấy Mủ tạp", kpiLabel: status,
-      totalCount: found ? found.length : queue.length, items, moreHref: "/dashboard/product/dryer", moreLabel: "Mở màn Lò sấy",
+      id: "dryer-status", title: found ? `Lô ${lo}${kien ? ` kiện ${kien}` : ""}` : `Lò sấy ${line}`, kpiLabel: status,
+      totalCount: found ? found.length : queue.length, items, moreHref: href, moreLabel: "Mở màn Lò sấy",
     }],
-    quickActions: [{ type: "link", label: "Mở màn Lò sấy", href: "/dashboard/product/dryer" }],
+    quickActions: [{ type: "link", label: "Mở màn Lò sấy", href }],
   }
 }
 
 type LiveCtx = Pick<Awaited<ReturnType<typeof readDryerLive>>, "session" | "cfg"> & { now: number; stopped: boolean }
 
 /** Kiện đang ở lò → kiện đã quét chưa vào lò → kiện đã vào Thành phẩm trước đó. */
-async function findLot(fid: string, lo: string, kien: string, { session, cfg, now, stopped }: LiveCtx): Promise<Found[]> {
+async function findLot(fid: string, line: DryerLine, lo: string, kien: string, { session, cfg, now, stopped }: LiveCtx): Promise<Found[]> {
   const out: Found[] = []
   const seen = new Set<string>()
   if (session) {
@@ -128,10 +133,10 @@ async function findLot(fid: string, lo: string, kien: string, { session, cfg, no
 
   const db = getSupabaseAdmin()
   const [free, lots] = await Promise.all([
-    db.from("product_confirm_drafts").select("ma_lo, kien, so_banh, ca").eq("factory_id", fid).eq("day_chuyen", DRYER_LINE)
+    db.from("product_confirm_drafts").select("ma_lo, kien, so_banh, ca").eq("factory_id", fid).eq("day_chuyen", line)
       .is("dryer_session_id", null).ilike("ma_lo", `${lo}/%`).limit(20),
-    db.from("lots").select("ma_lo, lot_transactions(ca, quet_luc, created_at, kien_a, kien_b, kien_c, kien_d)").eq("factory_id", fid)
-      .ilike("ma_lo", `${lo}/%`).order("created_at", { ascending: false }).limit(3),
+    db.from("lots").select("ma_lo, loai_csr, day_chuyen, lot_transactions(ca, quet_luc, created_at, kien_a, kien_b, kien_c, kien_d)").eq("factory_id", fid)
+      .ilike("ma_lo", `${lo}/%`).order("created_at", { ascending: false }).limit(6),
   ])
   if (free.error) throw new Error(free.error.message)
   if (lots.error) throw new Error(lots.error.message)
@@ -146,7 +151,9 @@ async function findLot(fid: string, lo: string, kien: string, { session, cfg, no
     })
   }
   type Tx = { ca: string; quet_luc: string | null; created_at: string; kien_a: number; kien_b: number; kien_c: number; kien_d: number }
-  for (const l of (lots.data ?? []) as { ma_lo: string; lot_transactions: Tx[] }[]) {
+  for (const l of (lots.data ?? []) as { ma_lo: string; loai_csr: string | null; day_chuyen: string | null; lot_transactions: Tx[] }[]) {
+    // Lô cũ có thể thiếu dây chuyền ⇒ suy theo chủng loại
+    if ((l.day_chuyen || dayChuyenForCsr(l.loai_csr || "")) !== line) continue
     for (const x of l.lot_transactions) {
       const at = Date.parse(x.quet_luc ?? x.created_at)
       for (const [k, n] of [["A", x.kien_a], ["B", x.kien_b], ["C", x.kien_c], ["D", x.kien_d]] as const) {
