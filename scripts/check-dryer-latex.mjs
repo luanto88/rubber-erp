@@ -8,7 +8,7 @@ const E = await import("../src/lib/dryer/pacing.ts")
 const O = await import("../src/lib/dryer/ops.ts")
 const T = await import("../src/lib/dryer/trough.ts")
 
-const cfg = { ...E.DEFAULT_DRYER_CONFIG, soThung: 18, capByBale: { 35: 14, 33.33: 15, 20: 24 } }
+const cfg = { ...E.DEFAULT_DRYER_CONFIG, soThung: 18, capByBale: { 35: 14, 33.33: 15, 20: 24 }, tolByBale: { 20: 0.01 }, mc3: [7.5, 10.5], rao: [15, 60] }
 const DRY = 600_000
 const T0 = Date.UTC(2026, 11, 30)
 const at = (k) => T0 + k * DRY
@@ -51,7 +51,7 @@ test("3. F05 thùng lẫn: số bành, từng loại, cân lại theo loại nhi
   eq(rows.map((r) => r.banh), [14, 14, 18, 24])
   eq(rows.map((r) => r.bales), [undefined, undefined, [{ loai: 35, banh: 8 }, { loai: 20, banh: 10 }], [{ loai: 20, banh: 24 }]])
   eq(rows[2].kg, 480)
-  assert.ok(Math.abs(rows[2].canLai - 20.04) < 0.021 && !rows[2].canLech)
+  assert.ok(Math.abs(rows[2].canLai - 20.04) < 0.011 && !rows[2].canLech)
   assert.ok(E.reweighOff(35.04, cfg, 20) && !E.reweighOff(35.04, cfg))
 })
 
@@ -118,6 +118,16 @@ test("8b. Thêm lô khác khi 1 kiện nằm trong thùng thành 2 phần (ghim 
   eq(E.kiensInBox(1, r.after.kiens, r.after.st, cfg).map((p) => [p.id, p.banh]), [["1csA", 12], ["m", 2]])
 })
 
+test("11. Dung sai cân: 35 và 33,33 kg ±20 g, 20 kg ±10 g; KT thiết bị dùng MC3", () => {
+  eq([[35.06, 35], [35.07, 35], [33.39, 33.33], [33.4, 33.33], [20.05, 20], [20.06, 20], [20.02, 20]].map(([kg, loai]) => E.reweighOff(kg, cfg, loai)),
+    [false, true, false, true, false, true, true])
+  for (let b = 1; b < 60; b++) for (const loai of [35, 33.33, 20]) assert.equal(E.reweighOff(E.defaultReweigh(b, cfg, loai), cfg, loai), false)
+  const g = { fe: true, nonfe: true, sus: true, kg: 20.01, t1: 125, t2: 123, refT1: 125, refT2: 123, dryMs: DRY, mc3: 9 }
+  const op = (gate) => O.applyOp({ st: start(), kiens: [kien("1csA", 20, 60, { gateAt: null })] }, { t: "gate", kienId: "1csA", gate }, { cfg, qc: {}, gates: [] }, at(4))
+  const bad = (gate) => Object.entries(E.f13Rows(good(op({ ...g, ...gate })).gates, cfg)[0].bad).filter(([, v]) => v).map(([k]) => k)
+  eq([bad({}), bad({ kg: 20.02 }), bad({ mc3: 11 })], [[], ["scale"], ["mc3"]])
+})
+
 const tr = (id, k, raoMin = 20) => ({ id, troughId: `t${id}`, ho: "H11", muong: id, at: at(k), mu: 1, mc3: 9, raoMs: raoMin * 60_000 })
 test("9. Thùng ⇒ mương: để ráo 20 phút (2 lượt), qua giao ca và lúc lò dừng", () => {
   const st = start()
@@ -130,6 +140,25 @@ test("9. Thùng ⇒ mương: để ráo 20 phút (2 lượt), qua giao ca và l�
   eq([23, 24, 25].map((k) => T.troughOfBox(s2, cfg, list, k, at(12))?.muong), ["7", "8", "8"])
   const rows = E.f05Rows(st, [], cfg, {}, { shiftIdx: 1, ca: "A", base: 23, to: 25 }, at(25))
   eq(T.f06Rows(rows, list).map((r) => r.muong?.muong), ["7", "8"])
+})
+
+test("12. Ghi / sửa / xoá mương: chặn trùng, để ráo ngoài 15–60 phút, ca đã chốt; chốt ca chụp luôn mương", () => {
+  const s = { st: start(), kiens: mix }
+  const now = at(3) + 1
+  const old = { ...tr("6", -20), khoa: true }
+  const run = (op, troughs = [old, tr("7", 1)]) => O.applyOp(s, op, { cfg, qc: {}, gates: [], troughs }, now)
+  const put = (p) => run({ t: "trough", trough: { ...tr("8", 2), ...p } })
+  eq(good(put({})).trough.muong, "8")
+  eq(good(run({ t: "trough", trough: { ...tr("7", 1), mu: 3 } })).trough.mu, 3)
+  assert.match(put({ troughId: "t7" }).error, /đã ghi/)
+  for (const m of [14, 61]) assert.match(put({ raoMs: m * 60_000 }).error, /15 đến 60/)
+  assert.match(put({ at: now + 1 }).error, /tương lai/)
+  assert.match(run({ t: "trough", trough: { ...old, mu: 2 } }).error, /chốt/)
+  assert.match(run({ t: "trough_del", id: "6" }).error, /chốt/)
+  eq(good(run({ t: "trough_del", id: "7" })).troughDel, "7")
+  assert.equal(O.applyOp(s, { t: "trough", trough: tr("8", 2) }, { cfg, qc: {}, gates: [] }, now).ok, false)
+  const e = good(run({ t: "end_shift", cut: 3, banh: 18, nextCa: "B", confirmMissing: true }, [{ ...tr("6", 0), at: at(-19) }]))
+  eq(e.shift.f05.map((r) => r.muong?.muong ?? null), ["6", "6", "6"])
 })
 
 test("10. Gợi ý mương kế: theo thứ tự hồ, bỏ mương đã cán, hết hồ thì sang hồ sau", () => {

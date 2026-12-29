@@ -8,6 +8,7 @@ import {
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerStopReason, type F05Row, type F13Row,
 } from "./pacing"
 import type { DryerEventKind, DryerSnapshot } from "./commit"
+import { f06Rows, troughError, type DryerTrough } from "./trough"
 
 export type DryerOp =
   | { t: "stop" }
@@ -31,12 +32,17 @@ export type DryerOp =
   | { t: "adjust"; box: number; ms: number }
   /** Thời gian xích quay đẩy thùng, từ thùng kế trở đi */
   | { t: "push"; ms: number }
+  /** Mủ nước: ghi / sửa (cùng `id`) 1 lần cán mương */
+  | { t: "trough"; trough: DryerTrough }
+  | { t: "trough_del"; id: string }
 
 export type DryerOpContext = {
   cfg: DryerConfig
   qc: Record<number, BoxQc>
   /** KT thiết bị của ca đang chạy */
   gates: DryerGate[]
+  /** Mủ nước: các mương đã cán gần đây. Không có = Mủ tạp */
+  troughs?: DryerTrough[]
   /** Máy chủ nạp: nháp chưa vào lò (cho thao tác `manual`) */
   drafts?: Record<string, Pick<DryerKien, "key" | "lo" | "kien" | "banh" | "loaiBanh" | "phan">>
 }
@@ -50,6 +56,8 @@ export type DryerOpResult =
       gates: (DryerGate & { id: string })[]
       shift: { shiftIdx: number; ca: string; base: number; to: number; f05: F05Row[]; f13: F13Row[] } | null
       close: boolean
+      trough?: DryerTrough
+      troughDel?: string
     }
   | { ok: false; error: string }
 
@@ -103,7 +111,7 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
       return done(
         "gate",
         { st: { ...st, gated: [...new Set([...(st.gated ?? []), k.key])] }, kiens: kiens.map((x) => (x === k ? { ...x, gateAt: now } : x)) },
-        { gates: [{ ...op.gate, id: k.id, key: k.key, lo: k.lo, kien: k.kien, shiftIdx: k.shiftIdx, at: now }] },
+        { gates: [{ ...op.gate, ...(cfg.mc3 ? { loai: baleOf(k, cfg) } : {}), id: k.id, key: k.key, lo: k.lo, kien: k.kien, shiftIdx: k.shiftIdx, at: now }] },
       )
     }
     case "delete_kien": {
@@ -145,10 +153,11 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
       const r = applyEndShift(st, kiens, cfg, { ...op, now })
       if (!r.ok) return r
       const sh = previousShift(r.st)!
+      const f05 = f05Rows(r.st, r.kiens, cfg, ctx.qc, sh, now)
       return done("end_shift", { st: r.st, kiens: r.kiens }, {
         kind: op.nextCa == null ? "close" : "end_shift",
         close: op.nextCa == null,
-        shift: { ...sh, f05: f05Rows(r.st, r.kiens, cfg, ctx.qc, sh, now), f13: f13Rows(ctx.gates.filter((g) => g.shiftIdx === sh.shiftIdx), cfg) },
+        shift: { ...sh, f05: ctx.troughs ? f06Rows(f05, ctx.troughs) : f05, f13: f13Rows(ctx.gates.filter((g) => g.shiftIdx === sh.shiftIdx), cfg) },
       })
     }
     case "adjust": {
@@ -158,6 +167,15 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
     case "push": {
       const r = setPush(st, op.ms, now)
       return r.ok ? done("adjust", { st: r.st }) : r
+    }
+    case "trough": {
+      if (!ctx.troughs) return no("Dây chuyền này không ghi mương.")
+      const error = troughError(op.trough, ctx.troughs, cfg, now)
+      return error ? no(error) : done("trough", {}, { trough: op.trough })
+    }
+    case "trough_del": {
+      const x = ctx.troughs?.find((t) => t.id === op.id)
+      return !x ? no("Không còn lần ghi mương này.") : x.khoa ? no("Ca đã chốt, không xoá được mương này.") : done("trough", {}, { troughDel: op.id })
     }
     case "change_dry":
       return op.dryMs > 0 ? done("change_dry", { st: changeDry(st, op.dryMs, now) }) : no("Thời gian sấy không hợp lệ.")

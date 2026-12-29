@@ -10,7 +10,7 @@ export type MuDong = 1 | 2 | 3 | 4
 
 export type DryerTrough = {
   id: string
-  /** Dòng mương ở Hồ (`latex_tank_troughs.id`) */
+  /** "<ngan_id hồ>:<so_muong>" — id dòng mương đổi mỗi lần lưu lại hồ nên không dùng được */
   troughId: string
   ho: string
   /** Số mương thực tế, "Bọt" = mương bọt */
@@ -21,9 +21,27 @@ export type DryerTrough = {
   /** Bề dày tờ mủ sau máy cán số 3 (mm) */
   mc3: number
   raoMs: number
+  /** Ghi ở ca đã chốt ⇒ chỉ xem */
+  khoa?: boolean
 }
 
 const byTime = (a: DryerTrough, b: DryerTrough) => a.at - b.at
+
+const LUI_MS = 12 * 3600_000
+
+/** Kiểm 1 lần ghi mương (mới hoặc sửa, cùng `id`); null = được ghi. */
+export function troughError(x: DryerTrough, list: DryerTrough[], cfg: DryerConfig, now: number): string | null {
+  const old = list.find((t) => t.id === x.id)
+  if (old?.khoa) return "Ca đã chốt, không sửa được mương này."
+  const dup = list.find((t) => t.id !== x.id && t.troughId === x.troughId)
+  if (dup) return `Mương ${dup.ho}·${dup.muong} đã ghi cán.`
+  if (![1, 2, 3, 4].includes(x.mu)) return "Chọn tình trạng mủ đông."
+  if (!(x.mc3 > 0 && x.mc3 < 100)) return "Bề dày tờ mủ không hợp lệ."
+  const [min, max] = cfg.rao ?? [0, 24 * 60]
+  if (!(x.raoMs >= min * 60_000 && x.raoMs <= max * 60_000)) return `Thời gian để ráo từ ${min} đến ${max} phút.`
+  if (!(x.at <= now)) return "Giờ cán ở tương lai."
+  return x.at >= now - LUI_MS || x.at === old?.at ? null : "Giờ cán quá 12 giờ trước."
+}
 
 /** Mương của thùng vào lò lúc `vao`; null = trước mương đầu tiên đã ghi. */
 export function troughAt(list: DryerTrough[], vao: number): DryerTrough | null {

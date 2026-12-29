@@ -9,6 +9,7 @@ import * as L from "lucide-react"
 register("../../scripts/_ts-alias-hook.mjs", import.meta.url)
 const E = await import("../../src/lib/dryer/pacing.ts")
 const T = await import("../../src/lib/dryer/trough.ts")
+const { defaultDryerConfig } = await import("../../src/lib/dryer/config.ts")
 
 const css = readFileSync("src/app/dashboard/product/confirm/dryer/dryer.module.css", "utf8")
 const ic = (n, size = 18) => renderToStaticMarkup(h(L[n], { size }))
@@ -19,7 +20,7 @@ const at = (s) => Date.parse(`2026-12-30T${s}:00+07:00`)
 const MIN = 60_000
 
 /* ── Kịch bản: ca A nhận lò 05:00, lô 05cs bành 35 kg hết thì sang lô 06cs bành 20 kg ── */
-const cfg = { ...E.DEFAULT_DRYER_CONFIG, soThung: 18, capByBale: { 35: 14, 33.33: 15, 20: 24 } }
+const cfg = defaultDryerConfig("Mủ nước")
 const DRY = 10 * MIN
 const T0 = at("05:00")
 const kien = (lo, k, loaiBanh, banh) => ({ id: lo + k, key: `csrcv60|${lo}/26`, lo, kien: k, banh, loaiBanh, ca: "A", shiftIdx: 1, scanShiftIdx: 1, gateAt: T0 })
@@ -57,7 +58,7 @@ const box3 = E.kiensInBox(3, kiens, st, cfg)
 const no = (b) => `#${String(b).padStart(2, "0")}`
 
 const main = `<div class="wrap">${top}
-  <div class="line2"><button>Mủ tạp<small class="num">Ca B · đang chạy</small></button><button class="on">Mủ nước<small class="num">Ca A · đang chạy</small></button></div>
+  <div class="lineName">Lò Mủ nước</div>
   <div class="ovenbox">Hình lò 18 thùng<br><small>giống lò Mủ tạp đang dùng</small></div>
   <button class="muong"><span class="mi">${ic("Waves", 20)}</span><span><small>Đang cán</small><b class="num">${nowT.ho} · ${nowT.muong} · ${hm(nowT.at)}</b></span><span class="mb">${ic("Plus", 16)} Cán mương</span></button>
   <div class="qh"><span>${ic("Package", 15)} Kiện</span><span class="num">6/12</span></div>
@@ -72,7 +73,7 @@ const canMuong = sheet("Cán mương", `Hồ H12 · CV60`, `
     ${row("Clock", "Giờ cán", "", stp(hm(next.at)))}
     ${row("Droplets", "Mủ đông", "", "", `<div class="chk3 pick3 pick4 full">${[1, 2, 3, 4].map((v) => `<button class="${v === 1 ? "" : "dim"}"><b>${v} ${MU[v]}</b></button>`).join("")}</div>`)}
     ${row("Ruler", "MC3 (mm)", "7,5–10,5", stp("9,0"))}
-    ${row("Hourglass", "Để ráo", "lần trước 15′", stp("15′"))}
+    ${row("Hourglass", "Để ráo", "15–60 phút", stp("15′"))}
   </div>
   <div class="warnline info num" style="margin-top:10px"><span>Vào lò từ thùng ${no(firstBox(next))} (${hm(E.inAt(st, cfg, firstBox(next), T1))})</span></div>
   <div class="lb">${ic("History", 13)}Đã cán</div>
@@ -91,7 +92,7 @@ const thung = sheet(`Thùng sấy ${no(3)}`, `${hm(E.inAt(st, cfg, 3, T1))} → 
   <div class="lb">${ic("Scissors", 13)}Kiểm tra chất lượng <span class="soon">hiện khi thùng đã ra</span></div>
   <div class="group">
     ${row("Scissors", "Cắt kiểm", `${E.boxCheckCount(st, cfg, 3, undefined, kiens)}/${fill3.banh} bành`, `<button class="pill2">Đạt</button>`)}
-    ${row("Scale", "Cân lại", `${fill3.loai} kg: ${dec(fill3.loai + cfg.bocKg)} ±${dec(cfg.canDungSai)}`, stp(dec(rows[2].canLai)))}
+    ${row("Scale", "Cân lại", `${fill3.loai} kg: ${dec(fill3.loai + cfg.bocKg)} ±${dec(E.weighTol(cfg, fill3.loai))}`, stp(dec(rows[2].canLai)))}
   </div>`, `<button class="act green">${ic("Save")}Lưu</button>`)
 
 /* ── Phiếu F06 ── */
@@ -135,7 +136,7 @@ const page = `<!doctype html><html lang="vi"><meta charset="utf-8"><title>Mẫu 
 .phone{width:360px;height:800px;overflow:hidden;position:relative;transform:translate(0);border-radius:22px;box-shadow:0 8px 30px rgba(15,23,42,.3)}
 ${css}
 .phone .root{min-height:800px}.phone .sheet{max-height:94%}
-.line2{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px}.line2 button{height:46px;border-radius:12px;background:#fff;border:1px solid var(--line);font-weight:700;font-size:14px;color:var(--mute)}.line2 small{display:block;font-weight:500;font-size:11px}.line2 .on{background:#0d9488;border-color:#0d9488;color:#fff}
+.lineName{margin:-2px 2px 8px;font-size:16px;font-weight:700;color:#0f766e}
 .ovenbox{height:190px;margin:0 -10px;background:var(--oven);color:#94a3b8;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:600}
 .muong{display:flex;align-items:center;gap:10px;width:100%;margin-top:8px;padding:9px 10px;border-radius:12px;background:#ecfeff;border:1px solid #a5f3fc;color:#155e75;text-align:left}.muong small{display:block;font-size:11.5px}.muong b{font-size:15px}.muong .mi{display:flex}.mb{margin-left:auto;display:flex;align-items:center;gap:4px;height:38px;padding:0 12px;border-radius:10px;background:#0d9488;color:#fff;font-weight:700;font-size:13.5px;white-space:nowrap}
 .mbig{text-align:center;font-size:28px;font-weight:700;margin:2px 0 10px}.mpick{display:flex;gap:6px;overflow-x:auto;margin:0 -16px;padding:0 16px;scrollbar-width:none}.mpick button{flex:0 0 auto;height:36px;padding:0 11px;border-radius:999px;background:rgba(255,255,255,.18);font-weight:600;font-size:13px}.mpick .sel{background:#fff;color:#047857}.mpick .done{opacity:.6}

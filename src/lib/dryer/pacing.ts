@@ -25,7 +25,13 @@ export type DryerConfig = {
   capByBale?: Record<string, number>
   bocKg: number
   canDungSai: number
+  /** Dung sai cân (kg) riêng của loại bành; loại không có ở đây dùng `canDungSai` */
+  tolByBale?: Record<string, number>
   tempTol: number
+  /** Mủ nước: bề dày tờ mủ sau máy cán số 3 (mm). Có = KT thiết bị ghi MC3 thay MC2 / MC5 */
+  mc3?: [number, number]
+  /** Mủ nước: thời gian để ráo được phép (phút) */
+  rao?: [number, number]
   mc2: [number, number]
   mc5: [number, number]
   /** Cỡ mẫu chuẩn máy dò kim loại (mm) */
@@ -187,8 +193,12 @@ export type DryerGate = {
   /** Chế độ sấy hiện hành lúc kiểm */
   refT1: number
   refT2: number
-  mc2: number
-  mc5: number
+  /** Mủ tạp: MC2, MC5; Mủ nước: MC3 */
+  mc2?: number
+  mc5?: number
+  mc3?: number
+  /** Loại bành đem cân (Mủ nước); không có = loại mặc định */
+  loai?: number
   dryMs: number
 }
 
@@ -1233,25 +1243,29 @@ const outOf = (v: number, r: [number, number]) => v < r[0] || v > r[1]
 /** Số cân lại điền sẵn (bành + bọc, lệch −/0/+ dung sai), cố định theo thùng. KHÔNG phải số cân thật. */
 export function defaultReweigh(box: number, cfg: DryerConfig, loai = cfg.loaiBanh): number {
   const step = (((box * 2654435761) >>> 0) % 3) - 1
-  return r2(loai + cfg.bocKg + step * cfg.canDungSai)
+  return r2(loai + cfg.bocKg + step * weighTol(cfg, loai))
 }
+
+/** Dung sai cân 1 bành (kg) */
+export const weighTol = (cfg: DryerConfig, loai = cfg.loaiBanh): number => cfg.tolByBale?.[loai] ?? cfg.canDungSai
 
 export const defaultQc = (box: number, cfg: DryerConfig, loai = cfg.loaiBanh): BoxQc => ({
   cut: true, cutN: 1, kg: defaultReweigh(box, cfg, loai), fe: true, nonfe: true, sus: true, metN: 1,
 })
 
-export const reweighOff = (kg: number, cfg: DryerConfig, loai = cfg.loaiBanh): boolean => off(kg, loai + cfg.bocKg, cfg.canDungSai)
+export const reweighOff = (kg: number, cfg: DryerConfig, loai = cfg.loaiBanh): boolean => off(kg, loai + cfg.bocKg, weighTol(cfg, loai))
 export const qcBad = (q: BoxQc, cfg: DryerConfig, loai = cfg.loaiBanh): boolean => !q.cut || reweighOff(q.kg, cfg, loai) || !(q.fe && q.nonfe && q.sus)
 
 /** Các mục KT thiết bị sai (chỉ tô đỏ, không chặn). */
 export function gateBad(g: Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at" | "by">, cfg: DryerConfig) {
   return {
     metal: !(g.fe && g.nonfe && g.sus),
-    scale: off(g.kg, cfg.loaiBanh, cfg.canDungSai),
+    scale: off(g.kg, g.loai ?? cfg.loaiBanh, weighTol(cfg, g.loai)),
     t1: off(g.t1, g.refT1, cfg.tempTol),
     t2: off(g.t2, g.refT2, cfg.tempTol),
-    mc2: outOf(g.mc2, cfg.mc2),
-    mc5: outOf(g.mc5, cfg.mc5),
+    ...(cfg.mc3
+      ? { mc2: false, mc5: false, mc3: g.mc3 == null || outOf(g.mc3, cfg.mc3) }
+      : { mc2: outOf(g.mc2 ?? 0, cfg.mc2), mc5: outOf(g.mc5 ?? 0, cfg.mc5) }),
   }
 }
 
@@ -1348,6 +1362,7 @@ export type F13Row = {
   /** Bề dày tờ mủ sau máy cán 2 / 5 (mm); bản chụp cũ không có */
   mc2?: number
   mc5?: number
+  mc3?: number
   by: string
   bad: ReturnType<typeof gateBad>
 }
@@ -1356,6 +1371,6 @@ export type F13Row = {
 export function f13Rows(gates: DryerGate[], cfg: DryerConfig): F13Row[] {
   return [...gates].sort((a, b) => a.at - b.at).map((g) => ({
     at: g.at, lo: `${g.lo}-${g.kien}`, fe: g.fe, nonfe: g.nonfe, sus: g.sus, kg: g.kg, t1: g.t1, t2: g.t2,
-    dryMs: g.dryMs, mc2: g.mc2, mc5: g.mc5, by: g.by, bad: gateBad(g, cfg),
+    dryMs: g.dryMs, mc2: g.mc2, mc5: g.mc5, ...(g.mc3 == null ? {} : { mc3: g.mc3 }), by: g.by, bad: gateBad(g, cfg),
   }))
 }

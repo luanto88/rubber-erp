@@ -5,12 +5,13 @@
  * Quy ước: id kiện chưa gửi = id nháp `product_confirm_drafts`; kiện ĐÃ GỬI bị chia 2 ca thì phần ca sau có id mới.
  */
 import { allocate, compact, type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState, type F05Row, type F13Row } from "./pacing"
+import type { DryerTrough } from "./trough"
 
 export type DryerSnapshot = { st: DryerState; kiens: DryerKien[] }
 
 export type DryerEventKind =
   | "stop" | "stop_reason" | "resume" | "late_stop" | "change_dry" | "set_cap" | "set_kiens" | "qc" | "gate"
-  | "scan" | "manual" | "delete_kien" | "auto_send" | "end_shift" | "close" | "adjust" | "receive" | "edit_kien"
+  | "scan" | "manual" | "delete_kien" | "auto_send" | "end_shift" | "close" | "adjust" | "receive" | "edit_kien" | "trough"
 
 export type DryerCommit = {
   clientId: string
@@ -30,6 +31,9 @@ export type DryerCommit = {
   gates: (DryerGate & { id: string })[]
   shift: { shiftIdx: number; ca: string; ngaySx: string; base: number; to: number; f05: F05Row[]; f13: F13Row[] } | null
   close: boolean
+  /** Mủ nước: lần cán mương vừa ghi / xoá */
+  trough?: DryerTrough & { shiftIdx: number }
+  troughDel?: string
 }
 
 export function buildCommit(p: {
@@ -49,6 +53,8 @@ export function buildCommit(p: {
   gates?: (DryerGate & { id: string })[]
   shift?: Omit<NonNullable<DryerCommit["shift"]>, "ngaySx"> | null
   close?: boolean
+  trough?: DryerTrough
+  troughDel?: string
 }): { commit: DryerCommit; after: DryerSnapshot } {
   const { before, cfg } = p
   const nextNgaySx = p.nextNgaySx ?? p.ngaySx
@@ -106,6 +112,8 @@ export function buildCommit(p: {
       sends, retimes, moves, qc: p.qc ?? [], gates: p.gates ?? [],
       shift: p.shift ? { ...p.shift, ngaySx: p.ngaySx } : null,
       close: p.close ?? false,
+      ...(p.trough ? { trough: { ...p.trough, shiftIdx: before.st.shiftIdx } } : {}),
+      ...(p.troughDel ? { troughDel: p.troughDel } : {}),
     },
     after: light,
   }

@@ -410,7 +410,7 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run }: WithSe
   if (!k) return null;
   const setG = (f: (x: typeof g) => typeof g) => { setGate(f); setDirty(true); setWarned(false); };
   const bad = gateBad(g, cfg);
-  const step = (key: "kg" | "t1" | "t2" | "mc2" | "mc5", by1: number) => (d: 1 | -1) => setG((x) => ({ ...x, [key]: r2(x[key] + d * by1) }));
+  const step = (key: "kg" | "t1" | "t2" | "mc2" | "mc5", by1: number) => (d: 1 | -1) => setG((x) => ({ ...x, [key]: r2((x[key] ?? 0) + d * by1) }));
   const pair = (a: "t1" | "mc2", b: "t2" | "mc5", unit: string) => (
     <div className={cx("pair", "full")}>
       {[a, b].map((key) => <div key={key}><span className={s.k}>{key.toUpperCase()}</span><Stepper value={`${g[key]}${unit}`} bad={bad[key]} onStep={step(key, 1)} /></div>)}

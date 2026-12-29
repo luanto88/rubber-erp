@@ -521,13 +521,17 @@ Biểu mẫu ISO F05 / F13 đang hiệu lực (03-01/8/2026) khác phiếu trong
 
 ## 3r. Phần 4 Mủ nước (nhánh `feature/lo-say-mu-nuoc`, CHƯA push) + dọn 29/12
 Kế hoạch đã duyệt: `C:\Users\Software\.claude\plans\vi-c-ti-p-theo-s-wise-cascade-of-8ace9ffd-d8c4-44af-a765-bb6546195c51.md` (quyết định, file phải sửa, thứ tự 4a → 4e).
-- **Dọn 29/12**: đã sao lưu `../rubber-erp-backups/dryer-test-2026-12-29-2026-12-29T14-20-55-620Z.json`; người dùng chạy tay
-  `scripts/cleanup-dryer-test-2026-12-29.sql` lúc lò tắt, trước khi sản xuất thật lô 2410–2413, 2415cs. Chạy xong:
-  `node --env-file=.env.local scripts/cleanup-dryer-test-2026-12-29.mjs --verify "<file sao lưu>"`. CHƯA chạy ⇒ DB còn số liệu thử.
+- **Dọn 29/12**: XONG 2026-12-29, người dùng đã chạy SQL, `--verify` đạt 12/12. Sao lưu: `../rubber-erp-backups/dryer-test-2026-12-29-…json`.
 - **4a Engine** xong (0541db0): sức chứa thùng theo phần chiếm chỗ của từng loại bành (`capByBale`), kiện tách 2 hồ (`phan`), thùng ⇒ mương
   (`src/lib/dryer/trough.ts`). Kiểm: `scripts/check-dryer-latex.mjs` + 3 bộ cũ. Mủ tạp khớp bản cũ khi so ngẫu nhiên.
-- **Ảnh mẫu** `ui-prototypes/dryer-latex/` (`tao-mau.mjs` dựng từ engine thật): CHỜ NGƯỜI DÙNG DUYỆT, chưa làm 4b.
-- Chờ trả lời: thời gian để ráo thường dùng; dung sai cân lại bành 20 / 33,33 kg (tạm ±0,02).
+- **Ảnh mẫu** `ui-prototypes/dryer-latex/` đã trả lời: mỗi lò 1 màn RIÊNG, KHÔNG tab chuyển Mủ tạp | Mủ nước (vào từ 2 nút ở Hub). F06 khổ ngang.
+- **Dung sai cân** (tài liệu người dùng gửi): bành 35 và 33,33 kg ±20 g, bành 20 kg ±10 g (`tolByBale`). **Để ráo 15–60 phút** (người dùng gõ "1t", hiểu là 15,
+  CHỜ xác nhận; đổi ở `dryer_line_configs.rao_min`).
+- **4b** xong (chưa gắn giao diện): migration `20261291_dryer_latex.sql` CHƯA CHẠY; server action lò nhận thêm tham số dây chuyền (thiếu = Mủ tạp);
+  ghi mương = `DryerOp` `trough` / `trough_del`, dòng F06 chụp vào `dryer_shifts.f05`. Khoá sửa kiện sau Kết thúc ca nay xét theo dây chuyền.
+  Mọi `CREATE OR REPLACE dryer_commit / dryer_edit_kien / shift_update_lot_transaction_info` về sau chép từ 20261291.
+- **Còn 4c**: `confirm/dryer/*` (`capOf`, `kgPerTray`, `reweighOff`, `cfg.loaiBanh`, `cfg.banhMax` còn tính theo 1 loại bành; KT thiết bị dùng MC3), tấm Cán mương, Hub 2 nút,
+  chặn Gửi tất cả / Kết thúc ca Mủ nước (`confirm/actions.ts` ~2350, ~3062, `page.tsx`), hàng đợi mất mạng tách theo dây chuyền. Rồi 4d, 4e theo kế hoạch.
 
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
 **Gộp `main` 2026-12-29:** người dùng test Preview đạt 13 mục 3n, Vercel Functions đều ở SIN1. Trước khi gộp đã rà lại máy chủ lò, route quét, hàng đợi mất mạng, bản cứng / ISO, quyền: không thấy lỗi.
@@ -546,8 +550,8 @@ RPC `submit_confirm_draft_batch` chưa tự kiểm ngày SX lùi (mới chặn �
 
 ## 5. Prompt mở đầu phiên sau
 > Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3r), kế hoạch nêu ở mục 3r, rule 06 mục 4.37, rule 32.
-> Dọn 29/12: [đã / chưa chạy SQL]. Ảnh mẫu Mủ nước: [đồng ý / cần sửa gì]. Để ráo: [phút]. Dung sai cân 20 và 33,33 kg: [kg].
-> Làm tiếp 4b (migration 20261291 + máy chủ) → 4c → 4d → 4e trên nhánh `feature/lo-say-mu-nuoc`.
+> Migration 20261291: [đã / chưa chạy]. Để ráo tối thiểu: [15] phút.
+> Làm tiếp 4c → 4d → 4e trên nhánh `feature/lo-say-mu-nuoc`.
 > Không `npm run build`. Không stage: verify-rls-lockdown, output-converter-view, output-import, 20261278, CLAUDE.md, ban-giao-man-quet-dot2-3, cung_cap_dl, previews.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)
