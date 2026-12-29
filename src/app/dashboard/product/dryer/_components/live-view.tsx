@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ChevronLeft, Maximize, Pause, X } from "lucide-react";
+import { ChevronLeft, Maximize, Pause, SlidersHorizontal, X } from "lucide-react";
 import { boxLabel, currentDryMs, currentPushMs, exitAt, exitedCount, heldKiens, phase, type DryerConfig, type DryerStop } from "@/lib/dryer/pacing";
 import { boxDetail, dayTotals, kienQueue, liveBoxes, lotSegments, type LiveBox, type LivePart, type LiveSession } from "@/lib/dryer/live";
 import { sampleChip, samplesByBox, sampleValues, type BoxSample } from "@/lib/dryer/sample-plan";
@@ -21,8 +21,10 @@ const kindOf = (b: LiveBox) => (b.parts.length ? b.parts.map(partText) : ["chưa
 
 export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canScan: boolean }) {
   const { data, error, now, clock, reload, stale } = useDryerLive(factoryId);
-  const root = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<number | null>(null);
+  /** Điện thoại: khối chân trang đang mở (máy tính luôn hiện đủ 3 khối) */
+  const [tab, setTab] = useState<number | null>(null);
+  const pick = useCallback((box: number) => { setPicked(box); setTab(null); }, []);
   const [hover, setHover] = useState<{ box: number; x: number; y: number } | null>(null);
 
   const session = data?.session ?? null;
@@ -47,7 +49,7 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
   } : null, [cfg, mode, t1, t2, ex, selected, boxes, samples, st, clock]);
 
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setPicked(null); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setPicked(null); setTab(null); } };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []);
@@ -61,74 +63,77 @@ export function DryerLiveView({ factoryId, canScan }: { factoryId: string; canSc
   const tipBox = hover ? boxes.get(hover.box) : undefined;
 
   return (
-    <>
-      <div className={`${s.small} font-doc`}>
-        <b>Màn này dành cho máy tính</b>
-        <span>Trên điện thoại, mở màn quét QR → Lò sấy.</span>
-        <Link href={canScan ? "/dashboard/product/confirm" : "/dashboard/product"}>{canScan ? "Mở màn quét QR" : "Về Thành phẩm"}</Link>
-      </div>
-      <div ref={root} className={`${s.app} font-doc`} data-mode={mode}>
-        <header className={s.head}>
-          <Link href="/dashboard/product" className={s.ib} aria-label="Về Thành phẩm" title="Về Thành phẩm"><ChevronLeft size={18} /></Link>
-          <span className={s.ca}>{st ? `Ca ${st.ca}` : "Lò sấy Mủ tạp"}</span>
-          {data && !session && <span className={`${s.state} ${s.off}`}>Lò chưa chạy</span>}
-          {wait && <span className={`${s.state} ${s.wait}`}>Chờ nhận ca {dur(now - wait.from)}</span>}
-          {st && !wait && !open && <span className={s.state}>Đang chạy</span>}
-          {st && !open && <span className={s.nextOut}>Ra {boxLabel(st, next)} sau <b>{dur(left)}</b><small>({hm(now + left)})</small></span>}
-          {st && open && (
-            <span className={s.stopbar}><Pause size={17} /><span>Dừng {dur(now - open.from)} · {[t(open.reason ?? "needReason"), open.assetName, open.note].filter(Boolean).join(" · ")} · kế tiếp {boxLabel(st, next)}</span></span>
-          )}
-          <span className={s.sp} />
-          {data && (stale || error) && <span className={s.stale} title={error ?? undefined}>Số liệu lúc {hm(data.serverNow)}</span>}
-          <span className={s.temp}><i>T1</i><b>{t1 ?? "—"}°</b></span>
-          <span className={s.temp}><i>T2</i><b>{t2 ?? "—"}°</b></span>
-          {dryMs != null && <span className={`${s.temp} ${s.dry}`}><b>{minutes(dryMs)}′{!!pushMs && ` + ${Math.round(pushMs / 1000)}″`}</b> <i>/ thùng</i></span>}
-          <span className={s.clock}>{hm(now)}</span>
+    <div className={`${s.app} font-doc`} data-mode={mode}>
+      <header className={s.head}>
+        <Link href="/dashboard/product" className={s.ib} aria-label="Về Thành phẩm" title="Về Thành phẩm"><ChevronLeft size={18} /></Link>
+        <span className={s.ca}>{st ? `Ca ${st.ca}` : "Lò sấy Mủ tạp"}</span>
+        {data && !session && <span className={`${s.state} ${s.off}`}>Lò chưa chạy</span>}
+        {wait && <span className={`${s.state} ${s.wait}`}>Chờ nhận ca {dur(now - wait.from)}</span>}
+        {st && !wait && !open && <span className={`${s.state} ${s.on}`}>Đang chạy</span>}
+        {st && !open && <span className={s.nextOut}>Ra {boxLabel(st, next)} sau <b>{dur(left)}</b><small>({hm(now + left)})</small></span>}
+        {st && open && (
+          <span className={s.stopbar}><Pause size={17} /><span>Dừng {dur(now - open.from)} · {[t(open.reason ?? "needReason"), open.assetName, open.note].filter(Boolean).join(" · ")} · kế tiếp {boxLabel(st, next)}</span></span>
+        )}
+        <span className={s.sp} />
+        {data && (stale || error) && <span className={s.stale} title={error ?? undefined}>Số liệu lúc {hm(data.serverNow)}</span>}
+        <span className={s.temp}><i>T1</i><b>{t1 ?? "—"}°</b></span>
+        <span className={s.temp}><i>T2</i><b>{t2 ?? "—"}°</b></span>
+        {dryMs != null && <span className={`${s.temp} ${s.dry}`}><b>{minutes(dryMs)}′{!!pushMs && ` + ${Math.round(pushMs / 1000)}″`}</b> <i>/ thùng</i></span>}
+        <span className={s.clock}>{hm(now)}</span>
+        {canScan && <Link href="/dashboard/product/confirm?view=dryer" className={s.ctl}><SlidersHorizontal size={15} /> Điều khiển</Link>}
+        {/* iPhone không cho trang web phóng toàn màn hình. Phóng cả trang (không phải khung này) để khung vẫn xoay ngang được */}
+        {document.fullscreenEnabled && (
           <button type="button" className={s.ib} aria-label="Toàn màn hình" title="Toàn màn hình"
-            onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : root.current?.requestFullscreen())}><Maximize size={17} /></button>
-        </header>
+            onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => undefined)}><Maximize size={17} /></button>
+        )}
+      </header>
 
-        <Stage model={model} onHover={setHover} onPick={setPicked} boxText={(b) => `Thùng ${b.label}, ${kindOf(b).join(", ")}, ${b.box <= ex ? "đã ra lò" : "chưa ra lò"}`} boxes={boxes}>
-          {!data && <div className={s.center}>{error ? <><span>{error}</span><button type="button" onClick={() => void reload()}>Tải lại</button></> : "Đang tải lò…"}</div>}
-          {hover && tipBox && st && (
-            <div className={s.tip} style={{ left: `clamp(150px, ${hover.x}px, calc(100% - 150px))`, top: hover.y }}>
-              <b>{tipBox.label}</b> · {kindOf(tipBox).join(", ")} · {tipBox.box <= ex ? "đã ra" : "ra"} <b>{open && tipBox.box > ex ? "—" : hm(boxDetail(session!, cfg!, tipBox, now).ra)}</b>{tipBox.bad && " · lỗi kiểm tra chất lượng"}
+      <Stage model={model} onHover={setHover} onPick={pick} boxText={(b) => `Thùng ${b.label}, ${kindOf(b).join(", ")}, ${b.box <= ex ? "đã ra lò" : "chưa ra lò"}`} boxes={boxes}>
+        {!data && <div className={s.center}>{error ? <><span>{error}</span><button type="button" onClick={() => void reload()}>Tải lại</button></> : "Đang tải lò…"}</div>}
+        {hover && tipBox && st && (
+          <div className={s.tip} style={{ left: `clamp(150px, ${hover.x}px, calc(100% - 150px))`, top: hover.y }}>
+            <b>{tipBox.label}</b> · {kindOf(tipBox).join(", ")} · {tipBox.box <= ex ? "đã ra" : "ra"} <b>{open && tipBox.box > ex ? "—" : hm(boxDetail(session!, cfg!, tipBox, now).ra)}</b>{tipBox.bad && " · lỗi kiểm tra chất lượng"}
+          </div>
+        )}
+        {selected != null && session && cfg && <Side session={session} cfg={cfg} box={boxes.get(selected)!} samples={samples.get(selected) ?? []} now={now} stopped={!!open} onClose={() => setPicked(null)} />}
+      </Stage>
+
+      <div className={s.foot} data-tab={tab ?? undefined}>
+        <section>
+          <h2>Vừa ra và sắp ra{st && lastSample && <span className={s.smp}>Mẫu gần nhất: {boxLabel(st, lastSample.box)} · {lastSample.lo}·{lastSample.kien} · mẫu {lastSample.mau} · <b>{sampleValues(lastSample)}</b> · {hm(lastSample.at)}</span>}</h2>
+          {session && cfg && st && (
+            <div className={s.five}>
+              {[-2, -1, 0, 1, 2].map((d) => (
+                <BigBox key={d} box={boxes.get(next + d)} samples={samples.get(next + d)} d={d} place={placeOf(next + d, phase(st, now), cfg.soThung)}
+                  time={d < 0 ? `ra ${hm(boxes.has(next + d) ? boxDetail(session, cfg, boxes.get(next + d)!, now).ra : NaN)}` : open ? (d ? "—" : "đang dừng") : d ? hm(exitAt(st, next + d, now)) : dur(left)}
+                  onPick={() => pick(next + d)} />
+              ))}
             </div>
           )}
-          {selected != null && session && cfg && <Side session={session} cfg={cfg} box={boxes.get(selected)!} samples={samples.get(selected) ?? []} now={now} stopped={!!open} onClose={() => setPicked(null)} />}
-        </Stage>
-
-        <div className={s.foot}>
-          <section>
-            <h2>Vừa ra và sắp ra{st && lastSample && <span className={s.smp}>Mẫu gần nhất: {boxLabel(st, lastSample.box)} · {lastSample.lo}·{lastSample.kien} · mẫu {lastSample.mau} · <b>{sampleValues(lastSample)}</b> · {hm(lastSample.at)}</span>}</h2>
-            {session && cfg && st && (
-              <div className={s.five}>
-                {[-2, -1, 0, 1, 2].map((d) => (
-                  <BigBox key={d} box={boxes.get(next + d)} samples={samples.get(next + d)} d={d} place={placeOf(next + d, phase(st, now), cfg.soThung)}
-                    time={d < 0 ? `ra ${hm(boxes.has(next + d) ? boxDetail(session, cfg, boxes.get(next + d)!, now).ra : NaN)}` : open ? (d ? "—" : "đang dừng") : d ? hm(exitAt(st, next + d, now)) : dur(left)}
-                    onPick={() => setPicked(next + d)} />
-                ))}
+        </section>
+        <Queue session={session} cfg={cfg} now={now} stopped={!!open} loading={!data} />
+        <section>
+          <h2>Hôm nay{data && ` · ngày SX ${data.day.ngaySx.slice(8)}/${data.day.ngaySx.slice(5, 7)}`}</h2>
+          {day && (
+            <>
+              <div className={s.nums}>
+                <div><b>{dec(day.tan, 1)}</b>tấn</div><div><b>{day.banh}</b>bành</div><div><b>{Math.floor(day.stopMs / 60_000)}′</b>ngưng</div>
               </div>
-            )}
-          </section>
-          <Queue session={session} cfg={cfg} now={now} stopped={!!open} loading={!data} />
-          <section>
-            <h2>Hôm nay{data && ` · ngày SX ${data.day.ngaySx.slice(8)}/${data.day.ngaySx.slice(5, 7)}`}</h2>
-            {day && (
-              <>
-                <div className={s.nums}>
-                  <div><b>{dec(day.tan, 1)}</b>tấn</div><div><b>{day.banh}</b>bành</div><div><b>{Math.floor(day.stopMs / 60_000)}′</b>ngưng</div>
-                </div>
-                <div className={s.stops}>
-                  {day.stops.slice(-3).map((x) => <div key={x.from} title={stopLine(x)}>{hm(x.from)} ngưng {stopMin(x, now)}′ · {stopLine(x)}</div>)}
-                  {!day.stops.length && <div className={s.mute}>Chưa ngưng lần nào</div>}
-                </div>
-              </>
-            )}
-          </section>
-        </div>
+              <div className={s.stops}>
+                {day.stops.slice(-3).map((x) => <div key={x.from} title={stopLine(x)}>{hm(x.from)} ngưng {stopMin(x, now)}′ · {stopLine(x)}</div>)}
+                {!day.stops.length && <div className={s.mute}>Chưa ngưng lần nào</div>}
+              </div>
+            </>
+          )}
+        </section>
       </div>
-    </>
+      <nav className={s.tabs} aria-label="Số liệu lò">
+        <span>{day && <>Hôm nay <b>{dec(day.tan, 1)}</b> tấn · <b>{day.banh}</b> bành</>}</span>
+        {["Thùng", "Kiện", "Hôm nay"].map((name, i) => (
+          <button key={name} type="button" aria-expanded={tab === i} onClick={() => { setTab(tab === i ? null : i); setPicked(null); }}>{name}</button>
+        ))}
+      </nav>
+    </div>
   );
 }
 

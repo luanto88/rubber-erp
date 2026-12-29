@@ -2,7 +2,10 @@
 // Chạy: node --experimental-strip-types scripts/check-latex-prediction-3tier.mjs
 
 import assert from "node:assert/strict";
-import {
+import { register } from "node:module";
+
+register("./_ts-alias-hook.mjs", import.meta.url);
+const {
   LATEX_PREDICTION_CAP_RATIO,
   CUP_LUMP_PREDICTION_CAP_RATIO,
   isLatexDayChuyen,
@@ -13,7 +16,7 @@ import {
   computeCarryContinuationKg,
   accumulatePredictionRowKgByNgan,
   format3TierSummary,
-} from "../src/lib/product-prediction-3tier.ts";
+} = await import("../src/lib/product-prediction-3tier.ts");
 
 let passed = 0;
 function test(name, fn) {

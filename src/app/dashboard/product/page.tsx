@@ -5276,9 +5276,9 @@ export default function ProductPage() {
                 disabled={syncing}
                 title="Đồng bộ trạng thái lô — tính lại trạng thái tất cả lô từ đơn xuất thực tế trong DB"
                 aria-label="Đồng bộ trạng thái lô"
-                className="flex items-center justify-center w-10 h-10 shrink-0 border border-white/40 bg-white/15 text-white rounded-xl disabled:opacity-50 transition-all hover:bg-white/25"
+                className="flex h-10 shrink-0 items-center justify-center gap-1.5 border border-white/40 bg-white/15 px-3 text-sm font-bold text-white rounded-xl disabled:opacity-50 transition-all hover:bg-white/25 lg:w-10 lg:px-0"
               >
-                <RefreshCw size={16} className={syncing ? "animate-spin" : ""} />
+                <RefreshCw size={16} className={syncing ? "animate-spin" : ""} /> <span className="lg:hidden">Đồng bộ</span>
               </button>
             )}
             {hasPermission(currentUser, "product.predict_view") && (
@@ -5292,7 +5292,7 @@ export default function ProductPage() {
             {filterDC === DAY_CHUYEN_TAP && (
               <Link
                 href="/dashboard/product/dryer"
-                className="hidden lg:flex items-center gap-1.5 px-3 py-2 border border-white/40 bg-white/15 text-white text-sm font-bold rounded-xl shadow-sm transition-all btn-press whitespace-nowrap hover:bg-white/25"
+                className="flex items-center gap-1.5 px-3 py-2 border border-white/40 bg-white/15 text-white text-sm font-bold rounded-xl shadow-sm transition-all btn-press whitespace-nowrap hover:bg-white/25"
               >
                 <Flame size={15} /> Lò sấy
               </Link>

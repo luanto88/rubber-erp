@@ -116,6 +116,23 @@ export function kienQueue(s: LiveSession, cfg: DryerConfig, now: number): QueueR
   }).sort((a, b) => (a.exit || Infinity) - (b.exit || Infinity))
 }
 
+/** Kiện của ca đang chạy còn ở lò, cho màn quét. `exit` null = chưa biết giờ ra (lò đang dừng, kiện chưa đủ chỗ) */
+export type OvenItem = { id: string; name: string; banh: number; from: string; to: string; exit: number | null }
+export type OvenBrief = { ca: string; ngaySx: string; waiting: boolean; kiens: OvenItem[] }
+
+/** Mới quét đứng trước. */
+export function ovenBrief(s: { ngaySx: string; st: DryerState; kiens: DryerKien[] }, cfg: DryerConfig): OvenBrief {
+  const { st, kiens } = s
+  const items = allocate(kiens, st, cfg).flatMap((sl, i): OvenItem[] => {
+    const k = kiens[i]
+    if (k.sentAt || k.shiftIdx !== st.shiftIdx || !sl.length) return []
+    const last = sl[sl.length - 1].box
+    const exit = sl.reduce((n, x) => n + x.banh, 0) >= k.banh ? exitAt(st, last) : Infinity
+    return [{ id: k.id, name: `${k.lo}·${k.kien}`, banh: k.banh, from: boxLabel(st, sl[0].box), to: boxLabel(st, last), exit: Number.isFinite(exit) ? exit : null }]
+  })
+  return { ca: st.ca, ngaySx: s.ngaySx, waiting: !!st.wait, kiens: items.reverse() }
+}
+
 export type LiveDay = { ngaySx: string; banh: number; stops: DryerStop[] }
 
 /** Cộng ca đang chạy vào các ca đã chốt trong ngày sản xuất */
