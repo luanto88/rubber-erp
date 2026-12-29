@@ -39,6 +39,7 @@ import {
   STORAGE_STATUS_PRODUCED,
   STORAGE_STATUS_RECEIVING,
   STORAGE_STATUS_WAITING,
+  TINH_TRANG_NL,
 } from "@/lib/storage-status"
 import { downloadStorageBulkQrPdf, downloadStorageDetailPdf, downloadStoragePeriodReportPdf } from "@/lib/storage-pdf"
 import { DateTextInput } from "@/app/dashboard/_components/date-text-input"
@@ -99,7 +100,7 @@ const loaiNLByDC = (dc: string, fCode: string): string[] => {
 const emptyForm = (loaiNL = "Mủ đông chén") => ({
   ma_ngan: "", ten_ngan: "",
   loai_nl: loaiNL, nguon_goc: "NT",
-  xu_ly: "Xé", chung_nhan: "PEFC CS",
+  xu_ly: "Xé", tinh_trang_nl: "T", chung_nhan: "PEFC CS",
   ngay_bd: new Date().toISOString().slice(0, 10),
   ngay_kt: "",
   xe_tu_ngay: addDaysISO(new Date().toISOString().slice(0, 10), 1),
@@ -884,7 +885,7 @@ const isPhantomTrip = (t: Pick<TripItem, "ghi_chu">) =>
     const f = {
       ma_ngan: n.ma_ngan || "", ten_ngan: n.ten_ngan || "",
       loai_nl: n.loai_nl || "Mủ đông chén", nguon_goc: n.nguon_goc || "NT",
-      xu_ly: n.xu_ly || "Xé", chung_nhan: n.chung_nhan || "PEFC CS",
+      xu_ly: n.xu_ly || "Xé", tinh_trang_nl: n.tinh_trang_nl || "T", chung_nhan: n.chung_nhan || "PEFC CS",
       ngay_bd: n.ngay_bd?.slice(0, 10) || "",
       ngay_kt: n.ngay_kt?.slice(0, 10) || "",
       xe_tu_ngay: n.xe_tu_ngay?.slice(0, 10) || addDaysISO(n.ngay_bd?.slice(0, 10) || "", 1),
@@ -1946,13 +1947,20 @@ const isPhantomTrip = (t: Pick<TripItem, "ghi_chu">) =>
                 </div>
               </div>
 
-              {/* Row 2: Xử lý · Chứng nhận */}
-              <div className="grid grid-cols-2 gap-3">
+              {/* Row 2: Xử lý · Tình trạng NL · Chứng nhận */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="text-xs font-bold text-slate-600 block mb-1.5">Xử lý</label>
                   <select value={form.xu_ly} onChange={e => updateForm({ xu_ly: e.target.value })}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500">
                     {XU_LY_OPTS.map(o => <option key={o}>{o}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1.5">Tình trạng nguyên liệu</label>
+                  <select value={form.tinh_trang_nl} onChange={e => updateForm({ tinh_trang_nl: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500">
+                    {Object.entries(TINH_TRANG_NL).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                   </select>
                 </div>
                 <div>

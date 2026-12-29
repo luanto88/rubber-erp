@@ -34,6 +34,7 @@ import {
   STORAGE_STATUS_CLOSED,
   STORAGE_STATUS_RECEIVING,
   STORAGE_STATUS_WAITING,
+  tinhTrangNlLabel,
 } from "@/lib/storage-status"
 import { normalizeLotStatus } from "@/app/dashboard/product/shared"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
@@ -561,6 +562,7 @@ export function StorageDetailDashboard({ nganId }: { nganId: string }) {
               <MetaList>
                 <MetaRow label="Mã ngăn" value={ngan.ma_ngan || "—"} mono />
                 <MetaRow label="Loại nguyên liệu" value={ngan.loai_nl || "—"} />
+                {!isTank && <MetaRow label="Tình trạng nguyên liệu" value={tinhTrangNlLabel(ngan.tinh_trang_nl)} />}
                 <MetaRow label="Nguồn gốc · Xử lý" value={`${ngan.nguon_goc || "—"} · ${ngan.xu_ly || "—"}`} />
                 <MetaRow label="Chứng nhận" value={ngan.chung_nhan || "—"} />
                 <MetaRow

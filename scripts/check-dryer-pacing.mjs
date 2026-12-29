@@ -278,7 +278,19 @@ test("9. Ca phả #01–#30 = ca trước, #31 = ca hiện tại; lò rỗng; KL
   eq([1, 30, 31].map((k) => E.caPhaOf(E.startEmptyState({ loadAt: T0, dryMs: DRY, ca: "A" }, cfg), cfg, k)), ["A", "A", "A"])
   const st = { ...start(), base: 50, shiftIdx: 2, ca: "B", closed: [{ shiftIdx: 1, ca: "A", base: 0, to: 50 }] }
   eq([51, 80, 81].map((k) => E.caPhaOf(st, cfg, k)), ["A", "A", "B"])
-  eq([E.kgPerTray(cfg, 14), E.checkCount(14), E.checkCount(10)], [17.5, 2, 1])
+  eq(E.kgPerTray(cfg, 14), 17.5)
+})
+
+test("9b. Số bành kiểm 10% cộng dồn theo ca, không dưới 10%", () => {
+  const per = (st, from, n) => Array.from({ length: n }, (_, i) => E.boxCheckCount(st, cfg, from + i))
+  const sum = (xs) => xs.reduce((a, b) => a + b, 0)
+  eq(per(start(), 1, 5), [2, 1, 2, 1, 1]) // 70 bành = 7
+  eq([sum(per(start(), 1, 4)), sum(per(start(), 1, 10))], [6, 14]) // 56 bành = 6; 140 = 14
+  eq(E.boxCheckCount(start(), cfg, 2, 18), 2) // đang nhập 18 bành: 14 + 18 = 32 ⇒ 4 − 2
+  // Ca A chốt 10/14 bành của thùng 4 ⇒ ca B bắt đầu đếm lại từ 4 bành còn lại của thùng đó
+  const e = good(E.applyEndShift(start(), [], cfg, { cut: 4, banh: 10, nextCa: "B", now: at(4) + MIN, confirmMissing: true }))
+  eq(per(e.st, 4, 3), [1, 1, 2]) // 4, 18, 32 bành ⇒ 1, 2, 4
+  eq(E.boxCheckCount(e.st, cfg, 3), 2) // thùng ca A giữ số của ca A
 })
 
 test("10. Bắt đầu chạy: giờ ra #01 phải sau thùng cuối ca trước", () => {
@@ -308,7 +320,9 @@ test("12. Dòng F05: giờ, cân điền sẵn / đã nhập, lỗi, ngưng", ()
     [true, false, 1, 0, []], [false, true, 2, 3, ["SUS"]], [true, false, 0, 0, []],
   ])
   eq(rows.map((r) => r.stops.map((s) => s.reason)), [[], [], ["cho_nl"]])
-  eq(rows.map((r) => [r.kgVi, r.banh, r.soKiem, r.lots]), [14, 14, 8].map((banh) => [17.5, 14, 2, [{ lo: "2299cs-A", key: keyOf("2299cs"), banh }]]))
+  eq(rows.map((r) => r.com), [2, 2, 2])
+  eq(E.f05Rows(st, [], cfg, { 1: { ...E.defaultQc(1, cfg), com: 3 } }, E.currentShift(st, now), now)[0].com, 3)
+  eq(rows.map((r) => [r.kgVi, r.banh, r.lots]), [14, 14, 8].map((banh) => [17.5, 14, [{ lo: "2299cs-A", key: keyOf("2299cs"), banh }]]))
 })
 
 test("13. Dòng F13: 1 dòng / lần KT, xếp theo giờ, tô lỗi", () => {
@@ -316,6 +330,7 @@ test("13. Dòng F13: 1 dòng / lần KT, xếp theo giờ, tô lỗi", () => {
     t1: 117, t2: 112, refT1: 115, refT2: 112, mc2: 12, mc5: 11, dryMs: DRY }
   const rows = E.f13Rows([{ ...g, lo: "2300cs", at: T0 + MIN, nonfe: false, t1: 118, kg: 35.04, mc2: 14 }, g], cfg)
   eq(rows.map((r) => r.lo), ["2299cs-A", "2300cs-A"])
+  eq(rows.map((r) => [r.mc2, r.mc5]), [[12, 11], [14, 11]])
   eq(rows[0].bad, { metal: false, scale: false, t1: false, t2: false, mc2: false, mc5: false })
   eq(rows[1].bad, { metal: true, scale: true, t1: true, t2: false, mc2: true, mc5: false })
 })

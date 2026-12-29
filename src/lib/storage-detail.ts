@@ -13,6 +13,8 @@ export type StorageNgan = {
   loai_nl: string
   nguon_goc: string
   xu_ly: string
+  /** Tình trạng nguyên liệu: T | TB | D */
+  tinh_trang_nl?: string | null
   chung_nhan: string
   ngay_bd: string
   ngay_kt: string | null
@@ -777,7 +779,7 @@ export async function loadStorageDetail(
 ): Promise<StorageDetailData> {
   const { data: ngan, error: nganError } = await client
     .from("ngans")
-    .select("id,factory_id,ma_ngan,ten_ngan,loai_nl,nguon_goc,xu_ly,chung_nhan,ngay_bd,ngay_kt,xe_tu_ngay,xe_den_ngay,trang_thai,tong_tuoi,tong_kho,trips,lo_nguon_goc,ghi_chu")
+    .select("id,factory_id,ma_ngan,ten_ngan,loai_nl,nguon_goc,xu_ly,chung_nhan,ngay_bd,ngay_kt,xe_tu_ngay,xe_den_ngay,trang_thai,tong_tuoi,tong_kho,trips,lo_nguon_goc,ghi_chu,tinh_trang_nl")
     .eq("factory_id", factoryId)
     .eq("id", nganId)
     .single()
@@ -1041,6 +1043,7 @@ export function normalizeStorageNgan(raw: Partial<StorageNgan>, fallbackLoaiNl =
     loai_nl: raw.loai_nl || fallbackLoaiNl,
     nguon_goc: raw.nguon_goc || "NT",
     xu_ly: raw.xu_ly || "Xé",
+    tinh_trang_nl: raw.tinh_trang_nl || "T",
     chung_nhan: raw.chung_nhan || "PEFC CS",
     ngay_bd: raw.ngay_bd?.slice(0, 10) || "",
     ngay_kt: raw.ngay_kt?.slice(0, 10) || null,

@@ -155,7 +155,12 @@ export type DryerKien = {
 }
 
 /** `kgManual`: trực ca đã chỉnh số cân; không có ⇒ `kg` chỉ là số điền sẵn */
-export type BoxQc = { cut: boolean; cutN: number; kg: number; kgManual?: boolean; fe: boolean; nonfe: boolean; sus: boolean; metN: number }
+export type BoxQc = {
+  cut: boolean; cutN: number; kg: number; kgManual?: boolean; fe: boolean; nonfe: boolean; sus: boolean; metN: number
+  /** Tình trạng cốm: 1 cứng, 2 vừa, 3 mềm. Không có = vừa. */
+  com?: number
+}
+export const COM_VUA = 2
 
 export type DryerGate = {
   key: string
@@ -365,7 +370,20 @@ export const markEdited = (st: DryerState, box: number): DryerState =>
   st.edited?.includes(box) ? st : { ...st, edited: [...(st.edited ?? []), box] }
 
 export const kgPerTray = (cfg: DryerConfig, banh: number): number => (banh * effectiveBaleKg(cfg.loaiBanh)) / cfg.soHoc
-export const checkCount = (banh: number): number => Math.ceil(banh / BANH_MOI_LAN_KIEM)
+/** Số bành phải kiểm ở một thùng, cộng dồn trong ca: `before` = bành ca này đã ra trước thùng đó. 4 thùng 14 bành ⇒ 2, 1, 2, 1. */
+export const checkCount = (before: number, banh: number): number =>
+  Math.ceil((before + banh) / BANH_MOI_LAN_KIEM) - Math.ceil(before / BANH_MOI_LAN_KIEM)
+/** Như trên cho thùng `box` đang mở ở màn lò; `cap` = số bành đang nhập (chưa lưu) */
+export function boxCheckCount(st: DryerState, cfg: DryerConfig, box: number, cap = capOf(st, cfg, box)): number {
+  const sh = box > st.base ? null : [...st.closed].reverse().find((x) => box > x.base)
+  const own = (b: number, n: number) => {
+    const s = st.splits.find((x) => x.box === b)
+    return !s ? n : s.shiftIdx === (sh?.shiftIdx ?? st.shiftIdx) ? s.a : s.b
+  }
+  let before = 0
+  for (let b = (sh?.base ?? st.base) + 1; b < box; b++) before += own(b, capOf(st, cfg, b))
+  return checkCount(before, own(box, cap))
+}
 
 export const currentShift = (st: DryerState, now: number): DryerShift => ({
   shiftIdx: st.shiftIdx,
@@ -1127,7 +1145,6 @@ export type F05Row = {
   /** Số bành của ca này; khác `banhThung` khi thùng chia đôi giữa 2 ca */
   banh: number
   banhThung: number
-  soKiem: number
   canLai: number
   /** true = số điền sẵn, trực ca chưa nhập */
   canDienSan: boolean
@@ -1136,6 +1153,8 @@ export type F05Row = {
   catLoi: number
   klLoi: number
   klMau: ("Fe" | "Non-Fe" | "SUS")[]
+  /** Tình trạng cốm (xem `BoxQc.com`); phiếu cũ không có */
+  com?: number
   /** Kiện của ca này trong thùng + số bành từng kiện; `key` = lô đầy đủ (chủng loại + năm) */
   lots: { lo: string; key: string; banh: number }[]
   stops: DryerStop[]
@@ -1167,13 +1186,13 @@ export function f05Rows(
       kgVi: kgPerTray(cfg, cap),
       banh: !split ? cap : split.shiftIdx === shift.shiftIdx ? split.a : split.b,
       banhThung: cap,
-      soKiem: checkCount(cap),
       canLai: q.kg,
       canDienSan: !q.kgManual,
       canLech: reweighOff(q.kg, cfg),
       catLoi: q.cut ? 0 : q.cutN,
       klLoi: klMau.length ? q.metN : 0,
       klMau,
+      com: q.com ?? COM_VUA,
       lots: kiens.flatMap((k, i) => {
         const x = k.shiftIdx === shift.shiftIdx ? A[i].find((s) => s.box === box) : undefined
         return x ? [{ lo: `${k.lo}-${k.kien}`, key: k.key, banh: x.banh }] : []
@@ -1195,6 +1214,9 @@ export type F13Row = {
   t1: number
   t2: number
   dryMs: number
+  /** Bề dày tờ mủ sau máy cán 2 / 5 (mm); bản chụp cũ không có */
+  mc2?: number
+  mc5?: number
   by: string
   bad: ReturnType<typeof gateBad>
 }
@@ -1203,6 +1225,6 @@ export type F13Row = {
 export function f13Rows(gates: DryerGate[], cfg: DryerConfig): F13Row[] {
   return [...gates].sort((a, b) => a.at - b.at).map((g) => ({
     at: g.at, lo: `${g.lo}-${g.kien}`, fe: g.fe, nonfe: g.nonfe, sus: g.sus, kg: g.kg, t1: g.t1, t2: g.t2,
-    dryMs: g.dryMs, by: g.by, bad: gateBad(g, cfg),
+    dryMs: g.dryMs, mc2: g.mc2, mc5: g.mc5, by: g.by, bad: gateBad(g, cfg),
   }))
 }

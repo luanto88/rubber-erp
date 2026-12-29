@@ -7,8 +7,8 @@
 import QRCode from "qrcode"
 import { FACTORY_TIME_ZONE } from "@/lib/date-utils"
 import { appAbsoluteUrl, buildSnapshotVerifyUrl, drawApprovalStampCanvas, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
-import { DRYER_DOC_CODE, dryerSheetPath } from "./sheet-doc"
-import { type DryerGate, type DryerStop, type F05Row, type F13Row } from "./pacing"
+import { DRYER_DOC_CODE, dryerSheetPath, type SheetNgan } from "./sheet-doc"
+import { checkCount, COM_VUA, type DryerStop, type F05Row, type F13Row } from "./pacing"
 
 type SheetBase = {
   factoryName: string
@@ -19,12 +19,12 @@ type SheetBase = {
 }
 type SheetShift = { ca: string; lan: number; caTruong: string | null }
 export type F05Model = SheetBase & {
-  shifts: (SheetShift & { f05: F05Row[]; gates: DryerGate[] })[]
+  shifts: (SheetShift & { f05: F05Row[] })[]
   banhMacDinh: number
   /** `lots[].key` + "-" + kiện ⇒ ngăn nguồn */
-  ngans: Record<string, string>
+  ngans: Record<string, SheetNgan>
 }
-export type F13Model = SheetBase & { shifts: (SheetShift & { f13: F13Row[] })[]; mau: { fe: string; nonfe: string; sus: string } }
+export type F13Model = SheetBase & { shifts: (SheetShift & { f13: F13Row[] })[]; mau: { fe: string; nonfe: string; sus: string }; mc2: [number, number]; mc5: [number, number] }
 
 const SCALE = 3
 const FONT = `"Times New Roman", Times, "NotoSansKhmer", "Khmer OS", serif`
@@ -49,7 +49,8 @@ function ensureKhmerFont(): Promise<void> {
 }
 
 type Align = "left" | "center"
-type Cell = { t: string; color?: string; bold?: boolean; italic?: boolean }
+/** `full` = chữ in khi dòng này đứng đầu trang (thay cho dấu ") */
+type Cell = { t: string; full?: string; color?: string; bold?: boolean; italic?: boolean }
 /** `band` = các dòng chữ trong dải đầu khối, dòng 1 in đậm */
 type Block<R> = { band: string[]; rows: R[] }
 type Col<R> = { w: number; km: string; vi: string; group?: { km: string; vi: string }; align?: Align; get: (r: R) => Cell | string }
@@ -155,11 +156,16 @@ function table<R>(p: Painter, cols: Col<R>[], blocks: Block<R>[]) {
   }
   const row = (r: R) => {
     const cells = cols.map((c) => { const v = c.get(r); return typeof v === "string" ? { t: v } as Cell : v })
-    const lines = cells.map((c, i) => (cols[i].align === "left" ? p.wrap(c.t, ws[i] - 8, SIZE, c.bold) : [c.t]))
-    const h = Math.max(19, Math.max(...lines.map((l) => l.length)) * 13 + 6)
+    const layout = () => cells.map((c, i) => (cols[i].align === "left" ? p.wrap(c.t, ws[i] - 8, SIZE, c.bold) : [c.t]))
+    const heightOf = (ls: string[][]) => Math.max(19, Math.max(...ls.map((l) => l.length)) * 13 + 6)
+    let lines = layout()
+    let h = heightOf(lines)
     if (!p.fits(h)) {
       p.newPage()
       head()
+      for (const c of cells) if (c.full) c.t = c.full
+      lines = layout()
+      h = heightOf(lines)
     }
     cells.forEach((c, i) => {
       p.rect(xs[i], p.y, ws[i], h)
@@ -268,6 +274,8 @@ const noteText = (r: F05Row) => [
 ].filter(Boolean).join("; ")
 const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].join(", ")
 
+const COM = ["", "Cứng", "Vừa", "Mềm"]
+
 export async function buildF05PdfBytes(m: F05Model, verifyToken?: string | null): Promise<Uint8Array> {
   await ensureKhmerFont()
   const p = new Painter(true)
@@ -278,31 +286,45 @@ export async function buildF05PdfBytes(m: F05Model, verifyToken?: string | null)
     ["ធុង/ Tổng số thùng", vn(all.length)],
     ["ដុំ/ Tổng số bành", vn(sumBanh(all))],
   ])
-  infoRow(p, [["កន្លែងរក្សាផ្ទុក/ Ngăn lưu", uniq(all.flatMap((r) => r.lots.map((l) => m.ngans[l.key + l.lo.slice(l.lo.lastIndexOf("-"))] ?? ""))) || "—"]])
   p.y += 2
 
   // In nghiêng = số trực ca nhập / chỉnh
   const loi = (n: number, extra = "") => ({ t: `${n} lỗi${extra}`, color: RED, italic: true })
-  const band = (x: F05Model["shifts"][number]) => {
-    const g = x.gates[0]
-    return [
-      `${shiftName(x)} · ${hm(x.f05[0].ra)}–${hm(x.f05[x.f05.length - 1].ra)} · ធុង/ Số thùng: ${x.f05.length} · ដុំ/ Số bành: ${vn(sumBanh(x.f05))}`,
-      `កម្ដៅសម្ងួត/ Nhiệt độ sấy: ${g ? `T1 ${g.t1}° · T2 ${g.t2}°` : "—"}   |   ពេលវេលាសម្ងួត/ Thời gian sấy: ${g ? `${minutes(g.dryMs)} phút/thùng` : "—"}   |   កម្រាសជ័រ/ Bề dày tờ mủ MC2 · MC5 (mm): ${x.gates.map((y) => `${y.lo}-${y.kien}: ${y.mc2} · ${y.mc5}`).join("; ") || "—"}`,
-    ]
-  }
+  const band = (x: F05Model["shifts"][number]) => [
+    `${shiftName(x)} · ${hm(x.f05[0].ra)}–${hm(x.f05[x.f05.length - 1].ra)} · ធុង/ Số thùng: ${x.f05.length} · ដុំ/ Số bành: ${vn(sumBanh(x.f05))}`,
+  ]
+  // Số bành kiểm cộng dồn trong ca; ngăn chỉ in khi khác dòng trên
+  const extra = new Map(m.shifts.flatMap((x) => {
+    let before = 0
+    let last = ""
+    return x.f05.map((r) => {
+      const kiem = checkCount(before, r.banh)
+      before += r.banh
+      const src = r.lots.map((l) => m.ngans[l.key + l.lo.slice(l.lo.lastIndexOf("-"))]).filter(Boolean)
+      // Ngắt trước ngày cho vừa cột: "N4-NT-ĐC-X-" / "21/11/26-23/11/26"
+      const ngan = uniq(src.map((n) => n.ma.replace(/-(?=\d{2}\/)/, "- "))) || "—"
+      const same = ngan === last && ngan !== "—"
+      last = ngan
+      return [r, { kiem, ngan: { t: same ? "\"" : ngan, full: ngan }, tt: uniq(src.map((n) => n.tt)) || "—" }] as const
+    })
+  }))
   table<F05Row>(p, [
     { w: 30, km: "ឡាំង លេខ", vi: "Thùng số", get: (r) => String(r.so).padStart(2, "0") },
+    { w: 74, km: "កន្លែងរក្សាទុក", vi: "Ngăn lưu", align: "left", get: (r) => ({ ...extra.get(r)!.ngan }) },
+    { w: 38, km: "ស្ថានភាពជ័រ", vi: "Tình trạng NL", get: (r) => extra.get(r)!.tt },
+    { w: 38, km: "ស្ថានភាពជ័រជិញ្ច្រាំ", vi: "Tình trạng cốm", get: (r) => ({ t: COM[r.com ?? COM_VUA], italic: (r.com ?? COM_VUA) !== COM_VUA }) },
     { w: 38, km: "ម៉ោង ចូលឡ", vi: "Giờ vào lò", get: (r) => hm(r.vao) },
     { w: 38, km: "ម៉ោង ចេញឡ", vi: "Giờ ra lò", get: (r) => ({ t: hm(r.ra), italic: !!r.buGiay }) },
     { w: 40, km: "ទម្ងន់", vi: "Khối lượng /vỉ mủ", get: (r) => dec(r.kgVi, 1) },
     { w: 38, km: "ចំនួនដុំ/ធុង", vi: "SL bành/ thùng", get: (r) => ({ t: r.banh < r.banhThung ? `${r.banh}/${r.banhThung}` : String(r.banh), italic: r.banhThung !== m.banhMacDinh }) },
-    { w: 38, km: "ចំនួនពិនិត្យ", vi: "Số bành kiểm", get: (r) => String(r.soKiem) },
+    { w: 38, km: "ចំនួនពិនិត្យ", vi: "Số bành kiểm", get: (r) => String(extra.get(r)!.kiem || "—") },
     { w: 40, km: "ថ្លឹងសាថ្មី", vi: "Cân lại bành mủ", get: (r) => ({ t: dec(r.canLai), color: r.canLech ? RED : undefined, italic: !r.canDienSan }) },
     { w: 42, km: "កាត់ត្រួតពិនិត្យ", vi: "Cắt kiểm tra", get: (r) => (r.catLoi ? loi(r.catLoi) : "Đạt") },
-    { w: 62, km: "រកលោហៈ", vi: "Dò kim loại", get: (r) => (r.klLoi ? loi(r.klLoi, ` (${r.klMau.join(", ")})`) : "Đạt") },
-    { w: 100, km: "ឡូ", vi: "Lô TP", align: "left", get: lotsText },
-    { w: 150, km: "កំណត់សម្គាល់", vi: "Ghi chú", align: "left", get: noteText },
+    { w: 54, km: "រកលោហៈ", vi: "Dò kim loại", get: (r) => (r.klLoi ? loi(r.klLoi, ` (${r.klMau.join(", ")})`) : "Đạt") },
+    { w: 108, km: "ឡូ", vi: "Lô TP", align: "left", get: lotsText },
+    { w: 106, km: "កំណត់សម្គាល់", vi: "Ghi chú", align: "left", get: noteText },
   ], m.shifts.map((x) => ({ band: band(x), rows: x.f05 })))
+  notes(p, ["Tình trạng NL: T = Tốt, TB = Trung bình, D = Dẻo. Số bành kiểm: 10% số bành ra lò, cộng dồn trong ca. Chữ nghiêng = trực ca nhập hoặc chỉnh."])
   return finish(p, m, "F05", url, verifyToken)
 }
 
@@ -313,6 +335,9 @@ export async function buildF13PdfBytes(m: F13Model, verifyToken?: string | null)
   infoRow(p, [["ថ្ងៃផលិត/ Ngày SX", vnDate(m.ngaySx)], ["ចំនួនដង/ Tổng số lần kiểm", String(m.shifts.reduce((n, x) => n + x.f13.length, 0))]])
   p.y += 2
   const kl = { km: "តេស្តម៉ាស៊ីនរកលោហៈ", vi: "Test máy dò kim loại" }
+  const mc = { km: "កម្រាស់ជ័រ", vi: "Bề dày tờ mủ (mm)" }
+  const thick = (v: number | undefined, bad: boolean): Cell => (v == null ? { t: "—" } : num(dec(v, Number.isInteger(v) ? 0 : 1), bad))
+  const range = ([a, b]: [number, number]) => `${a}–${b}`
   const ts = { km: "ត្រួតពិនិត្យប៉ារ៉ាម៉ែត្របច្ចេកទេស", vi: "Kiểm tra thông số kỹ thuật" }
   const ok = (v: boolean): Cell => (v ? { t: "Đạt" } : { t: "Không đạt", color: RED, bold: true })
   const num = (t: string, bad: boolean): Cell => (bad ? { t, color: RED, bold: true } : { t })
@@ -326,7 +351,9 @@ export async function buildF13PdfBytes(m: F13Model, verifyToken?: string | null)
     { w: 56, km: "សីតុណ្ហភាព", vi: "T1", group: ts, get: (r) => num(`${r.t1}°`, r.bad.t1) },
     { w: 56, km: "សីតុណ្ហភាព", vi: "T2", group: ts, get: (r) => num(`${r.t2}°`, r.bad.t2) },
     { w: 70, km: "រយៈពេលសម្ងួត", vi: "Thời gian sấy", group: ts, get: (r) => `${minutes(r.dryMs)}′` },
-    { w: 110, km: "អ្នកត្រួតពិនិត្យ", vi: "Người kiểm tra", get: (r) => r.by },
+    { w: 58, km: "", vi: `MC2 (${range(m.mc2)})`, group: mc, get: (r) => thick(r.mc2, r.bad.mc2) },
+    { w: 58, km: "", vi: `MC5 (${range(m.mc5)})`, group: mc, get: (r) => thick(r.mc5, r.bad.mc5) },
+    { w: 100, km: "អ្នកត្រួតពិនិត្យ", vi: "Người kiểm tra", get: (r) => r.by },
   ], m.shifts.map((x) => ({ band: [`${shiftName(x)} · ចំនួនដង/ Số lần kiểm: ${x.f13.length}`], rows: x.f13 })))
   notes(p, ["ភាពញឹកញាប់/ Tần suất kiểm tra: 1 lô / 1 lần trong mỗi ca. Chữ đỏ = không đạt hoặc ngoài dung sai."])
   return finish(p, m, "F13", url, verifyToken)
