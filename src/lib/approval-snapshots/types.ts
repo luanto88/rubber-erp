@@ -13,6 +13,8 @@ export type ApprovalSnapshotKind =
   | "dryer_f13"
   | "dryer_f06"
   | "dryer_f13_mn"
+  | "dryer_f07"
+  | "dryer_f07_mn"
 
 export const APPROVAL_SNAPSHOT_KINDS: ApprovalSnapshotKind[] = [
   "dispatch",
@@ -26,6 +28,8 @@ export const APPROVAL_SNAPSHOT_KINDS: ApprovalSnapshotKind[] = [
   "dryer_f13",
   "dryer_f06",
   "dryer_f13_mn",
+  "dryer_f07",
+  "dryer_f07_mn",
 ]
 
 export const APPROVAL_SNAPSHOT_BUCKET = "approval-snapshots"
@@ -47,6 +51,8 @@ export const APPROVAL_SNAPSHOT_LABEL: Record<ApprovalSnapshotKind, string> = {
   dryer_f13: "Sổ kiểm tra theo dõi thiết bị đo (F13)",
   dryer_f06: "Theo dõi cán sấy Mủ nước (F06)",
   dryer_f13_mn: "Sổ kiểm tra theo dõi thiết bị đo Mủ nước (F13)",
+  dryer_f07: "Sổ theo dõi cân ép bao gói (F07)",
+  dryer_f07_mn: "Sổ theo dõi cân ép bao gói Mủ nước (F07)",
 }
 
 // Như phiếu F09: người xem Thành phẩm hoặc người lập / phê duyệt ca.
@@ -65,6 +71,8 @@ export const APPROVAL_SNAPSHOT_VIEW_PERMISSIONS: Record<ApprovalSnapshotKind, st
   dryer_f13: DRYER_SHEET_PERMISSIONS,
   dryer_f06: DRYER_SHEET_PERMISSIONS,
   dryer_f13_mn: DRYER_SHEET_PERMISSIONS,
+  dryer_f07: DRYER_SHEET_PERMISSIONS,
+  dryer_f07_mn: DRYER_SHEET_PERMISSIONS,
 }
 
 export const APPROVAL_EVENT_VERB: Record<ApprovalEventKind, string> = {

@@ -326,6 +326,8 @@
 .mbig { margin:2px 0 10px; text-align:center; font-size:28px; font-weight:700; }
 .mpick { display:flex; gap:6px; overflow-x:auto; margin:0 -16px; padding:0 16px; scrollbar-width:none; } .mpick::-webkit-scrollbar { display:none; }
 .mpick button { flex:0 0 auto; height:38px; padding:0 12px; border-radius:999px; background:rgba(255,255,255,.18); color:#fff; font-size:13.5px; font-weight:600; } .mpick button.sel { background:#fff; color:#047857; }
+.chk3.pick2 { grid-template-columns:1fr 1fr; }
+.field.req { border-color:var(--amber); background:var(--amber-bg); }
 .chk3.pick4 { grid-template-columns:repeat(4,1fr); } .chk3.pick4 button { padding:0 2px; } .chk3.pick4 button b { font-size:13px; }
 .old { display:flex; align-items:center; gap:8px; width:100%; min-height:44px; padding:8px 12px; background:#fff; color:var(--mute); font-size:13.5px; text-align:left; } .old + .old { border-top:1px solid #f1f5f9; } .old b { color:var(--ink); font-weight:600; font-size:14px; } .old span { margin-left:auto; } .old:disabled { opacity:.65; }
 /* Thùng lẫn 2 loại bành */

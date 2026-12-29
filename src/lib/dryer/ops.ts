@@ -3,11 +3,12 @@
  * áp lại đúng hàm này trên dữ liệu mới nhất rồi mới ghi DB — kết quả máy chủ là kết quả đúng.
  */
 import {
-  adjustTime, applyEndShift, canDeleteKien, canGateEarly, canEditQc, baleOf, boxBanh, boxRoom, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop,
+  adjustTime, applyEndShift, canDeleteKien, canGateEarly, canEditQc, baleOf, boxBanh, boxRoom, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop, latestGates,
   markEdited, previousShift, receiveShift, resume, setBoxCap, setBoxKiens, setKienBanh, setPush, setStopReason, stopNow,
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerStopReason, type F05Row, type F13Row,
 } from "./pacing"
 import type { DryerEventKind, DryerSnapshot } from "./commit"
+import { hangOf, packMissing, type PackInput } from "./pack"
 import { f06Rows, troughError, type DryerTrough } from "./trough"
 
 export type DryerOp =
@@ -17,7 +18,8 @@ export type DryerOp =
   | { t: "late_stop"; box: number }
   /** LƯU tấm Thùng: chỉ gửi phần có đổi. `rest` = `cap` là số mặc định cho cả các thùng sau */
   | { t: "box"; box: number; cap?: number; rest?: boolean; parts?: { id: string; banh: number }[]; qc?: BoxQc }
-  | { t: "gate"; kienId: string; gate: Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at"> }
+  /** KT thiết bị + cân ép bao gói. `fix` = sửa lần kiểm đã ghi trong ca này */
+  | { t: "gate"; kienId: string; fix?: boolean; gate: Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at" | "ep" | "fix"> & { ep?: PackInput } }
   | { t: "delete_kien"; id: string }
   /** Kiện lô ngoại lệ vừa quét (id nháp) nhận `banh` bành của thùng */
   | { t: "manual"; id: string; box: number }
@@ -106,12 +108,21 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
     }
     case "gate": {
       const i = kiens.findIndex((k) => k.id === op.kienId)
-      if (i < 0 || (kienState(i, kiens, st, cfg, now) !== "gate" && !canGateEarly(i, kiens, st, cfg, now))) return no("Kiện này không còn chờ KT thiết bị.")
+      const old = op.fix && i >= 0 ? latestGates(ctx.gates).find((g) => g.key === kiens[i].key && g.shiftIdx === st.shiftIdx) : undefined
+      if (op.fix && !old) return no("Lần kiểm này không thuộc ca đang chạy, không sửa được.")
+      if (op.gate.ep && packMissing(op.gate.ep)) return no("Chưa nhập đủ số liệu cân ép, bao gói.")
+      if (!old && (i < 0 || (kienState(i, kiens, st, cfg, now) !== "gate" && !canGateEarly(i, kiens, st, cfg, now)))) return no("Kiện này không còn chờ KT thiết bị.")
       const k = kiens[i]
+      const { ep, ...g } = op.gate
+      const data = {
+        ...g, ...(cfg.mc3 ? { loai: baleOf(k, cfg) } : {}),
+        ...(ep ? { ep: { ...ep, bocLo: ep.bocLo.trim(), thamLo: ep.thamLo.trim(), csr: hangOf(k.key), loai: baleOf(k, cfg) } } : {}),
+      }
+      if (old) return done("gate", {}, { gates: [{ ...data, id: k.id, key: old.key, lo: old.lo, kien: old.kien, shiftIdx: old.shiftIdx, at: old.at, fix: now }] })
       return done(
         "gate",
         { st: { ...st, gated: [...new Set([...(st.gated ?? []), k.key])] }, kiens: kiens.map((x) => (x === k ? { ...x, gateAt: now } : x)) },
-        { gates: [{ ...op.gate, ...(cfg.mc3 ? { loai: baleOf(k, cfg) } : {}), id: k.id, key: k.key, lo: k.lo, kien: k.kien, shiftIdx: k.shiftIdx, at: now }] },
+        { gates: [{ ...data, id: k.id, key: k.key, lo: k.lo, kien: k.kien, shiftIdx: k.shiftIdx, at: now }] },
       )
     }
     case "delete_kien": {

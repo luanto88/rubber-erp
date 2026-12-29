@@ -3,7 +3,9 @@
 import { createHash } from "crypto"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import type { ApprovalEvent, ApprovalSnapshotKind } from "@/lib/approval-snapshots/types"
-import { DRYER_SHEETS, dryerFormOfKind, parseDryerSheetId } from "@/lib/dryer/sheet-doc"
+import { f07Rows } from "@/lib/dryer/pack"
+import type { F13Row } from "@/lib/dryer/pacing"
+import { DRYER_SHEETS, dryerFormOfKind, isLatexTwin, parseDryerSheetId } from "@/lib/dryer/sheet-doc"
 
 export type ApprovalSourceState = {
   /** Phiếu tồn tại và thuộc nhà máy. */
@@ -169,6 +171,8 @@ export async function loadApprovalSourceState(
     ])
     for (const r of [shifts, locks, open]) if (r.error) throw new Error(r.error.message)
     if (!shifts.data?.length) return EMPTY
+    // Ngày trước khi có mục cân ép ⇒ không có phiếu F07
+    if (sheet.loai === "F07" && !shifts.data.some((x) => f07Rows(x.f13 as F13Row[]).length)) return EMPTY
     const cas = new Set(shifts.data.map((x) => x.ca as string))
     const own = (locks.data ?? []).filter((l) => cas.has(l.ca as string))
     const last = own[own.length - 1]
@@ -180,7 +184,7 @@ export async function loadApprovalSourceState(
       events: eligible
         ? [{ kind: "duyet", ten: (await profileName(last.locked_by as string)) || "Người duyệt", luc: last.locked_at as string }]
         : [],
-      maPhieu: `${sheet.loai}${form === "F13MN" ? "MN" : ""}-${d}${m}${y.slice(-2)}`,
+      maPhieu: `${sheet.loai}${isLatexTwin(form) ? "MN" : ""}-${d}${m}${y.slice(-2)}`,
       ngay: id.ngay,
       version: fingerprint([shifts.data, own]),
     }

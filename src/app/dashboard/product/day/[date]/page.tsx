@@ -39,7 +39,7 @@ import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 import { authFetch } from "@/lib/auth-fetch"
 import { fetchSecureUrl, openSecureFile } from "@/app/dashboard/_components/secure-file-open"
-import { DryerSheetViewer, dryerSheetFileName, fetchDryerSheet, resolveDryerSheetPdf } from "./_components/dryer-sheet-viewer"
+import { DryerSheetViewer, dryerSheetFileName, fetchDryerSheet, hasSheetRows, resolveDryerSheetPdf } from "./_components/dryer-sheet-viewer"
 import { DRYER_LINES, type DryerLine } from "@/lib/dryer/config"
 import { DRYER_SHEET_FORMS, DRYER_SHEETS, isDryerSheetForm, type DryerSheetForm } from "@/lib/dryer/sheet-doc"
 import type { DryerSheet } from "@/app/dashboard/product/confirm/dryer-sheet-actions"
@@ -127,7 +127,7 @@ export default function ProductDayDetailPage() {
   // Phiếu lò sấy từng dây chuyền (F05 + F13, F06 + F13): 1 phiếu / ngày gom mọi ca. undefined = đang tải, null = ngày không có.
   const [dryerSheets, setDryerSheets] = useState<Partial<Record<DryerLine, DryerSheet | null>>>({})
   const [dryerError, setDryerError] = useState<string | null>(null)
-  // ?tab=F11 | F12 | F05 | F06 | F13 | F13MN | lots (chip ký ở danh sách, thanh xem trước, QR trên phiếu) — đọc 1 lần.
+  // ?tab=F11 | F12 | F05 | F06 | F07 | F07MN | F13 | F13MN | lots (chip ký ở danh sách, thanh xem trước, QR trên phiếu) — đọc 1 lần.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search)
     const t = q.get("tab")?.toUpperCase()
@@ -409,9 +409,13 @@ export default function ProductDayDetailPage() {
     window.history.replaceState(window.history.state, "", `${window.location.pathname}?${q}`.replace(/\?$/, ""))
   }
   const dryerForm = isDryerSheetForm(docTab) ? docTab : null
-  const dryerSheet = dryerForm ? dryerSheets[DRYER_SHEETS[dryerForm].line] : null
+  const daySheet = dryerForm ? dryerSheets[DRYER_SHEETS[dryerForm].line] : null
+  const dryerSheet = dryerForm && daySheet && !hasSheetRows(dryerForm, daySheet) ? null : daySheet
   /** Ngày chạy cả 2 lò ⇒ nhãn phiếu ghi rõ dây chuyền */
-  const dryerForms = DRYER_SHEET_FORMS.filter((f) => f === dryerForm || dryerSheets[DRYER_SHEETS[f].line])
+  const dryerForms = DRYER_SHEET_FORMS.filter((f) => {
+    const x = dryerSheets[DRYER_SHEETS[f].line]
+    return f === dryerForm || (!!x && hasSheetRows(f, x))
+  })
   const dryerTabLabel = (f: DryerSheetForm) => (new Set(dryerForms.map((x) => DRYER_SHEETS[x].line)).size > 1 ? `${DRYER_SHEETS[f].tab} · ${DRYER_SHEETS[f].line}` : DRYER_SHEETS[f].tab)
 
   // Sửa sau test GĐ5: Tải PDF / Chia sẻ ảnh theo TAB đang xem (F09 / F11 / F12), cùng nguồn với khung xem:
@@ -518,6 +522,7 @@ export default function ProductDayDetailPage() {
     if (!it.request) return
     const r = await openSecureFile(
       `/api/signing/requests/${it.request.yeu_cau_ky_id}/file-url?view=1&name=${encodeURIComponent(`${it.maTaiLieu} ngày ${ngayLabel}`)}`,
+      { notify: false },
     )
     if (!r.ok) showToast(r.error, false)
   }

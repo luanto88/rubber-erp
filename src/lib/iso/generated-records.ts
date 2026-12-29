@@ -197,7 +197,7 @@ export async function syncGeneratedRecordForSigningRequest(yeuCauId: string): Pr
 
 /**
  * Admin hủy phê duyệt ca ⇒ bản cứng Thành phẩm của ngày hết hiệu lực ⇒ phiếu hệ thống của ngày đó "Hết hiệu lực"
- * (trừ F11/F12 đã ký xong — bản đã ký vẫn là chứng từ, giữ nguyên). F05 / F06 / F13 gom mọi ca của ngày ⇒ hủy 1 ca là cả phiếu hết hiệu lực.
+ * (trừ F11/F12 đã ký xong — bản đã ký vẫn là chứng từ, giữ nguyên). F05 / F06 / F07 / F13 gom mọi ca của ngày ⇒ hủy 1 ca là cả phiếu hết hiệu lực.
  */
 export async function expireProductDayRecords(factoryId: string, ngay: string): Promise<void> {
   try {
@@ -206,7 +206,7 @@ export async function expireProductDayRecords(factoryId: string, ngay: string): 
     const results = await Promise.all([
       // F09: dấu xác nhận nhập kho gắn với bộ khoá ca cũ ⇒ hết hiệu lực.
       sb.from(GENERATED_RECORD_TABLE).update(patch).eq("factory_id", factoryId).eq("modun", "product").eq("ngay", ngay)
-        .in("loai", ["F09", "F05", "F06", "F13"]).neq("trang_thai", "het_hieu_luc"),
+        .in("loai", ["F09", "F05", "F06", "F07", "F13"]).neq("trang_thai", "het_hieu_luc"),
       // F11 / F12 chưa ký xong.
       sb.from(GENERATED_RECORD_TABLE).update(patch).eq("factory_id", factoryId).eq("modun", "product").eq("ngay", ngay)
         .in("loai", ["F11", "F12"]).in("trang_thai", ["chua_gui_ky", "cho_ky", "tra_ve"]),

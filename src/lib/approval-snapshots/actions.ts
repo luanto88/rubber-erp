@@ -185,9 +185,9 @@ export async function finalizeApprovalSnapshot(
     })
     .select("id, file_name, created_at, created_by, sha256, verify_token, approval_key")
     .single()
-  if (error?.code === "23514") throw new Error("chưa bật lưu bản cứng cho loại phiếu này (cần chạy migration 20261291)")
+  if (error?.code === "23514") throw new Error("chưa bật lưu bản cứng cho loại phiếu này (cần chạy migration 20261292)")
   if (error || !row) throw new Error(error?.message || "Không ghi được bản cứng.")
-  // Phiếu F04 / F05 / F06 / F13: tự đẩy sang "Phiếu hệ thống" trong Thực hiện hồ sơ ISO (bản mới thay bản cũ cùng ngày).
+  // Phiếu F04 và các phiếu lò sấy: tự đẩy sang "Phiếu hệ thống" trong Thực hiện hồ sơ ISO (bản mới thay bản cũ cùng ngày).
   const form = dryerFormOfKind(loai)
   const iso =
     loai === "latex_f04"

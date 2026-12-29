@@ -7,6 +7,7 @@ register("./_ts-alias-hook.mjs", import.meta.url)
 const E = await import("../src/lib/dryer/pacing.ts")
 const O = await import("../src/lib/dryer/ops.ts")
 const T = await import("../src/lib/dryer/trough.ts")
+const P = await import("../src/lib/dryer/pack.ts")
 
 const cfg = { ...E.DEFAULT_DRYER_CONFIG, soThung: 18, capByBale: { 35: 14, 33.33: 15, 20: 24 }, tolByBale: { 20: 0.01 }, mc3: [7.5, 10.5], raoMax: 60 }
 const DRY = 600_000
@@ -176,6 +177,36 @@ test("11. Mủ tạp (không khai theo loại): lô 33,33 vẫn 14 bành/thùng,
   const f = E.boxFill(1, [kien("1csA", 33.33, 36)], start(), E.DEFAULT_DRYER_CONFIG)
   eq(f.banh, 14)
   near(f.kgVi, (14 * 100) / 3 / 28)
+})
+
+const G = { by: "x", fe: true, nonfe: true, sus: true, kg: 20, t1: 125, t2: 123, refT1: 125, refT2: 123, dryMs: DRY, mc3: 9 }
+const EP = { boc: "Bọc 0,04", bocLo: " B12 ", tham: "Mới", thamLo: "T7", dai: 67, ngang: 33, cao: 12, nhiet: 42 }
+test("12. Cân ép (F07): thiếu số lô thì không lưu; sửa lại thay lần kiểm cũ, giữ giờ kiểm; ca sau không sửa được", () => {
+  const s = { st: start(), kiens: [kien("1csA", 20, 60, { gateAt: null })] }
+  const run = (cur, gates, x, k) => O.applyOp(cur, { t: "gate", kienId: "1csA", gate: { ...G, ep: { ...EP, ...x.ep } }, fix: x.fix }, { cfg, qc: {}, gates }, at(k))
+  for (const [ep, miss] of [[{ bocLo: " " }, "bocLo"], [{ thamLo: "" }, "thamLo"], [{ nhiet: 0 }, "nhiet"], [{ cao: NaN }, "size"]]) {
+    eq(P.packMissing({ ...EP, ...ep }), miss)
+    assert.equal(run(s, [], { ep }, 4).ok, false)
+  }
+  assert.equal(run(s, [], { fix: true }, 4).ok, false) // chưa kiểm thì không có gì để sửa
+  const a = good(run(s, [], {}, 4))
+  const b = good(run(a.after, a.gates, { fix: true, ep: { bocLo: "B13", cao: 11.5, caoNhap: true } }, 5))
+  const rows = E.f13Rows([...a.gates, ...b.gates], cfg)
+  eq(rows.length, 1)
+  eq(P.f07Rows(rows).map((r) => [r.csr, r.lo, r.loai, r.bocLo, r.cao, r.at]), [["CV60", "1cs", 20, "B13", 11.5, at(4)]])
+  eq(E.latestGates([...b.gates, ...a.gates])[0].ep.bocLo, "B13") // không phụ thuộc thứ tự đọc
+  const next = { ...a.after, st: { ...a.after.st, shiftIdx: 2 } }
+  assert.equal(run(next, a.gates, { fix: true }, 6).ok, false)
+  eq(P.f07Rows(E.f13Rows([{ ...G, key: "k", lo: "1cs", kien: "A", shiftIdx: 1, at: 1 }], cfg)), []) // lần kiểm cũ chưa có cân ép
+})
+test("13. Chiều cao điền sẵn 17–20 (bành 20 kg: 11–13), cố định theo lô; gợi ý số lô đúng loại, mới trước", () => {
+  for (const [loai, a, b] of [[35, 17, 20], [33.33, 17, 20], [20, 11, 13]]) {
+    const v = Array.from({ length: 300 }, (_, i) => P.defaultCao(`csr10|${i}cs/26`, loai))
+    eq([Math.min(...v), Math.max(...v), v.every((x) => x * 2 === Math.round(x * 2))], [a, b, true])
+  }
+  eq(P.defaultCao("k", 35), P.defaultCao("k", 35))
+  const r = [{ boc: "A", bocLo: "3" }, { boc: "B", bocLo: "9" }, { boc: "A", bocLo: "3" }, { boc: "A", bocLo: "1" }]
+  eq([P.recentLots(r, "boc", "A"), P.recentLots(r, "boc", "C")], [["3", "1"], []])
 })
 
 console.log(failed ? `\n${failed} ca LỖI` : "\nTất cả PASS")

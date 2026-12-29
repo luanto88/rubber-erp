@@ -559,6 +559,29 @@ Chuẩn bị: 1 hồ Mủ nước "Đang sản xuất" có số mương, dự đ
 | 16 | Đo nhanh: quét tem kiện Mủ nước | Tự điền số thùng |
 | 17 | Chuyển KM, đi lại bước 3, 5, 7, 8 | Không tràn ngang |
 
+## 3s. Phiếu F07 "Sổ theo dõi cân ép bao gói" cả 2 lò + sửa nút tải (2026-12-30, ĐÃ CODE, chờ chạy 20261292 + test Preview)
+Người dùng chốt: gộp vào nút KT thiết bị, 2 tab, thiếu thì không lưu được; số lô bọc / thảm gợi ý lô gần nhất; chiều cao điền sẵn ngẫu nhiên 17–20 cm; dài × ngang theo khuôn 67 × 33.
+- Quy tắc thuần `src/lib/dryer/pack.ts`. Số liệu nằm trong `DryerGate.ep` (cột `dryer_gates.data`), chụp vào `dryer_shifts.f13[].ep` lúc chốt ca ⇒ F07 lọc từ F13, KHÔNG đổi RPC.
+- Bành 20 kg: chiều cao điền sẵn 11–13 cm (theo tỷ lệ chuẩn 11 / 17, tự chọn, chờ người dùng xác nhận). Nhiệt độ trước ép: bắt buộc, điền sẵn số lần trước, quá 45° chỉ báo đỏ.
+- Chiều cao: số trực ca chỉnh in nghiêng, số điền sẵn in đứng, chân phiếu ghi rõ (như số cân lại ở F05). Mức 17 ±0,5 là TRƯỚC KHI XUẤT HÀNG nên không tô đỏ lúc vừa ép.
+- Phiếu bỏ cột "Thùng chứa" (loại pallet đã có ở F09, F11), thêm dài × ngang. Thảm Cũ in "C", số lô mặc định "Tận dụng". Kho chưa quản lý số lô bọc / thảm ⇒ lần đầu phải gõ tay.
+- Sửa số đã lưu: chạm kiện của lô → "Sửa KT thiết bị" (tới khi kết thúc ca; ghi thêm 1 dòng `fix`, `latestGates` lấy dòng sau cùng).
+- 2 phiếu riêng theo dây chuyền: `F07`, `F07MN`. Ngày trước khi có mục này không hiện tab F07.
+- Nút tải (`secure-file-open.ts`): tải ngay tại trang thay vì mở tab mới sau khi chờ máy chủ (trình duyệt dễ chặn); lỗi trước đây bị nuốt im lặng nay hiện thông báo.
+
+### Test tay
+| # | Việc | Kết quả mong đợi |
+|---|---|---|
+| 0 | Chạy `20261292_dryer_f07.sql` trong Supabase SQL Editor | Câu kiểm cuối file ra 2 |
+| 1 | Kiện đầu lô ra lò → Kiểm tra | Tab 1 Thiết bị, nút "Tiếp: Cân ép, bao gói" |
+| 2 | Sang tab 2, để trống số lô bọc | Nút Lưu mờ, báo "Chưa nhập số lô bọc." |
+| 3 | Nhập đủ → Lưu; kiểm lô kế cùng loại bọc | Số lô bọc, lô thảm, nhiệt độ tự điền; số cũ hơn hiện thành ô chạm |
+| 4 | Chạm kiện của lô vừa kiểm → Sửa KT thiết bị → đổi số lô → Lưu | Phiếu chỉ có 1 dòng của lô, đúng số mới |
+| 5 | Kết thúc ca → trang ngày → tab "F07 Cân ép" | Đủ cột; chiều cao đã chỉnh in nghiêng |
+| 6 | Phê duyệt đủ ca → mở lại F07 | Có dấu duyệt; có trong Phiếu hệ thống ISO |
+| 7 | Làm lại 1–5 ở lò Mủ nước | Phiếu ghi "Dây chuyền: Mủ nước", bành 20 kg cao 11–13 |
+| 8 | Kho ISO → F07 → Tải về | File tải xuống ngay; không có quyền thì hiện lý do |
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
 **Gộp `main` 2026-12-29:** người dùng test Preview đạt 13 mục 3n, Vercel Functions đều ở SIN1. Trước khi gộp đã rà lại máy chủ lò, route quét, hàng đợi mất mạng, bản cứng / ISO, quyền: không thấy lỗi.
 Supabase dùng CHUNG cho localhost / Preview / production ⇒ 20261280 → 20261286 đã có sẵn trên production. Lúc gộp: lò đang tắt, 0 nháp Mủ tạp.
@@ -576,7 +599,7 @@ RPC `submit_confirm_draft_batch` chưa tự kiểm ngày SX lùi (mới chặn �
 
 ## 5. Prompt mở đầu phiên sau
 > Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3r), rule 06 mục 4.37, rule 32.
-> Phần 4 Mủ nước đã code đủ 4a → 4e, migration 20261291 đã chạy. Kết quả test Preview theo bảng mục 3r: [ghi số bước đạt / lỗi].
+> Phần 4 Mủ nước đã code đủ 4a → 4e, migration 20261291 đã chạy. Kết quả test Preview theo bảng mục 3r và 3s (F07, chạy 20261292 trước): [ghi số bước đạt / lỗi].
 > Sửa lỗi nếu có, rồi gộp `main`, dọn số liệu thử.
 > Không `npm run build`. Không stage: verify-rls-lockdown, output-converter-view, output-import, 20261278, CLAUDE.md, ban-giao-man-quet-dot2-3, cung_cap_dl, previews.
 

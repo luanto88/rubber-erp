@@ -1104,3 +1104,5 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
   tính lại sau mỗi lần lò ghi thay đổi, chốt khi kết thúc ca. Đổi quy tắc ở `pacing.ts` / F05 ⇒ chạy thêm `scripts/check-dryer-samples.mjs`. Chi tiết: rule 23 mục cuối.
 - Lò Mủ nước (2026-12-29, nhánh `feature/lo-say-mu-nuoc`, chờ test): 2 lò chạy song song, mỗi lò 1 màn riêng, mọi hàm lò nhận `line`. Quy tắc riêng: rule 32 mục cuối. Mọi `CREATE OR
   REPLACE dryer_commit` nay chép từ `20261291_dryer_latex.sql`. Phiếu ↔ dây chuyền: `DRYER_SHEETS` (`src/lib/dryer/sheet-doc.ts`).
+- Phiếu F07 cân ép bao gói cả 2 lò (2026-12-30, chờ test, migration 20261292): nhập ở tab 2 của tấm KT thiết bị, 1 lô 1 lần, bắt buộc. Quy tắc `src/lib/dryer/pack.ts`; số liệu ở `DryerGate.ep`,
+  F07 lọc từ `dryer_shifts.f13`. `caoNhap` không có = số điền sẵn, KHÔNG phải số đo (phiếu in đứng, số trực ca nhập in nghiêng). Đọc lần KT thiết bị luôn qua `latestGates`.

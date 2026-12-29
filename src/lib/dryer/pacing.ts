@@ -11,6 +11,7 @@
  */
 
 import { effectiveBaleKg } from "@/lib/product-grade"
+import type { PackCheck } from "./pack"
 
 export type DryerConfig = {
   soThung: number
@@ -200,6 +201,21 @@ export type DryerGate = {
   /** Loại bành đem cân (Mủ nước); không có = loại mặc định */
   loai?: number
   dryMs: number
+  /** Cân ép, bao gói của lô (phiếu F07); lần kiểm trước 2026-12-30 không có */
+  ep?: PackCheck
+  /** Lúc sửa lại lần kiểm này; `at` vẫn là giờ kiểm */
+  fix?: number
+}
+
+/** Mỗi lô chỉ lấy lần ghi sau cùng (lần sửa thay lần kiểm) */
+export function latestGates(gates: DryerGate[]): DryerGate[] {
+  const m = new Map<string, DryerGate>()
+  for (const g of gates) {
+    const id = `${g.shiftIdx}|${g.key}|${g.lo}|${g.kien}`
+    const o = m.get(id)
+    if (!o || (g.fix ?? g.at) >= (o.fix ?? o.at)) m.set(id, g)
+  }
+  return [...m.values()]
 }
 
 export type BoxSlice = { box: number; banh: number }
@@ -1366,12 +1382,14 @@ export type F13Row = {
   mc3?: number
   by: string
   bad: ReturnType<typeof gateBad>
+  ep?: PackCheck
 }
 
 /** 1 dòng / lần KT thiết bị, theo giờ kiểm. */
 export function f13Rows(gates: DryerGate[], cfg: DryerConfig): F13Row[] {
-  return [...gates].sort((a, b) => a.at - b.at).map((g) => ({
+  return latestGates(gates).sort((a, b) => a.at - b.at).map((g) => ({
     at: g.at, lo: `${g.lo}-${g.kien}`, fe: g.fe, nonfe: g.nonfe, sus: g.sus, kg: g.kg, t1: g.t1, t2: g.t2,
     dryMs: g.dryMs, mc2: g.mc2, mc5: g.mc5, ...(g.mc3 == null ? {} : { mc3: g.mc3 }), by: g.by, bad: gateBad(g, cfg),
+    ...(g.ep ? { ep: g.ep } : {}),
   }))
 }

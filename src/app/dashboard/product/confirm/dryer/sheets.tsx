@@ -1,15 +1,16 @@
 "use client";
 
-import { useState } from "react";
-import { Clock, Droplets, FlaskConical, History, Hourglass, Layers, Lock, Magnet, Package, Pause, Pencil, Play, Plus, Ruler, Save, Scale, Scissors, Search, Square, Sun, Thermometer, Trash2, Waves, Zap } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ChevronRight, Clock, Droplets, FlaskConical, History, Hourglass, Layers, Lock, Magnet, Package, Pause, Pencil, Play, Plus, Ruler, Save, Scale, Scissors, Search, Square, Sun, Thermometer, Trash2, Waves, Zap } from "lucide-react";
 import { getFactoryTodayISO } from "@/lib/date-utils";
 import { canOperate, NO_ACCESS } from "@/lib/dryer/access";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
   boxLabel, canCancelShift, currentDryMs, currentPushMs, DEFAULT_PUSH_MS, canEditQc, caPhaOf, baleOf, boxBanh, boxFill, boxRoom, capOf, defaultCap, boxCheckCount, COM_VUA, defaultQc, dueKien, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
-  isStopped, kiensInBox, maxBanh, weighTol, lateStop, powerBack, reweighOff, checkStopReason,
+  isStopped, kiensInBox, latestGates, maxBanh, weighTol, lateStop, powerBack, reweighOff, checkStopReason,
   type BoxQc, type DryerGate, type DryerKien, type DryerStop, type DryerStopReason,
 } from "@/lib/dryer/pacing";
+import { caoChuan, defaultCao, PACK_MAX_TEMP, PACK_MOULD, PACK_SIZE_TOL, packBad, packMissing, recentLots, THAM_CU, THAM_CU_LO, type PackInput } from "@/lib/dryer/pack";
 import { muongName, raoRange, troughError, troughOfBox, type DryerTrough, type MuDong } from "@/lib/dryer/trough";
 import { matchesSearchQuery } from "@/lib/text-normalize";
 import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
@@ -507,11 +508,28 @@ export function TroughSheet({ data, session, now, t, latex, onClose, run, viewOn
 export function GateSheet({ data, session, t, kienId, by, onClose, run, latex }: WithSession & WithTroughs & { kienId: string; by: string }) {
   const { cfg, mode } = data;
   const k = session.kiens.find((x) => x.id === kienId);
+  /** Lô đã kiểm trong ca này ⇒ đang sửa lại lần kiểm đó */
+  const old = k && latestGates(session.gates).find((x) => x.key === k.key && x.shiftIdx === session.st.shiftIdx);
   const prev = session.gates[session.gates.length - 1];
   const dryMs = [...session.st.dry].sort((a, b) => b.from - a.from)[0].dryMs;
   const [dirty, setDirty] = useState(false);
   const [warned, setWarned] = useState(false);
-  const [g, setGate] = useState<Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at">>(() => {
+  const [tab, setTab] = useState<"tb" | "ep">(old ? "ep" : "tb");
+  const info = session.info[kienId];
+  const recent = useMemo(() => [...[...session.gates].reverse().flatMap((x) => (x.ep ? [x.ep] : [])), ...(data.packs ?? [])], [session.gates, data.packs]);
+  const [ep, setEp] = useState<PackInput>(() => {
+    if (old?.ep) return { ...old.ep, boc: info?.boc || old.ep.boc, tham: info?.tham ?? old.ep.tham };
+    const boc = info?.boc ?? "", tham = info?.tham ?? "";
+    return {
+      boc, bocLo: recentLots(recent, "boc", boc)[0] ?? "", tham, thamLo: recentLots(recent, "tham", tham)[0] ?? (tham === THAM_CU ? THAM_CU_LO : ""),
+      ...PACK_MOULD, cao: k ? defaultCao(k.key, baleOf(k, cfg)) : 0, nhiet: recent.find((x) => x.nhiet)?.nhiet ?? 0,
+    };
+  });
+  const [g, setGate] = useState<Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at" | "ep" | "fix">>(() => {
+    if (old) {
+      const { by, fe, nonfe, sus, kg, t1, t2, refT1, refT2, mc2, mc5, mc3, loai, dryMs } = old;
+      return { by, fe, nonfe, sus, kg, t1, t2, refT1, refT2, mc2, mc5, mc3, loai, dryMs };
+    }
     const refT1 = mode.t1 ?? prev?.t1 ?? 115;
     const refT2 = mode.t2 ?? prev?.t2 ?? 112;
     const base = { by, fe: true, nonfe: true, sus: true, kg: cfg.loaiBanh, t1: refT1, t2: refT2, refT1, refT2, dryMs };
@@ -526,6 +544,24 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run, latex }:
   });
   if (!k) return null;
   const setG = (f: (x: typeof g) => typeof g) => { setGate(f); setDirty(true); setWarned(false); };
+  const setP = (p: Partial<PackInput>) => { setEp((x) => ({ ...x, ...p })); setDirty(true); setWarned(false); };
+  const loaiBanh = baleOf(k, cfg);
+  const epBad = packBad(ep);
+  const missing = packMissing(ep);
+  const size = (key: "dai" | "ngang" | "cao", by1: number) => (d: 1 | -1) => setP({ [key]: r2(Math.max(1, ep[key] + d * by1)), ...(key === "cao" ? { caoNhap: true } : {}) });
+  const cm = (v: number) => String(v).replace(".", ",");
+  const lot = (kind: "boc" | "tham", field: "bocLo" | "thamLo") => {
+    const others = recentLots(recent, kind, ep[kind]).filter((x) => x !== ep[field].trim());
+    return (
+    <>
+      <Label icon={Layers}>{t(field)}</Label>
+      <div className={s.hint} style={{ margin: "0 0 6px" }}>{ep[kind] || t("noKind")}</div>
+      <input className={cx("field", !ep[field].trim() && "req")} value={ep[field]} maxLength={30} autoCapitalize="characters" autoComplete="off" placeholder={t("lotReq")}
+        aria-label={t(field)} onChange={(e) => setP({ [field]: e.target.value })} />
+      {others.length > 0 && <div className={s.pchips} style={{ marginTop: 6 }}>{others.map((x) => <button key={x} type="button" onClick={() => setP({ [field]: x })}>{x}</button>)}</div>}
+    </>
+    );
+  };
   const bad = gateBad(g, cfg);
   const step = (key: "kg" | "t1" | "t2" | "mc2" | "mc5" | "mc3", by1: number) => (d: 1 | -1) => setG((x) => ({ ...x, [key]: r2((x[key] ?? 0) + d * by1) }));
   const pair = (a: "t1" | "mc2", b: "t2" | "mc5", unit: string) => (
@@ -535,15 +571,44 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run, latex }:
   );
   return (
     <Sheet
-      title={t("gate")} sub={nameOf(k)} onClose={() => (dirty && !warned ? setWarned(true) : onClose())}
+      title={t(old ? "gateEdit" : "gate")} sub={nameOf(k)} onClose={() => (dirty && !warned ? setWarned(true) : onClose())}
       footer={(
         <>
           {warned && <div className={s.warnline}><span>{t("unsaved")}</span></div>}
-          <button type="button" className={cx("act", Object.values(bad).some(Boolean) ? "red" : "green")} onClick={() => { run({ t: "gate", kienId, gate: g }); onClose(); }}><Save size={18} />{t("save")}</button>
+          {tab === "tb"
+            ? <button type="button" className={cx("act", "green")} onClick={() => setTab("ep")}>{t("toPack")}<ChevronRight size={18} /></button>
+            : (
+              <>
+                {missing && <div className={cx("warnline", "amberline")}><span>{t(`miss_${missing}`)}</span></div>}
+                <button type="button" className={cx("act", Object.values(bad).some(Boolean) ? "red" : "green")} disabled={!!missing}
+                  onClick={() => { run({ t: "gate", kienId, gate: { ...g, ep }, ...(old ? { fix: true } : {}) }); onClose(); }}><Save size={18} />{t("save")}</button>
+              </>
+            )}
         </>
       )}
     >
-      <div className={s.group}>
+      <div className={cx("chk3", "pick3", "pick2")} style={{ marginBottom: 12 }}>
+        {([["tb", "tabTb"], ["ep", "tabEp"]] as const).map(([key, name]) => (
+          <button key={key} type="button" aria-pressed={tab === key} className={cx(tab !== key && "dim")} onClick={() => setTab(key)}><b>{t(name)}{key === "ep" && missing ? " •" : ""}</b></button>
+        ))}
+      </div>
+      {tab === "ep" && (
+        <>
+          <div className={s.group}>
+            <Row icon={Thermometer} label={t("nhietEp")} note={t("maxTemp", { n: PACK_MAX_TEMP })} bad={!!ep.nhiet && epBad.nhiet}
+              right={<Stepper value={ep.nhiet ? `${ep.nhiet}°` : "—"} bad={!!ep.nhiet && epBad.nhiet} onStep={(d) => setP({ nhiet: ep.nhiet ? Math.max(10, ep.nhiet + d) : 40 })} />} />
+            <Row icon={Ruler} label={t("cao")} note={t("caoNote", { n: caoChuan(loaiBanh) })} right={<Stepper value={cm(ep.cao)} onStep={size("cao", 0.5)} />} />
+            <Row icon={Ruler} label={t("daiNgang")} note={`${PACK_MOULD.dai} × ${PACK_MOULD.ngang} ±${PACK_SIZE_TOL} cm`} bad={epBad.dai || epBad.ngang} right={null}>
+              <div className={cx("pair", "full")}>
+                {(["dai", "ngang"] as const).map((key) => <div key={key}><span className={s.k}>{t(key)}</span><Stepper value={cm(ep[key])} bad={epBad[key]} onStep={size(key, 0.5)} /></div>)}
+              </div>
+            </Row>
+          </div>
+          {lot("boc", "bocLo")}
+          {lot("tham", "thamLo")}
+        </>
+      )}
+      <div className={s.group} style={tab === "tb" ? undefined : { display: "none" }}>
       <Row icon={Magnet} label={t("metal")} note={t("mauChuan")} bad={bad.metal} right={<Mark ok={!bad.metal} />}>
         <div className={cx("chk3", "full")}>
           {([["fe", "Fe"], ["nonfe", "Non-Fe"], ["sus", "SUS304"]] as const).map(([key, name]) => (

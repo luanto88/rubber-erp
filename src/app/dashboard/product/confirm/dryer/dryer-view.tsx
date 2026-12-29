@@ -5,7 +5,7 @@ import { ChevronDown, ChevronLeft, CircleAlert, Clock, Eye, Flame, FlaskConical,
 import { canDelete, canOperate, canStop, NO_ACCESS } from "@/lib/dryer/access";
 import type { DryerOp } from "@/lib/dryer/ops";
 import {
-  allocate, boxFill, boxLabel, canDeleteKien, editableBox, emptyBoxWarning, exitAt, exitedCount, heldKiens, kgPerTray, kienState, needsGate, pendingGates,
+  allocate, boxFill, boxLabel, canDeleteKien, editableBox, emptyBoxWarning, exitAt, exitedCount, heldKiens, kgPerTray, kienState, latestGates, needsGate, pendingGates,
   powerBack, previousShift, pushByHand, qcBad, type DryerKien, type DryerState,
 } from "@/lib/dryer/pacing";
 import { LATEX_LINE, type DryerLine } from "@/lib/dryer/config";
@@ -58,6 +58,12 @@ export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, l
   const st = session?.st ?? null;
   const cfg = data?.cfg;
   const close = useCallback(() => setPanel(null), []);
+  /** Kiện đã KT thiết bị trong ca này của cùng lô (để mở lại sửa) */
+  const gatedKien = (id: string) => {
+    const key = session?.kiens.find((k) => k.id === id)?.key;
+    const g = session && latestGates(session.gates).find((x) => x.key === key && x.shiftIdx === session.st.shiftIdx);
+    return g && session.kiens.find((k) => k.key === key && k.kien === g.kien)?.id;
+  };
 
   useEffect(() => {
     if (!toast) return;
@@ -298,6 +304,7 @@ export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, l
       )}
       {session && panel?.t === "kien" && (
         <KienSheet key={panel.id} factoryId={factoryId} line={line} id={panel.id} lang={lang} t={t} online={d.connected} load={d.loadKien} save={d.saveKien} onClose={close}
+          onGate={mayRun && !wait && gatedKien(panel.id) ? () => setPanel({ t: "gate", id: gatedKien(panel.id)! }) : undefined}
           onSaved={() => { close(); setToast({ text: t("kienSaved") }); }} />
       )}
       {session && panel?.t === "power" && <PowerSheet session={session} now={now} t={t} onClose={close} onResume={() => { close(); void act({ t: "resume" }); }} />}

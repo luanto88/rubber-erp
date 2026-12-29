@@ -22,6 +22,8 @@ const MA_TAI_LIEU: Partial<Record<ApprovalSnapshotKind, string>> = {
   dryer_f13: DRYER_DOC_CODE.F13,
   dryer_f06: DRYER_DOC_CODE.F06,
   dryer_f13_mn: DRYER_DOC_CODE.F13,
+  dryer_f07: DRYER_DOC_CODE.F07,
+  dryer_f07_mn: DRYER_DOC_CODE.F07,
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

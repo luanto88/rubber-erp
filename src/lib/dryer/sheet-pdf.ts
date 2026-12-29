@@ -8,6 +8,7 @@ import QRCode from "qrcode"
 import { FACTORY_TIME_ZONE } from "@/lib/date-utils"
 import { appAbsoluteUrl, buildSnapshotVerifyUrl, drawApprovalStampCanvas, type ApprovalStamp } from "@/lib/pdf-approval-stamp"
 import { DRYER_DOC_CODE, DRYER_SHEETS, dryerSheetPath, type DryerSheetForm, type SheetNgan } from "./sheet-doc"
+import { hangOf, f07Rows, PACK_MAX_TEMP, packBad, THAM_CU, type F07Row } from "./pack"
 import { muongName, type F06Row } from "./trough"
 import { checkCount, COM_VUA, type DryerStop, type F05Row, type F13Row } from "./pacing"
 
@@ -40,6 +41,8 @@ export type F13Model = SheetBase & {
   /** Mủ nước: chỉ đo ở máy cán số 3 */
   mc3?: [number, number]
 }
+
+export type F07Model = Pick<F13Model, keyof SheetBase | "shifts" | "mc3">
 
 const SCALE = 3
 const FONT = `"Times New Roman", Times, "NotoSansKhmer", "Khmer OS", serif`
@@ -344,8 +347,6 @@ export async function buildF05PdfBytes(m: F05Model, verifyToken?: string | null)
 }
 
 const MU = ["", "Vừa", "Mềm", "Cháo", "Cứng"]
-/** "csrcv60|07cs/26" ⇒ "CV60" */
-const hangOf = (key: string) => key.split("|")[0].toUpperCase().replace(/^[CS]VR|^CSR/, "")
 const kgOf = (r: F05Row) => r.kg ?? r.banh * 35
 
 /** Mủ nước: mẫu 16 cột, thêm phần cán mương; thùng lẫn loại bành ghi "8×35 + 10×20" */
@@ -405,6 +406,37 @@ export async function buildF06PdfBytes(m: F06Model, verifyToken?: string | null)
   ], m.shifts.map((x) => ({ band: band(x), rows: x.f05 })))
   notes(p, [`Bề dày tờ mủ đo ở máy cán số 3${m.mc3 ? `: ${m.mc3.map(bale).join("–")} mm` : ""}. Dấu " = cùng mương với dòng trên. Chữ nghiêng = trực ca nhập hoặc chỉnh, chữ đỏ = ngoài mức cho phép.`])
   return finish(p, m, "F06", url, verifyToken)
+}
+
+/** 1 dòng / lô. So với mẫu giấy: thêm dài × ngang, bỏ "Thùng chứa" (loại pallet từng kiện đã có ở F09, F11) */
+export async function buildF07PdfBytes(m: F07Model, verifyToken?: string | null): Promise<Uint8Array> {
+  await ensureKhmerFont()
+  const p = new Painter(false)
+  const form = m.mc3 ? "F07MN" : "F07"
+  const shifts = m.shifts.map((x) => ({ ...x, rows: f07Rows(x.f13) })).filter((x) => x.rows.length)
+  const url = await heading(p, m, form, "តាមដានកិច្ចការគាបថ្លឹង វេចខ្ចប់ រៀបឡាំង", "THEO DÕI CÂN ÉP, BAO GÓI")
+  infoRow(p, [["ថ្ងៃផលិត/ Ngày SX", vnDate(m.ngaySx)], ["ខ្សែសង្វាក់/ Dây chuyền", m.mc3 ? "Mủ nước" : "Mủ tạp"], ["ចំនួនឡូ/ Số lô", String(shifts.reduce((n, x) => n + x.rows.length, 0))]])
+  p.y += 2
+  const cm = (v: number) => String(v).replace(".", ",")
+  const hang = { km: "ទំនិញគ្រោងទុក", vi: "Hạng dự kiến" }
+  const banh = { km: "ដុំជ័រ", vi: "Bành mủ" }
+  const boc = { km: "ថង់ខ្ចប់", vi: "Bọc PE" }
+  const tham = { km: "ថង់ទ្រាប់", vi: "Thảm lót" }
+  table<F07Row>(p, [
+    { w: 40, km: "", vi: "CSR", group: hang, get: (r) => r.csr },
+    { w: 58, km: "ឡូលេខ", vi: "Lô số", group: hang, get: (r) => ({ t: r.lo, bold: true }) },
+    { w: 46, km: "ទម្ងន់", vi: "KL (kg)", group: banh, get: (r) => cm(r.loai) },
+    { w: 62, km: "បណ្តោយ × ទទឹង", vi: "D × N (cm)", group: banh, get: (r) => ({ t: `${cm(r.dai)} × ${cm(r.ngang)}`, color: packBad(r).dai || packBad(r).ngang ? RED : undefined }) },
+    { w: 50, km: "កម្ពស់", vi: "Cao (cm)", group: banh, get: (r) => ({ t: cm(r.cao), italic: !!r.caoNhap }) },
+    { w: 52, km: "កម្ដៅមុនគាប", vi: "Nhiệt độ", group: banh, get: (r) => ({ t: `${r.nhiet}°`, color: packBad(r).nhiet ? RED : undefined }) },
+    { w: 118, km: "ប្រភេទ", vi: "Chủng loại (mm)", group: boc, align: "left", get: (r) => r.boc || "—" },
+    { w: 72, km: "ឡូលេខ", vi: "Lô số", group: boc, get: (r) => r.bocLo },
+    { w: 50, km: "ប្រភេទ", vi: "Loại", group: tham, get: (r) => (r.tham === THAM_CU ? "C" : r.tham || "—") },
+    { w: 72, km: "ឡូលេខ", vi: "Lô số", group: tham, get: (r) => r.thamLo },
+    { w: 102, km: "កំណត់សម្គាល់", vi: "Ghi chú khác", align: "left", get: (r) => r.ghiChu ?? "" },
+  ], shifts.map((x) => ({ band: [`${shiftName(x)} · ចំនួនឡូ/ Số lô: ${x.rows.length}`], rows: x.rows })))
+  notes(p, [`Mỗi lô 1 dòng. Nhiệt độ đo trước khi ép, không quá ${PACK_MAX_TEMP}°C. Chiều cao đo sau khi ép: chữ nghiêng = trực ca nhập, chữ đứng = số điền sẵn. C = thảm cũ tận dụng. Chữ đỏ = ngoài mức yêu cầu.`])
+  return finish(p, m, form, url, verifyToken)
 }
 
 export async function buildF13PdfBytes(m: F13Model, verifyToken?: string | null): Promise<Uint8Array> {
