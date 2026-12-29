@@ -1,3 +1,4 @@
+import { tinhTrangNlLabel } from "@/lib/storage-status"
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
 import {
@@ -215,6 +216,7 @@ async function buildStorageDetailDoc(detail: StorageDetailData) {
       ["Tên ngăn", detail.ngan.ten_ngan || "—", "Mã ngăn", detail.ngan.ma_ngan || "—"],
       ["Loại nguyên liệu", detail.ngan.loai_nl || "—", "Nguồn gốc", detail.ngan.nguon_goc || "—"],
       ["Xử lý", detail.ngan.xu_ly || "—", "Chứng nhận", detail.ngan.chung_nhan || "—"],
+      ["Tình trạng NL", tinhTrangNlLabel(detail.ngan.tinh_trang_nl), "", ""],
       ["Ngày nguyên liệu", formatStorageDate(detail.ngan.ngay_bd), "Đến ngày", formatStorageDate(detail.ngan.ngay_kt)],
       ["Xé từ ngày", formatStorageDate(detail.ngan.xe_tu_ngay), "Xé đến ngày", formatStorageDate(detail.ngan.xe_den_ngay)],
       ["KL nguyên liệu tươi", formatKg(detail.ngan.tong_tuoi || 0), "KL nguyên liệu khô", formatKg(detail.ngan.tong_kho || 0)],

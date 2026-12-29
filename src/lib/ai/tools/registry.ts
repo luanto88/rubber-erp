@@ -1,4 +1,4 @@
-// Central Modular Tool Registry cho Trợ lý AI ERP Hợp nhất (33 Typed Tools / 9 Domain Modules / 17 phân hệ ERP).
+// Central Modular Tool Registry cho Trợ lý AI ERP Hợp nhất (34 Typed Tools / 9 Domain Modules / 17 phân hệ ERP).
 // GĐ 1–9: ISO & Văn bản, Bảo trì, Kho, Nguyên liệu, Thành phẩm/Kho TP/Xuất kho, Điều xe & Mua vật tư,
 //         Chất lượng/Quá trình/Định mức, Chấm công & KPI, Bản đồ lô/EUDR & Ghi chú nhanh.
 
@@ -28,6 +28,7 @@ import {
   executeProductExportTool,
   getProductExportFunctionDeclarations,
 } from "./product-export-tools"
+import { DRYER_TOOL_NAMES, executeDryerTool, getDryerFunctionDeclarations } from "./dryer-tools"
 import {
   DISPATCH_PURCHASE_TOOL_NAMES,
   executeDispatchPurchaseTool,
@@ -56,6 +57,7 @@ export function getFunctionDeclarationsForActor(ctx: AssistantActorContext): Arr
     ...getInventoryFunctionDeclarations(ctx),
     ...getRawMaterialFunctionDeclarations(ctx),
     ...getProductExportFunctionDeclarations(ctx),
+    ...getDryerFunctionDeclarations(ctx),
     ...getDispatchPurchaseFunctionDeclarations(ctx),
     ...getQualityProcessNormsFunctionDeclarations(ctx),
     ...getHrKpiFunctionDeclarations(ctx),
@@ -82,6 +84,9 @@ export async function executeAssistantTool(
   }
   if (PRODUCT_EXPORT_TOOL_NAMES.has(toolName)) {
     return executeProductExportTool(ctx, toolName, args)
+  }
+  if (DRYER_TOOL_NAMES.has(toolName)) {
+    return executeDryerTool(ctx, toolName, args)
   }
   if (DISPATCH_PURCHASE_TOOL_NAMES.has(toolName)) {
     return executeDispatchPurchaseTool(ctx, toolName, args)

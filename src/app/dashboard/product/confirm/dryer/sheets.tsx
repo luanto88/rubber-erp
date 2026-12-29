@@ -6,7 +6,7 @@ import { getFactoryTodayISO } from "@/lib/date-utils";
 import { canOperate, NO_ACCESS } from "@/lib/dryer/access";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
-  boxLabel, canCancelShift, currentDryMs, currentPushMs, DEFAULT_PUSH_MS, canEditQc, caPhaOf, capOf, defaultCap, checkCount, defaultQc, dueKien, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
+  boxLabel, canCancelShift, currentDryMs, currentPushMs, DEFAULT_PUSH_MS, canEditQc, caPhaOf, capOf, defaultCap, boxCheckCount, COM_VUA, defaultQc, dueKien, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
   isStopped, kgPerTray, kiensInBox, lateStop, powerBack, reweighOff, checkStopReason,
   type BoxQc, type DryerGate, type DryerKien, type DryerStop, type DryerStopReason,
 } from "@/lib/dryer/pacing";
@@ -318,7 +318,14 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
         <>
           <Label icon={Scissors}>{t("qcTitle")}</Label>
           <div className={s.group}>
-            <Row icon={Scissors} label={t("cut")} note={`${checkCount(n)}/${n} ${t("banh")}`} bad={!q.cut} right={(
+            <Row icon={Layers} label={t("com")} right={null}>
+              <div className={cx("chk3", "pick3", "full")}>
+                {([1, 2, 3] as const).map((v) => (
+                  <button key={v} type="button" disabled={!canQc} aria-pressed={(q.com ?? COM_VUA) === v} className={cx((q.com ?? COM_VUA) !== v && "dim")} onClick={() => edit({ com: v })}><b>{t(`com${v}`)}</b></button>
+                ))}
+              </div>
+            </Row>
+            <Row icon={Scissors} label={t("cut")} note={`${boxCheckCount(st, cfg, box, n)}/${n} ${t("banh")}`} bad={!q.cut} right={(
               <button type="button" disabled={!canQc} className={cx("pill2", !q.cut && "bad")} onClick={() => edit({ cut: !q.cut })}>{t(q.cut ? "ok" : "loi")}</button>
             )}>{!q.cut && count("cutN", t("loi"))}</Row>
             <Row icon={Scale} label={t("reweigh")} note={`${dec(cfg.loaiBanh + cfg.bocKg)} ±${dec(cfg.canDungSai)} kg`} bad={reweighOff(q.kg, cfg)} right={(

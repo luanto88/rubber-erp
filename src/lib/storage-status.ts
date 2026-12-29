@@ -4,6 +4,10 @@ export const STORAGE_STATUS_WAITING = "Chờ sản xuất"
 export const STORAGE_STATUS_IN_PRODUCTION = "Đang sản xuất"
 export const STORAGE_STATUS_PRODUCED = "Đã sản xuất"
 
+/** `ngans.tinh_trang_nl` — đánh giá cảm quan, in ở F05 */
+export const TINH_TRANG_NL: Record<string, string> = { T: "Tốt", TB: "Trung bình", D: "Dẻo" }
+export const tinhTrangNlLabel = (v?: string | null) => TINH_TRANG_NL[v || "T"] ?? "—"
+
 const LEGACY_RECEIVING_STATUS = "Đang nhận (Cần cập nhật)"
 
 export function normalizeStorageStatus(value?: string | null) {

@@ -5,7 +5,7 @@
 // scripts/check-prediction-capacity.mjs đối chiếu 2 bên.
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { getLoaiBanhConfig } from "@/lib/product-lot-config";
+import { banhToKg, getLoaiBanhConfig } from "@/lib/product-lot-config";
 import { loadGradeConfigServer } from "@/lib/product-grade-server";
 import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import {
@@ -288,7 +288,7 @@ export async function getReservedKgForPartialKien(
       });
       if (sum > 0 && sum < cfg.max_per_kien && originNganId) {
         const missingBanh = cfg.max_per_kien - sum;
-        reservedByNgan[originNganId] = (reservedByNgan[originNganId] || 0) + missingBanh * Number(lot.loai_banh);
+        reservedByNgan[originNganId] = (reservedByNgan[originNganId] || 0) + banhToKg(missingBanh, Number(lot.loai_banh));
       }
       if (sum === 0) {
         const pred = predByLotId.get(lot.id);

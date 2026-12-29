@@ -39,7 +39,7 @@ import {
 } from "@/app/dashboard/product/confirm/report-access";
 import { submitDraftsAs, type SubmitDraftBatchResult } from "@/app/dashboard/product/confirm/draft-submit";
 import { normalizeLotStatus } from "@/app/dashboard/product/shared";
-import { dayChuyenForCsr, getLoaiBanhConfig } from "@/lib/product-lot-config";
+import { banhToKg, dayChuyenForCsr, getLoaiBanhConfig } from "@/lib/product-lot-config";
 import { shiftAttendanceStatus, type ShiftAttendanceStatus } from "@/app/dashboard/product/confirm/shift-attendance";
 import { bocItemCode, type PackagingConfig } from "@/lib/product-packaging";
 import { loadPackagingConfigServer } from "@/lib/product-packaging-server";
@@ -692,7 +692,7 @@ export async function loadKienSwapContext(
   const lookup = await resolveKienForConfirm(factoryId, maLo, kien, loaiCsr);
   const eligible = evaluateSwapEligibility(lookup);
   if (!eligible.ok) return { canSwap: false, code: eligible.code, reason: eligible.reason };
-  const scannedKg = eligible.scanned ? lookup.existingBanh * Number(lookup.loaiBanh || 0) : null;
+  const scannedKg = eligible.scanned ? banhToKg(lookup.existingBanh, lookup.loaiBanh || 0) : null;
   const options = await computeSwappableNgans(factoryId, maLo, eligible.nganId, lookup.dayChuyen, scannedKg);
   return {
     canSwap: true,
@@ -773,7 +773,7 @@ export async function swapKienNgan(input: {
   if (!eligible.ok) return { success: false, error: eligible.reason };
   if (eligible.scanned) {
     try {
-      const scannedKg = lookup.existingBanh * Number(lookup.loaiBanh || 0);
+      const scannedKg = banhToKg(lookup.existingBanh, lookup.loaiBanh || 0);
       const options = await computeSwappableNgans(input.factoryId, input.maLo.trim(), eligible.nganId, lookup.dayChuyen, scannedKg);
       const target = options.find((o) => o.id === input.newNganId);
       if (!target) return { success: false, error: "Hồ này không nhận được kiện (khác dây chuyền hoặc không đang sản xuất)." };
@@ -883,7 +883,7 @@ export async function confirmKienProduction(input: ConfirmKienInput): Promise<Co
       }
     }
 
-    const soKg = Math.round(input.soBanh * input.loaiBanh * 100) / 100;
+    const soKg = banhToKg(input.soBanh, input.loaiBanh);
 
     const capKg = Number(ngan.tong_kho || 0) * 1.1;
     if (existingRealKg + soKg > capKg + 0.01) {
@@ -2427,7 +2427,7 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
     }
 
     const config = getLoaiBanhConfig(input.loaiCsr, input.loaiBanh, await loadGradeConfigServer(input.factoryId));
-    const soKg = Math.round(input.soBanh * input.loaiBanh * 100) / 100;
+    const soKg = banhToKg(input.soBanh, input.loaiBanh);
 
     // Chặn cứng vượt max_per_kien NGAY LÚC LƯU TẠM (khác 110% ngăn/hạn mức tổng thể — vẫn để RPC
     // Gửi validate cuối cùng) — tính cả bành đã gửi thật lẫn bành đang nằm trong nháp CHƯA gửi của
@@ -2873,7 +2873,7 @@ export async function updateDraftKien(input: UpdateDraftKienInput): Promise<Upda
 
     const kien = draft.kien as KienLetter;
     const config = getLoaiBanhConfig(draft.loai_csr, Number(draft.loai_banh), await loadGradeConfigServer(input.factoryId));
-    const soKg = Math.round(input.soBanh * Number(draft.loai_banh) * 100) / 100;
+    const soKg = banhToKg(input.soBanh, Number(draft.loai_banh));
 
     let updLotQ = supabase
       .from("lots")

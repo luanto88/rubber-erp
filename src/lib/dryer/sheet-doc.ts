@@ -13,6 +13,9 @@ export function parseDryerSheetId(id: string): { ngay: string; oldCa: string | n
   return m ? { ngay: m[1], oldCa: m[2] ?? null } : null
 }
 
+/** Ngăn nguồn của 1 kiện trên F05: mã đầy đủ + tình trạng nguyên liệu (T tốt, TB trung bình, D dẻo) */
+export type SheetNgan = { ma: string; tt: "T" | "TB" | "D" }
+
 /** `iso_generated_records.day_chuyen` */
 export const DRYER_SHEET_LINE = "Mủ tạp"
 

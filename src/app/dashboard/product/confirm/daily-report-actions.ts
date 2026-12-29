@@ -24,6 +24,7 @@
 //   dịch chỉ còn bọc hiện tại). Xuất kho vẫn theo bọc hiện tại của kiện. F12 không tách pallet ⇒ Sang
 //   kiện không ảnh hưởng.
 import { makeNguonResolver, type LotSuffixRow } from "@/lib/lot-source";
+import { banhToKg } from "@/lib/product-lot-config";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { applyTxToKienBoc, KIEN_KEYS, kienBocOf, type KienBoc } from "@/lib/lot-kien-boc";
 import { buildBocLedger, buildKienBocSets, shortBocLabel, type SkHistoryEvent } from "@/lib/sk-boc-ledger";
@@ -370,7 +371,7 @@ async function computeStock(factoryId: string, ngay: string, useOpening: boolean
     const totalKienBales = kienBales.reduce((sum, [, b]) => sum + b, 0);
     for (const [k, b] of kienBales) {
       // Sản lượng thật của từng kiện (kg chia theo tỷ lệ bành) — dùng cho cả nhập lẫn lượng thay bọc.
-      const kgK = totalKienBales > 0 ? (kg * b) / totalKienBales : b * banh;
+      const kgK = totalKienBales > 0 ? (kg * b) / totalKienBales : banhToKg(b, banh);
       const pk = `${tx.lot_id}|${k}`;
       const cur = kienProd.get(pk) || { bales: 0, kg: 0 };
       kienProd.set(pk, { bales: cur.bales + b, kg: cur.kg + kgK });
@@ -378,7 +379,7 @@ async function computeStock(factoryId: string, ngay: string, useOpening: boolean
     if (prod && kienBales.length > 0) {
       // Lô từng Thay bọc: mỗi kiện vào bọc LÚC SẢN XUẤT.
       for (const [k, b] of kienBales) {
-        const kgK = totalKienBales > 0 ? (kg * b) / totalKienBales : b * banh;
+        const kgK = totalKienBales > 0 ? (kg * b) / totalKienBales : banhToKg(b, banh);
         addNhap(getRow(loaiCsr, nguon, (prod[k] || boc).trim(), banh), d, kgK, b);
       }
     } else {
@@ -429,7 +430,7 @@ async function computeStock(factoryId: string, ngay: string, useOpening: boolean
     const banh = Number(lot.loai_banh) || 0;
     const real = kienProd.get(`${t.lotId}|${t.kien}`);
     const bales = real ? real.bales : t.bales;
-    const kg = real ? real.kg : t.bales * banh;
+    const kg = real ? real.kg : banhToKg(t.bales, banh);
     if (!bales && !kg) continue;
     addNhap(getRow(loaiCsr, nguon, t.from, banh), t.ngay, -kg, -bales, true);
     addNhap(getRow(loaiCsr, nguon, t.to, banh), t.ngay, kg, bales, true);
@@ -491,7 +492,7 @@ async function computeStock(factoryId: string, ngay: string, useOpening: boolean
       for (const k of KIEN_KEYS) {
         const kienBales = Number(a[`kien_${k}`]) || 0;
         if (!kienBales) continue;
-        const kg = kienBales * banh;
+        const kg = banhToKg(kienBales, banh);
         const boc = kienBocOf(kienBoc, lot.id, k, lot.boc);
         const row = getRow((lot.loai_csr || "").trim() || "—", resolveNguon(lot.suffix), boc, banh);
         if (countsForTon(d)) row.tonKg -= kg;

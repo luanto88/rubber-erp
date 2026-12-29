@@ -11,7 +11,7 @@ import { loadAdjustmentDocumentIds } from "@/lib/inventory-adjustment"
 import { legacyExportsNotInReal, loadLegacyMovements } from "@/lib/inventory-legacy"
 import { loadDispatchEntriesWithResolvedRows, toISODate } from "@/lib/dispatch-entry-rows"
 import { makeNguonResolver, type LotSuffixRow } from "@/lib/lot-source"
-import { dayChuyenForCsr } from "@/lib/product-lot-config"
+import { banhToKg, dayChuyenForCsr } from "@/lib/product-lot-config"
 import { loadGradeConfigWith } from "@/lib/product-grade"
 import {
   computeReconciliation,
@@ -1437,7 +1437,7 @@ async function loadNormsReconcileServer(
         dayChuyen: dayChuyenForCsr(csr, grade),
         csr,
         nguon: nguonOf(l.suffix),
-        kg: x.bales * (Number(l.loai_banh) || 0),
+        kg: banhToKg(x.bales, Number(l.loai_banh) || 0),
       })
     }
   }

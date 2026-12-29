@@ -23,6 +23,7 @@ import { loadPackagingConfigServer } from "@/lib/product-packaging-server"
 import { componentGroupCode, isPalletComponentCode, itemComponentMap } from "@/lib/pallet-components"
 import { loadPalletComponentsServer } from "@/lib/pallet-components-server"
 import { parseNapMap } from "@/lib/pallet-nap"
+import { banhToKg } from "@/lib/product-lot-config"
 
 export type PalletFlowCounts = {
   dangLuu: number
@@ -293,7 +294,7 @@ export async function loadPalletFlow(
       if (!exit) {
         activeKienCount += 1
         const remainBanh = Math.max(0, prod - (assigned.get(key) || 0))
-        activeKg += remainBanh * (lotBanh.get(lotId) || 35)
+        activeKg += banhToKg(remainBanh, lotBanh.get(lotId) || 35)
         if (unknown) unknownKien += 1
         for (const c of comps) bump(c, "dangLuu")
       }

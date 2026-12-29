@@ -24,7 +24,7 @@ import {
 import { loadPackagingConfig } from "@/lib/product-packaging-client";
 import { gradeAllCsr, resolveFactoryPrefix, type GradeConfig } from "@/lib/product-grade";
 import { loadGradeConfig } from "@/lib/product-grade-client";
-import { getLoaiBanhOptions as getLoaiBanhOptionsFromConfig } from "@/lib/product-lot-config";
+import { banhToTan, getLoaiBanhOptions as getLoaiBanhOptionsFromConfig } from "@/lib/product-lot-config";
 import { dayChuyenForCsr } from "@/lib/product-lot-config";
 import {
   applyTxToKienPallet,
@@ -1285,7 +1285,7 @@ export default function ExportPage() {
     0,
   );
 
-  const totalTan = (totalBanh * Number(form.loai_banh)) / 1000;
+  const totalTan = banhToTan(totalBanh, Number(form.loai_banh));
 
   const vehicleStats = useMemo(
     () =>
@@ -1296,7 +1296,7 @@ export default function ExportPage() {
           0,
         );
         const lo = new Set(assigns.map((a) => a.lot_id)).size;
-        const tan = (banh * Number(form.loai_banh)) / 1000;
+        const tan = banhToTan(banh, Number(form.loai_banh));
         return { banh, lo, tan };
       }),
     [form.vehicles, form.assignments, form.loai_banh],
@@ -2897,7 +2897,7 @@ export default function ExportPage() {
                             (s, a) => s + (a.kien_a || 0) + (a.kien_b || 0) + (a.kien_c || 0) + (a.kien_d || 0),
                             0,
                           );
-                          const totalTan = (totalBanh * (order.loai_banh || 0)) / 1000;
+                          const totalTan = banhToTan(totalBanh, order.loai_banh || 0);
                           const imgs = [
                             ...(v.image_urls ?? []),
                             ...(!v.image_urls?.length

@@ -58,7 +58,8 @@ const power = (t: number | null) => (t == null ? 0.8 : Math.max(0.35, Math.min(1
 
 type Geo = {
   W: number; H: number; N: number; u: number; su: number; x0: number; X: (b: number) => number;
-  top: number; bot: number; ch: number; cy: number; peak: number; low: number; shaft: number; fan: Map<Hood, number>;
+  /** Dòng "Cửa ra", dải tên lô, chữ kiện: khoảng cách dưới đáy lò */
+  top: number; bot: number; lotY: number; ch: number; cy: number; peak: number; low: number; shaft: number; fan: Map<Hood, number>;
   stack: { x: number; y: number; from: number };
 };
 
@@ -106,9 +107,11 @@ function drawFrame(W: number, H: number, N: number): { geo: Geo; html: string } 
   const x0 = u * 1.35;
   const su = (u * N) / SPAN;
   const X = (b: number) => x0 + b * su;
-  const top = H * 0.48;
-  const bh = Math.min(H * 0.34, 270);
+  const short = H < 420; // điện thoại nằm ngang: dồn lại cho dải tên lô không bị cắt đáy
+  const top = H * (short ? 0.45 : 0.48);
+  const bh = Math.min(H * (short ? 0.31 : 0.34), 270);
   const bot = top + bh;
+  const lotY = bot + (short ? 19 : 30);
   const ch = Math.min(bh * 0.36, u * 1.15);
   const cy = top + bh * 0.37;
   const peak = Math.max(58, top - H * 0.33);
@@ -122,7 +125,7 @@ function drawFrame(W: number, H: number, N: number): { geo: Geo; html: string } 
 
   const hood = (g: Hood) => `<path d="M${X(g.hood0)} ${top}V${low}L${X(g.peak)} ${peak}H${X(g.wall)}V${top}z" fill="url(#dl-hood)" stroke="#64748b" stroke-width="1.5"/>`;
   // Quạt chính nằm trong buồng, motor ngoài vách buồng, dây đai xuyên vách
-  const room = (g: Hood, name: string) => `${beltFan(X(fan.get(g)!), X(g.wall) + g.side * 0.62 * su, ringR, skid, roof, "main")}<text class="lbl t" x="${X(fan.get(g)!)}" y="${peak - 10}" text-anchor="middle">${name}</text>`;
+  const room = (g: Hood, name: string) => `${beltFan(X(fan.get(g)!), X(g.wall) + g.side * 0.62 * su, ringR, skid, roof, "main")}<text class="lbl t" x="${X(fan.get(g)!)}" y="${Math.min(peak - 10, roof - skid * 0.55 - 2 * ringR - 6)}" text-anchor="middle">${name}</text>`;
   const sR = 0.37 * su;
   const sSkid = Math.max(2.5, su * 0.05);
   const cool = (cx: number, mx: number) => beltFan(X(cx), X(mx), sR, sSkid, roof, "cool");
@@ -143,7 +146,7 @@ function drawFrame(W: number, H: number, N: number): { geo: Geo; html: string } 
   const right = x0 + N * u;
   const w = u * 0.88;
   const wr = Math.min(6, u * 0.14);
-  const car = `<g class="car"><rect y="-20" width="${u}" height="${ch + 40}" fill="transparent"/><text class="tag" x="${u / 2}" y="-6"></text>
+  const car = `<g class="car"><rect y="-20" width="${u}" height="${ch + 40}" fill="transparent"/><text class="tag" x="${u / 2}" y="-6"${short ? ` style="font-size:${Math.min(12, u * 0.5)}px"` : ""}></text>
     <path class="bin" d="M${(u - w) / 2} 0V${ch - 5}q0 5 5 5h${w - 10}q5 0 5 -5V0"/><rect class="rub" x="${(u - w) / 2 + 2.5}" y="${ch * 0.3}" width="${w - 5}" height="${ch * 0.7 - 3}" rx="2"/><path class="mid" d="M${u / 2} 3V${ch}"/><circle class="smp" cx="${u / 2}" cy="${ch * 0.16}" r="4"/>
     <circle class="wh" cx="${u * 0.27}" cy="${ch + 8}" r="${wr}"/><circle class="wh" cx="${u * 0.73}" cy="${ch + 8}" r="${wr}"/></g>`;
 
@@ -161,16 +164,16 @@ function drawFrame(W: number, H: number, N: number): { geo: Geo; html: string } 
     <g class="cars">${car.repeat(N + 4)}</g>
     <text class="lbl d" x="${X(2.6)}" y="${up(1.03) - 12}" text-anchor="middle">Quạt nguội + hồi lưu</text>
     <text class="lbl d" x="${X(e.in1) - 4}" y="${up(1.03) - 12}" text-anchor="end">Quạt thải</text>
-    <text class="lbl" x="${x0 + 2}" y="${bot + 20}">◄ Cửa ra</text><text class="lbl" x="${right - 2}" y="${bot + 20}" text-anchor="end">Cửa vào ◄</text>
+    <text class="lbl" x="${x0 + 2}" y="${bot + (short ? 14 : 20)}">◄ Cửa ra</text><text class="lbl" x="${right - 2}" y="${bot + (short ? 14 : 20)}" text-anchor="end">Cửa vào ◄</text>
     <g class="lots"></g>`;
-  return { html, geo: { W, H, N, u, su, x0, X, top, bot, ch, cy, peak, low, shaft: roof - skid * 0.55 - ringR, fan, stack } };
+  return { html, geo: { W, H, N, u, su, x0, X, top, bot, lotY, ch, cy, peak, low, shaft: roof - skid * 0.55 - ringR, fan, stack } };
 }
 
 /** Dải tên lô dưới lò: in 1 lần cho cả đoạn thùng cùng lô */
 function lotsHtml(g: Geo, segments: LotSegment[], pos: number): string {
   const right = g.x0 + g.N * g.u;
   const px = (b: number) => g.x0 + (b - pos) * g.u;
-  const y = g.bot + 30;
+  const y = g.lotY;
   const colors = new Map<string, string>();
   return segments.map((s) => {
     if (s.kind === "kien" && !colors.has(s.key)) colors.set(s.key, colors.size % 2 ? "#334863" : "#24507a");
@@ -186,7 +189,7 @@ function lotsHtml(g: Geo, segments: LotSegment[], pos: number): string {
     const kiens = s.kiens.map((k) => {
       const ka = Math.max(px(k.from), a);
       const kz = Math.min(px(k.to), z);
-      return kz - ka > 14 ? `<text class="k" x="${(ka + kz) / 2}" y="${y + 36}">${esc(k.kien)}</text>` : "";
+      return kz - ka > 14 ? `<text class="k" x="${(ka + kz) / 2}" y="${y + (g.H < 420 ? 32 : 36)}">${esc(k.kien)}</text>` : "";
     }).join("");
     return `<g class="lot"><rect x="${a + 1}" y="${y}" width="${z - a - 2}" height="21" rx="4" ${box}/>${text ? `<text x="${(a + z) / 2}" y="${y + 15}"${color}>${esc(text)}</text>` : ""}${kiens}</g>`;
   }).join("");
@@ -380,6 +383,7 @@ export function createScene(stage: HTMLElement, svg: SVGSVGElement, canvas: HTML
     return box > 0 ? box : null;
   };
   const move = (e: PointerEvent) => {
+    if (e.pointerType === "touch") return; // chạm là mở bảng chi tiết, không cần chú thích
     const box = boxAt(e);
     if (!box || !geo) return on.onHover(null);
     on.onHover({ box, x: geo.x0 + (box - 0.5 - model.pos()) * geo.u, y: geo.cy - 26 });

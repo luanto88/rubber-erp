@@ -10,6 +10,7 @@
 import { supabase } from "@/lib/supabase"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { makeNguonResolver, type LotSuffixRow } from "@/lib/lot-source"
+import { banhToKg } from "@/lib/product-lot-config"
 import { consumptionBetween, sortReadings } from "./meters"
 import type { ReconcileBundle, ReconcileFilters } from "./reconcile-loader"
 import { NL_MATERIALS, nguonCodeFromLabel, type NormScope } from "./types"
@@ -162,7 +163,7 @@ export async function buildReportSnapshot(
       missingBales += bales
       continue
     }
-    addTp(expMap, csr, tpKey(resolveNguon(lot.suffix)), bales * (Number(lot.loai_banh) || 0))
+    addTp(expMap, csr, tpKey(resolveNguon(lot.suffix)), banhToKg(bales, Number(lot.loai_banh) || 0))
   }
   const tpExportWarnings = missingBales ? [`${missingBales} bành trong đơn xuất trỏ tới lô không còn tồn tại — không tính vào mục 3.`] : []
 

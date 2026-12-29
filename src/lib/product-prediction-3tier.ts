@@ -1,6 +1,8 @@
 // Logic thuần cho Dự đoán số lô 3 tầng (Số lô · Số kiện · Số bành) cho dây chuyền Mủ nước.
 // File THUẦN (không import supabase/server) — dùng chung cho UI, server actions và unit test.
 
+import { banhToKg, effectiveBaleKg } from "@/lib/product-grade"
+
 export type KienLetterLower = "a" | "b" | "c" | "d"
 export type KienLetterUpper = "A" | "B" | "C" | "D"
 
@@ -60,9 +62,10 @@ export type ThreeTierBreakdown = {
  */
 export function computeLatex3TierBreakdown(input: ThreeTierBreakdownInput): ThreeTierBreakdown {
   const avail = Math.max(0, Number(input.availableKg) || 0)
-  const banhKg = Math.max(0.01, Number(input.loaiBanh) || 35)
+  const rawLoaiBanh = Number(input.loaiBanh) || 35
+  const banhKg = Math.max(0.01, effectiveBaleKg(rawLoaiBanh))
   const maxPerKien = Math.max(1, Math.round(Number(input.maxPerKien) || 36))
-  const kienW = input.kienWeightKg && input.kienWeightKg > 0 ? input.kienWeightKg : r2(banhKg * maxPerKien)
+  const kienW = input.kienWeightKg && input.kienWeightKg > 0 ? input.kienWeightKg : banhToKg(maxPerKien, rawLoaiBanh)
   const lotW = r2(kienW * 4)
   const eps = 1e-6
 
@@ -86,7 +89,7 @@ export function computeLatex3TierBreakdown(input: ThreeTierBreakdownInput): Thre
       ? maxTrailingBanh
       : Math.min(Math.max(Math.floor(input.requestedBanh), 0), maxTrailingBanh)
 
-  const allocatedKg = r2(fullLots * lotW + trailingKien * kienW + trailingBanh * banhKg)
+  const allocatedKg = r2(fullLots * lotW + trailingKien * kienW + banhToKg(trailingBanh, rawLoaiBanh))
   const remainingKg = Math.max(0, r2(avail - allocatedKg))
 
   return {
@@ -170,7 +173,7 @@ export function computeCarryContinuationKg(
     if (!s.isPartial && s.remainingBanh >= maxPerKien) {
       total += kienWeightKg
     } else {
-      total += r2(s.remainingBanh * loaiBanh)
+      total += banhToKg(s.remainingBanh, loaiBanh)
     }
   }
   return r2(total)
@@ -266,7 +269,7 @@ export function pickActiveTankForKienScan(params: {
   kienRemainingBanh: number
 }): { tankId: string | null; needsManualNextTank: boolean } {
   const allocs = Array.isArray(params.kienAllocations) ? params.kienAllocations : []
-  const banhKg = Math.max(0.01, Number(params.loaiBanh) || 35)
+  const banhKg = Math.max(0.01, effectiveBaleKg(Number(params.loaiBanh) || 35))
   if (allocs.length === 0) {
     return { tankId: params.fallbackNganId, needsManualNextTank: false }
   }
@@ -312,7 +315,7 @@ export function computeLatexTankScanConstraint(input: LatexTankScanConstraintInp
   const isLatex = isLatexDayChuyen(input.dayChuyen)
   const kienRem = Math.max(0, Math.floor(Number(input.kienRemainingBanh) || 0))
   const maxPerKien = Math.max(1, Math.floor(Number(input.maxPerKien) || 36))
-  const banhKg = Math.max(0.01, Number(input.loaiBanh) || 35)
+  const banhKg = Math.max(0.01, effectiveBaleKg(Number(input.loaiBanh) || 35))
 
   if (!isLatex) {
     return {

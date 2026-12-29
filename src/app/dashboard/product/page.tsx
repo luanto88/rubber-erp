@@ -48,6 +48,7 @@ import { loadIsPlantDirector } from "@/app/dashboard/product/confirm/actions";
 import { NapKienPicker } from "@/app/dashboard/product/_components/nap-kien-picker";
 import { useNapLimitConfirm } from "@/app/dashboard/product/_components/nap-limit-banner";
 import {
+  banhToKg,
   dayChuyenForCsr,
   getBocsForLoaiCSR as getBocsForLoaiCSRFromConfig,
   getLoaiBanhConfig as getLoaiBanhConfigFromConfig,
@@ -739,7 +740,7 @@ function calcDraftTotals(
   return {
     ...draft,
     tong_banh: tb,
-    tong_kg: Math.round(tb * loai_banh * 100) / 100,
+    tong_kg: banhToKg(tb, loai_banh),
     trang_thai: autoTrangThai(tb, lo_tron, draft.trang_thai),
   };
 }
@@ -1005,7 +1006,7 @@ function generateLotDrafts(
         locked_d: true,
         is_continuation: false,
         tong_banh: tb,
-        tong_kg: Math.round(tb * loai_banh * 100) / 100,
+        tong_kg: banhToKg(tb, loai_banh),
         trang_thai: "Ho\u00e0n th\u00e0nh",
       });
       continue;
@@ -1206,7 +1207,7 @@ function createSkBreakdown(a: number, b: number, c: number, d: number, loaiBanh:
     c,
     d,
     tong_banh: tongBanh,
-    tong_kg: Math.round(tongBanh * loaiBanh * 100) / 100,
+    tong_kg: banhToKg(tongBanh, loaiBanh),
   };
 }
 
@@ -2222,8 +2223,7 @@ export default function ProductPage() {
       );
     }, 0);
     const projectedKg =
-      totalKgWithoutTarget +
-      Math.round(editForm.tong_banh * editForm.loai_banh * 100) / 100;
+      totalKgWithoutTarget + banhToKg(editForm.tong_banh, editForm.loai_banh);
     const projectedPct =
       ngan.tong_kho > 0 ? (projectedKg / Number(ngan.tong_kho || 0)) * 100 : 0;
     return {
@@ -2278,7 +2278,7 @@ export default function ProductPage() {
     caSections.forEach((cs) => {
       cs.blocks.forEach((block) => {
         block.lots.forEach((lot) => {
-          total += getLotDraftAddedBanh(lot) * block.loai_banh;
+          total += banhToKg(getLotDraftAddedBanh(lot), block.loai_banh);
         });
       });
     });
@@ -2290,7 +2290,7 @@ export default function ProductPage() {
       cs.blocks.forEach((block) => {
         map[block.id] = Math.round(
           block.lots.reduce(
-            (sum, lot) => sum + getLotDraftAddedBanh(lot) * block.loai_banh,
+            (sum, lot) => sum + banhToKg(getLotDraftAddedBanh(lot), block.loai_banh),
             0,
           ) * 100,
         ) / 100;
@@ -3460,7 +3460,7 @@ export default function ProductPage() {
             const added_banh = deltaA + deltaB + deltaC + deltaD;
 
             if (added_banh <= 0) continue;
-            const addedKg = Math.round(added_banh * block.loai_banh * 100) / 100;
+            const addedKg = banhToKg(added_banh, block.loai_banh);
 
             const ma_lo = buildMaLo(draft.num, session.suffix, year);
             const duplicateLot = lots.find((lot) => lot.ma_lo === ma_lo);
@@ -3862,7 +3862,7 @@ export default function ProductPage() {
       const tb = next.kien_a + next.kien_b + next.kien_c + next.kien_d;
       const projectedBanh = tb + getEditContextOtherTotals(editContext).other_banh;
       next.tong_banh = tb;
-      next.tong_kg = Math.round(tb * next.loai_banh * 100) / 100;
+      next.tong_kg = banhToKg(tb, next.loai_banh);
       next.trang_thai = autoTrangThai(projectedBanh, cfg.lo_tron, next.trang_thai);
 
       if (
@@ -4350,7 +4350,7 @@ export default function ProductPage() {
           block.lots.forEach((lot) => {
             const addedBanh = getLotDraftAddedBanh(lot);
             acc.banh += addedBanh;
-            acc.kg += addedBanh * block.loai_banh;
+            acc.kg += banhToKg(addedBanh, block.loai_banh);
           });
           return acc;
         },
@@ -4661,14 +4661,14 @@ export default function ProductPage() {
                     (sum, lot) => sum + getLotDraftAddedBanh(lot),
                     0,
                   );
-                  const blockKg = Math.round(blockBanh * block.loai_banh * 100) / 100;
+                  const blockKg = banhToKg(blockBanh, block.loai_banh);
                   const banhOpts = getLoaiBanhOptions(block.loai_csr);
                   const bocOpts = mergeWithLegacy(getBocsForLoaiCSR(session.day_chuyen, block.loai_csr), block.boc);
                   const firstLot = block.lots[0];
                   const lastLot = block.lots.at(-1);
                   const middleLots = block.lots.filter((lot) => lot.role === "giua");
                   const middleCount = middleLots.length;
-                  const middleKg = Math.round(middleCount * cfg.lo_tron * block.loai_banh * 100) / 100;
+                  const middleKg = banhToKg(middleCount * cfg.lo_tron, block.loai_banh);
                   const blockConflict = createRangeConflictByBlockId.get(block.id);
                   const previousBlock = getPreviousBlock(caSections, caIdx, blockIdx);
                   const suggestedBlockNganId =
@@ -4975,7 +4975,7 @@ export default function ProductPage() {
                                         {cfg.max_per_kien}
                                       </div>
                                       <div className="mt-1 text-[11px] font-bold text-emerald-600">
-                                        {fmtKg(cfg.max_per_kien * block.loai_banh)}
+                                        {fmtKg(banhToKg(cfg.max_per_kien, block.loai_banh))}
                                       </div>
                                     </div>
                                   ))}
@@ -5077,7 +5077,7 @@ export default function ProductPage() {
                                       {lot.is_continuation && (
                                         <div className={`mt-2 rounded-xl border px-2 py-1.5 text-left text-[11px] font-bold ${tone.warning}`}>
                                           <div>Ca trước đã làm {prevValue} bành</div>
-                                          <div>{fmtKg(prevValue * block.loai_banh)}</div>
+                                          <div>{fmtKg(banhToKg(prevValue, block.loai_banh))}</div>
                                         </div>
                                       )}
                                       <div className={`mt-1 text-[11px] font-bold ${tone.meta}`}>
@@ -5085,7 +5085,7 @@ export default function ProductPage() {
                                           ? locked
                                             ? "Đã đủ từ ca trước · khóa"
                                             : `Ca này thêm ${shownValue} bành`
-                                          : fmtKg(rawValue * block.loai_banh)}
+                                          : fmtKg(banhToKg(rawValue, block.loai_banh))}
                                       </div>
                                     </div>
                                   );
@@ -5276,9 +5276,9 @@ export default function ProductPage() {
                 disabled={syncing}
                 title="Đồng bộ trạng thái lô — tính lại trạng thái tất cả lô từ đơn xuất thực tế trong DB"
                 aria-label="Đồng bộ trạng thái lô"
-                className="flex items-center justify-center w-10 h-10 shrink-0 border border-white/40 bg-white/15 text-white rounded-xl disabled:opacity-50 transition-all hover:bg-white/25"
+                className="flex h-10 shrink-0 items-center justify-center gap-1.5 border border-white/40 bg-white/15 px-3 text-sm font-bold text-white rounded-xl disabled:opacity-50 transition-all hover:bg-white/25 lg:w-10 lg:px-0"
               >
-                <RefreshCw size={16} className={syncing ? "animate-spin" : ""} />
+                <RefreshCw size={16} className={syncing ? "animate-spin" : ""} /> <span className="lg:hidden">Đồng bộ</span>
               </button>
             )}
             {hasPermission(currentUser, "product.predict_view") && (
@@ -5292,7 +5292,7 @@ export default function ProductPage() {
             {filterDC === DAY_CHUYEN_TAP && (
               <Link
                 href="/dashboard/product/dryer"
-                className="hidden lg:flex items-center gap-1.5 px-3 py-2 border border-white/40 bg-white/15 text-white text-sm font-bold rounded-xl shadow-sm transition-all btn-press whitespace-nowrap hover:bg-white/25"
+                className="flex items-center gap-1.5 px-3 py-2 border border-white/40 bg-white/15 text-white text-sm font-bold rounded-xl shadow-sm transition-all btn-press whitespace-nowrap hover:bg-white/25"
               >
                 <Flame size={15} /> Lò sấy
               </Link>

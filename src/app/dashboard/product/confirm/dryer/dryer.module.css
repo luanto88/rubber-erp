@@ -166,6 +166,7 @@
   .chk3 button { height:50px; border-radius:12px; border:1.5px solid #bbf7d0; background:#f0fdf4; color:#15803d;
     display:flex; flex-direction:column; align-items:center; justify-content:center; line-height:1.15; min-width:0; }
   .chk3 button b { font-size:14px; font-weight:600; white-space:nowrap; } .chk3 button small { font-size:11px; color:#64748b; font-weight:600; }
+  .chk3.pick3 button { height:42px; } .chk3 button.dim { background:#fff; border-color:var(--line); color:var(--mute); }
   .chk3 button.bad { border-color:var(--red); background:var(--red); color:#fff; } .chk3 button.bad small { color:#fee2e2; }
   .pill2 { height:34px; padding:0 14px; border-radius:999px; border:1.5px solid #bbf7d0; background:#f0fdf4; color:#15803d; font-weight:600; font-size:14px; }
   .pill2.bad { border-color:var(--red); background:var(--red); color:#fff; }

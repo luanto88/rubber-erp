@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import { banhToKg } from "@/lib/product-lot-config"
 import {
   AreaChart,
   Area,
@@ -308,7 +309,7 @@ export function ExportStatsTab({
     for (const o of filtered) {
       const banh = Number(o.tong_banh || 0)
       const loaiBanh = Number(o.loai_banh || 35)
-      const kg = banh * loaiBanh
+      const kg = banhToKg(banh, loaiBanh)
       const veh = Array.isArray(o.vehicles) ? o.vehicles.length : 0
       const eudr = o.is_eudr === true
       const approved = isApprovedOrder(o)

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getFreshAuthSession } from "@/lib/auth";
-import { loadDryerLive, type DryerLive } from "@/app/dashboard/product/dryer/live-actions";
+import { loadDryerLive } from "@/app/dashboard/product/dryer/live-actions";
+import type { DryerLive } from "@/lib/dryer/live-server";
 
 const POLL_MS = 10_000;
 /** Quá bấy lâu không có số liệu mới thì báo trên màn hình */

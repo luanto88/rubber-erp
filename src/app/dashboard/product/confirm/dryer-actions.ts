@@ -3,6 +3,7 @@
 // Màn Lò sấy (Mủ tạp) — đọc phiên lò, chạy engine src/lib/dryer/*, ghi bằng RPC dryer_commit (migration 20261280).
 // Không tin client: thao tác gửi lên chỉ là "ý định" (DryerOp), máy chủ tự tính lại trên dữ liệu mới nhất.
 
+import { ovenBrief, type OvenBrief } from "@/lib/dryer/live";
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
@@ -626,17 +627,25 @@ export async function sendLooseDraft(token: string | null, factoryId: string, id
   });
 }
 
-/** Hub: lò có đang chạy không, ca nào; `staffLine` = dây chuyền mặc định trong hồ sơ Nhân sự. */
+/** Hub: lò có đang chạy không, ca nào, đang có kiện nào; `staffLine` = dây chuyền mặc định trong hồ sơ Nhân sự. */
 export async function loadDryerBrief(
   token: string | null, factoryId: string,
-): Promise<{ running: { ca: string; ngaySx: string; waiting: boolean } | null; latexOnly: boolean; staffLine: string | null }> {
+): Promise<{ running: OvenBrief | null; latexOnly: boolean; staffLine: string | null }> {
   const uid = await assertProductAccess(token, factoryId, PRODUCT_CREATE_PERMISSIONS, "xem lò sấy");
   const db = getSupabaseAdmin();
-  const [r, staff] = await Promise.all([
-    db.from("dryer_sessions").select("state, ngay_sx").eq("factory_id", factoryId).eq("day_chuyen", DAY_CHUYEN).eq("trang_thai", "dang_chay").maybeSingle(),
+  const [r, cfgR, staff] = await Promise.all([
+    db.from("dryer_sessions").select("id, state, ngay_sx").eq("factory_id", factoryId).eq("day_chuyen", DAY_CHUYEN).eq("trang_thai", "dang_chay").maybeSingle(),
+    db.from("dryer_line_configs").select("*").eq("factory_id", factoryId).eq("day_chuyen", DAY_CHUYEN).maybeSingle(),
     db.from("maintenance_staff").select("day_chuyen_mac_dinh").eq("factory_id", factoryId).eq("profile_id", uid).eq("active", true).limit(1),
   ]);
-  const s = check(r) as { state: DryerState; ngay_sx: string } | null;
+  const s = check(r) as { id: string; state: DryerState; ngay_sx: string } | null;
   const staffLine = (staff.data?.[0]?.day_chuyen_mac_dinh as string | null | undefined) ?? null;
-  return { running: s ? { ca: s.state.ca, ngaySx: s.ngay_sx, waiting: !!s.state.wait } : null, latexOnly: staffLine === "Mủ nước", staffLine };
+  let running: OvenBrief | null = null;
+  if (s) {
+    const cfg = toDryerConfig(check(cfgR) as Row | null);
+    const keepFrom = Math.min(s.state.shiftIdx, ...s.state.closed.map((x) => x.shiftIdx));
+    const rows = check(await db.from("dryer_kiens").select("*").eq("session_id", s.id).gte("shift_idx", keepFrom).order("thu_tu").limit(1000)) as Row[];
+    running = ovenBrief({ ngaySx: s.ngay_sx, ...ovenKiens(s.state, rows, cfg) }, cfg);
+  }
+  return { running, latexOnly: staffLine === "Mủ nước", staffLine };
 }

@@ -15,6 +15,8 @@ import {
   GRADE_DAY_CHUYEN,
   GRADE_SELECT,
   KIEN_PER_LOT,
+  banhToKg,
+  isBanh3333,
   normCsr,
   parseGradeRows,
   resolveFactoryPrefix,
@@ -294,7 +296,7 @@ export function ProductGradeTab({ factoryId, canManage }: { factoryId: string | 
                     <td className="text-right">{fmtBanh(r.loai_banh)}</td>
                     <td className="text-right">{r.max_per_kien}</td>
                     <td className="text-right font-semibold">{KIEN_PER_LOT * r.max_per_kien}</td>
-                    <td className="text-right text-slate-500">{fmtBanh(roundBanh(r.max_per_kien * r.loai_banh))}</td>
+                    <td className="text-right text-slate-500">{fmtBanh(banhToKg(r.max_per_kien, r.loai_banh))}</td>
                     <td className="text-right">
                       {used > 0 ? (
                         <span className="inline-flex items-center gap-1 text-slate-600">
@@ -403,6 +405,11 @@ export function ProductGradeTab({ factoryId, canManage }: { factoryId: string | 
                   onChange={(e) => setForm({ ...form, loai_banh: e.target.value })}
                   className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-emerald-500 disabled:bg-slate-100"
                 />
+                {isBanh3333(Number(form.loai_banh)) ? (
+                  <p className="mt-1 text-[11px] font-semibold text-emerald-700">
+                    Quy ước 100/3 kg/bành (3 bành = 100 kg).
+                  </p>
+                ) : null}
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-bold text-slate-600">Bành/kiện *</label>

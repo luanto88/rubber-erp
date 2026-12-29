@@ -4,7 +4,7 @@
 // KHÔNG import gì chạy server (supabase-admin, fs...) — file này bị bundle cho trình duyệt.
 
 import type { KienLetter } from "@/lib/product-label";
-import { dayChuyenForCsr, getLoaiBanhConfig } from "@/lib/product-lot-config";
+import { banhToKg, dayChuyenForCsr, getLoaiBanhConfig } from "@/lib/product-lot-config";
 import type { GradeConfig } from "@/lib/product-grade";
 import { resolveAutoOriginCode, type LotSuffixRow } from "@/lib/lot-source";
 import {
@@ -207,7 +207,7 @@ export function notFoundLookup(maLo: string, kien: KienLetter): ConfirmKienLooku
 }
 
 function kienWeight(config: { max_per_kien: number; loai_banh: number }) {
-  return Math.round(config.max_per_kien * config.loai_banh * 100) / 100;
+  return banhToKg(config.max_per_kien, config.loai_banh);
 }
 
 export function computeKienLookup(

@@ -6,6 +6,7 @@ import type { FeatureCollection, Geometry, MultiPolygon, Polygon } from "geojson
 import { sanitizeOrderCodeForFile } from "@/lib/eudr-filename"
 import { serializeEudrGeoJson, EUDR_EXPORT_BLOCK_ENABLED } from "@/lib/eudr-export-gate"
 import type { PlotCleanEntry } from "@/lib/eudr-feature-collection"
+import { banhToTan } from "@/lib/product-lot-config"
 
 const PDF_FONT_FILE = "NotoSans-Regular.ttf"
 const PDF_FONT_NAME = "NotoSans"
@@ -232,7 +233,7 @@ function buildDDSHeader(
   })
   y = (pdf.lastAutoTable?.finalY ?? y) + 4
 
-  const quantityTon = ((order.tong_banh * (order.loai_banh || 35)) / 1000).toFixed(3)
+  const quantityTon = banhToTan(order.tong_banh, order.loai_banh || 35).toFixed(3)
   autoTable(doc, {
     startY: y,
     head: [["Date", "Contract No.", "Invoice No.", "Delivery Notice", "Product", "Quantity (tons)"]],
@@ -459,7 +460,7 @@ export async function generateDDS2(
     const lot = lotDetails.find((item) => item.id === assignment.lot_id)
     const banh = assignment.kien_a + assignment.kien_b + assignment.kien_c + assignment.kien_d
     const loaiBanh = lot?.loai_banh ?? order.loai_banh ?? 35
-    const weightTon = ((banh * loaiBanh) / 1000).toFixed(4)
+    const weightTon = banhToTan(banh, loaiBanh).toFixed(4)
 
     return [
       String(index + 1),

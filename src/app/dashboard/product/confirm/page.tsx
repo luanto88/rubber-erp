@@ -50,11 +50,12 @@ import {
   type SessionUser,
 } from "@/lib/auth";
 import { logoutWithConfirmQueueCheck } from "@/lib/confirm-logout";
-import { getFactoryProductionDayISO, getTodayISODate } from "@/lib/date-utils";
+import { FACTORY_TIME_ZONE, getFactoryProductionDayISO, getTodayISODate } from "@/lib/date-utils";
 import { getBocsForLoaiCSR, getLoaiBanhConfig, getLoaiBanhOptions, getLoaiCSRByDayChuyen } from "@/lib/product-lot-config";
 import { mergeWithLegacy, resolvePalletOptions } from "@/lib/product-packaging";
 import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
 import type { DryerTask } from "@/app/dashboard/product/confirm/dryer/dryer-view";
+import { ovenBrief, type OvenBrief, type OvenItem } from "@/lib/dryer/live";
 import { usePackaging } from "@/app/dashboard/product/confirm/use-packaging";
 import { useGradeConfig } from "@/app/dashboard/product/confirm/use-grade";
 import type { PalletComponentsConfig } from "@/lib/pallet-components";
@@ -114,7 +115,7 @@ import { DailyReportInputForm } from "@/app/dashboard/product/confirm/daily-repo
 import type { DailyReportInputs } from "@/app/dashboard/product/confirm/daily-report-pdf";
 import { loadStoredLang, storeLang, t, tUnit, palletLabel, LANG_OPTIONS, type Lang } from "@/app/dashboard/product/confirm/i18n";
 import { KpiLinkPrompt } from "@/app/dashboard/_components/kpi-link-prompt";
-import { dayChuyenForCsr } from "@/lib/product-lot-config";
+import { banhToKg, dayChuyenForCsr, effectiveBaleKg } from "@/lib/product-lot-config";
 
 const LAST_CA_STORAGE_KEY = "product_confirm_last_ca";
 
@@ -311,7 +312,13 @@ export default function ConfirmKienProductionPage() {
   // (`box` = bành lô khác vào thùng đó) ⇒ lưu xong quay lại lò.
   const [dryerOpen, setDryerOpen] = useState(false);
   const [dryerTask, setDryerTask] = useState<DryerTask | null>(null);
-  const [dryerBrief, setDryerBrief] = useState<{ ca: string; ngaySx: string; waiting: boolean } | null>(null);
+  const [dryerBrief, setDryerBrief] = useState<OvenBrief | null>(null);
+  /** Kiện đang được đưa vào lò; lỗi lần đưa gần nhất; tăng `ovenRetry` = thử lại */
+  const [ovenJoining, setOvenJoining] = useState<string[]>([]);
+  const [ovenError, setOvenError] = useState<string | null>(null);
+  const [ovenRetry, setOvenRetry] = useState(0);
+  /** Lượt đọc lò mới nhất: số liệu của lượt cũ về muộn thì bỏ */
+  const briefSeq = useRef(0);
   const [latexOnly, setLatexOnly] = useState(false);
   const [staffLine, setStaffLine] = useState<string | null>(null);
   const dryerScanRef = useRef<{ ca: string; box?: number } | null>(null);
@@ -537,17 +544,18 @@ export default function ConfirmKienProductionPage() {
   }, [factoryId, isOnline, historyNgay, historyCa, attTick]);
   useEffect(() => {
     if ((view !== "hub" && view !== "form") || !factoryId || !isOnline) return;
-    let alive = true;
+    const seq = ++briefSeq.current;
     void (async () => {
       const brief = await scanApi.loadDryerBrief((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
-      if (!alive) return;
+      if (seq !== briefSeq.current) return;
       setDryerBrief(brief?.running ?? null);
       if (brief) {
         setLatexOnly(brief.latexOnly);
         setStaffLine(brief.staffLine);
       }
     })();
-    return () => { alive = false; };
+    const seqRef = briefSeq;
+    return () => { if (seq === seqRef.current) seqRef.current++; };
   }, [view, factoryId, isOnline, attTick]);
   const attendanceMissingNow = isOnline && attCheckedKey === attKey && !!attStatus?.applies && !attStatus.taken;
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -575,7 +583,7 @@ export default function ConfirmKienProductionPage() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), toast.variant === "error" ? 4000 : 2500);
+    const timer = setTimeout(() => setToast(null), toast.variant === "error" ? 4000 : toast.message.length > 30 ? 4500 : 2500);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -647,6 +655,8 @@ export default function ConfirmKienProductionPage() {
         setQrCsr(paramCsr);
         setKien(kienValue);
         setView("form");
+      } else if (searchParams.get("view") === "dryer") {
+        openDryer(); // nút Điều khiển ở màn xem lò
       } else {
         setView("hub");
       }
@@ -852,7 +862,7 @@ export default function ConfirmKienProductionPage() {
         const cur = adjustedBalances[q.nganId];
         adjustedBalances[q.nganId] = {
           ...cur,
-          pendingDraftKg: Math.round((cur.pendingDraftKg + q.soBanh * q.loaiBanh) * 100) / 100,
+          pendingDraftKg: Math.round((cur.pendingDraftKg + banhToKg(q.soBanh, q.loaiBanh)) * 100) / 100,
         };
       }
     }
@@ -1034,7 +1044,7 @@ export default function ConfirmKienProductionPage() {
   const effectiveNganId = lookup?.nganId || manualNganId || "";
 
   const maxPerKien = lookup?.maxPerKien || 36;
-  const loaiBanhNum = Math.max(0.01, Number(lookup?.loaiBanh) || 35);
+  const loaiBanhNum = Math.max(0.01, effectiveBaleKg(Number(lookup?.loaiBanh) || 35));
   const kienRemaining = lookup?.status === "partial_kien"
     ? Math.max(0, lookup.remainingBanh ?? maxPerKien)
     : Math.max(0, lookup?.remainingBanh ?? maxPerKien);
@@ -1496,12 +1506,27 @@ export default function ConfirmKienProductionPage() {
     const fresh = ovenDrafts.filter((d) => d.ca === dryerBrief.ca && !tried.has(d.id));
     if (!fresh.length) return;
     fresh.forEach((d) => tried.add(d.id));
+    const ids = fresh.map((d) => d.id);
     void (async () => {
-      const r = await scanApi.syncDryer((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
-      if (r?.ok) await refreshPendingDrafts();
-      else fresh.forEach((d) => tried.delete(d.id));
+      setOvenJoining(ids);
+      try {
+        const r = await scanApi.syncDryer((await getFreshAuthSession())?.access_token ?? null, factoryId);
+        if (!r.ok) throw new Error(r.error);
+        briefSeq.current++; // số liệu vừa đồng bộ mới hơn mọi lượt đọc đang chờ
+        const brief = r.data.session && ovenBrief(r.data.session, r.data.cfg);
+        setDryerBrief(brief);
+        setOvenError(null);
+        const joined = brief?.kiens.filter((k) => ids.includes(k.id)) ?? [];
+        if (joined.length) setToast({ message: joinedText(joined, tt), variant: "success" });
+        await refreshPendingDrafts();
+      } catch (e) {
+        ids.forEach((id) => tried.delete(id));
+        setOvenError(e instanceof Error ? e.message : "Không tới được máy chủ.");
+      } finally {
+        setOvenJoining((cur) => (cur === ids ? [] : cur));
+      }
     })();
-  }, [view, factoryId, isOnline, dryerBrief, ovenDrafts, refreshPendingDrafts]);
+  }, [view, factoryId, isOnline, dryerBrief, ovenDrafts, ovenRetry, refreshPendingDrafts, tt]);
 
   const userDisplayName = currentUser?.full_name || currentUser?.username || "";
 
@@ -1782,7 +1807,7 @@ export default function ConfirmKienProductionPage() {
       {napBanner}
       {toast && (
         <div
-          className={`fixed left-1/2 top-4 z-50 -translate-x-1/2 rounded-xl px-4 py-2 text-sm font-bold text-white shadow-lg ${
+          className={`fixed left-1/2 top-4 z-50 w-max max-w-[92vw] -translate-x-1/2 rounded-xl px-4 py-2 text-center text-sm font-bold text-white shadow-lg ${
             toast.variant === "error" ? "bg-red-600" : "bg-emerald-600"
           }`}
         >
@@ -2028,6 +2053,12 @@ export default function ConfirmKienProductionPage() {
                 onEndShift={latexWork ? () => openEndShiftModal() : null}
                 pendingDrafts={latexDrafts}
                 ovenDrafts={ovenDrafts}
+                ovenJoining={ovenJoining}
+                ovenError={ovenDrafts.length > 0 ? ovenError : null}
+                onOvenRetry={() => {
+                  setOvenError(null);
+                  setOvenRetry((n) => n + 1);
+                }}
                 pendingDraftsLoading={pendingDraftsLoading}
                 pendingDraftsError={pendingDraftsError}
                 deletingDraftId={deletingDraftId}
@@ -2056,6 +2087,7 @@ export default function ConfirmKienProductionPage() {
                       </span>
                     )}
                   </button>
+                  {!!dryerBrief?.kiens.length && !latexOnly && <OvenKiens items={dryerBrief.kiens} tt={tt} onOpen={() => openDryer()} />}
                   {offline.nganNotices.length > 0 && (
                     <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
                       <div className="mb-1 flex items-center justify-between gap-2 font-bold">
@@ -2812,7 +2844,7 @@ export default function ConfirmKienProductionPage() {
             loaiBanh: editingQueueItem.loaiBanh,
             dayChuyen: editingQueueItem.dayChuyen,
             soBanh: editingQueueItem.soBanh,
-            soKg: Math.round(editingQueueItem.soBanh * editingQueueItem.loaiBanh * 100) / 100,
+            soKg: banhToKg(editingQueueItem.soBanh, editingQueueItem.loaiBanh),
             maxPerKien: getLoaiBanhConfig(editingQueueItem.loaiCsr, editingQueueItem.loaiBanh, grade).max_per_kien,
             ngaySx: editingQueueItem.ngaySx,
             ca: editingQueueItem.ca,
@@ -2978,12 +3010,44 @@ function groupPendingDrafts(drafts: ConfirmDraftRow[]): PendingDraftGroup[] {
   }));
 }
 
-function DraftRows({ tt, drafts, deletingDraftId, onDeleteDraft, onEditDraft }: {
+const ovenTime = new Intl.DateTimeFormat("en-GB", { timeZone: FACTORY_TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const boxRange = (k: OvenItem) => (k.from === k.to ? k.from : `${k.from} → ${k.to}`);
+
+function joinedText(items: OvenItem[], tt: (key: string, vars?: Record<string, string | number>) => string): string {
+  if (items.length > 1) return tt("dryerJoinedMany", { count: items.length });
+  const [k] = items;
+  return k.exit == null ? tt("dryerJoined", { name: k.name, box: boxRange(k) }) : tt("dryerJoinedAt", { name: k.name, box: boxRange(k), time: ovenTime.format(k.exit) });
+}
+
+const OVEN_ROWS = 6;
+/** Kiện của ca đang ở lò, mới quét đứng đầu. Chạm ⇒ mở màn Lò sấy. */
+function OvenKiens({ items, tt, onOpen }: { items: OvenItem[]; tt: (key: string, vars?: Record<string, string | number>) => string; onOpen: () => void }) {
+  return (
+    <button type="button" onClick={onOpen} className="mb-3 block w-full rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3 text-left shadow-sm">
+      <span className="mb-2 inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-900">{tt("dryerInside", { count: items.length })}</span>
+      <span className="block space-y-1.5">
+        {items.slice(0, OVEN_ROWS).map((k) => (
+          <span key={k.id} className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm tabular-nums shadow-sm">
+            <b className="min-w-0 flex-1 truncate text-slate-800">{k.name}</b>
+            <span className="shrink-0 text-xs text-slate-500">{k.banh} {tt("banhUnit")}</span>
+            <span className="shrink-0 text-xs font-semibold text-slate-700">{boxRange(k)}</span>
+            <b className="w-11 shrink-0 text-right text-emerald-700">{k.exit == null ? "—" : ovenTime.format(k.exit)}</b>
+          </span>
+        ))}
+      </span>
+      {items.length > OVEN_ROWS && <span className="mt-1.5 block text-center text-xs font-semibold text-emerald-800">{tt("dryerMore", { count: items.length - OVEN_ROWS })}</span>}
+    </button>
+  );
+}
+
+function DraftRows({ tt, drafts, deletingDraftId, onDeleteDraft, onEditDraft, joining }: {
   tt: (key: string, vars?: Record<string, string | number>) => string;
   drafts: ConfirmDraftRow[];
   deletingDraftId: string | null;
   onDeleteDraft: (draftIds: string[]) => void;
   onEditDraft: (draft: ConfirmDraftRow) => void;
+  /** Đang được đưa vào lò: chưa cho sửa / xoá */
+  joining?: string[];
 }) {
   const groups = useMemo(() => groupPendingDrafts(drafts), [drafts]);
   return (
@@ -3017,7 +3081,9 @@ function DraftRows({ tt, drafts, deletingDraftId, onDeleteDraft, onEditDraft }: 
               </div>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          {g.draftIds.some((id) => joining?.includes(id)) ? (
+            <span className="flex shrink-0 items-center gap-1.5 text-xs font-bold text-orange-700"><Loader2 size={14} className="animate-spin" /> {tt("dryerJoining")}</span>
+          ) : <div className="flex shrink-0 items-center gap-1.5">
             {/* Sửa chỉ khả dụng khi nhóm hiển thị đúng 1 draft gốc — 1 nhóm gộp nhiều kiện
                 không có ý nghĩa 1 form sửa đơn (mỗi kiện có ngăn/số bành/ca riêng). */}
             {g.draftIds.length === 1 && (
@@ -3044,7 +3110,7 @@ function DraftRows({ tt, drafts, deletingDraftId, onDeleteDraft, onEditDraft }: 
             >
               <Trash2 size={15} />
             </button>
-          </div>
+          </div>}
         </div>
       ))}
     </div>
@@ -3083,6 +3149,9 @@ function HubView({
   onEndShift,
   pendingDrafts,
   ovenDrafts,
+  ovenJoining,
+  ovenError,
+  onOvenRetry,
   pendingDraftsLoading,
   pendingDraftsError,
   deletingDraftId,
@@ -3140,6 +3209,10 @@ function HubView({
   pendingDrafts: ConfirmDraftRow[];
   /** Nháp Mủ tạp chưa vào lò */
   ovenDrafts: ConfirmDraftRow[];
+  /** Nháp Mủ tạp đang được đưa vào lò */
+  ovenJoining: string[];
+  ovenError: string | null;
+  onOvenRetry: () => void;
   pendingDraftsLoading: boolean;
   pendingDraftsError: string | null;
   deletingDraftId: string | null;
@@ -3194,7 +3267,13 @@ function HubView({
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-bold text-orange-900">{tt("dryerWaitChip", { count: ovenDrafts.length })}</span>
           </div>
-          <DraftRows drafts={ovenDrafts} {...draftRows} />
+          <DraftRows drafts={ovenDrafts} {...draftRows} joining={ovenJoining} />
+          {ovenError && (
+            <div role="alert" className="mt-2 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              <span className="min-w-0 flex-1">{tt("dryerJoinFailed", { error: ovenError })}</span>
+              <button type="button" onClick={onOvenRetry} className="shrink-0 rounded-lg bg-red-600 px-3 py-1.5 font-bold text-white">{tt("dryerRetry")}</button>
+            </div>
+          )}
           <p className="mt-2 text-xs font-medium text-orange-800">{tt("dryerWaitHint")}</p>
         </section>
       )}

@@ -1,5 +1,5 @@
 // Dòng DB ⇒ kiểu của engine lò sấy. Dùng chung cho màn trực ca (dryer-actions) và màn máy tính (product/dryer/live-actions).
-import { DEFAULT_DRYER_CONFIG, dropKiens, type BoxQc, type DryerConfig, type DryerKien, type DryerState } from "@/lib/dryer/pacing";
+import { COM_VUA, DEFAULT_DRYER_CONFIG, dropKiens, type BoxQc, type DryerConfig, type DryerKien, type DryerState } from "@/lib/dryer/pacing";
 import type { LatestProcessParam } from "@/lib/process-latest";
 
 type Row = Record<string, unknown>;
@@ -47,5 +47,5 @@ export function ovenKiens(st: DryerState, rows: Row[], cfg: DryerConfig): { st: 
 
 /** Các dòng `dryer_box_qc` ⇒ theo số thùng */
 export const toBoxQcs = (rows: Row[]): Record<number, BoxQc> => Object.fromEntries(rows.map((r) => [num(r.box), {
-  cut: !!r.cut_ok, cutN: num(r.cut_n), kg: num(r.reweigh_kg), kgManual: !!r.reweigh_manual, fe: !!r.fe_ok, nonfe: !!r.nonfe_ok, sus: !!r.sus_ok, metN: num(r.metal_n),
+  cut: !!r.cut_ok, cutN: num(r.cut_n), kg: num(r.reweigh_kg), kgManual: !!r.reweigh_manual, fe: !!r.fe_ok, nonfe: !!r.nonfe_ok, sus: !!r.sus_ok, metN: num(r.metal_n), com: num(r.com ?? COM_VUA),
 }]));

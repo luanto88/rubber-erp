@@ -17,6 +17,7 @@ import {
 import { getFactoryTodayISO } from "@/lib/date-utils"
 import { formatKg } from "@/lib/chart-theme"
 import { makeNguonResolver, nguonShortCode, suffixOfMaLo, type LotSuffixRow } from "@/lib/lot-source"
+import { banhToKg, effectiveBaleKg } from "@/lib/product-lot-config"
 import { cachedQuery } from "./dashboard-cache"
 import type { SessionUser } from "@/lib/auth"
 
@@ -443,12 +444,12 @@ export function getFinishedGoodsStockSummary(factoryId: string): Promise<Finishe
     for (const lot of lots) {
       const loaiBanh = Number(lot.loai_banh) || 35
       const tongKg = Number(lot.tong_kg) || 0
-      const tongBanh = Number(lot.tong_banh) || (loaiBanh > 0 ? Math.round(tongKg / loaiBanh) : 0)
+      const tongBanh = Number(lot.tong_banh) || (loaiBanh > 0 ? Math.round(tongKg / effectiveBaleKg(loaiBanh)) : 0)
       if (tongBanh <= 0 && tongKg <= 0) continue
       const exportedBales = exportedBalesByLot.get(lot.id) || 0
       const remainBales = Math.max(0, tongBanh - exportedBales)
       if (remainBales <= 0) continue
-      const remainKg = exportedBales === 0 ? tongKg : Math.round(remainBales * loaiBanh * 100) / 100
+      const remainKg = exportedBales === 0 ? tongKg : banhToKg(remainBales, loaiBanh)
       if (remainKg <= 0) continue
 
       const suffix = (lot.suffix || suffixOfMaLo(lot.ma_lo) || "").trim()

@@ -7,6 +7,7 @@ import {
   pendingGates, qcBad, reweighOff, type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState, type DryerStop, type F05Row,
 } from "./pacing"
 import type { BoxSample } from "./sample-plan"
+import { banhToTan } from "@/lib/product-grade"
 
 export type LiveSession = {
   id: string
@@ -115,7 +116,28 @@ export function kienQueue(s: LiveSession, cfg: DryerConfig, now: number): QueueR
   }).sort((a, b) => (a.exit || Infinity) - (b.exit || Infinity))
 }
 
-export type LiveDay = { ngaySx: string; banh: number; stops: DryerStop[] }
+/** Kiện của ca đang chạy còn ở lò, cho màn quét. `exit` null = chưa biết giờ ra (lò đang dừng, kiện chưa đủ chỗ) */
+export type OvenItem = { id: string; name: string; banh: number; from: string; to: string; exit: number | null }
+export type OvenBrief = { ca: string; ngaySx: string; waiting: boolean; kiens: OvenItem[] }
+
+/** Mới quét đứng trước. */
+export function ovenBrief(s: { ngaySx: string; st: DryerState; kiens: DryerKien[] }, cfg: DryerConfig): OvenBrief {
+  const { st, kiens } = s
+  const items = allocate(kiens, st, cfg).flatMap((sl, i): OvenItem[] => {
+    const k = kiens[i]
+    if (k.sentAt || k.shiftIdx !== st.shiftIdx || !sl.length) return []
+    const last = sl[sl.length - 1].box
+    const exit = sl.reduce((n, x) => n + x.banh, 0) >= k.banh ? exitAt(st, last) : Infinity
+    return [{ id: k.id, name: `${k.lo}·${k.kien}`, banh: k.banh, from: boxLabel(st, sl[0].box), to: boxLabel(st, last), exit: Number.isFinite(exit) ? exit : null }]
+  })
+  return { ca: st.ca, ngaySx: s.ngaySx, waiting: !!st.wait, kiens: items.reverse() }
+}
+
+export type LiveDay = {
+  ngaySx: string; banh: number; stops: DryerStop[]
+  /** Các ca đã chốt trong ngày */
+  shifts?: { ca: string; thung: number; banh: number }[]
+}
 
 /** Cộng ca đang chạy vào các ca đã chốt trong ngày sản xuất */
 export function dayTotals(day: LiveDay, s: LiveSession | null, cfg: DryerConfig, now: number) {
@@ -129,7 +151,7 @@ export function dayTotals(day: LiveDay, s: LiveSession | null, cfg: DryerConfig,
     for (const x of st.stops) if (x.from >= since || stops.has(x.from)) stops.set(x.from, x)
   }
   const list = [...stops.values()].sort((a, b) => a.from - b.from)
-  return { banh, tan: (banh * cfg.loaiBanh) / 1000, stops: list, stopMs: list.reduce((n, x) => n + Math.max(0, (x.to ?? now) - x.from), 0) }
+  return { banh, tan: banhToTan(banh, cfg.loaiBanh), stops: list, stopMs: list.reduce((n, x) => n + Math.max(0, (x.to ?? now) - x.from), 0) }
 }
 
 export type BoxDetail = {

@@ -4,15 +4,18 @@
 // Chạy: node --experimental-strip-types scripts/check-latex-confirm-split.mjs
 
 import assert from "node:assert/strict";
-import { resolveAutoOriginCode } from "../src/lib/lot-source.ts";
-import {
+import { register } from "node:module";
+
+register("./_ts-alias-hook.mjs", import.meta.url);
+const { resolveAutoOriginCode } = await import("../src/lib/lot-source.ts");
+const {
   computeLatexTankScanConstraint,
   pickActiveTankForKienScan,
-} from "../src/lib/product-prediction-3tier.ts";
-import {
+} = await import("../src/lib/product-prediction-3tier.ts");
+const {
   makeOfflineSourceKey,
   pickCsrCandidate,
-} from "../src/lib/confirm-csr-disambiguation.ts";
+} = await import("../src/lib/confirm-csr-disambiguation.ts");
 
 let passed = 0;
 function test(name, fn) {
