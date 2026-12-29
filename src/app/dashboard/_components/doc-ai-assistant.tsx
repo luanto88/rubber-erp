@@ -247,7 +247,7 @@ const MODULE_PROMPT_CHIPS: Record<AssistantModule, string[]> = {
   product: [
     "Tổng hợp lô thành phẩm tháng này theo chủng loại và xuất Excel",
     "Các lô thành phẩm đã hoàn thành nhưng chưa có KQKN",
-    "Thống kê thành phẩm CSR10 sản xuất trong tuần này",
+    "Lò sấy đang chạy thế nào, thùng nào sắp ra?",
     "Truy xuất nguồn gốc 360 độ lô thành phẩm theo mã lô",
   ],
   warehouse: [

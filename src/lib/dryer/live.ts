@@ -133,7 +133,11 @@ export function ovenBrief(s: { ngaySx: string; st: DryerState; kiens: DryerKien[
   return { ca: st.ca, ngaySx: s.ngaySx, waiting: !!st.wait, kiens: items.reverse() }
 }
 
-export type LiveDay = { ngaySx: string; banh: number; stops: DryerStop[] }
+export type LiveDay = {
+  ngaySx: string; banh: number; stops: DryerStop[]
+  /** Các ca đã chốt trong ngày */
+  shifts?: { ca: string; thung: number; banh: number }[]
+}
 
 /** Cộng ca đang chạy vào các ca đã chốt trong ngày sản xuất */
 export function dayTotals(day: LiveDay, s: LiveSession | null, cfg: DryerConfig, now: number) {

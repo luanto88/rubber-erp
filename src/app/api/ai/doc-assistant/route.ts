@@ -110,6 +110,7 @@ function buildSystemInstruction(ctx: AssistantActorContext, moduleName: Assistan
     ctx.canWarehouseView ? "Tồn kho thành phẩm theo chủng loại & dãy/ô" : null,
     ctx.canExportView ? "Đơn hàng xuất kho & khách hàng" : null,
     ctx.canProductView ? "Truy xuất nguồn gốc 360° theo mã lô" : null,
+    ctx.canProductView ? "Lò sấy Mủ tạp đang chạy thế nào, kiện nào ở thùng nào" : null,
   ]
     .filter(Boolean)
     .join(", ")
@@ -182,6 +183,9 @@ function buildSystemInstruction(ctx: AssistantActorContext, moduleName: Assistan
     ctx.canExportView ? "hỏi đơn hàng xuất kho/khách hàng -> gọi `query_export_orders`" : null,
     ctx.canProductView
       ? "hỏi truy xuất nguồn gốc 1 mã lô cụ thể -> gọi `query_lot_traceability`"
+      : null,
+    ctx.canProductView
+      ? "hỏi về lò sấy (đang chạy hay dừng, ca nào, thùng sắp ra, ngưng bao lâu vì sao, ca ra mấy thùng) hoặc 1 kiện đang ở đâu / mấy giờ ra lò -> gọi `query_dryer_status` (chỉ xem được, KHÔNG dừng / chạy / sửa lò được; người dùng muốn điều khiển thì mời mở màn Lò sấy)"
       : null,
   ]
     .filter(Boolean)
