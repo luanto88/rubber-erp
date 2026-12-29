@@ -8,7 +8,7 @@ const E = await import("../src/lib/dryer/pacing.ts")
 const O = await import("../src/lib/dryer/ops.ts")
 const T = await import("../src/lib/dryer/trough.ts")
 
-const cfg = { ...E.DEFAULT_DRYER_CONFIG, soThung: 18, capByBale: { 35: 14, 33.33: 15, 20: 24 }, tolByBale: { 20: 0.01 }, mc3: [7.5, 10.5], rao: [15, 60] }
+const cfg = { ...E.DEFAULT_DRYER_CONFIG, soThung: 18, capByBale: { 35: 14, 33.33: 15, 20: 24 }, tolByBale: { 20: 0.01 }, mc3: [7.5, 10.5], raoMax: 60 }
 const DRY = 600_000
 const T0 = Date.UTC(2026, 11, 30)
 const at = (k) => T0 + k * DRY
@@ -142,7 +142,7 @@ test("9. Thùng ⇒ mương: để ráo 20 phút (2 lượt), qua giao ca và l�
   eq(T.f06Rows(rows, list).map((r) => r.muong?.muong), ["7", "8"])
 })
 
-test("12. Ghi / sửa / xoá mương: chặn trùng, để ráo ngoài 15–60 phút, ca đã chốt; chốt ca chụp luôn mương", () => {
+test("12. Ghi / sửa / xoá mương: chặn trùng, để ráo dưới 1 lượt ra lò hoặc trên 60 phút, ca đã chốt; chốt ca chụp luôn mương", () => {
   const s = { st: start(), kiens: mix }
   const now = at(3) + 1
   const old = { ...tr("6", -20), khoa: true }
@@ -151,7 +151,8 @@ test("12. Ghi / sửa / xoá mương: chặn trùng, để ráo ngoài 15–60 p
   eq(good(put({})).trough.muong, "8")
   eq(good(run({ t: "trough", trough: { ...tr("7", 1), mu: 3 } })).trough.mu, 3)
   assert.match(put({ troughId: "t7" }).error, /đã ghi/)
-  for (const m of [14, 61]) assert.match(put({ raoMs: m * 60_000 }).error, /15 đến 60/)
+  for (const m of [9, 61]) assert.match(put({ raoMs: m * 60_000 }).error, /10 đến 60/)
+  good(put({ raoMs: DRY }))
   assert.match(put({ at: now + 1 }).error, /tương lai/)
   assert.match(run({ t: "trough", trough: { ...old, mu: 2 } }).error, /chốt/)
   assert.match(run({ t: "trough_del", id: "6" }).error, /chốt/)

@@ -170,7 +170,7 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
     }
     case "trough": {
       if (!ctx.troughs) return no("Dây chuyền này không ghi mương.")
-      const error = troughError(op.trough, ctx.troughs, cfg, now)
+      const error = troughError(op.trough, ctx.troughs, st, cfg, now)
       return error ? no(error) : done("trough", {}, { trough: op.trough })
     }
     case "trough_del": {

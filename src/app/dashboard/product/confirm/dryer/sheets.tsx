@@ -1,15 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { Clock, FlaskConical, Layers, Lock, Magnet, Package, Pause, Pencil, Play, Plus, Ruler, Save, Scale, Scissors, Search, Square, Sun, Thermometer, Trash2, Zap } from "lucide-react";
+import { Clock, Droplets, FlaskConical, History, Hourglass, Layers, Lock, Magnet, Package, Pause, Pencil, Play, Plus, Ruler, Save, Scale, Scissors, Search, Square, Sun, Thermometer, Trash2, Waves, Zap } from "lucide-react";
 import { getFactoryTodayISO } from "@/lib/date-utils";
 import { canOperate, NO_ACCESS } from "@/lib/dryer/access";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
-  boxLabel, canCancelShift, currentDryMs, currentPushMs, DEFAULT_PUSH_MS, canEditQc, caPhaOf, capOf, defaultCap, boxCheckCount, COM_VUA, defaultQc, dueKien, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
-  isStopped, kgPerTray, kiensInBox, lateStop, powerBack, reweighOff, checkStopReason,
+  boxLabel, canCancelShift, currentDryMs, currentPushMs, DEFAULT_PUSH_MS, canEditQc, caPhaOf, baleOf, boxBanh, boxFill, boxRoom, capOf, defaultCap, boxCheckCount, COM_VUA, defaultQc, dueKien, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
+  isStopped, kiensInBox, maxBanh, weighTol, lateStop, powerBack, reweighOff, checkStopReason,
   type BoxQc, type DryerGate, type DryerKien, type DryerStop, type DryerStopReason,
 } from "@/lib/dryer/pacing";
+import { muongName, raoRange, troughError, troughOfBox, type DryerTrough, type MuDong } from "@/lib/dryer/trough";
 import { matchesSearchQuery } from "@/lib/text-normalize";
 import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
@@ -19,6 +20,8 @@ import s from "./dryer.module.css";
 type Session = NonNullable<DryerData["session"]>;
 type Base = { data: DryerData; now: number; t: DryerText; onClose: () => void };
 type WithSession = Base & { session: Session; run: (op: DryerOp) => void };
+/** Mủ nước: mương đã cán (kể cả vừa bấm, chưa gửi). Không có = Mủ tạp */
+type WithTroughs = { latex: DryerData["latex"] };
 
 const nameOf = (k: DryerKien) => `${k.lo}·${k.kien}`;
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -93,7 +96,7 @@ const COLORS = ["#6ee7b7", "#7dd3fc", "#fcd34d", "#fda4af"];
 /** Mỗi lô khác trong thùng một sắc tím riêng */
 const VIOLETS = ["#c4b5fd", "#f0abfc", "#a5b4fc", "#d8b4fe"];
 
-export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, onKien, online, viewOnly }: WithSession & {
+export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, onKien, online, viewOnly, latex }: WithSession & WithTroughs & {
   /** Không phải người trực ca: xem được, không sửa được */
   viewOnly: boolean;
   box: number; onOther: () => void; onKien: (id: string) => void; online: boolean;
@@ -106,8 +109,7 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
   const canCap = !viewOnly && editableBox(box, kiens, st, cfg, now);
   const canQc = !viewOnly && canEditQc(box, st, now);
   const canKien = !viewOnly && box > st.lockTo;
-  const cap0 = capOf(st, cfg, box);
-  const qc0 = session.qc[box] ?? defaultQc(box, cfg);
+  const cap0 = boxBanh(box, kiens, st, cfg);
 
   const [cap, setCapValue] = useState<number | null>(null);
   /** Áp số bành này cho cả các thùng sau */
@@ -122,10 +124,16 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
   /** Xem trước bằng chính engine: phần chưa chỉ định tự xếp kiện như khi lưu */
   const preview = (c: number, p: typeof parts) =>
     applyOp({ st, kiens }, { t: "box", box, ...(c !== cap0 ? { cap: c } : {}), ...(p ? { parts: p } : {}) }, ctx, now);
-  const n = canCap ? cap ?? cap0 : cap0;
-  const q = qc ?? qc0;
-  const shown = preview(n, parts);
+  const capNow = canCap ? cap ?? cap0 : cap0;
+  const shown = preview(capNow, parts);
   const after = shown.ok ? shown.after : { st, kiens };
+  const fill = boxFill(box, after.kiens, after.st, cfg);
+  /** Số bành thật của thùng: lẫn 2 loại bành thì đổi 1 bành 35 kg được hơn 1 bành 20 kg */
+  const n = shown.ok ? fill.banh : capNow;
+  const mixed = fill.bales.length > 1;
+  const hi = Math.max(...fill.bales.map((x) => maxBanh(cfg, x.loai)), maxBanh(cfg, fill.loai));
+  const tol = weighTol(cfg, fill.loai);
+  const q = qc ?? session.qc[box] ?? defaultQc(box, cfg, fill.loai);
   const byId = new Map(kiens.map((k, i) => [k.id, { k, i }]));
   const list = kiensInBox(box, after.kiens, after.st, cfg)
     .reduce<{ id: string; banh: number }[]>((xs, p) => {
@@ -141,7 +149,11 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
   const isManual = (id: string) => !!byId.get(id)?.k.manual;
   const others = list.filter((x) => isManual(x.id));
   const color = (id: string) => (isManual(id) ? VIOLETS[others.findIndex((x) => x.id === id) % VIOLETS.length] : COLORS[(byId.get(id)?.i ?? 0) % 4]);
-  const dirty = (canCap && (n !== cap0 || rest)) || parts != null || (canQc && qc != null);
+  const loaiOf = (id: string) => { const k = byId.get(id)?.k; return k ? baleOf(k, cfg) : cfg.loaiBanh; };
+  /** Thùng còn chỗ cho bao nhiêu bành loại `loai` khi đã có `xs` */
+  const roomFor = (loai: number, xs: { id: string; banh: number }[]) =>
+    boxRoom(after.st, cfg, box, xs.filter((x) => x.banh > 0).map((x) => ({ banh: x.banh, loai: loaiOf(x.id) })), loai);
+  const dirty = (canCap && (capNow !== cap0 || rest)) || parts != null || (canQc && qc != null);
 
   const touch = () => { setWarned(false); setMsg(null); };
   const apply = (c: number, p: typeof parts) => {
@@ -152,7 +164,7 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
     setParts(p);
   };
   const setCap = (v: number) => {
-    const c = Math.max(1, Math.min(cfg.banhMax, v));
+    const c = Math.max(1, Math.min(hi, v));
     if (!parts) return apply(c, null);
     // Bớt bành: bớt từ kiện thường ở cuối; thêm bành: engine tự xếp phần còn trống
     let over = parts.reduce((a, x) => a + x.banh, 0) - c;
@@ -168,19 +180,19 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
     const next = list.map((x) => ({ ...x }));
     const me = next.find((x) => x.id === id)!;
     const others = next.filter((x) => x !== me).sort((a, b) => Number(isManual(a.id)) - Number(isManual(b.id)) || b.banh - a.banh);
-    if (d > 0 && free <= 0) {
+    me.banh += d;
+    while (d > 0 && roomFor(loaiOf(id), others) < me.banh) {
       // Bành cuối của lô khác chỉ bỏ ở chính dòng đó, tránh mất vì bấm nhầm kiện bên cạnh
-      const from = others.find((x) => !isManual(x.id) || x.banh > 1);
+      const from = others.find((x) => x.banh > (isManual(x.id) ? 1 : 0));
       if (!from) return null;
       from.banh--;
     }
     if (d < 0) {
       const to = others.find((x) => x.banh < byId.get(x.id)!.k.banh);
-      if (to) to.banh++;
+      if (to && roomFor(loaiOf(to.id), next.filter((x) => x !== to)) > to.banh) to.banh++;
     }
-    me.banh += d;
     const parts = next.filter((x) => x.banh > 0);
-    const r = preview(n, parts);
+    const r = preview(capNow, parts);
     if (!r.ok) return null;
     const now2 = new Map<string | null, number>();
     for (const x of kiensInBox(box, r.after.kiens, r.after.st, cfg)) now2.set(x.id, (now2.get(x.id) ?? 0) + x.banh);
@@ -189,25 +201,24 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
   /** Thêm kiện `k` vào cùng thùng để chia bành (không xoá kiện cũ). Thùng đầy ⇒ bớt 1 bành từ kiện lớn nhất. */
   const addKien = (k: DryerKien) => {
     const next = list.map((x) => ({ ...x }));
-    let take = Math.min(free > 0 ? free : 1, k.banh);
-    if (free <= 0) {
+    const loai = baleOf(k, cfg);
+    const take = Math.min(roomFor(loai, next) || 1, k.banh);
+    while (roomFor(loai, next) < take) {
       const from = [...next]
         .sort((a, b) => Number(isManual(a.id)) - Number(isManual(b.id)) || Number(b.banh >= 2) - Number(a.banh >= 2) || b.banh - a.banh)
-        .find((x) => !isManual(x.id) || x.banh > 1);
+        .find((x) => x.banh > (isManual(x.id) ? 1 : 0));
       if (!from) return setMsg(t("noOtherKien"));
       from.banh--;
-      take = 1;
     }
     const merged = [...next.filter((x) => x.banh > 0), { id: k.id, banh: take }];
-    const r = preview(n, merged);
+    const r = preview(capNow, merged);
     if (!r.ok) return setMsg(r.error);
-    apply(n, merged);
+    apply(capNow, merged);
     setPicking(false);
   };
   const whole = (k: DryerKien) => {
     const keep = list.filter((x) => isManual(x.id));
-    const room = n - keep.reduce((a, x) => a + x.banh, 0);
-    apply(n, [...keep, { id: k.id, banh: Math.min(room, k.banh) }]);
+    apply(capNow, [...keep, { id: k.id, banh: Math.min(roomFor(baleOf(k, cfg), keep), k.banh) }]);
     setPicking(false);
   };
   const candidates = kiens.filter((k) => k.shiftIdx === st.shiftIdx && !k.manual && !list.some((x) => x.id === k.id));
@@ -219,11 +230,12 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
   const save = () => {
     if (dirty) {
       run({
-        t: "box", box, ...(canCap && (n !== cap0 || rest) ? { cap: n, ...(rest ? { rest } : {}) } : {}), ...(parts ? { parts } : {}), ...(canQc && qc ? { qc } : {}),
+        t: "box", box, ...(canCap && (capNow !== cap0 || rest) ? { cap: capNow, ...(rest ? { rest } : {}) } : {}), ...(parts ? { parts } : {}), ...(canQc && qc ? { qc } : {}),
       });
     }
     onClose();
   };
+  const trough = latex && troughOfBox(st, cfg, latex.troughs, box, now);
   const edit = (p: Partial<BoxQc>) => { touch(); setQc({ ...q, ...p }); };
   const metOk = q.fe && q.nonfe && q.sus;
   const canBack = canKien && out && !isStopped(st) && lateStop(st, kiens, cfg, box, now).ok;
@@ -235,7 +247,7 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
   return (
     <Sheet
       title={<>{t("box")} {boxLabel(st, box)}{!canCap && <Lock size={15} />}{st.edited?.includes(box) && <span className={s.tagEd}>{t("edited")}</span>}</>}
-      sub={<>{hm(inAt(st, cfg, box, now))} → {hm(exitAt(st, box, now))} · {t("caPha")} {t("ca")} {caPhaOf(st, cfg, box)} · {t("kg")} {dec(kgPerTray(cfg, n), 1)} kg</>}
+      sub={<>{hm(inAt(st, cfg, box, now))} → {hm(exitAt(st, box, now))} · {t("caPha")} {t("ca")} {caPhaOf(st, cfg, box)} · {t("kg")} {dec(fill.kgVi, 1)} kg{latex && <> · {t("muong")} {trough ? muongName(trough) : "—"}</>}</>}
       onClose={close}
       footer={(canCap || canQc || canKien || canBack || msg || warned) ? (
         <>
@@ -252,20 +264,21 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
         <div className={s.hstep}>
           {canCap && <Hold label="−" onStep={() => setCap(n - 1)} disabled={n <= 1}>−</Hold>}
           <span className={s.num}>{n}</span>
-          {canCap && <Hold label="+" onStep={() => setCap(n + 1)} disabled={n >= cfg.banhMax}>+</Hold>}
+          {canCap && <Hold label="+" onStep={() => setCap(n + 1)} disabled={n >= hi}>+</Hold>}
         </div>
+        {mixed && <div className={cx("mixed", "num")}>{fill.bales.map((x) => `${x.banh} × ${String(x.loai).replace(".", ",")} kg`).join(" + ")} = {Math.round(fill.kgVi * cfg.soHoc)} kg</div>}
         {canCap && (
           <>
-            <div className={cx("hh", "num")}>{t("capHint", { n: cfg.banhMax })}{out && !isStopped(st) && ` · ${t("lockIn", { n: Math.max(0, Math.ceil((exitAt(st, ex + 1, now) - now) / 60_000)) })}`}</div>
-            {(rest || n !== defaultCap(st, cfg, box + 1)) && <Switch light on={rest} onChange={(v) => { touch(); setRest(v); }}>{t("capRest", { n })}</Switch>}
+            <div className={cx("hh", "num")}>{!mixed && t("capHint", { n: hi })}{out && !isStopped(st) && ` · ${t("lockIn", { n: Math.max(0, Math.ceil((exitAt(st, ex + 1, now) - now) / 60_000)) })}`}</div>
+            {!mixed && (rest || n !== defaultCap(st, cfg, box + 1, fill.loai)) && <Switch light on={rest} onChange={(v) => { touch(); setRest(v); }}>{t("capRest", { n })}</Switch>}
           </>
         )}
       </div>
       <Label icon={Layers}>{t("kienIn")}</Label>
       <div className={s.kbox}>
         <div className={s.kbar}>
-          {list.flatMap((x) => Array.from({ length: x.banh }, (_, i) => <i key={`${x.id}${i}`} style={{ background: color(x.id) }} />))}
-          {Array.from({ length: Math.max(0, free) }, (_, i) => <i key={i} className={s.free} />)}
+          {list.flatMap((x) => Array.from({ length: x.banh }, (_, i) => <i key={`${x.id}${i}`} style={{ background: color(x.id), flex: 1 / capOf(st, cfg, box, loaiOf(x.id)) }} />))}
+          {Array.from({ length: Math.max(0, free) }, (_, i) => <i key={i} className={s.free} style={{ flex: 1 / capOf(st, cfg, box, fill.loai) }} />)}
         </div>
         {list.map((x) => {
           const k = byId.get(x.id)!.k;
@@ -276,9 +289,10 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
             <div key={x.id} className={s.kr}>
               <span className={s.dot} style={{ background: color(x.id) }} />
               <button type="button" className={s.nmBtn} title={t("kienInfo")} onClick={() => (dirty && !warned ? setWarned(true) : onKien(x.id))}>{nameOf(k)} <Pencil size={13} /></button>
+              {(latex || mixed) && <span className={s.bale}>{String(loaiOf(x.id)).replace(".", ",")} kg</span>}
               {k.manual && <span className={s.csr}>{session.csr[k.id] ?? t("other")}</span>}
               {canMove
-                ? <Stepper value={`${x.banh}b`} noMinus={!less} noPlus={!more} onStep={(d) => { const p = d > 0 ? more : less; if (p) apply(n, p); }} />
+                ? <Stepper value={`${x.banh}b`} noMinus={!less} noPlus={!more} onStep={(d) => { const p = d > 0 ? more : less; if (p) apply(capNow, p); }} />
                 : <b className={s.num} style={{ marginLeft: "auto" }}>{x.banh}b</b>}
             </div>
           );
@@ -325,11 +339,11 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
                 ))}
               </div>
             </Row>
-            <Row icon={Scissors} label={t("cut")} note={`${boxCheckCount(st, cfg, box, n)}/${n} ${t("banh")}`} bad={!q.cut} right={(
+            <Row icon={Scissors} label={t("cut")} note={`${boxCheckCount(st, cfg, box, n, kiens)}/${n} ${t("banh")}`} bad={!q.cut} right={(
               <button type="button" disabled={!canQc} className={cx("pill2", !q.cut && "bad")} onClick={() => edit({ cut: !q.cut })}>{t(q.cut ? "ok" : "loi")}</button>
             )}>{!q.cut && count("cutN", t("loi"))}</Row>
-            <Row icon={Scale} label={t("reweigh")} note={`${dec(cfg.loaiBanh + cfg.bocKg)} ±${dec(cfg.canDungSai)} kg`} bad={reweighOff(q.kg, cfg)} right={(
-              <Stepper value={dec(q.kg)} bad={reweighOff(q.kg, cfg)} disabled={!canQc} onStep={(d) => edit({ kg: r2(q.kg + d * 0.02), kgManual: true })} />
+            <Row icon={Scale} label={t("reweigh")} note={`${dec(fill.loai + cfg.bocKg)} ±${dec(tol)} kg`} bad={reweighOff(q.kg, cfg, fill.loai)} right={(
+              <Stepper value={dec(q.kg)} bad={reweighOff(q.kg, cfg, fill.loai)} disabled={!canQc} onStep={(d) => edit({ kg: r2(q.kg + d * tol), kgManual: true })} />
             )} />
             <Row icon={Magnet} label={t("metalBox")} bad={!metOk} right={<Mark ok={metOk} />}>
               <div className={cx("chk3", "full")}>
@@ -390,9 +404,107 @@ export function PushSheet({ data, session, now, t, onClose, run }: WithSession) 
   );
 }
 
+/* ── Cán mương (Mủ nước) ─────────────────────────────────────────────────── */
+
+const MIN = 60_000;
+/** Trực ca ghi lúc bắt đầu cán 1 mương; app suy ra thùng nào là mủ của mương nào cho phiếu F06. */
+export function TroughSheet({ data, session, now, t, latex, onClose, run, viewOnly }: WithSession & { latex: NonNullable<DryerData["latex"]>; viewOnly: boolean }) {
+  const { cfg } = data;
+  const { st, kiens } = session;
+  const { troughs, tanks } = latex;
+  const last = troughs.at(-1);
+  const [rMin, rMax] = raoRange(st, cfg);
+  const clamp = (v: number) => Math.max(rMin, Math.min(rMax, v));
+  /** null = đang ghi mương mới */
+  const [old, setOld] = useState<DryerTrough | null>(null);
+  const [id, setId] = useState<string>(() => crypto.randomUUID());
+  const [pick, setPick] = useState<string | null>(null);
+  /** null = bây giờ */
+  const [at, setAt] = useState<number | null>(null);
+  const [mu, setMu] = useState<MuDong>(1);
+  const [mc3, setMc3] = useState(last?.mc3 ?? 9);
+  const [raoMs, setRao] = useState(clamp(last?.raoMs ?? rMin));
+  const [asking, setAsking] = useState(false);
+
+  const done = new Set(troughs.filter((x) => x.id !== old?.id).map((x) => x.troughId));
+  const all = tanks.flatMap((x) => x.muongs.map((m) => ({ troughId: m.troughId, muong: m.muong, ho: x.ho })));
+  // Hồ đã sản xuất xong không còn trong danh sách nhưng mương đang sửa vẫn phải chọn lại được
+  if (old && !all.some((x) => x.troughId === old.troughId)) all.unshift(old);
+  const open = all.filter((x) => !done.has(x.troughId));
+  const sel = open.find((x) => x.troughId === (pick ?? old?.troughId ?? latex.next?.troughId)) ?? open[0];
+  const x: DryerTrough | null = sel ? { id, troughId: sel.troughId, ho: sel.ho, muong: sel.muong, at: at ?? now, mu, mc3, raoMs } : null;
+  const error = x && troughError(x, troughs, st, cfg, now);
+  const ex = exitedCount(st, now);
+  const from = x ? Array.from({ length: ex + cfg.soThung * 3 }, (_, i) => 1 + i).find((b) => inAt(st, cfg, b, now) >= x.at + x.raoMs) : undefined;
+  const mcBad = !!cfg.mc3 && (mc3 < cfg.mc3[0] || mc3 > cfg.mc3[1]);
+
+  const reset = (o: DryerTrough | null) => {
+    setOld(o);
+    setId(o?.id ?? crypto.randomUUID());
+    setPick(null);
+    setAt(o?.at ?? null);
+    setMu(o?.mu ?? 1);
+    setMc3((o ?? last)?.mc3 ?? 9);
+    setRao(o ? o.raoMs : clamp(last?.raoMs ?? rMin));
+    setAsking(false);
+  };
+  const stepRao = (d: 1 | -1) => setRao((v) => clamp((d > 0 ? Math.floor(v / MIN) + 1 : Math.ceil(v / MIN) - 1) * MIN));
+  return (
+    <Sheet
+      title={t(old ? "troughEdit" : "trough")} sub={kiens.length ? session.csr[kiens[kiens.length - 1].id] : undefined} onClose={() => (old ? reset(null) : onClose())}
+      footer={!viewOnly && x && (
+        <>
+          {error && <div className={s.warnline}><span>{error}</span></div>}
+          <button type="button" className={cx("act", "green")} disabled={!!error} onClick={() => { run({ t: "trough", trough: x }); onClose(); }}><Save size={18} />{t("save")}</button>
+          {old && <button type="button" className={cx("link", asking && "hot")} onClick={() => { if (!asking) return setAsking(true); run({ t: "trough_del", id: old.id }); onClose(); }}>{asking ? t("again", { x: t("troughDel") }) : t("troughDel")}</button>}
+        </>
+      )}
+    >
+      {viewOnly && <div className={cx("warnline", "info")}><span>{t("viewOnly", { c: st.ca })}</span></div>}
+      {!viewOnly && !x && <div className={cx("warnline", "amberline")}><span>{t("troughEmpty")}</span></div>}
+      {!viewOnly && x && sel && (
+        <>
+          <div className={s.hero}>
+            <div className={s.hl}><Waves size={12} /> {t(old ? "muong" : "troughNext")}</div>
+            <div className={cx("mbig", "num")}>{muongName(sel)}</div>
+            <div className={cx("mpick", "num")}>
+              {open.map((m) => <button key={m.troughId} type="button" aria-pressed={m === sel} className={cx(m === sel && "sel")} onClick={() => setPick(m.troughId)}>{muongName(m)}</button>)}
+            </div>
+          </div>
+          <div className={s.group} style={{ marginTop: 12 }}>
+            <Row icon={Clock} label={t("troughAt")} right={<Stepper value={hm(x.at)} noPlus={x.at + MIN > now} onStep={(d) => setAt((v) => Math.min(now, (v ?? now) + d * MIN))} />} />
+            <Row icon={Droplets} label={t("mu")} right={null}>
+              <div className={cx("chk3", "pick3", "pick4", "full")}>
+                {([1, 2, 3, 4] as const).map((v) => <button key={v} type="button" aria-pressed={mu === v} className={cx(mu !== v && "dim")} onClick={() => setMu(v)}><b>{v} {t(`mu${v}`)}</b></button>)}
+              </div>
+            </Row>
+            <Row icon={Ruler} label="MC3 (mm)" note={cfg.mc3?.map((v) => String(v).replace(".", ",")).join("–")} bad={mcBad}
+              right={<Stepper value={dec(mc3, 1)} bad={mcBad} onStep={(d) => setMc3((v) => Math.max(0.1, r2(v + d * 0.1)))} />} />
+            <Row icon={Hourglass} label={t("rao")} note={t("raoRange", { a: minutes(rMin), b: minutes(rMax) })}
+              right={<Stepper value={`${minutes(raoMs)}′`} noMinus={raoMs <= rMin} noPlus={raoMs >= rMax} onStep={stepRao} />} />
+          </div>
+          {from != null && <div className={cx("warnline", "info", "num")}><span>{t("troughFrom", { n: boxLabel(st, from), t: hm(inAt(st, cfg, from, now)) })}</span></div>}
+        </>
+      )}
+      {troughs.length > 0 && !old && (
+        <>
+          <Label icon={History}>{t("troughDone")}</Label>
+          <div className={s.group}>
+            {[...troughs].reverse().slice(0, 12).map((m) => (
+              <button key={m.id} type="button" className={cx("old", "num")} disabled={viewOnly || m.khoa} onClick={() => reset(m)}>
+                <b>{muongName(m)}</b><span>{hm(m.at)} · {t(`mu${m.mu}`)} · {dec(m.mc3, 1)} · {minutes(m.raoMs)}′</span>{!viewOnly && !m.khoa && <Pencil size={14} />}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
 /* ── KT thiết bị ─────────────────────────────────────────────────────────── */
 
-export function GateSheet({ data, session, t, kienId, by, onClose, run }: WithSession & { kienId: string; by: string }) {
+export function GateSheet({ data, session, t, kienId, by, onClose, run, latex }: WithSession & WithTroughs & { kienId: string; by: string }) {
   const { cfg, mode } = data;
   const k = session.kiens.find((x) => x.id === kienId);
   const prev = session.gates[session.gates.length - 1];
@@ -402,15 +514,20 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run }: WithSe
   const [g, setGate] = useState<Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at">>(() => {
     const refT1 = mode.t1 ?? prev?.t1 ?? 115;
     const refT2 = mode.t2 ?? prev?.t2 ?? 112;
+    const base = { by, fe: true, nonfe: true, sus: true, kg: cfg.loaiBanh, t1: refT1, t2: refT2, refT1, refT2, dryMs };
+    if (cfg.mc3) {
+      const loai = k ? baleOf(k, cfg) : cfg.loaiBanh;
+      return { ...base, kg: loai, loai, mc3: latex?.troughs.at(-1)?.mc3 ?? prev?.mc3 ?? (cfg.mc3[0] + cfg.mc3[1]) / 2 };
+    }
     return {
-      by, fe: true, nonfe: true, sus: true, kg: cfg.loaiBanh, t1: refT1, t2: refT2, refT1, refT2, dryMs,
+      ...base,
       mc2: prev?.mc2 ?? Math.round((cfg.mc2[0] + cfg.mc2[1]) / 2), mc5: prev?.mc5 ?? Math.round((cfg.mc5[0] + cfg.mc5[1]) / 2),
     };
   });
   if (!k) return null;
   const setG = (f: (x: typeof g) => typeof g) => { setGate(f); setDirty(true); setWarned(false); };
   const bad = gateBad(g, cfg);
-  const step = (key: "kg" | "t1" | "t2" | "mc2" | "mc5", by1: number) => (d: 1 | -1) => setG((x) => ({ ...x, [key]: r2((x[key] ?? 0) + d * by1) }));
+  const step = (key: "kg" | "t1" | "t2" | "mc2" | "mc5" | "mc3", by1: number) => (d: 1 | -1) => setG((x) => ({ ...x, [key]: r2((x[key] ?? 0) + d * by1) }));
   const pair = (a: "t1" | "mc2", b: "t2" | "mc5", unit: string) => (
     <div className={cx("pair", "full")}>
       {[a, b].map((key) => <div key={key}><span className={s.k}>{key.toUpperCase()}</span><Stepper value={`${g[key]}${unit}`} bad={bad[key]} onStep={step(key, 1)} /></div>)}
@@ -434,9 +551,11 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run }: WithSe
           ))}
         </div>
       </Row>
-      <Row icon={Scale} label={t("scale")} note={`${dec(cfg.loaiBanh)} ±${dec(cfg.canDungSai)}`} bad={bad.scale} right={<Stepper value={dec(g.kg)} bad={bad.scale} onStep={step("kg", 0.02)} />} />
+      <Row icon={Scale} label={t("scale")} note={`${dec(g.loai ?? cfg.loaiBanh)} ±${dec(weighTol(cfg, g.loai))}`} bad={bad.scale} right={<Stepper value={dec(g.kg)} bad={bad.scale} onStep={step("kg", weighTol(cfg, g.loai))} />} />
       <Row icon={Thermometer} label={t("dry")} note={`${g.refT1}° · ${g.refT2}° · ${minutes(dryMs)}′ · ±${cfg.tempTol}°`} bad={bad.t1 || bad.t2} right={<Mark ok={!bad.t1 && !bad.t2} />}>{pair("t1", "t2", "°")}</Row>
-      <Row icon={Ruler} label="MC2 · MC5" note={`${cfg.mc2.join("–")} · ${cfg.mc5.join("–")}`} bad={bad.mc2 || bad.mc5} right={<Mark ok={!bad.mc2 && !bad.mc5} />}>{pair("mc2", "mc5", "")}</Row>
+      {cfg.mc3
+        ? <Row icon={Ruler} label="MC3 (mm)" note={cfg.mc3.map((v) => String(v).replace(".", ",")).join("–")} bad={bad.mc3} right={<Stepper value={dec(g.mc3 ?? 0, 1)} bad={bad.mc3} onStep={step("mc3", 0.1)} />} />
+        : <Row icon={Ruler} label="MC2 · MC5" note={`${cfg.mc2.join("–")} · ${cfg.mc5.join("–")}`} bad={bad.mc2 || bad.mc5} right={<Mark ok={!bad.mc2 && !bad.mc5} />}>{pair("mc2", "mc5", "")}</Row>}
       </div>
     </Sheet>
   );
@@ -554,7 +673,7 @@ export function PowerSheet({ session, now, t, onClose, onResume }: Omit<WithSess
 
 /* ── Kết thúc ca ─────────────────────────────────────────────────────────── */
 
-export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, onClose, onEnd, onCancel }: Omit<WithSession, "run"> & {
+export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, onClose, onEnd, onCancel, latex }: Omit<WithSession, "run"> & WithTroughs & {
   online: boolean;
   /** Đang mở tấm KT thiết bị từ đây: ẩn đi nhưng giữ mốc đã chọn */
   hidden: boolean;
@@ -604,10 +723,11 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
   // Tắt lò: chốt trọn thùng vừa ra
   const off = mode !== "next";
   const cut = off ? ex : pick ?? ex;
-  const cap = capOf(st, cfg, cut);
+  const cap = boxBanh(cut, kiens, st, cfg);
   const n = off ? cap : Math.min(banh ?? cap, cap);
   const plan = endShiftPlan(cut, n, kiens, st, cfg, now);
   const boxes = Array.from({ length: Math.min(10, ex - lo + 1) }, (_, i) => ex - Math.min(9, ex - lo) + i);
+  const noTrough = latex ? Array.from({ length: cut - st.lockTo }, (_, i) => lo + i).filter((b) => !troughOfBox(st, cfg, latex.troughs, b, now)).length : 0;
   const byId = new Map(kiens.map((k) => [k.id, k]));
   const inBox = (b: number) => kiensInBox(b, kiens, st, cfg).flatMap((p) => (p.id ? [byId.get(p.id)!] : []));
   const whole = plan.a.filter((x) => x.banh === kiens[x.i].banh).length;
@@ -642,7 +762,7 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
           const ks = inBox(b);
           return (
             <button key={b} type="button" className={cx(b === cut && "sel")} onClick={() => { setPick(b); setBanh(null); }}>
-              <b className={s.num}>{boxLabel(st, b)}</b><span className={s.num}>{capOf(st, cfg, b)}b</span>
+              <b className={s.num}>{boxLabel(st, b)}</b><span className={s.num}>{boxBanh(b, kiens, st, cfg)}b</span>
               <small>{ks.length ? `${ks[ks.length - 1].lo}·${[...new Set(ks.map((k) => k.kien))].join("")}` : "—"}</small>
             </button>
           );
@@ -662,6 +782,7 @@ export function EndShiftSheet({ data, session, now, t, online, hidden, onGate, o
           {!plan.b.length && <div className={s.hint}>—</div>}
           {plan.drop.length > 0 && <div style={{ color: "var(--red)" }}>{t("drop")}: {plan.drop.map((i) => nameOf(kiens[i])).join(", ")}</div>}</div>
       </div>
+      {noTrough > 0 && <div className={cx("warnline", "amberline")}><span>{t("noTrough", { n: noTrough })}</span></div>}
       {plan.gate.map((i) => (
         // Giữ nguyên mốc đang chọn: lúc kiểm lò vẫn đẩy thùng ra
         <button key={kiens[i].id} type="button" className={cx("act", "red")} onClick={() => { setPick(cut); setBanh(n); onGate(kiens[i].id); }}>{t("check")} {nameOf(kiens[i])}</button>

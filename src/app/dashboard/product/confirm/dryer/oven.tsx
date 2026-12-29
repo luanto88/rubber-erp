@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import {
-  boxLabel, capOf, currentPitch, currentPushMs, defaultCap, defaultQc, dueKien, exitAt, exitedCount, isStopped, kiensInBox, needsGate, phase, qcBad, allocate,
+  boxFill, boxLabel, currentPitch, currentPushMs, defaultCap, defaultQc, dueKien, exitAt, exitedCount, isStopped, kgPerTray, kiensInBox, needsGate, phase, qcBad, allocate,
   type DryerConfig,
 } from "@/lib/dryer/pacing";
 import { sampleChip, samplesByBox } from "@/lib/dryer/sample-plan";
@@ -58,6 +58,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
     }
     return Array.from({ length: cfg.soThung + 2 }, (_, n) => from + n).map((box) => {
       if (box < 1) return { box, label: "—", name: "", pm: "", cls: cx("car", "void") };
+      const fill = cur ? boxFill(box, kiens, cur, cfg) : null;
       const inBox = cur ? kiensInBox(box, kiens, cur, cfg) : [];
       const last = inBox.flatMap((p) => (p.id ? [byId.get(p.id)!] : [])).pop();
       const due = inBox.find((p) => p.due)?.due;
@@ -67,8 +68,8 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
         label: cur ? boxLabel(cur, box) : `#${String(box).padStart(2, "0")}`,
         pm: samples.has(box) ? sampleChip(samples.get(box)!) : "",
         name: wait ? `⟳ ${wait.lo}${wait.kien}` : last ? last.lo + last.kien : "",
-        cls: cx("car", cur && capOf(cur, cfg, box) > cfg.banhChuan && "over", red.has(box) && "red",
-          qcBad(session?.qc[box] ?? defaultQc(box, cfg), cfg) && "err", !last && "nok", wait && "held", cur?.edited?.includes(box) && "edited"),
+        cls: cx("car", fill && fill.kgVi > kgPerTray(cfg, cfg.banhChuan) + 1e-6 && "over", red.has(box) && "red",
+          qcBad(session?.qc[box] ?? defaultQc(box, cfg, fill?.loai), cfg, fill?.loai) && "err", !last && "nok", wait && "held", cur?.edited?.includes(box) && "edited"),
       };
     });
   }, [session, cfg, from]);
@@ -122,7 +123,7 @@ export function Oven({ session, cfg, mode, now, clock, t, onBox, onAdjust }: Pro
         {st && !stopped && onAdjust && <button type="button" className={s.adjBtn} aria-label={t("push")} title={t("push")} onClick={onAdjust}><Link2 size={14} /> {Math.round(currentPushMs(st) / 1000)}″</button>}
         <div className={s.prog}><i style={{ width: !st ? 0 : `${Math.max(0, Math.min(100, pos >= 0 ? (pos - ex) * 100 : 100 - (left / (pitch * cfg.soThung)) * 100))}%` }} /></div>
       </div>
-      <div className={s.flow}><b>T2 {mode.t2 ?? "—"}°</b><span className={s.arw}>←</span>{st && <span className={cx("capd", "num")}>{t("capDefault", { n: defaultCap(st, cfg, next) })}</span>}<span className={s.arw}>←</span><b>T1 {mode.t1 ?? "—"}°</b></div>
+      <div className={s.flow}><b>T2 {mode.t2 ?? "—"}°</b><span className={s.arw}>←</span>{st && <span className={cx("capd", "num")}>{t("capDefault", { n: defaultCap(st, cfg, next, boxFill(next, session!.kiens, st, cfg).loai) })}</span>}<span className={s.arw}>←</span><b>T1 {mode.t1 ?? "—"}°</b></div>
       <div
         ref={viewRef} className={s.view}
         onPointerDown={(e) => {

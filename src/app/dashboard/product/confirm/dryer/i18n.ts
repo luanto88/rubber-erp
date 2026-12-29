@@ -32,6 +32,7 @@ const T: Record<Lang, Record<string, string>> = {
     viewOnly: "Chỉ xem — người trực ca {c}, Giám đốc / Phó giám đốc nhà máy, quản trị viên mới thao tác được",
     sent: "Đã gửi", retry: "Tải lại", loading: "Đang tải lò…", back: "Về",
     samples: "Mẫu nóng", lastSample: "Mẫu gần nhất", sampleNo: "mẫu {n}", planned: "thùng dự kiến", wrote: "người đo ghi #{n}", noSample: "Ca này chưa đo mẫu nào.",
+    lineTap: "Lò Mủ tạp", lineNuoc: "Lò Mủ nước", hoNguon: "Hồ nguồn", trough: "Cán mương", troughNow: "Đang cán", troughNone: "Chưa ghi mương", troughNext: "Mương kế", troughEdit: "Sửa mương đã cán", troughAt: "Giờ cán", mu: "Mủ đông", mu1: "Vừa", mu2: "Mềm", mu3: "Cháo", mu4: "Cứng", rao: "Để ráo", raoRange: "{a}–{b} phút", troughFrom: "Vào lò từ thùng {n} ({t})", troughDone: "Đã cán", troughEmpty: "Không còn mương nào chờ cán: chưa có hồ đang sản xuất, hoặc đã ghi hết.", troughDel: "Xoá lần ghi này", troughSaved: "Đã ghi {n}.", muong: "Mương", noTrough: "{n} thùng chưa có mương, cột mương trên phiếu F06 sẽ trống.",
   },
   km: {
     run: "ដំណើរការ", stop: "ឈប់", resume: "បន្ត", check: "ពិនិត្យ", out: "ចេញ", box: "ធុងសម្ងួត", ca: "វេន",
@@ -63,9 +64,14 @@ const T: Record<Lang, Record<string, string>> = {
     viewOnly: "មើលប៉ុណ្ណោះ — អ្នកប្រចាំវេន {c} នាយក / នាយករងរោងចក្រ ឬអ្នកគ្រប់គ្រង ទើបអាចប្រតិបត្តិបាន",
     sent: "បានផ្ញើ", retry: "ផ្ទុកឡើងវិញ", loading: "កំពុងផ្ទុកឡ…", back: "ត្រឡប់",
     samples: "គំរូក្តៅ", lastSample: "គំរូចុងក្រោយ", sampleNo: "គំរូ {n}", planned: "ធុងប៉ាន់ស្មាន", wrote: "អ្នកវាស់កត់ #{n}", noSample: "វេននេះមិនទាន់វាស់គំរូទេ។",
+    lineTap: "ឡជ័រកក", lineNuoc: "ឡជ័រទឹក", hoNguon: "អាងប្រភព", trough: "កិនប្រឡាយ", troughNow: "កំពុងកិន", troughNone: "មិនទាន់កត់ប្រឡាយ", troughNext: "ប្រឡាយបន្ទាប់", troughEdit: "កែប្រឡាយដែលបានកិន", troughAt: "ម៉ោងកិន", mu: "ជ័រកក", mu1: "មធ្យម", mu2: "ទន់", mu3: "បបរ", mu4: "រឹង", rao: "សម្រក់ទឹក", raoRange: "{a}–{b} នាទី", troughFrom: "ចូលឡចាប់ពីធុង {n} ({t})", troughDone: "បានកិន", troughEmpty: "គ្មានប្រឡាយរង់ចាំកិនទេ៖ មិនទាន់មានអាងកំពុងផលិត ឬកត់អស់ហើយ។", troughDel: "លុបការកត់នេះ", troughSaved: "បានកត់ {n}។", muong: "ប្រឡាយ", noTrough: "{n} ធុងមិនមានប្រឡាយ ជួរប្រឡាយលើ F06 នឹងទទេ។",
   },
 };
 
 export type DryerText = (key: string, vars?: Record<string, string | number>) => string;
-export const dryerText = (lang: Lang): DryerText => (key, vars = {}) =>
-  (T[lang][key] ?? T.vi[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
+/** Lò Mủ nước: phiếu F06 thay F05, nguồn là hồ */
+export const dryerText = (lang: Lang, latex = false): DryerText => (key, vars = {}) => {
+  const k = latex && key === "ngan" ? "hoNguon" : key;
+  const text = T[lang][k] ?? T.vi[k] ?? k;
+  return (latex ? text.replaceAll("F05", "F06") : text).replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
+};

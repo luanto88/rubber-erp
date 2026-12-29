@@ -3,7 +3,7 @@
  * Trực ca chỉ ghi lúc bắt đầu cán từng mương; app suy ra thùng nào là mủ của mương nào: mủ cán ra để ráo `raoMs` rồi mới vào lò, nên
  * thùng vào lò lúc T là mủ của mương cán gần nhất trước T − thời gian để ráo.
  */
-import { inAt, type DryerConfig, type DryerState, type F05Row } from "./pacing"
+import { currentDryMs, inAt, type DryerConfig, type DryerState, type F05Row } from "./pacing"
 
 /** Tình trạng mủ đông: 1 vừa, 2 mềm, 3 cháo, 4 cứng (ghi chú trên phiếu F06) */
 export type MuDong = 1 | 2 | 3 | 4
@@ -25,20 +25,29 @@ export type DryerTrough = {
   khoa?: boolean
 }
 
+/** "H11·M7"; mương bọt giữ nguyên tên */
+export const muongName = (x: { ho: string; muong: string }): string => `${x.ho}·${/^\d/.test(x.muong) ? "M" : ""}${x.muong}`
+
 const byTime = (a: DryerTrough, b: DryerTrough) => a.at - b.at
+
+/** Thời gian để ráo được phép (ms): ít nhất 1 lượt ra lò của 1 thùng */
+export const raoRange = (st: DryerState, cfg: DryerConfig): [number, number] => {
+  const min = currentDryMs(st)
+  return [min, Math.max(min, (cfg.raoMax ?? 60) * 60_000)]
+}
 
 const LUI_MS = 12 * 3600_000
 
 /** Kiểm 1 lần ghi mương (mới hoặc sửa, cùng `id`); null = được ghi. */
-export function troughError(x: DryerTrough, list: DryerTrough[], cfg: DryerConfig, now: number): string | null {
+export function troughError(x: DryerTrough, list: DryerTrough[], st: DryerState, cfg: DryerConfig, now: number): string | null {
   const old = list.find((t) => t.id === x.id)
   if (old?.khoa) return "Ca đã chốt, không sửa được mương này."
   const dup = list.find((t) => t.id !== x.id && t.troughId === x.troughId)
   if (dup) return `Mương ${dup.ho}·${dup.muong} đã ghi cán.`
   if (![1, 2, 3, 4].includes(x.mu)) return "Chọn tình trạng mủ đông."
   if (!(x.mc3 > 0 && x.mc3 < 100)) return "Bề dày tờ mủ không hợp lệ."
-  const [min, max] = cfg.rao ?? [0, 24 * 60]
-  if (!(x.raoMs >= min * 60_000 && x.raoMs <= max * 60_000)) return `Thời gian để ráo từ ${min} đến ${max} phút.`
+  const [min, max] = raoRange(st, cfg)
+  if (!(x.raoMs >= min && x.raoMs <= max)) return `Thời gian để ráo từ ${String(min / 60_000).replace(".", ",")} đến ${max / 60_000} phút.`
   if (!(x.at <= now)) return "Giờ cán ở tương lai."
   return x.at >= now - LUI_MS || x.at === old?.at ? null : "Giờ cán quá 12 giờ trước."
 }

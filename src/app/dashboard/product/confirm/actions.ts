@@ -2347,12 +2347,12 @@ async function backdateError(
 
 /** Ngày SX của ca đang chạy ở lò, khi nó là HÔM TRƯỚC của ngày trên form; ngoài ra null. */
 async function runningOvenDay(input: { factoryId: string; dayChuyen: string | null; ca: string; ngaySx: string }): Promise<string | null> {
-  if (input.dayChuyen !== "Mủ tạp") return null;
+  if (!input.dayChuyen) return null;
   const { data } = await getSupabaseAdmin()
     .from("dryer_sessions")
     .select("ngay_sx, ca:state->>ca")
     .eq("factory_id", input.factoryId)
-    .eq("day_chuyen", "Mủ tạp")
+    .eq("day_chuyen", input.dayChuyen)
     .eq("trang_thai", "dang_chay")
     .maybeSingle();
   if (!data || data.ca !== input.ca) return null;
@@ -3052,16 +3052,10 @@ export async function submitConfirmDraftBatch(
   try {
     // P1: người gửi = chủ token, phải có quyền tạo thành phẩm (trước đây tin userId trình duyệt gửi).
     const userId = await assertProductAccess(accessToken, factoryId, PRODUCT_CREATE_PERMISSIONS, "gửi thành phẩm");
-    const { data: tap, error: tapError } = await getSupabaseAdmin()
-      .from("product_confirm_drafts")
-      .select("day_chuyen, loai_csr")
-      .in("id", draftIds)
-      .eq("factory_id", factoryId);
-    if (tapError) return { success: false, error: tapError.message };
-    // Mủ tạp: lò sấy tự gửi khi kiện ra lò. Gửi tay ở màn quét ⇒ lò không biết kiện, F05 sai lô. Chỉ admin nhập bù.
-    if ((tap || []).some((d) => (d.day_chuyen || dayChuyenForCsr(d.loai_csr || "")) === "Mủ tạp")
-      && !(await resolveProductActor(accessToken, factoryId)).isAdmin) {
-      return { success: false, error: "Kiện Mủ tạp gửi ở màn Lò sấy, không gửi ở màn quét. Tải lại trang nếu vẫn thấy nút gửi." };
+    // Lò sấy tự gửi khi kiện ra lò. Màn quét không còn nút gửi: chỉ điện thoại đang mở bản cũ tới được đây, và gửi tay thì
+    // lò không biết kiện, phiếu F05 / F06 sai lô. Chỉ admin nhập bù.
+    if (!(await resolveProductActor(accessToken, factoryId)).isAdmin) {
+      return { success: false, error: "Kiện do lò sấy tự gửi khi ra lò, không gửi ở màn quét. Tải lại trang nếu vẫn thấy nút gửi." };
     }
     return await submitDraftsAs(factoryId, userId, draftIds);
   } catch (error) {

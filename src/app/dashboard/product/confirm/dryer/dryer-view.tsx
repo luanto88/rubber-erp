@@ -1,19 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, CircleAlert, Clock, Eye, Flame, FlaskConical, Inbox, Package, Pause, Pencil, Play, Trash2, Wrench, Zap } from "lucide-react";
+import { ChevronDown, ChevronLeft, CircleAlert, Clock, Eye, Flame, FlaskConical, Inbox, Package, Pause, Pencil, Play, Plus, Trash2, Waves, Wrench, Zap } from "lucide-react";
 import { canDelete, canOperate, canStop, NO_ACCESS } from "@/lib/dryer/access";
 import type { DryerOp } from "@/lib/dryer/ops";
 import {
-  allocate, boxLabel, canDeleteKien, capOf, editableBox, emptyBoxWarning, exitAt, exitedCount, heldKiens, kienState, needsGate, pendingGates,
+  allocate, boxFill, boxLabel, canDeleteKien, editableBox, emptyBoxWarning, exitAt, exitedCount, heldKiens, kgPerTray, kienState, needsGate, pendingGates,
   powerBack, previousShift, pushByHand, qcBad, type DryerKien, type DryerState,
 } from "@/lib/dryer/pacing";
+import { LATEX_LINE, type DryerLine } from "@/lib/dryer/config";
+import { muongName } from "@/lib/dryer/trough";
 import { getFactoryProductionDayISO } from "@/lib/date-utils";
 import { sampleValues } from "@/lib/dryer/sample-plan";
 import type { Lang } from "@/app/dashboard/product/confirm/i18n";
 import { dryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import { Oven } from "@/app/dashboard/product/confirm/dryer/oven";
-import { BoxSheet, EndShiftSheet, GateSheet, LooseSheet, PowerSheet, PushSheet, ReasonSheet, ReceiveSheet, SamplesSheet, StartSheet } from "@/app/dashboard/product/confirm/dryer/sheets";
+import { BoxSheet, EndShiftSheet, GateSheet, LooseSheet, TroughSheet, PowerSheet, PushSheet, ReasonSheet, ReceiveSheet, SamplesSheet, StartSheet } from "@/app/dashboard/product/confirm/dryer/sheets";
 import { KienSheet } from "@/app/dashboard/product/confirm/dryer/kien-sheet";
 import { cx, dur, hm, minutes, QrIcon, Sheet, stopText } from "@/app/dashboard/product/confirm/dryer/ui";
 import { useDryer } from "@/app/dashboard/product/confirm/dryer/use-dryer";
@@ -22,10 +24,12 @@ import s from "./dryer.module.css";
 /** Việc trang quét giao cho màn lò khi quay lại (mỗi `key` chỉ làm 1 lần) */
 export type DryerTask = { key: string } & ({ t: "sync" } | { t: "manual"; id: string; box: number });
 
-type Panel = null | { t: "start" } | { t: "loose" } | { t: "push" } | { t: "end" } | { t: "box"; box: number } | { t: "gate"; id: string; back?: boolean } | { t: "reason"; then?: "resume" } | { t: "delete"; id: string } | { t: "receive" } | { t: "power" } | { t: "samples" } | { t: "kien"; id: string };
+type Panel = null | { t: "start" } | { t: "loose" } | { t: "push" } | { t: "end" } | { t: "box"; box: number } | { t: "gate"; id: string; back?: boolean } | { t: "reason"; then?: "resume" } | { t: "delete"; id: string } | { t: "receive" } | { t: "power" } | { t: "samples" } | { t: "trough" } | { t: "kien"; id: string };
 
 type Props = {
   factoryId: string;
+  /** Mỗi dây chuyền 1 lò, 1 màn riêng */
+  line: DryerLine;
   userId: string;
   userName: string;
   isAdmin: boolean;
@@ -44,12 +48,13 @@ type Props = {
 
 const SHOW_KIENS = 16;
 
-export function DryerView({ factoryId, userId, userName, isAdmin, hubCa, lang, onLang, hidden, task, onBack, onScan, onShiftEnded }: Props) {
-  const d = useDryer(factoryId, userId, hidden);
-  const t = useMemo(() => dryerText(lang), [lang]);
+export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, lang, onLang, hidden, task, onBack, onScan, onShiftEnded }: Props) {
+  const d = useDryer(factoryId, userId, line, hidden);
+  const isLatex = line === LATEX_LINE;
+  const t = useMemo(() => dryerText(lang, isLatex), [lang, isLatex]);
   const [panel, setPanel] = useState<Panel>(null);
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
-  const { data, session, now, run, sync, start } = d;
+  const { data, session, latex, now, run, sync, start } = d;
   const st = session?.st ?? null;
   const cfg = data?.cfg;
   const close = useCallback(() => setPanel(null), []);
@@ -182,12 +187,20 @@ export function DryerView({ factoryId, userId, userName, isAdmin, hubCa, lang, o
           <span className={cx("clock", "num")}>{hm(now)}</span>
           <button type="button" className={s.ib} onClick={() => onLang(lang === "vi" ? "km" : "vi")}>{lang === "vi" ? "KM" : "VI"}</button>
         </div>
+        <div className={cx("lineName", isLatex && "nuoc")}>{t(isLatex ? "lineNuoc" : "lineTap")}</div>
         {d.stale && <div className={s.net}>{t("updating")}</div>}
         {(!d.connected || d.pending > 0) && (
           <div className={s.net}>{[!d.connected && t("offline"), d.pending > 0 && t("queued", { n: d.pending })].filter(Boolean).join(" · ")}</div>
         )}
 
         <Oven session={session} cfg={cfg} mode={data.mode} now={now} clock={d.clock} t={t} onBox={openBox} onAdjust={wait ? (mayReceive ? () => setPanel({ t: "receive" }) : undefined) : mayRun ? () => setPanel({ t: "push" }) : undefined} />
+        {st && latex && (
+          <button type="button" className={cx("muong", !latex.troughs.length && "none")} onClick={() => setPanel({ t: "trough" })}>
+            <Waves size={20} />
+            <span><small>{t("troughNow")}</small><b className={s.num}>{latex.troughs.length ? `${muongName(latex.troughs.at(-1)!)} · ${hm(latex.troughs.at(-1)!.at)}` : t("troughNone")}</b></span>
+            {mayRun && !wait ? <span className={s.mb}><Plus size={16} /> {t("trough")}</span> : <ChevronDown size={14} />}
+          </button>
+        )}
         {st && sample && (
           <button type="button" className={cx("smp", "num")} onClick={() => setPanel({ t: "samples" })}>
             <FlaskConical size={16} /><span>{t("lastSample")}: {boxLabel(st, sample.box)} · {sample.lo}·{sample.kien} · {t("sampleNo", { n: sample.mau })} · <b>{sampleValues(sample)}</b></span><ChevronDown size={14} />
@@ -223,7 +236,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, hubCa, lang, o
             <div className={s.krow}>
               <button type="button" className={s.kcode} title={t("kienInfo")} onClick={() => setPanel({ t: "kien", id: k.id })}>{k.lo}·{k.kien} <Pencil size={13} /></button>
               {k.shiftIdx !== st.shiftIdx && <span className={s.kb}>{t("ca")} {k.ca}</span>}
-              <span className={cx("kb", "num")}>{k.banh}b</span>
+              <span className={cx("kb", "num")}>{isLatex && k.loaiBanh != null ? `${k.banh}×${String(k.loaiBanh).replace(".", ",")} kg` : `${k.banh}b`}</span>
               {k.manual && <span className={cx("bdg", "vio")}>{session.csr[k.id] ?? t("other")}</span>}
               {state === "sent" ? <span className={cx("bdg", "ok")} title={t("sent")}>✓</span> : red && <span className={cx("bdg", "red")}>{t("gate")}</span>}
               <span className={cx("kt", "num")}>{hm(exit)}</span>
@@ -234,10 +247,11 @@ export function DryerView({ factoryId, userId, userName, isAdmin, hubCa, lang, o
             <div className={s.chips}>
               {slices.map((x) => {
                 const grace = x.box === ex && editableBox(x.box, session.kiens, st, cfg, now);
-                const bad = !!session.qc[x.box] && qcBad(session.qc[x.box], cfg);
+                const fill = boxFill(x.box, session.kiens, st, cfg);
+                const bad = !!session.qc[x.box] && qcBad(session.qc[x.box], cfg, fill.loai);
                 return (
                   <button key={x.box} type="button" onClick={() => openBox(x.box)}
-                    className={cx("chip", "num", capOf(st, cfg, x.box) > cfg.banhChuan && "over", x.box <= ex && !grace && "out", bad && "err", grace && "fresh", st.edited?.includes(x.box) && "edited")}>
+                    className={cx("chip", "num", fill.kgVi > kgPerTray(cfg, cfg.banhChuan) + 1e-6 && "over", x.box <= ex && !grace && "out", bad && "err", grace && "fresh", st.edited?.includes(x.box) && "edited")}>
                     {chipLabel(st, k, x.box)}:{x.banh}b{bad && <CircleAlert size={13} />}
                   </button>
                 );
@@ -269,7 +283,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, hubCa, lang, o
       )}
       {panel?.t === "loose" && data.loose?.length > 0 && <LooseSheet data={data} t={t} online={d.connected} isAdmin={isAdmin} onClose={close} onAct={d.loose} />}
       {session && st && panel?.t === "box" && (
-        <BoxSheet key={panel.box} data={data} session={session} now={now} t={t} box={panel.box} online={d.connected} viewOnly={!mayRun || !!wait} onClose={close}
+        <BoxSheet key={panel.box} latex={latex} data={data} session={session} now={now} t={t} box={panel.box} online={d.connected} viewOnly={!mayRun || !!wait} onClose={close}
           run={(op) => {
             void act(op);
             if (op.t === "late_stop") setPanel({ t: "reason" });
@@ -283,13 +297,17 @@ export function DryerView({ factoryId, userId, userName, isAdmin, hubCa, lang, o
         }} />
       )}
       {session && panel?.t === "kien" && (
-        <KienSheet key={panel.id} factoryId={factoryId} id={panel.id} lang={lang} t={t} online={d.connected} load={d.loadKien} save={d.saveKien} onClose={close}
+        <KienSheet key={panel.id} factoryId={factoryId} line={line} id={panel.id} lang={lang} t={t} online={d.connected} load={d.loadKien} save={d.saveKien} onClose={close}
           onSaved={() => { close(); setToast({ text: t("kienSaved") }); }} />
       )}
       {session && panel?.t === "power" && <PowerSheet session={session} now={now} t={t} onClose={close} onResume={() => { close(); void act({ t: "resume" }); }} />}
+      {session && st && latex && panel?.t === "trough" && (
+        <TroughSheet data={data} session={session} latex={latex} now={now} t={t} viewOnly={!mayRun || !!wait} onClose={close}
+          run={(op) => void act(op).then((ok) => ok === "sent" && op.t === "trough" && setToast({ text: t("troughSaved", { n: muongName(op.trough) }) }))} />
+      )}
       {session && panel?.t === "samples" && <SamplesSheet session={session} t={t} onClose={close} />}
       {session && panel?.t === "push" && <PushSheet data={data} session={session} now={now} t={t} onClose={close} run={(op) => void act(op)} />}
-      {session && panel?.t === "gate" && <GateSheet key={panel.id} data={data} session={session} now={now} t={t} kienId={panel.id} by={userName} onClose={() => setPanel(panel.back ? { t: "end" } : null)} run={(op) => void act(op)} />}
+      {session && panel?.t === "gate" && <GateSheet key={panel.id} latex={latex} data={data} session={session} now={now} t={t} kienId={panel.id} by={userName} onClose={() => setPanel(panel.back ? { t: "end" } : null)} run={(op) => void act(op)} />}
       {session && panel?.t === "reason" && openStop && (
         <ReasonSheet key={openStop.from} data={data} session={session} now={now} t={t} stop={openStop} onClose={close} onSave={(op) => {
           const resume = panel.then === "resume";
@@ -302,7 +320,7 @@ export function DryerView({ factoryId, userId, userName, isAdmin, hubCa, lang, o
         }} />
       )}
       {session && st && (panel?.t === "end" || (panel?.t === "gate" && panel.back)) && (
-        <EndShiftSheet key={st.shiftIdx} hidden={panel.t !== "end"} onGate={(id) => setPanel({ t: "gate", id, back: true })} online={d.connected} data={data} session={session} now={now} t={t} onClose={close} onCancel={cancelCa} onEnd={async (op) => {
+        <EndShiftSheet key={st.shiftIdx} latex={latex} hidden={panel.t !== "end"} onGate={(id) => setPanel({ t: "gate", id, back: true })} online={d.connected} data={data} session={session} now={now} t={t} onClose={close} onCancel={cancelCa} onEnd={async (op) => {
           const ended = { ca: st.ca, ngaySx: session.ngaySx };
           if (!(await act(op))) return;
           close();

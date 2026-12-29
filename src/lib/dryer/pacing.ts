@@ -30,8 +30,8 @@ export type DryerConfig = {
   tempTol: number
   /** Mủ nước: bề dày tờ mủ sau máy cán số 3 (mm). Có = KT thiết bị ghi MC3 thay MC2 / MC5 */
   mc3?: [number, number]
-  /** Mủ nước: thời gian để ráo được phép (phút) */
-  rao?: [number, number]
+  /** Mủ nước: thời gian để ráo tối đa (phút); tối thiểu = thời gian ra lò 1 thùng của chế độ đang chạy */
+  raoMax?: number
   mc2: [number, number]
   mc5: [number, number]
   /** Cỡ mẫu chuẩn máy dò kim loại (mm) */
@@ -1257,7 +1257,8 @@ export const reweighOff = (kg: number, cfg: DryerConfig, loai = cfg.loaiBanh): b
 export const qcBad = (q: BoxQc, cfg: DryerConfig, loai = cfg.loaiBanh): boolean => !q.cut || reweighOff(q.kg, cfg, loai) || !(q.fe && q.nonfe && q.sus)
 
 /** Các mục KT thiết bị sai (chỉ tô đỏ, không chặn). */
-export function gateBad(g: Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at" | "by">, cfg: DryerConfig) {
+type GateBad = Record<"metal" | "scale" | "t1" | "t2" | "mc2" | "mc5", boolean> & { mc3?: boolean }
+export function gateBad(g: Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at" | "by">, cfg: DryerConfig): GateBad {
   return {
     metal: !(g.fe && g.nonfe && g.sus),
     scale: off(g.kg, g.loai ?? cfg.loaiBanh, weighTol(cfg, g.loai)),

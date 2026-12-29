@@ -315,3 +315,19 @@
 .owarn svg { display:inline-block; vertical-align:-2px; }
 .viewOnly { flex:1; min-width:0; display:flex; align-items:center; gap:8px; min-height:56px; border-radius:16px; padding:8px 12px; background:#f1f5f9; border:1px solid var(--line); color:#475569; font-size:13px; font-weight:600; line-height:1.4; }
 .pill:disabled, .stopinfo:disabled { opacity:1; cursor:default; }
+
+/* Mỗi lò 1 màn: tên lò dưới thanh trên */
+.lineName { margin:-2px 2px 6px; font-size:15px; font-weight:700; color:#9a3412; } .lineName.nuoc { color:#0f766e; }
+/* Mủ nước: mương đang cán */
+.muong { display:flex; align-items:center; gap:10px; width:100%; min-height:54px; margin-top:8px; padding:8px 10px; border-radius:12px; border:1px solid #a5f3fc; background:#ecfeff; color:#155e75; text-align:left; }
+.muong > svg { flex:0 0 auto; } .muong > svg:last-child { margin-left:auto; } .muong > span:not(.mb) { min-width:0; } .muong small { display:block; font-size:12px; font-weight:500; line-height:1.4; } .muong b { font-size:15px; font-weight:700; line-height:1.5; }
+.muong.none { border-color:#fcd34d; background:#fffbeb; color:#92400e; }
+.mb { display:inline-flex; align-items:center; gap:4px; flex:0 0 auto; margin-left:auto; min-height:38px; padding:4px 12px; border-radius:10px; background:#0f766e; color:#fff; font-size:13.5px; font-weight:700; white-space:nowrap; }
+.mbig { margin:2px 0 10px; text-align:center; font-size:28px; font-weight:700; }
+.mpick { display:flex; gap:6px; overflow-x:auto; margin:0 -16px; padding:0 16px; scrollbar-width:none; } .mpick::-webkit-scrollbar { display:none; }
+.mpick button { flex:0 0 auto; height:38px; padding:0 12px; border-radius:999px; background:rgba(255,255,255,.18); color:#fff; font-size:13.5px; font-weight:600; } .mpick button.sel { background:#fff; color:#047857; }
+.chk3.pick4 { grid-template-columns:repeat(4,1fr); } .chk3.pick4 button { padding:0 2px; } .chk3.pick4 button b { font-size:13px; }
+.old { display:flex; align-items:center; gap:8px; width:100%; min-height:44px; padding:8px 12px; background:#fff; color:var(--mute); font-size:13.5px; text-align:left; } .old + .old { border-top:1px solid #f1f5f9; } .old b { color:var(--ink); font-weight:600; font-size:14px; } .old span { margin-left:auto; } .old:disabled { opacity:.65; }
+/* Thùng lẫn 2 loại bành */
+.mixed { margin-top:6px; text-align:center; font-size:14px; font-weight:600; }
+.bale { flex:0 0 auto; padding:2px 7px; border-radius:999px; background:#f1f5f9; color:#475569; font-size:11.5px; font-weight:600; white-space:nowrap; }

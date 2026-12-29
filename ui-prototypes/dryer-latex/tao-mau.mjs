@@ -73,7 +73,7 @@ const canMuong = sheet("Cán mương", `Hồ H12 · CV60`, `
     ${row("Clock", "Giờ cán", "", stp(hm(next.at)))}
     ${row("Droplets", "Mủ đông", "", "", `<div class="chk3 pick3 pick4 full">${[1, 2, 3, 4].map((v) => `<button class="${v === 1 ? "" : "dim"}"><b>${v} ${MU[v]}</b></button>`).join("")}</div>`)}
     ${row("Ruler", "MC3 (mm)", "7,5–10,5", stp("9,0"))}
-    ${row("Hourglass", "Để ráo", "15–60 phút", stp("15′"))}
+    ${row("Hourglass", "Để ráo", "10–60 phút", stp("15′"))}
   </div>
   <div class="warnline info num" style="margin-top:10px"><span>Vào lò từ thùng ${no(firstBox(next))} (${hm(E.inAt(st, cfg, firstBox(next), T1))})</span></div>
   <div class="lb">${ic("History", 13)}Đã cán</div>

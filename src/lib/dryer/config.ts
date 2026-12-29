@@ -13,9 +13,9 @@ export const DRYER_LINES = [DRYER_LINE, LATEX_LINE] as const;
 export type DryerLine = (typeof DRYER_LINES)[number];
 const DEFAULT_DRY_MIN = 9.5;
 
-/** Lò Mủ nước 18 thùng; cân lại bành 35 và 33,33 kg ±20 g, bành 20 kg ±10 g; bề dày chỉ đo ở máy cán số 3; để ráo 15–60 phút */
+/** Lò Mủ nước 18 thùng; cân lại bành 35 và 33,33 kg ±20 g, bành 20 kg ±10 g; bề dày chỉ đo ở máy cán số 3; để ráo tối đa 60 phút */
 const LATEX_DRYER_CONFIG: DryerConfig = {
-  ...DEFAULT_DRYER_CONFIG, soThung: 18, capByBale: { 35: 14, 33.33: 15, 20: 24 }, tolByBale: { 20: 0.01 }, mc3: [7.5, 10.5], rao: [15, 60],
+  ...DEFAULT_DRYER_CONFIG, soThung: 18, capByBale: { 35: 14, 33.33: 15, 20: 24 }, tolByBale: { 20: 0.01 }, mc3: [7.5, 10.5], raoMax: 60,
 };
 export const defaultDryerConfig = (line: DryerLine): DryerConfig => (line === LATEX_LINE ? LATEX_DRYER_CONFIG : DEFAULT_DRYER_CONFIG);
 
@@ -30,11 +30,10 @@ export function toDryerConfig(r: Row | null, line: DryerLine = DRYER_LINE): Drye
   if (!r) return defaultDryerConfig(line);
   const pair = (a: unknown, b: unknown): [number, number] | undefined => (a == null || b == null ? undefined : [num(a), num(b)]);
   const mc3 = pair(r.mc3_min, r.mc3_max);
-  const rao = pair(r.rao_min, r.rao_max);
   return {
     ...(r.banh_theo_loai ? { capByBale: r.banh_theo_loai as Record<string, number> } : {}),
     ...(r.dung_sai_theo_loai ? { tolByBale: r.dung_sai_theo_loai as Record<string, number> } : {}),
-    ...(mc3 ? { mc3 } : {}), ...(rao ? { rao } : {}),
+    ...(mc3 ? { mc3 } : {}), ...(r.rao_max == null ? {} : { raoMax: num(r.rao_max) }),
     soThung: num(r.so_thung), banhMacDinh: num(r.banh_mac_dinh), banhChuan: num(r.banh_chuan), banhMax: num(r.banh_max),
     maxCho: num(r.max_cho), soHoc: num(r.so_hoc), loaiBanh: num(r.loai_banh), bocKg: num(r.boc_kg),
     canDungSai: num(r.can_dung_sai), tempTol: num(r.temp_tol),
