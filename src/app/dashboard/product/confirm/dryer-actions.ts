@@ -22,7 +22,7 @@ import { buildCommit, type DryerEventKind, type DryerSnapshot } from "@/lib/drye
 import {
   DRYER_LINE, DRYER_LINES, LATEX_LINE, msOf as ms, ovenKiens, toBoxQcs, toDryerConfig, toDryerMode, toTrough, type DryerLine, type DryerMode,
 } from "@/lib/dryer/config";
-import { nextTrough, type DryerTrough, type TankTroughs } from "@/lib/dryer/trough";
+import { nextTrough, troughError, type DryerTrough, type TankTroughs } from "@/lib/dryer/trough";
 import { dayChuyenForCsr } from "@/lib/product-lot-config";
 import { canOperate, canStop, denyCa, denyOp, type DryerAccess } from "@/lib/dryer/access";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
@@ -238,7 +238,7 @@ async function load(fid: string, userId: string, line: DryerLine): Promise<Ctx> 
     },
     data: {
       line,
-      packs: (check(packR) as unknown as { ep: PackInput }[]).map(({ ep }) => ({ boc: ep.boc, bocLo: ep.bocLo, tham: ep.tham, thamLo: ep.thamLo, nhiet: ep.nhiet })),
+      packs: (check(packR) as unknown as { ep: PackInput }[]).map(({ ep }) => ({ boc: ep.boc, bocLo: ep.bocLo, tham: ep.tham, thamLo: ep.thamLo })),
       ...(latex ? { latex } : {}),
       serverNow: Date.now(),
       access: {
@@ -417,19 +417,23 @@ export async function syncDryer(token: string | null, factoryId: string, line?: 
   return guard(token, factoryId, line, (uid, dc) => withRetry(factoryId, uid, dc, settle));
 }
 
+/** `at` = giờ #01 ra lò (còn mủ) hoặc vào lò (lò trống); `startedAt` = giờ lò bắt đầu chạy. Bản cũ trên điện thoại chỉ gửi `at`. */
+export type StartDryerInput = { ca: string; empty: boolean; prevCa: string; at: number; startedAt?: number; /** Mủ nước: mương cán đầu tiên */ trough?: DryerTrough };
+
 export async function startDryer(
   token: string | null,
   factoryId: string,
-  p: { clientId: string; clientAt: number; ca: string; empty: boolean; prevCa: string; at: number },
+  p: StartDryerInput & { clientId: string; clientAt: number },
   line?: DryerLine,
 ): Promise<DryerResult> {
-  return guard(token, factoryId, line, async (uid, dc) => {
+  const r = await guard(token, factoryId, line, async (uid, dc) => {
     if (!UUID_RE.test(p.clientId)) throw new Error("Yêu cầu không hợp lệ.");
     if (!["A", "B", "C"].includes(p.ca)) throw new Error("Chọn ca.");
     const { data, left } = await load(factoryId, uid, dc);
     if (data.session) throw new Error("Lò đang chạy.");
     if (!canOperate(data.access, p.ca)) throw new Error(denyCa(p.ca));
     if (!Number.isFinite(p.at) || Math.abs(p.at - Date.now()) > 12 * 3600_000) throw new Error("Giờ chạy lò không hợp lệ.");
+    if (!p.empty && p.startedAt != null && !(p.startedAt < p.at && p.at - p.startedAt < 12 * 3600_000)) throw new Error("Thùng #01 phải ra sau giờ lò bắt đầu chạy.");
     const dryMs = data.mode.dryMs;
     const pushMs = data.last?.pushMs ?? DEFAULT_PUSH_MS;
     if (!p.empty) {
@@ -439,7 +443,9 @@ export async function startDryer(
     }
     const st = p.empty
       ? startEmptyState({ loadAt: p.at, dryMs, pushMs, ca: p.ca }, data.cfg)
-      : startState({ firstExit: p.at, dryMs, pushMs, ca: p.ca, prevCa: left.length ? data.last!.ca : p.prevCa, left });
+      : startState({ firstExit: p.at, dryMs, pushMs, ca: p.ca, prevCa: left.length ? data.last!.ca : p.prevCa, left, startedAt: p.startedAt });
+    const bad = p.trough && (data.latex ? troughError(p.trough, data.latex.troughs, st, data.cfg, Date.now()) : "Lò này không có mương.");
+    if (bad) throw new Error(bad);
     const { error } = await getSupabaseAdmin().rpc("dryer_open", {
       p_factory_id: factoryId, p_day_chuyen: dc, p_actor: uid, p_state: st,
       p_ngay_sx: getFactoryProductionDayISO(new Date()), p_client_id: p.clientId, p_client_at: new Date(p.clientAt).toISOString(),
@@ -447,6 +453,9 @@ export async function startDryer(
     if (error) throw new Error(error.message);
     return withRetry(factoryId, uid, dc, settle);
   });
+  if (!p.trough || !r.ok || !r.data.session) return r;
+  const x = await runDryerOp(token, factoryId, { sessionId: r.data.session.id, clientId: randomUUID(), clientAt: Date.now(), op: { t: "trough", trough: p.trough } }, line);
+  return x.ok ? x : { ...x, error: `Lò đã chạy nhưng chưa ghi được mương đầu: ${x.error}` };
 }
 
 /** Cân ép bao gói bắt buộc cùng lần KT thiết bị; loại bọc / thảm / ghi chú lấy từ kiện, không tin máy gửi lên */

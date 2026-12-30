@@ -17,6 +17,8 @@ export type PackInput = {
   caoNhap?: boolean
   /** Nhiệt độ bành trước khi ép (°C) */
   nhiet: number
+  /** Trực ca đã chỉnh nhiệt độ; không có ⇒ `nhiet` chỉ là số điền sẵn */
+  nhietNhap?: boolean
   ghiChu?: string
 }
 export type PackCheck = PackInput & { /** "CV60" */ csr: string; loai: number }
@@ -39,10 +41,15 @@ export const PACK_CAO_TOL = 0.5
 export const caoChuan = (loai: number): number => (loai <= 20 ? 11 : 17)
 
 /** Chiều cao điền sẵn: 17–20 cm (bành 20 kg: 11–13 cm), bước 0,5, cố định theo lô. */
-export function defaultCao(key: string, loai: number): number {
+export const defaultCao = (key: string, loai: number): number => caoChuan(loai) + (hash(key) % (loai <= 20 ? 5 : 7)) * 0.5
+
+/** Nhiệt độ điền sẵn (°C): Mủ tạp 45–50, Mủ nước 38–45, cố định theo lô. */
+export const defaultNhiet = (key: string, latex: boolean): number => (latex ? 38 : 45) + (hash(`${key}|nhiet`) % (latex ? 8 : 6))
+
+function hash(key: string): number {
   let h = 2166136261
   for (const c of key) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0
-  return caoChuan(loai) + ((h >>> 8) % (loai <= 20 ? 5 : 7)) * 0.5
+  return h >>> 8
 }
 
 const LO_MAX = 30

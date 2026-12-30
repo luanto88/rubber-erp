@@ -1,19 +1,19 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronRight, Clock, Droplets, FlaskConical, History, Hourglass, Layers, Lock, Magnet, Package, Pause, Pencil, Play, Plus, Ruler, Save, Scale, Scissors, Search, Square, Sun, Thermometer, Trash2, Waves, Zap } from "lucide-react";
+import { ChevronRight, Clock, Droplets, Flame, FlaskConical, History, Hourglass, Layers, Lock, Magnet, Package, Pause, Pencil, Play, Plus, Ruler, Save, Scale, Scissors, Search, Square, Sun, Thermometer, Trash2, Waves, Zap } from "lucide-react";
 import { getFactoryTodayISO } from "@/lib/date-utils";
 import { canOperate, NO_ACCESS } from "@/lib/dryer/access";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
   boxLabel, canCancelShift, currentDryMs, currentPushMs, DEFAULT_PUSH_MS, canEditQc, caPhaOf, baleOf, boxBanh, boxFill, boxRoom, capOf, defaultCap, boxCheckCount, COM_VUA, defaultQc, dueKien, editableBox, endShiftPlan, exitAt, exitedCount, gateBad, inAt,
-  isStopped, kiensInBox, latestGates, maxBanh, weighTol, lateStop, powerBack, reweighOff, checkStopReason,
+  isStopped, kiensInBox, latestGates, maxBanh, weighTol, lateStop, powerBack, reweighOff, checkStopReason, startEmptyState, startState,
   type BoxQc, type DryerGate, type DryerKien, type DryerStop, type DryerStopReason,
 } from "@/lib/dryer/pacing";
-import { caoChuan, defaultCao, PACK_MOULD, PACK_SIZE_TOL, packBad, packMaxTemp, packMissing, recentLots, THAM_CU, THAM_CU_LO, type PackInput } from "@/lib/dryer/pack";
+import { caoChuan, defaultCao, defaultNhiet, PACK_MOULD, PACK_SIZE_TOL, packBad, packMaxTemp, packMissing, recentLots, THAM_CU, THAM_CU_LO, type PackInput } from "@/lib/dryer/pack";
 import { muongName, raoRange, troughError, troughOfBox, type DryerTrough, type MuDong } from "@/lib/dryer/trough";
 import { matchesSearchQuery } from "@/lib/text-normalize";
-import type { DryerData } from "@/app/dashboard/product/confirm/dryer-actions";
+import type { DryerData, StartDryerInput } from "@/app/dashboard/product/confirm/dryer-actions";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import { cx, dec, dur, hm, Hold, Label, Mark, minutes, QrIcon, Row, SampleRow, Sheet, Stepper, StopIcon } from "@/app/dashboard/product/confirm/dryer/ui";
 import s from "./dryer.module.css";
@@ -26,6 +26,7 @@ type WithTroughs = { latex: DryerData["latex"] };
 
 const nameOf = (k: DryerKien) => `${k.lo}·${k.kien}`;
 const r2 = (v: number) => Math.round(v * 100) / 100;
+const MIN = 60_000;
 const CAS = ["A", "B", "C"];
 const cycle = (ca: string) => CAS[(CAS.indexOf(ca) + 1) % 3];
 
@@ -38,50 +39,117 @@ function parseHm(v: string, ref: number): number {
   return [at - day, at, at + day].reduce((a, b) => (Math.abs(b - ref) < Math.abs(a - ref) ? b : a));
 }
 
-/** Ca lấy từ màn quét (không chọn lại ở đây); chỉ hỏi trong lò còn mủ hay trống, app chọn sẵn theo lần tắt lò trước. */
+/** Giờ có thể bấm −/+ hoặc chạm vào số để chọn; luôn hiện 24 giờ (ô giờ của trình duyệt có máy hiện SA/CH). */
+function TimeStepper({ at, label, bad, onChange }: { at: number; label: string; bad?: boolean; onChange: (at: number) => void }) {
+  return (
+    <Stepper bad={bad} onStep={(d) => onChange((Math.round(at / MIN) + d) * MIN)} value={(
+      <span className={s.tm}>{hm(at)}
+        <input type="time" aria-label={label} value={hm(at)} onClick={(e) => { try { e.currentTarget.showPicker(); } catch { /* máy cũ: gõ thẳng */ } }}
+          onChange={(e) => e.target.value && onChange(parseHm(e.target.value, at))} />
+      </span>
+    )} />
+  );
+}
+
+/**
+ * Ca lấy từ màn quét (không chọn lại ở đây). Hai mốc giờ tách riêng: lò bắt đầu chạy, thùng #01 ra lò (app tự tính, sửa được khi còn mủ).
+ * Mủ nước thêm mương cán đầu: lò trống thì cán + để ráo = giờ thùng #01 vào lò.
+ */
 export function StartSheet({ data, now, t, onClose, ca, onStart }: Base & {
   ca: string;
-  onStart: (p: { ca: string; empty: boolean; prevCa: string; at: number }) => Promise<void>;
+  onStart: (p: StartDryerInput) => Promise<void>;
 }) {
+  const { cfg, latex } = data;
   const last = data.last ?? null;
   const [empty, setEmpty] = useState(!!last && !last.keep);
   /** Chỉ hỏi khi app chưa có lần chạy nào trước đó */
   const [prev, setPrev] = useState(data.cas.filter((c) => c !== ca).pop() ?? cycle(ca));
-  const [at, setAt] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  /** null = theo giờ app tính */
+  const [startAt, setStartAt] = useState<number | null>(null);
+  const [outAt, setOutAt] = useState<number | null>(null);
+  const [castAt, setCastAt] = useState<number | null>(null);
+  const [noCast, setNoCast] = useState(false);
   const [busy, setBusy] = useState(false);
-  const ref = empty ? now : now + data.mode.dryMs + (last?.pushMs ?? DEFAULT_PUSH_MS);
-  const left = last?.left?.length ? last.left : [{ ca: last?.ca ?? prev, n: data.cfg.soThung }];
+
+  const { dryMs } = data.mode;
+  const pushMs = last?.pushMs ?? DEFAULT_PUSH_MS;
+  const pitch = dryMs + pushMs;
+  const lastTrough = latex?.troughs.at(-1);
+  const range: [number, number] = [dryMs, Math.max(dryMs, (cfg.raoMax ?? 60) * MIN)];
+  const [tr, setTr] = useState<TroughInput>({ mu: 1, mc3: lastTrough?.mc3 ?? 9, raoMs: Math.max(range[0], Math.min(range[1], lastTrough?.raoMs ?? 0)) });
+  const [id] = useState(() => crypto.randomUUID());
+  const next = noCast ? null : latex?.next ?? null;
+
+  const start = startAt ?? (empty && next && castAt != null ? castAt + tr.raoMs : now);
+  const out = outAt ?? start + pitch;
+  const st = empty
+    ? startEmptyState({ loadAt: start, dryMs, pushMs, ca }, cfg)
+    : startState({ firstExit: out, dryMs, pushMs, ca, prevCa: last?.ca ?? prev, startedAt: start });
+  /** Thùng mủ mới đầu tiên: lò trống = #01, còn mủ = thùng vào thay #01 */
+  const newBox = empty ? 1 : cfg.soThung + 1;
+  const newIn = inAt(st, cfg, newBox, now);
+  const trough: DryerTrough | null = next && { id, troughId: next.troughId, ho: next.ho, muong: next.muong, at: Math.min(now, castAt ?? newIn - tr.raoMs), ...tr };
+  const error = !empty && out <= start ? t("outBefore") : trough && troughError(trough, latex!.troughs, st, cfg, now);
+  const raoXong = trough ? trough.at + trough.raoMs : 0;
+  const ex = exitedCount(st, now);
+  const lech = Math.round((out - start - pitch) / MIN);
+
+  const left = last?.left?.length ? last.left : [{ ca: last?.ca ?? prev, n: cfg.soThung }];
   const may = canOperate(data.access ?? NO_ACCESS, ca);
+  const reset = () => { setStartAt(null); setOutAt(null); setCastAt(null); };
   return (
     <Sheet
       title={t("runCa", { c: ca })} onClose={onClose}
       footer={may && (
-        <button
-          type="button" className={cx("act", "green")} disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void onStart({ ca, empty, prevCa: last?.ca ?? prev, at: at ? parseHm(at, ref) : ref }).finally(() => setBusy(false));
-          }}
-        ><Play size={18} />{t("runCa", { c: ca })}</button>
+        <>
+          {error && <div className={s.warnline}><span>{error}</span></div>}
+          <button
+            type="button" className={cx("act", "green")} disabled={busy || !!error}
+            onClick={() => {
+              setBusy(true);
+              void onStart({ ca, empty, prevCa: last?.ca ?? prev, at: empty ? start : out, startedAt: start, ...(trough ? { trough } : {}) }).finally(() => setBusy(false));
+            }}
+          ><Play size={18} />{t("runCa", { c: ca })}</button>
+        </>
       )}
     >
       {!may && <div className={s.warnline}><span>{t("viewOnly", { c: ca })}</span></div>}
       <Label icon={Layers}>{t("inOven")}</Label>
       <div className={s.cas}>
-        {[false, true].map((v) => <button key={String(v)} type="button" className={cx(v === empty && "sel")} onClick={() => { setEmpty(v); setAt(null); }}>{t(v ? "emptyOven" : "hasLeft")}</button>)}
+        {[false, true].map((v) => <button key={String(v)} type="button" className={cx(v === empty && "sel")} onClick={() => { setEmpty(v); reset(); }}>{t(v ? "emptyOven" : "hasLeft")}</button>)}
       </div>
       {!empty && last && <div className={cx("hint", "num")}>{t("leftOf", { n: left.reduce((n, x) => n + x.n, 0), list: left.map((x) => `${x.n} ${t("ca")} ${x.ca}`).join(", ") })}</div>}
       {!empty && !last && (
         <><Label icon={Sun}>{t("prevCa")}</Label>
           <div className={s.cas}>{CAS.map((c) => <button key={c} type="button" className={cx(c === prev && "sel")} disabled={c === ca} onClick={() => setPrev(c)}>{t("ca")} {c}</button>)}</div></>
       )}
-      <div className={cx("outAt", "num")}>
-        <span>{t(empty ? "inAt" : "outAt")}</span>
-        {editing
-          ? <input className={s.field} type="time" aria-label={t(empty ? "inAt" : "outAt")} value={at ?? hm(ref)} onChange={(e) => e.target.value && setAt(e.target.value)} />
-          : <><b>{hm(ref)}</b><button type="button" onClick={() => setEditing(true)}><Pencil size={14} /> {t("editTime")}</button></>}
+      <Label icon={Clock}>{t("moc")}</Label>
+      <div className={s.group}>
+        <Row icon={Flame} label={t(empty ? "startLoad" : "startAt")} note={t("startNote")} right={<TimeStepper at={start} label={t(empty ? "startLoad" : "startAt")} onChange={(v) => { setStartAt(v); setOutAt(null); }} />} />
+        <Row icon={Package} label={t("firstOut")} bad={!empty && out <= start}
+          note={empty ? t("outEmpty", { n: cfg.soThung }) : lech ? t(lech > 0 ? "outLate" : "outEarly", { t: hm(start + pitch), n: Math.abs(lech) }) : t("outTurn", { d: minutes(dryMs), s: Math.round(pushMs / 1000) })}
+          right={empty ? <b className={cx("num", "tmv")}>{hm(exitAt(st, 1, now))}</b> : <TimeStepper at={out} label={t("firstOut")} bad={out <= start} onChange={setOutAt} />} />
       </div>
+      {ex > 0 && <div className={cx("warnline", "info", "num")}><span>{t("outNow", { t: hm(now), n: ex, b: boxLabel(st, ex + 1), x: hm(exitAt(st, ex + 1, now)) })}</span></div>}
+      {latex && (
+        <>
+          <Label icon={Waves}>{t("firstCast")}</Label>
+          {!latex.next
+            ? <div className={cx("warnline", "amberline")}><span>{t("troughEmpty")}</span></div>
+            : <Switch on={!noCast} onChange={(v) => setNoCast(!v)}>{t("castNow", { m: muongName(latex.next) })}</Switch>}
+          {trough && (
+            <>
+              <div className={s.group} style={{ marginTop: 8 }}>
+                <Row icon={Clock} label={t("troughAt")} right={<TimeStepper at={trough.at} label={t("troughAt")} onChange={(v) => setCastAt(Math.min(now, v))} />} />
+                <TroughRows cfg={cfg} t={t} range={range} v={tr} onChange={setTr} />
+              </div>
+              {raoXong > newIn + MIN
+                ? <div className={cx("warnline", "amberline", "num")}><span>{t("raoSoon", { m: muongName(trough), t: hm(raoXong), b: boxLabel(st, newBox), x: hm(newIn) })}</span></div>
+                : <div className={cx("warnline", "info", "num")}><span>{t("castFlow", { m: muongName(trough), b: boxLabel(st, newBox), x: hm(newIn), o: hm(exitAt(st, newBox, now)) })}</span></div>}
+            </>
+          )}
+        </>
+      )}
       <div className={s.hint}>{t("changeCa")}</div>
     </Sheet>
   );
@@ -407,8 +475,27 @@ export function PushSheet({ data, session, now, t, onClose, run }: WithSession) 
 
 /* ── Cán mương (Mủ nước) ─────────────────────────────────────────────────── */
 
-const MIN = 60_000;
 /** Trực ca ghi lúc bắt đầu cán 1 mương; app suy ra thùng nào là mủ của mương nào cho phiếu F06. */
+/** Tình trạng mủ, bề dày, để ráo của 1 mương — dùng chung ở tấm Chạy lò và tấm Cán mương */
+type TroughInput = Pick<DryerTrough, "mu" | "mc3" | "raoMs">;
+function TroughRows({ cfg, t, range: [min, max], v, onChange }: { cfg: DryerData["cfg"]; t: DryerText; range: [number, number]; v: TroughInput; onChange: (v: TroughInput) => void }) {
+  const mcBad = !!cfg.mc3 && (v.mc3 < cfg.mc3[0] || v.mc3 > cfg.mc3[1]);
+  return (
+    <>
+      <Row icon={Hourglass} label={t("rao")} note={t("raoRange", { a: minutes(min), b: minutes(max) })}
+        right={<Stepper value={`${minutes(v.raoMs)}′`} noMinus={v.raoMs <= min} noPlus={v.raoMs >= max}
+          onStep={(d) => onChange({ ...v, raoMs: Math.max(min, Math.min(max, (d > 0 ? Math.floor(v.raoMs / MIN) + 1 : Math.ceil(v.raoMs / MIN) - 1) * MIN)) })} />} />
+      <Row icon={Droplets} label={t("mu")} right={null}>
+        <div className={cx("chk3", "pick3", "pick4", "full")}>
+          {([1, 2, 3, 4] as const).map((x) => <button key={x} type="button" aria-pressed={v.mu === x} className={cx(v.mu !== x && "dim")} onClick={() => onChange({ ...v, mu: x })}><b>{x} {t(`mu${x}`)}</b></button>)}
+        </div>
+      </Row>
+      <Row icon={Ruler} label="MC3 (mm)" note={cfg.mc3?.map((x) => String(x).replace(".", ",")).join("–")} bad={mcBad}
+        right={<Stepper value={dec(v.mc3, 1)} bad={mcBad} onStep={(d) => onChange({ ...v, mc3: Math.max(0.1, r2(v.mc3 + d * 0.1)) })} />} />
+    </>
+  );
+}
+
 export function TroughSheet({ data, session, now, t, latex, onClose, run, viewOnly }: WithSession & { latex: NonNullable<DryerData["latex"]>; viewOnly: boolean }) {
   const { cfg } = data;
   const { st, kiens } = session;
@@ -437,7 +524,6 @@ export function TroughSheet({ data, session, now, t, latex, onClose, run, viewOn
   const error = x && troughError(x, troughs, st, cfg, now);
   const ex = exitedCount(st, now);
   const from = x ? Array.from({ length: ex + cfg.soThung * 3 }, (_, i) => 1 + i).find((b) => inAt(st, cfg, b, now) >= x.at + x.raoMs) : undefined;
-  const mcBad = !!cfg.mc3 && (mc3 < cfg.mc3[0] || mc3 > cfg.mc3[1]);
 
   const reset = (o: DryerTrough | null) => {
     setOld(o);
@@ -449,7 +535,6 @@ export function TroughSheet({ data, session, now, t, latex, onClose, run, viewOn
     setRao(o ? o.raoMs : clamp(last?.raoMs ?? rMin));
     setAsking(false);
   };
-  const stepRao = (d: 1 | -1) => setRao((v) => clamp((d > 0 ? Math.floor(v / MIN) + 1 : Math.ceil(v / MIN) - 1) * MIN));
   return (
     <Sheet
       title={t(old ? "troughEdit" : "trough")} sub={kiens.length ? session.csr[kiens[kiens.length - 1].id] : undefined} onClose={() => (old ? reset(null) : onClose())}
@@ -474,15 +559,7 @@ export function TroughSheet({ data, session, now, t, latex, onClose, run, viewOn
           </div>
           <div className={s.group} style={{ marginTop: 12 }}>
             <Row icon={Clock} label={t("troughAt")} right={<Stepper value={hm(x.at)} noPlus={x.at + MIN > now} onStep={(d) => setAt((v) => Math.min(now, (v ?? now) + d * MIN))} />} />
-            <Row icon={Droplets} label={t("mu")} right={null}>
-              <div className={cx("chk3", "pick3", "pick4", "full")}>
-                {([1, 2, 3, 4] as const).map((v) => <button key={v} type="button" aria-pressed={mu === v} className={cx(mu !== v && "dim")} onClick={() => setMu(v)}><b>{v} {t(`mu${v}`)}</b></button>)}
-              </div>
-            </Row>
-            <Row icon={Ruler} label="MC3 (mm)" note={cfg.mc3?.map((v) => String(v).replace(".", ",")).join("–")} bad={mcBad}
-              right={<Stepper value={dec(mc3, 1)} bad={mcBad} onStep={(d) => setMc3((v) => Math.max(0.1, r2(v + d * 0.1)))} />} />
-            <Row icon={Hourglass} label={t("rao")} note={t("raoRange", { a: minutes(rMin), b: minutes(rMax) })}
-              right={<Stepper value={`${minutes(raoMs)}′`} noMinus={raoMs <= rMin} noPlus={raoMs >= rMax} onStep={stepRao} />} />
+            <TroughRows cfg={cfg} t={t} range={[rMin, rMax]} v={{ mu, mc3, raoMs }} onChange={(v) => { setMu(v.mu); setMc3(v.mc3); setRao(v.raoMs); }} />
           </div>
           {from != null && <div className={cx("warnline", "info", "num")}><span>{t("troughFrom", { n: boxLabel(st, from), t: hm(inAt(st, cfg, from, now)) })}</span></div>}
         </>
@@ -522,7 +599,7 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run, latex }:
     const boc = info?.boc ?? "", tham = info?.tham ?? "";
     return {
       boc, bocLo: recentLots(recent, "boc", boc)[0] ?? "", tham, thamLo: recentLots(recent, "tham", tham)[0] ?? (tham === THAM_CU ? THAM_CU_LO : ""),
-      ...PACK_MOULD, cao: k ? defaultCao(k.key, baleOf(k, cfg)) : 0, nhiet: recent.find((x) => x.nhiet)?.nhiet ?? 0,
+      ...PACK_MOULD, cao: k ? defaultCao(k.key, baleOf(k, cfg)) : 0, nhiet: k ? defaultNhiet(k.key, !!cfg.mc3) : 0,
     };
   });
   const [g, setGate] = useState<Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at" | "ep" | "fix">>(() => {
@@ -595,8 +672,8 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run, latex }:
       {tab === "ep" && (
         <>
           <div className={s.group}>
-            <Row icon={Thermometer} label={t("nhietEp")} note={t("maxTemp", { n: packMaxTemp(!!cfg.mc3) })} bad={!!ep.nhiet && epBad.nhiet}
-              right={<Stepper value={ep.nhiet ? `${ep.nhiet}°` : "—"} bad={!!ep.nhiet && epBad.nhiet} onStep={(d) => setP({ nhiet: ep.nhiet ? Math.max(10, ep.nhiet + d) : 40 })} />} />
+            <Row icon={Thermometer} label={t("nhietEp")} note={t("maxTemp", { n: packMaxTemp(!!cfg.mc3) })} bad={epBad.nhiet}
+              right={<Stepper value={`${ep.nhiet}°`} bad={epBad.nhiet} onStep={(d) => setP({ nhiet: Math.max(10, ep.nhiet + d), nhietNhap: true })} />} />
             <Row icon={Ruler} label={t("cao")} note={t("caoNote", { n: caoChuan(loaiBanh) })} bad={epBad.cao} right={<Stepper value={cm(ep.cao)} bad={epBad.cao} onStep={size("cao", 0.5)} />} />
             <Row icon={Ruler} label={t("daiNgang")} note={`${PACK_MOULD.dai} × ${PACK_MOULD.ngang} ±${PACK_SIZE_TOL} cm`} bad={epBad.dai || epBad.ngang} right={null}>
               <div className={cx("pair", "full")}>

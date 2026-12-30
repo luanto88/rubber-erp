@@ -194,6 +194,7 @@ export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, l
           <button type="button" className={s.ib} onClick={() => onLang(lang === "vi" ? "km" : "vi")}>{lang === "vi" ? "KM" : "VI"}</button>
         </div>
         <div className={cx("lineName", isLatex && "nuoc")}>{t(isLatex ? "lineNuoc" : "lineTap")}</div>
+        {st?.startedAt != null && !st.closed.length && <div className={cx("since", "num")}>{t("since", { s: hm(st.startedAt), o: hm(exitAt(st, 1, now)) })}</div>}
         {d.stale && <div className={s.net}>{t("updating")}</div>}
         {(!d.connected || d.pending > 0) && (
           <div className={s.net}>{[!d.connected && t("offline"), d.pending > 0 && t("queued", { n: d.pending })].filter(Boolean).join(" · ")}</div>

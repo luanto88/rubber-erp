@@ -597,6 +597,18 @@ Thứ tự tiếp: test 3o + 3p trên production → Phần 4 Mủ nước (cầ
 Còn: người dùng soát biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch); màn Cài đặt cho `dryer_line_configs` (số thùng 28–30); cột Tình trạng NL / cốm;
 RPC `submit_confirm_draft_batch` chưa tự kiểm ngày SX lùi (mới chặn ở server action).
 
+### 3t. Sửa sau test Preview 30/12 (không migration)
+- Màn quét chỉ hiện 1 dây chuyền (`hubLine`): lò, kiện đang sấy, kiện chờ, đã gửi, dải hồ, điểm danh, phiếu F09. Tự chọn theo hồ sơ Nhân sự → lần chọn trước trên máy → Mủ tạp; quét tem dây chuyền nào thì
+  màn tự sang dây chuyền đó. Số trên nút dây chuyền kia = kiện còn chờ ở đó.
+- Kết thúc ca lỗi "window.open is not a function": trình duyệt trong Zalo / Telegram không có `window.open`. `openShiftReportPdfInNewTab` nay trả false thay vì ném lỗi.
+- Chạy lò: 2 mốc riêng "Lò bắt đầu chạy" và "Thùng #01 ra lò" (= bắt đầu + 1 lượt, sửa được; lò trống = đi hết lò, chỉ xem). Lưu `DryerState.startedAt`. Mủ nước ghi luôn mương cán đầu: lò trống thì giờ
+  cán + để ráo = giờ #01 vào lò; còn mủ thì mương đầu vào từ thùng #19 (lúc #01 ra).
+- Nhiệt độ trước ép điền sẵn: Mủ tạp 45–50°, Mủ nước 38–45° (`defaultNhiet`, cố định theo lô); trực ca chỉnh thì `nhietNhap`, F07 in nghiêng.
+- Trang chủ, thẻ Thành phẩm: 2 nút Lò Mủ tạp / Lò Mủ nước (màn xem lò, quyền `product.view`).
+
+Test tay: (1) màn quét chuyển Mủ tạp / Mủ nước, không lẫn số liệu; (2) kết thúc ca Mủ nước ra phiếu F09, không báo lỗi; (3) Chạy lò Mủ tạp còn mủ, sửa "Lò bắt đầu chạy" lùi 10 phút ⇒ giờ #01 lùi theo;
+(4) Chạy lò Mủ nước lò trống, sửa giờ cán ⇒ giờ #01 vào và ra đổi theo, chạy xong mương đã được ghi; (5) KT thiết bị thấy nhiệt độ điền sẵn đúng khoảng.
+
 ## 5. Prompt mở đầu phiên sau
 > Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3r), rule 06 mục 4.37, rule 32.
 > Phần 4 Mủ nước đã code đủ 4a → 4e, migration 20261291 đã chạy. Kết quả test Preview theo bảng mục 3r và 3s (F07, chạy 20261292 trước): [ghi số bước đạt / lỗi].

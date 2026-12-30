@@ -8,7 +8,7 @@ import { nextTrough } from "@/lib/dryer/trough";
 import { DRYER_LINE, type DryerLine } from "@/lib/dryer/config";
 import { loadOps, loadSnap, putOp, removeOp, saveSnap, type PendingOp } from "@/lib/dryer/queue-store";
 import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
-import type { DryerData, DryerResult, saveDryerKien as SaveDryerKien } from "@/app/dashboard/product/confirm/dryer-actions";
+import type { DryerData, DryerResult, StartDryerInput, saveDryerKien as SaveDryerKien } from "@/app/dashboard/product/confirm/dryer-actions";
 
 const POLL_MS = 20_000;
 const SAMPLE_WAIT_MS = 2_000;
@@ -246,7 +246,7 @@ export function useDryer(factoryId: string, userId: string, line: DryerLine, hid
     return { ok: true, sent };
   }, [clock, flush, owner, setQueue]);
 
-  const start = useCallback(async (p: { ca: string; empty: boolean; prevCa: string; at: number }): Promise<string | null> => {
+  const start = useCallback(async (p: StartDryerInput): Promise<string | null> => {
     const r = await serial(() => call(async () => startDryer(await token(), factoryId, { ...p, clientId: crypto.randomUUID(), clientAt: clock() }, line)));
     if (!r) return "Mất mạng — bắt đầu lò cần có mạng.";
     return r.ok ? null : r.error;

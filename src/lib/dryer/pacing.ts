@@ -112,6 +112,8 @@ export type DryerState = {
   /** Giờ thùng `originBox` ra lò; mọi thùng sau tính từ mốc này */
   t0: number | null
   originBox: number
+  /** Giờ lò bắt đầu chạy do trực ca nhập (phiên cũ không có); đồng hồ thùng tính từ `t0`, không tính từ đây */
+  startedAt?: number
   dry: DryerDry[]
   stops: DryerStop[]
   /** Số bành sửa riêng từng thùng */
@@ -260,8 +262,8 @@ function newState(t0: number, originBox: number, prevCa: string | null, p: Start
 }
 
 /** Phiên mới khi trong lò còn thùng của ca `prevCa`. `firstExit` = giờ ra thùng #01. */
-export const startState = (p: StartInput & { firstExit: number; prevCa: string; left?: DryerLeft[] }): DryerState => ({
-  ...newState(p.firstExit - pitchOf(dryOf(0, p)), 0, p.prevCa, p), ...(p.left?.length ? { left: p.left } : {}),
+export const startState = (p: StartInput & { firstExit: number; prevCa: string; left?: DryerLeft[]; startedAt?: number }): DryerState => ({
+  ...newState(p.firstExit - pitchOf(dryOf(0, p)), 0, p.prevCa, p), ...(p.left?.length ? { left: p.left } : {}), ...(p.startedAt != null ? { startedAt: p.startedAt } : {}),
 })
 
 /** Các thùng còn nằm trong lò sau khi phiên `st` tắt (thùng cuối đã chốt là `lockTo`), để phiên sau ghi đúng giờ vào lò và ca phả. */
@@ -274,7 +276,7 @@ export const leftInOven = (st: DryerState, cfg: DryerConfig): DryerLeft[] =>
  * #01 ra sau đủ 30 lượt, #01–#30 do chính ca này phả.
  */
 export const startEmptyState = (p: StartInput & { loadAt: number }, cfg: DryerConfig): DryerState =>
-  newState(p.loadAt, 1 - cfg.soThung, null, p)
+  ({ ...newState(p.loadAt, 1 - cfg.soThung, null, p), startedAt: p.loadAt })
 
 /** Đổi thời gian sấy: đổi tốc độ NGAY, phần lượt còn lại của thùng đang chạy theo tốc độ mới. */
 export function changeDry(st: DryerState, dryMs: number, now: number): DryerState {

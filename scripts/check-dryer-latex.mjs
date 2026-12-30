@@ -199,6 +199,26 @@ test("12. Cân ép (F07): thiếu số lô thì không lưu; sửa lại thay l�
   assert.equal(run(next, a.gates, { fix: true }, 6).ok, false)
   eq(P.f07Rows(E.f13Rows([{ ...G, key: "k", lo: "1cs", kien: "A", shiftIdx: 1, at: 1 }], cfg)), []) // lần kiểm cũ chưa có cân ép
 })
+test("14. Chạy lò: giờ bắt đầu lò và giờ #01 ra tách riêng; mương đầu vào đúng thùng; nhiệt độ điền sẵn", () => {
+  const P30 = 30_000, base = { dryMs: DRY, pushMs: P30, ca: "A" }
+  // Lò chạy 05:40, bấm trễ: #01 ra sau đúng 1 lượt, #02 sau 2 lượt
+  const s = start({ ...base, firstExit: T0 + DRY + P30, startedAt: T0 })
+  eq([s.startedAt, E.exitAt(s, 1), E.exitAt(s, 2)], [T0, T0 + DRY + P30, T0 + 2 * (DRY + P30)])
+  // Còn mủ: mủ mới vào thay #01, tức là thùng #19 của lò 18 thùng
+  eq(E.inAt(s, cfg, 19), E.exitAt(s, 1))
+  const m = (cast) => ({ id: "x", troughId: "a:1", ho: "H11", muong: "1", at: cast, mu: 1, mc3: 9, raoMs: 2 * DRY })
+  assert.equal(T.troughOfBox(s, cfg, [m(E.exitAt(s, 1) - 2 * DRY)], 19, T0)?.id, "x")
+  assert.equal(T.troughOfBox(s, cfg, [m(E.exitAt(s, 1) - 2 * DRY + 1)], 19, T0), null) // chưa ráo đủ
+  // Lò trống: #01 vào đúng giờ chạy, ra sau 18 lượt
+  const e = E.startEmptyState({ ...base, loadAt: T0 }, cfg)
+  eq([e.startedAt, E.inAt(e, cfg, 1), E.exitAt(e, 1)], [T0, T0, T0 + 18 * (DRY + P30)])
+  assert.equal(T.troughOfBox(e, cfg, [m(T0 - 2 * DRY)], 1, T0)?.id, "x")
+  for (const [latex, a, b] of [[false, 45, 50], [true, 38, 45]]) {
+    const v = Array.from({ length: 300 }, (_, i) => P.defaultNhiet(`csr10|${i}cs/26`, latex))
+    eq([Math.min(...v), Math.max(...v), P.defaultNhiet("k", latex) === P.defaultNhiet("k", latex)], [a, b, true])
+    assert.ok(v.every((x) => x <= P.packMaxTemp(latex)))
+  }
+})
 test("13. Chiều cao điền sẵn 17–20 (bành 20 kg: 11–13), cố định theo lô; gợi ý số lô đúng loại, mới trước", () => {
   for (const [loai, a, b] of [[35, 17, 20], [33.33, 17, 20], [20, 11, 13]]) {
     const v = Array.from({ length: 300 }, (_, i) => P.defaultCao(`csr10|${i}cs/26`, loai))

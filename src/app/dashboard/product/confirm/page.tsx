@@ -77,6 +77,7 @@ import {
 import { PACK_STALE_MS, useOfflineQueue } from "@/app/dashboard/product/confirm/use-offline-queue";
 import { NetworkStatusBar } from "@/app/dashboard/product/confirm/network-status-bar";
 import { OfflineQueueCard } from "@/app/dashboard/product/confirm/offline-queue-card";
+import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs";
 import { LatexTankStrip } from "@/app/dashboard/product/confirm/latex-tank-strip";
 import { buildProductLabelLookupPath, KIEN_LETTERS, parseScannedQr, type KienLetter } from "@/lib/product-label";
 import {
@@ -136,6 +137,21 @@ function loadStoredCa(): string | null {
     return stored && (CA_STORAGE_VALUES as readonly string[]).includes(stored) ? stored : null;
   } catch {
     return null;
+  }
+}
+const LAST_LINE_STORAGE_KEY = "product_confirm_last_line";
+function loadStoredLine(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_LINE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+function storeLine(line: string) {
+  try {
+    window.localStorage.setItem(LAST_LINE_STORAGE_KEY, line);
+  } catch {
+    /* bỏ qua — chỉ là gợi ý dây chuyền */
   }
 }
 function storeCa(ca: string) {
@@ -323,11 +339,18 @@ export default function ConfirmKienProductionPage() {
   const briefSeq = useRef(0);
   const [staffLine, setStaffLine] = useState<string | null>(null);
   const dryerScanRef = useRef<{ line: DryerLine; ca: string; box?: number } | null>(null);
-  /** Ca đang chạy ở lò của người này — mốc mặc định của Hub */
-  const ovenShift = staffLine ? briefs[ovenLine(staffLine)] : briefs[DRYER_LINE] ?? briefs[LATEX_LINE];
-  /** Lò của người này đứng trước */
-  const ovenLines = staffLine === LATEX_LINE ? [...OVENS].reverse() : OVENS;
+  /** Hub chỉ hiện 1 dây chuyền. Tự chọn: dây chuyền trong hồ sơ Nhân sự → lần chọn trước trên máy → Mủ tạp */
+  const [pickedLine, setPickedLine] = useState<DryerLine | null>(null);
+  const [storedLine, setStoredLine] = useState<string | null>(null);
+  useEffect(() => setStoredLine(loadStoredLine()), []);
+  const hubLine: DryerLine = pickedLine ?? ovenLine(staffLine ?? storedLine);
+  const pickLine = useCallback((line: DryerLine) => {
+    setPickedLine(line);
+    storeLine(line);
+  }, []);
+  const ovenShift = briefs[hubLine];
   const openDryer = (line: DryerLine) => {
+    pickLine(line);
     setDryerLine(line);
     setDryerTask(null);
     setDryerOpen(true);
@@ -523,7 +546,10 @@ export default function ConfirmKienProductionPage() {
   // Khoá (ngày|ca) của kết quả đang giữ — chỉ hiện cảnh báo khi khớp lựa chọn hiện tại (đổi ngày ⇒ ẩn ngay).
   const [attCheckedKey, setAttCheckedKey] = useState<string | null>(null);
   const attKey = `${historyNgay}|${historyCa}`;
-  const history = useMemo(() => (historyKey === attKey ? historyRows : []), [historyKey, attKey, historyRows]);
+  const history = useMemo(
+    () => (historyKey === attKey ? historyRows.filter((h) => ovenLine(h.dayChuyen || dayChuyenForCsr(h.loaiCsr, grade)) === hubLine) : []),
+    [historyKey, attKey, historyRows, hubLine, grade],
+  );
   useEffect(() => {
     if (!factoryId || !isOnline || !historyNgay || !historyCa) {
       setAttStatus(null);
@@ -554,7 +580,9 @@ export default function ConfirmKienProductionPage() {
     const seqRef = briefSeq;
     return () => { if (seq === seqRef.current) seqRef.current++; };
   }, [view, factoryId, isOnline, attTick]);
-  const attendanceMissingNow = isOnline && attCheckedKey === attKey && !!attStatus?.applies && !attStatus.taken;
+  // Mỗi dây chuyền 1 phiếu điểm danh; máy chủ cũng kiểm theo dây chuyền của kiện lúc Lưu tạm
+  const attendanceMissingNow = isOnline && attCheckedKey === attKey && !!attStatus?.applies && !attStatus.dayChuyens.includes(hubLine);
+  const hubOff = !!attStatus?.offDayChuyens?.includes(hubLine);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   // Mục 2: sửa 1 dòng lịch sử đã gửi (thay vì phải xóa rồi quét lại)
@@ -567,8 +595,6 @@ export default function ConfirmKienProductionPage() {
   const [reportGenerating, setReportGenerating] = useState<"shift" | "daily" | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
   const [reportPreview, setReportPreview] = useState<ShiftReportBundle | null>(null);
-  /** F09 tách dây chuyền: ngày có cả 2 ⇒ danh sách để chọn. */
-  const [reportLineChoice, setReportLineChoice] = useState<string[] | null>(null);
   const [dailyPreview, setDailyPreview] = useState<DailyReportBundle | null>(null);
   const [reportDraft, setReportDraft] = useState<DailyReportDraft | null>(null);
 
@@ -947,6 +973,8 @@ export default function ConfirmKienProductionPage() {
           setLookupError(tt("dryerWrongLine", { lo: `${maLo} · ${result.loaiCsr}`, khac: name(scanLine !== LATEX_LINE), nay: name(scanLine === LATEX_LINE) }));
           return;
         }
+        // Quét tem ở Hub ra dây chuyền nào thì Hub theo dây chuyền đó
+        if (!scanLine && result.loaiCsr) pickLine(ovenLine(result.dayChuyen || dayChuyenForCsr(result.loaiCsr, grade)));
         setLookup(result);
         setLookupFromPack(fromPack);
         if (
@@ -1453,8 +1481,10 @@ export default function ConfirmKienProductionPage() {
     }
   };
 
-  // Ca đang xem có làm Mủ nước không — chỉ khi đó Hub mới hiện dải hồ
-  const latexShift = staffLine !== "Mủ tạp" && (staffLine === "Mủ nước" || (attCheckedKey === attKey && !!attStatus?.dayChuyens?.includes("Mủ nước")));
+  const hubDrafts = pendingDrafts.filter((d) => ovenLine(draftLineOf(d)) === hubLine);
+  /** Kiện chờ của dây chuyền kia: hiện số trên nút chuyển, để không bị quên */
+  const otherDrafts = pendingDrafts.length - hubDrafts.length;
+  const lineName = (line: DryerLine) => tt(line === LATEX_LINE ? "lineMuNuoc" : "lineMuTap");
 
   // Lò đang chạy đúng ca của kiện vừa Lưu tạm ⇒ đưa vào lò ngay, không cần ai đang mở màn Lò sấy. Mỗi kiện thử 1 lần.
   const ovenTriedRef = useRef(new Set<string>());
@@ -1551,28 +1581,19 @@ export default function ConfirmKienProductionPage() {
     setReportPreview(null);
     setDailyPreview(null);
     setReportDraft(null);
-    setReportLineChoice(null);
   };
 
-  // 2026-12-12: F09 tách Mủ tạp / Mủ nước. Bấm "Phiếu TP" ⇒ ngày chỉ 1 dây chuyền (hoặc có bản cứng gộp cũ) mở luôn;
-  // có cả 2 ⇒ hiện 2 nút chọn (`reportLineChoice`). Truyền `pickedLine` = mở đúng phiếu dây chuyền đó.
-  const handleGenerateReportNow = async (pickedLine?: string) => {
+  // F09 tách Mủ tạp / Mủ nước: "Phiếu TP" mở phiếu của dây chuyền Hub đang hiện (bản cứng gộp cũ thì dùng chung cho cả 2).
+  const handleGenerateReportNow = async () => {
     if (!factoryId) return;
     resetReportState();
     setReportGenerating("shift");
     try {
-      let line = pickedLine || "";
+      const info = await loadShiftReportLines(factoryId, historyNgay);
+      const line = info.legacy ? info.lines[0] : info.lines.find((x) => x === hubLine);
       if (!line) {
-        const info = await loadShiftReportLines(factoryId, historyNgay);
-        if (info.lines.length === 0) {
-          setReportError(tt("endShiftNoData"));
-          return;
-        }
-        if (info.lines.length > 1 && !info.legacy) {
-          setReportLineChoice(info.lines);
-          return;
-        }
-        line = info.lines[0];
+        setReportError(tt("endShiftNoData"));
+        return;
       }
       // GĐ7b: ngày đã khóa đủ ca → bản cứng (report-bundle.ts).
       const bundle = await openShiftReport(factoryId, historyNgay, line);
@@ -1922,10 +1943,23 @@ export default function ConfirmKienProductionPage() {
                 </div>
               </div>
             )}
+            {view === "hub" && (
+              <LineTabs
+                value={hubLine}
+                onChange={(line) => {
+                  pickLine(ovenLine(line));
+                  setHistoryPicked(false); // ngày, ca chạy theo lò của dây chuyền vừa chọn
+                  resetReportState();
+                }}
+                labels={{ "Mủ tạp": tt("lineMuTap"), "Mủ nước": tt("lineMuNuoc") }}
+                counts={otherDrafts > 0 ? { [hubLine === LATEX_LINE ? "Mủ tạp" : "Mủ nước"]: otherDrafts } : undefined}
+                className="mb-3"
+              />
+            )}
             {view === "hub" &&
               factoryId &&
               isOnline &&
-              latexShift && (
+              hubLine === LATEX_LINE && (
               <div className="mb-3"><LatexTankStrip factoryId={factoryId} user={currentUser} /></div>
             )}
             {view === "hub" ? (
@@ -1942,19 +1976,13 @@ export default function ConfirmKienProductionPage() {
                 shiftLock={historyKey === attKey ? shiftLock : null}
                 attendanceMissing={
                   attendanceMissingNow
-                    ? tt((attStatus?.offDayChuyens || []).length > 0 ? "caDaBaoNghi" : "chuaDiemDanhCa", {
-                        ca: caLabel(historyCa),
+                    ? tt(hubOff ? "caDaBaoNghi" : "chuaDiemDanhCa", {
+                        ca: `${caLabel(historyCa)} · ${lineName(hubLine)}`,
                         ngay: historyNgay.split("-").reverse().join("/"),
                       })
                     : null
                 }
-                attendanceHref={`/dashboard/attendance/shift?ngay=${historyNgay}&ca=${encodeURIComponent(historyCa)}${
-                  (attStatus?.offDayChuyens || []).length === 1
-                    ? `&dc=${encodeURIComponent((attStatus?.offDayChuyens || [])[0])}`
-                    : (attStatus?.dayChuyens || []).length === 1
-                      ? `&dc=${encodeURIComponent((attStatus?.dayChuyens || [])[0])}`
-                      : ""
-                }&from=product`}
+                attendanceHref={`/dashboard/attendance/shift?ngay=${historyNgay}&ca=${encodeURIComponent(historyCa)}&dc=${encodeURIComponent(hubLine)}&from=product`}
                 deleteConfirmId={deleteConfirmId}
                 deletingId={deletingId}
                 onAskDelete={setDeleteConfirmId}
@@ -1969,16 +1997,14 @@ export default function ConfirmKienProductionPage() {
                 canReportDaily={hasPermission(currentUser, "product.report_daily")}
                 onReportInputsSubmit={(inputs) => void handleReportInputsSubmit(inputs)}
                 onGenerateReport={() => void handleGenerateReportNow()}
-                reportLineChoice={reportLineChoice}
-                onPickReportLine={(dc) => void handleGenerateReportNow(dc)}
                 onGenerateDailyReport={handleGenerateDailyReport}
                 onScan={() => {
                   setScanError(null);
                   setView("scanning");
                 }}
-                ovenDrafts={pendingDrafts}
+                ovenDrafts={hubDrafts}
                 ovenJoining={ovenJoining}
-                ovenError={pendingDrafts.length > 0 ? ovenError : null}
+                ovenError={hubDrafts.length > 0 ? ovenError : null}
                 onOvenRetry={() => {
                   setOvenError(null);
                   setOvenRetry((n) => n + 1);
@@ -1989,34 +2015,21 @@ export default function ConfirmKienProductionPage() {
                 onEditDraft={openEditDraft}
                 queueSlot={
                   <>
-                  <div className="mb-3 grid grid-cols-2 gap-2">
-                    {ovenLines.map((line) => {
-                      const nuoc = line === LATEX_LINE;
-                      const brief = briefs[line];
-                      return (
-                        <button
-                          key={line}
-                          type="button"
-                          onClick={() => openDryer(line)}
-                          className={`flex min-h-[72px] flex-col items-center justify-center gap-1 rounded-2xl border-2 px-2 py-2.5 text-[15px] font-bold leading-snug ${
-                            nuoc ? "border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100" : "border-orange-300 bg-orange-50 text-orange-900 hover:bg-orange-100"
-                          }`}
-                        >
-                          <span className="flex items-center gap-1.5"><Flame size={18} className="shrink-0" /> {tt(nuoc ? "ovenNuoc" : "ovenTap")}</span>
-                          {brief && (
-                            <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-bold text-white">
-                              {tt(brief.waiting ? "dryerWaitCa" : "dryerRunning", { ca: brief.ca })}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {ovenLines.map((line) => {
-                    const items = briefs[line]?.kiens;
-                    if (!items?.length || (staffLine && ovenLine(staffLine) !== line)) return null;
-                    return <OvenKiens key={line} title={tt(line === LATEX_LINE ? "ovenNuoc" : "ovenTap")} items={items} tt={tt} onOpen={() => openDryer(line)} />;
-                  })}
+                  <button
+                    type="button"
+                    onClick={() => openDryer(hubLine)}
+                    className={`mb-3 flex min-h-[60px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 px-3 py-2.5 text-[15px] font-bold leading-snug ${
+                      hubLine === LATEX_LINE ? "border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100" : "border-orange-300 bg-orange-50 text-orange-900 hover:bg-orange-100"
+                    }`}
+                  >
+                    <Flame size={18} className="shrink-0" /> {tt(hubLine === LATEX_LINE ? "ovenNuoc" : "ovenTap")}
+                    {ovenShift && (
+                      <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-bold text-white">
+                        {tt(ovenShift.waiting ? "dryerWaitCa" : "dryerRunning", { ca: ovenShift.ca })}
+                      </span>
+                    )}
+                  </button>
+                  {!!ovenShift?.kiens.length && <OvenKiens items={ovenShift.kiens} tt={tt} onOpen={() => openDryer(hubLine)} />}
                   {offline.nganNotices.length > 0 && (
                     <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
                       <div className="mb-1 flex items-center justify-between gap-2 font-bold">
@@ -2947,10 +2960,10 @@ function joinedText(items: OvenItem[], tt: (key: string, vars?: Record<string, s
 
 const OVEN_ROWS = 6;
 /** Kiện của ca đang ở lò, mới quét đứng đầu. Chạm ⇒ mở màn Lò sấy. */
-function OvenKiens({ title, items, tt, onOpen }: { title: string; items: OvenItem[]; tt: (key: string, vars?: Record<string, string | number>) => string; onOpen: () => void }) {
+function OvenKiens({ items, tt, onOpen }: { items: OvenItem[]; tt: (key: string, vars?: Record<string, string | number>) => string; onOpen: () => void }) {
   return (
     <button type="button" onClick={onOpen} className="mb-3 block w-full rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3 text-left shadow-sm">
-      <span className="mb-2 inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-900">{title} · {tt("dryerInside", { count: items.length })}</span>
+      <span className="mb-2 inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-900">{tt("dryerInside", { count: items.length })}</span>
       <span className="block space-y-1.5">
         {items.slice(0, OVEN_ROWS).map((k) => (
           <span key={k.id} className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm tabular-nums shadow-sm">
@@ -3068,8 +3081,6 @@ function HubView({
   canReportDaily,
   onReportInputsSubmit,
   onGenerateReport,
-  reportLineChoice,
-  onPickReportLine,
   onGenerateDailyReport,
   onScan,
   ovenDrafts,
@@ -3113,9 +3124,6 @@ function HubView({
   canReportDaily: boolean;
   onReportInputsSubmit: (inputs: DailyReportInputs) => void;
   onGenerateReport: () => void;
-  /** F09 tách dây chuyền — ngày có cả 2 dây chuyền ⇒ hiện nút chọn. */
-  reportLineChoice: string[] | null;
-  onPickReportLine: (dayChuyen: string) => void;
   onGenerateDailyReport: () => void;
   onScan: () => void;
   /** Nháp chưa vào lò */
@@ -3340,29 +3348,6 @@ function HubView({
             </button>
           )}
         </div>
-        {reportLineChoice && reportLineChoice.length > 1 && (
-          <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
-            <p className="mb-1.5 text-center text-[11px] font-semibold text-slate-500">{tt("chooseReportLine")}</p>
-            <div className="grid grid-cols-2 gap-2">
-              {reportLineChoice.map((dc) => (
-                <button
-                  key={dc}
-                  type="button"
-                  disabled={reportGenerating !== null}
-                  onClick={() => onPickReportLine(dc)}
-                  className={HUB_SECONDARY_BTN}
-                >
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
-                    <FileDown size={15} />
-                  </span>
-                  <span className="min-w-0 leading-tight">
-                    F09 · {dc === "Mủ nước" ? tt("lineMuNuoc") : dc === "Mủ tạp" ? tt("lineMuTap") : dc}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
         <p className="mt-1.5 text-center text-[11px] text-slate-400" title={tt("reportCoversWholeDayHint")}>
           {tt("reportHintShort")}
         </p>

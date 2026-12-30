@@ -429,7 +429,7 @@ export async function buildF07PdfBytes(m: F07Model, verifyToken?: string | null)
     { w: 46, km: "ទម្ងន់", vi: "KL (kg)", group: banh, get: (r) => cm(r.loai) },
     { w: 62, km: "បណ្តោយ × ទទឹង", vi: "D × N (cm)", group: banh, get: (r) => ({ t: `${cm(r.dai)} × ${cm(r.ngang)}`, color: bad(r).dai || bad(r).ngang ? RED : undefined }) },
     { w: 50, km: "កម្ពស់", vi: "Cao (cm)", group: banh, get: (r) => ({ t: cm(r.cao), italic: !!r.caoNhap, color: bad(r).cao ? RED : undefined }) },
-    { w: 52, km: "កម្ដៅមុនគាប", vi: "Nhiệt độ", group: banh, get: (r) => ({ t: `${r.nhiet}°`, color: bad(r).nhiet ? RED : undefined }) },
+    { w: 52, km: "កម្ដៅមុនគាប", vi: "Nhiệt độ", group: banh, get: (r) => ({ t: `${r.nhiet}°`, italic: !!r.nhietNhap, color: bad(r).nhiet ? RED : undefined }) },
     { w: 118, km: "ប្រភេទ", vi: "Chủng loại (mm)", group: boc, align: "left", get: (r) => r.boc || "—" },
     { w: 72, km: "ឡូលេខ", vi: "Lô số", group: boc, get: (r) => r.bocLo },
     { w: 50, km: "ប្រភេទ", vi: "Loại", group: tham, get: (r) => (r.tham === THAM_CU ? "C" : r.tham || "—") },
