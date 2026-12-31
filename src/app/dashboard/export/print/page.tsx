@@ -5,6 +5,10 @@ import { useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { hasPermission, hydrateActiveSession } from "@/lib/auth";
 import { downloadExportOrderPdf, type ExportOrderPdfInput } from "@/lib/export-order-pdf";
+import { buildLotKienBocMap, KIEN_KEYS, kienBocOf, type KienKey, type KienTxRow } from "@/lib/lot-kien-boc";
+import { formatLoaiBocSummary, isUuid, resolveAssignmentLoaiBanh, type LotSpecInfo } from "@/lib/export-order-specs";
+import { roundBanh } from "@/lib/product-grade";
+import { normalizeLotCode } from "@/app/dashboard/product/shared";
 import { Download, ChevronLeft, AlertTriangle, CheckCircle2 } from "lucide-react";
 
 // Re-use types from export
@@ -27,6 +31,9 @@ type Assignment = {
   kien_b: number;
   kien_c: number;
   kien_d: number;
+  loai_banh?: number | null;
+  boc?: string | null;
+  kien_boc?: Partial<Record<KienKey, string>> | null;
 };
 type ChiTieuReq = { ten: string; min: string; max: string };
 type ExportOrder = {
@@ -99,7 +106,69 @@ function PrintContent() {
           .single();
 
         if (data) {
-          setOrder(data as ExportOrder);
+          const row = data as ExportOrder;
+          const rawAssigns = row.assignments || [];
+          let enrichedAssigns: Assignment[] = rawAssigns;
+          if (rawAssigns.length > 0) {
+            const lotIds = [...new Set(rawAssigns.map((a) => a.lot_id).filter(isUuid))];
+            const lotCodes = [...new Set(rawAssigns.map((a) => a.ma_lo).filter(Boolean))];
+            const [lotsByIdRes, lotsByCodeRes] = await Promise.all([
+              lotIds.length > 0
+                ? supabase.from("lots").select("id, ma_lo, loai_banh, boc").eq("factory_id", fid).in("id", lotIds)
+                : Promise.resolve({ data: [] as LotSpecInfo[] }),
+              lotCodes.length > 0
+                ? supabase.from("lots").select("id, ma_lo, loai_banh, boc").eq("factory_id", fid).in("ma_lo", lotCodes)
+                : Promise.resolve({ data: [] as LotSpecInfo[] }),
+            ]);
+            const allLots = [
+              ...((lotsByIdRes.data || []) as LotSpecInfo[]),
+              ...((lotsByCodeRes.data || []) as LotSpecInfo[]),
+            ];
+            const lotById = new Map<string, LotSpecInfo>();
+            const lotByCode = new Map<string, LotSpecInfo>();
+            for (const l of allLots) {
+              lotById.set(l.id, l);
+              if (l.ma_lo) lotByCode.set(normalizeLotCode(l.ma_lo), l);
+            }
+            const resolvedIds = [...new Set(allLots.map((l) => l.id).filter(isUuid))];
+            let kienBocMap = new Map<string, Partial<Record<KienKey, string>>>();
+            if (resolvedIds.length > 0) {
+              const { data: txData } = await supabase
+                .from("lot_transactions")
+                .select("lot_id, boc, kien_a, kien_b, kien_c, kien_d")
+                .in("lot_id", resolvedIds)
+                .not("boc", "is", null)
+                .order("created_at", { ascending: true })
+                .order("id", { ascending: true });
+              kienBocMap = buildLotKienBocMap((txData || []) as KienTxRow[]);
+            }
+            enrichedAssigns = rawAssigns.map((a) => {
+              const lot = lotById.get(a.lot_id) || lotByCode.get(normalizeLotCode(a.ma_lo)) || null;
+              const loaiBanh = resolveAssignmentLoaiBanh(a, {
+                lotById,
+                canonicalLotByCode: lotByCode,
+                fallbackLoaiBanh: row.loai_banh,
+              });
+              const kienBocSnap: Partial<Record<KienKey, string>> = {};
+              for (const k of KIEN_KEYS) {
+                if ((Number(a[`kien_${k}`]) || 0) <= 0) continue;
+                const b =
+                  (lot ? kienBocOf(kienBocMap, lot.id, k, lot.boc) : "") ||
+                  String(a.kien_boc?.[k] ?? "").trim() ||
+                  String(a.boc ?? "").trim() ||
+                  String(lot?.boc ?? "").trim();
+                if (b) kienBocSnap[k] = b;
+              }
+              const bocSummary = formatLoaiBocSummary(Object.values(kienBocSnap));
+              return {
+                ...a,
+                loai_banh: roundBanh(loaiBanh),
+                ...(bocSummary ? { boc: bocSummary } : {}),
+                ...(Object.keys(kienBocSnap).length > 0 ? { kien_boc: kienBocSnap } : {}),
+              };
+            });
+          }
+          setOrder({ ...row, assignments: enrichedAssigns });
           const { data: fData } = await supabase
             .from("factories")
             .select("name")

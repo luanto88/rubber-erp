@@ -121,6 +121,7 @@ export function EudrOrderPublicClient({ token }: { token: string }) {
         data.geoData,
         data.factory,
         data.lotCertMap,
+        data.lotDetails,
       )
       saveAs(blob, `${sanitizeOrderCodeForFile(data.order.ma_don)}_Plantation.pdf`)
     } catch {

@@ -13,6 +13,25 @@ import {
   type ExportOrderPdfInput,
   type ExportOrderPdfVehicle,
 } from "@/lib/export-order-pdf"
+import {
+  buildLotKienBocMap,
+  KIEN_KEYS,
+  kienBocOf,
+  type KienKey,
+  type KienTxRow,
+} from "@/lib/lot-kien-boc"
+import {
+  calcAssignmentsTan,
+  formatBanhLabel,
+  formatLoaiBanhSummary,
+  formatLoaiBocSummary,
+  isUuid,
+  resolveAssignmentLoaiBanh,
+  summarizeOrderSpecs,
+  type LotSpecInfo,
+} from "@/lib/export-order-specs"
+import { banhToTan, roundBanh } from "@/lib/product-grade"
+import { normalizeLotCode } from "@/app/dashboard/product/shared"
 import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-table-wrapper"
 import { moduleThemeClass } from "@/app/dashboard/_components/doc-ui/module-theme"
 import { DetailSplitLayout } from "@/app/dashboard/_components/doc-ui/detail-split-layout"
@@ -118,9 +137,73 @@ export default function ExportOrderDetailPage() {
         setOrder(null)
         return
       }
-      setOrder(data as ExportOrderRow)
+      const row = data as ExportOrderRow
+      // Tra thêm lots + lot_transactions của đúng các lô trong đơn để hiển thị & in PDF
+      // đúng loại bành + bọc từng kiện cho cả đơn cũ chưa có snapshot trong JSONB.
+      const rawAssigns = row.assignments ?? []
+      let enrichedAssigns: ExportOrderPdfAssignment[] = rawAssigns
+      if (rawAssigns.length > 0) {
+        const lotIds = [...new Set(rawAssigns.map((a) => a.lot_id).filter(isUuid))]
+        const lotCodes = [...new Set(rawAssigns.map((a) => a.ma_lo).filter(Boolean))]
+        const [lotsByIdRes, lotsByCodeRes] = await Promise.all([
+          lotIds.length > 0
+            ? supabase.from("lots").select("id, ma_lo, loai_banh, boc").eq("factory_id", fid).in("id", lotIds)
+            : Promise.resolve({ data: [] as LotSpecInfo[] }),
+          lotCodes.length > 0
+            ? supabase.from("lots").select("id, ma_lo, loai_banh, boc").eq("factory_id", fid).in("ma_lo", lotCodes)
+            : Promise.resolve({ data: [] as LotSpecInfo[] }),
+        ])
+        const allLots = [
+          ...((lotsByIdRes.data || []) as LotSpecInfo[]),
+          ...((lotsByCodeRes.data || []) as LotSpecInfo[]),
+        ]
+        const lotById = new Map<string, LotSpecInfo>()
+        const lotByCode = new Map<string, LotSpecInfo>()
+        for (const l of allLots) {
+          lotById.set(l.id, l)
+          if (l.ma_lo) lotByCode.set(normalizeLotCode(l.ma_lo), l)
+        }
+        const resolvedIds = [...new Set(allLots.map((l) => l.id).filter(isUuid))]
+        let kienBocMap = new Map<string, Partial<Record<KienKey, string>>>()
+        if (resolvedIds.length > 0) {
+          const { data: txData } = await supabase
+            .from("lot_transactions")
+            .select("lot_id, boc, kien_a, kien_b, kien_c, kien_d")
+            .in("lot_id", resolvedIds)
+            .not("boc", "is", null)
+            .order("created_at", { ascending: true })
+            .order("id", { ascending: true })
+          kienBocMap = buildLotKienBocMap((txData || []) as KienTxRow[])
+        }
+        enrichedAssigns = rawAssigns.map((a) => {
+          const lot = lotById.get(a.lot_id) || lotByCode.get(normalizeLotCode(a.ma_lo)) || null
+          const loaiBanh = resolveAssignmentLoaiBanh(a, {
+            lotById,
+            canonicalLotByCode: lotByCode,
+            fallbackLoaiBanh: row.loai_banh,
+          })
+          const kienBocSnap: Partial<Record<KienKey, string>> = {}
+          for (const k of KIEN_KEYS) {
+            if ((Number(a[`kien_${k}`]) || 0) <= 0) continue
+            const b =
+              (lot ? kienBocOf(kienBocMap, lot.id, k, lot.boc) : "") ||
+              String(a.kien_boc?.[k] ?? "").trim() ||
+              String(a.boc ?? "").trim() ||
+              String(lot?.boc ?? "").trim()
+            if (b) kienBocSnap[k] = b
+          }
+          const bocSummary = formatLoaiBocSummary(Object.values(kienBocSnap))
+          return {
+            ...a,
+            loai_banh: roundBanh(loaiBanh),
+            ...(bocSummary ? { boc: bocSummary } : {}),
+            ...(Object.keys(kienBocSnap).length > 0 ? { kien_boc: kienBocSnap } : {}),
+          }
+        })
+      }
+      setOrder({ ...row, assignments: enrichedAssigns })
       setFactoryId(fid)
-      const xhIds = (data as ExportOrderRow).nguoi_xuat_hang_ids || []
+      const xhIds = row.nguoi_xuat_hang_ids || []
       if (xhIds.length > 0) {
         const { data: st } = await supabase.from("maintenance_staff").select("id, ten").eq("factory_id", fid).in("id", xhIds)
         const byId = new Map(((st || []) as { id: string; ten: string }[]).map((s) => [s.id, s.ten]))
@@ -193,6 +276,11 @@ export default function ExportOrderDetailPage() {
 
   const vehicles = order.vehicles ?? []
   const assignments = order.assignments ?? []
+  const specSummary = summarizeOrderSpecs(assignments, {
+    fallbackLoaiBanh: order.loai_banh,
+    fallbackLoaiBoc: order.loai_boc,
+    fallbackTongBanh: order.tong_banh,
+  })
   const chiTieu = (order.yeu_cau_chi_tieu ?? []).filter((c) => c?.ten)
   const status = order.trang_thai || "da_phe_duyet"
   const customerName = order.customers?.ten_kh_en || "—"
@@ -244,13 +332,15 @@ export default function ExportOrderDetailPage() {
               <th>Loại xe</th>
               <th className="text-right">Số lô</th>
               <th className="text-right">Số bành</th>
+              <th className="text-right">Tấn</th>
             </tr>
           </thead>
           <tbody>
             {vehicles.length === 0 ? (
-              <ListState kind="empty" message="Đơn chưa có xe" asRow colSpan={6} />
+              <ListState kind="empty" message="Đơn chưa có xe" asRow colSpan={7} />
             ) : vehicles.map((v, idx) => {
               const vAssign = assignments.filter((a) => a.vehicleIdx === idx)
+              const vTan = calcAssignmentsTan(vAssign, { fallbackLoaiBanh: order.loai_banh })
               return (
                 <tr key={v.id || idx}>
                   <td className="whitespace-nowrap font-semibold text-slate-700">Xe {idx + 1}</td>
@@ -259,6 +349,7 @@ export default function ExportOrderDetailPage() {
                   <td>{v.loai_xe || "—"}</td>
                   <td className="text-right">{vAssign.length}</td>
                   <td className="text-right font-semibold">{vAssign.reduce((s, a) => s + sumKien(a), 0).toLocaleString("vi-VN")}</td>
+                  <td className="text-right font-semibold text-emerald-700">{vTan.toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 3 })}</td>
                 </tr>
               )
             })}
@@ -267,32 +358,43 @@ export default function ExportOrderDetailPage() {
       </ResponsiveTableWrapper>
 
       <ResponsiveTableWrapper>
-        <table className="enterprise-table dense min-w-[640px]">
+        <table className="enterprise-table dense min-w-[780px]">
           <thead>
             <tr>
               <th>Mã lô</th>
               <th>Xe</th>
+              <th className="text-right">Bành</th>
+              <th>Loại bọc</th>
               <th className="text-right">A</th>
               <th className="text-right">B</th>
               <th className="text-right">C</th>
               <th className="text-right">D</th>
               <th className="text-right">Tổng</th>
+              <th className="text-right">Tấn</th>
             </tr>
           </thead>
           <tbody>
             {assignments.length === 0 ? (
-              <ListState kind="empty" message="Đơn chưa gán lô" asRow colSpan={7} />
-            ) : assignments.map((a, i) => (
-              <tr key={`${a.lot_id}-${a.vehicleIdx}-${i}`}>
-                <td className="whitespace-nowrap font-semibold text-slate-800">{a.ma_lo}</td>
-                <td className="whitespace-nowrap">Xe {a.vehicleIdx + 1}</td>
-                <td className="text-right">{a.kien_a || ""}</td>
-                <td className="text-right">{a.kien_b || ""}</td>
-                <td className="text-right">{a.kien_c || ""}</td>
-                <td className="text-right">{a.kien_d || ""}</td>
-                <td className="text-right font-semibold">{sumKien(a)}</td>
-              </tr>
-            ))}
+              <ListState kind="empty" message="Đơn chưa gán lô" asRow colSpan={10} />
+            ) : assignments.map((a, i) => {
+              const lotLb = resolveAssignmentLoaiBanh(a, { fallbackLoaiBanh: order.loai_banh })
+              const rowBanh = sumKien(a)
+              const rowTan = banhToTan(rowBanh, lotLb)
+              return (
+                <tr key={`${a.lot_id}-${a.vehicleIdx}-${i}`}>
+                  <td className="whitespace-nowrap font-semibold text-slate-800">{a.ma_lo}</td>
+                  <td className="whitespace-nowrap">Xe {a.vehicleIdx + 1}</td>
+                  <td className="whitespace-nowrap text-right text-slate-600">{formatBanhLabel(lotLb)} kg</td>
+                  <td className="text-xs text-slate-600">{a.boc || order.loai_boc || "—"}</td>
+                  <td className="text-right">{a.kien_a || ""}</td>
+                  <td className="text-right">{a.kien_b || ""}</td>
+                  <td className="text-right">{a.kien_c || ""}</td>
+                  <td className="text-right">{a.kien_d || ""}</td>
+                  <td className="text-right font-semibold">{rowBanh}</td>
+                  <td className="text-right font-semibold text-emerald-700">{rowTan.toFixed(3)}</td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </ResponsiveTableWrapper>
@@ -392,8 +494,25 @@ export default function ExportOrderDetailPage() {
                 <MetaRow label="Số hợp đồng" value={order.so_hop_dong || "—"} />
                 <MetaRow label="Chủng loại" value={order.chung_loai || "—"} />
                 <MetaRow label="Hàng EUDR" value={order.is_eudr ? "Có (EUDR)" : "Không"} />
-                <MetaRow label="Loại bành" value={order.loai_banh ? `${order.loai_banh} kg` : "—"} />
-                <MetaRow label="Loại bọc" value={order.loai_boc || "—"} />
+                <MetaRow label="Loại bành" value={formatLoaiBanhSummary(specSummary.distinctLoaiBanh, order.loai_banh)} />
+                <MetaRow
+                  label="Loại bọc"
+                  value={
+                    specSummary.distinctBoc.length > 1 ? (
+                      <div className="space-y-0.5 text-right">
+                        {specSummary.distinctBoc.map((b) => (
+                          <div key={b}>{b}</div>
+                        ))}
+                      </div>
+                    ) : (
+                      specSummary.distinctBoc[0] || order.loai_boc || "—"
+                    )
+                  }
+                />
+                <MetaRow
+                  label="Khối lượng"
+                  value={`${specSummary.totalTan.toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 3 })} tấn`}
+                />
                 <MetaRow label="Pallet" value={order.loai_pallet || "—"} />
                 {(order.loai_pallet || "").normalize("NFC").trim().toLowerCase() !== "rời" && (
                   <MetaRow label="Kèm nắp" value={order.xuat_nap ? "Có" : "Không"} />
@@ -401,6 +520,23 @@ export default function ExportOrderDetailPage() {
                 <MetaRow label="Số lô gán" value={`${new Set(assignments.map((a) => a.ma_lo)).size} lô`} />
                 <MetaRow label="Trực xuất hàng" value={exportStaffNames.length ? exportStaffNames.join(", ") : "—"} />
               </MetaList>
+              {specSummary.bySpec.length > 1 && (
+                <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50/70 p-2.5 text-xs">
+                  <div className="mb-1.5 font-bold text-sky-800">Phân bổ quy cách ({specSummary.bySpec.length})</div>
+                  <div className="space-y-1">
+                    {specSummary.bySpec.map((sp) => (
+                      <div key={`${sp.loai_banh}|${sp.boc}`} className="flex items-start justify-between gap-2 text-sky-900">
+                        <span className="min-w-0">
+                          <b>{formatBanhLabel(sp.loai_banh)} kg</b> · {sp.boc || "—"}
+                        </span>
+                        <span className="shrink-0 font-semibold">
+                          {sp.banh.toLocaleString("vi-VN")} b ({sp.tan.toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 3 })} t)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </InspectorCard>
           </>
         }

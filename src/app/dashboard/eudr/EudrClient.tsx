@@ -897,7 +897,7 @@ export default function EudrClient() {
     try {
       const { generateDDS1, generateDDS2 } = await import("./dds-generator")
       const blob = n === 1
-        ? await generateDDS1(order, geoData, factory, lotCertMap)
+        ? await generateDDS1(order, geoData, factory, lotCertMap, lotDetails)
         : await generateDDS2(order, lotDetails, extractionDates, factory)
       saveAs(blob, `${sanitizeOrderCodeForFile(order.ma_don)}_DDS_${n === 1 ? "Plantation" : "Shipment"}.pdf`)
     } catch (error: unknown) {
@@ -930,7 +930,7 @@ export default function EudrClient() {
       usedEntryNames.add(shipmentName)
       usedEntryNames.add(geojsonName)
 
-      zip.file(plantationName, await generateDDS1(order, geoData, factory, lotCertMap))
+      zip.file(plantationName, await generateDDS1(order, geoData, factory, lotCertMap, lotDetails))
       zip.file(shipmentName, await generateDDS2(order, lotDetails, extractionDates, factory))
 
       if (geoData) {

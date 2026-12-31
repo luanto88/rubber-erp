@@ -22,10 +22,23 @@ import {
   type PackagingConfig,
 } from "@/lib/product-packaging";
 import { loadPackagingConfig } from "@/lib/product-packaging-client";
-import { gradeAllCsr, resolveFactoryPrefix, type GradeConfig } from "@/lib/product-grade";
+import { gradeAllCsr, resolveFactoryPrefix, roundBanh, type GradeConfig } from "@/lib/product-grade";
 import { loadGradeConfig } from "@/lib/product-grade-client";
 import { banhToTan, getLoaiBanhOptions as getLoaiBanhOptionsFromConfig } from "@/lib/product-lot-config";
 import { dayChuyenForCsr } from "@/lib/product-lot-config";
+import {
+  calcAssignmentsTan,
+  formatBanhLabel,
+  formatLoaiBanhSummary,
+  formatLoaiBocSummary,
+  kienMatchesSpecs,
+  normalizeBocText,
+  resolveAssignmentLoaiBanh,
+  shortBocLabel,
+  splitSavedLoaiBoc,
+  summarizeOrderSpecs,
+  type ExportSpec,
+} from "@/lib/export-order-specs";
 import {
   applyTxToKienPallet,
   buildLotKienBocMap,
@@ -161,6 +174,9 @@ type Assignment = {
   kien_b: number;
   kien_c: number;
   kien_d: number;
+  loai_banh?: number | null;
+  boc?: string | null;
+  kien_boc?: Partial<Record<KienKey, string>> | null;
 };
 type ChiTieuReq = { ten: string; min: string; max: string };
 
@@ -225,6 +241,10 @@ type LotExt = LotRaw & {
   rem_b: number;
   rem_c: number;
   rem_d: number;
+  phys_rem_a: number;
+  phys_rem_b: number;
+  phys_rem_c: number;
+  phys_rem_d: number;
 };
 
 type Customer = {
@@ -313,7 +333,7 @@ const emptyCustomerForm = () => ({
   nguoi_lien_he: "",
 });
 
-const emptyForm = (prefix: "CSR" | "SVR" = "CSR") => ({
+const emptyForm = (prefix: "CSR" | "SVR" = "CSR", defaultSpec?: Partial<ExportSpec>) => ({
   ma_don: "",
   ngay: new Date().toISOString().slice(0, 10),
   so_thong_bao: "",
@@ -323,8 +343,12 @@ const emptyForm = (prefix: "CSR" | "SVR" = "CSR") => ({
   chung_loai: `${prefix}10`,
   loai_pallet: "Rời",
   xuat_nap: false,
-  loai_banh: 35,
-  loai_boc: defaultBoc(DEFAULT_PACKAGING, "Mủ tạp", `${prefix}10`),
+  specs: [
+    {
+      loai_banh: Number(defaultSpec?.loai_banh) > 0 ? roundBanh(Number(defaultSpec!.loai_banh)) : 35,
+      loai_boc: defaultSpec?.loai_boc ?? defaultBoc(DEFAULT_PACKAGING, "Mủ tạp", `${prefix}10`),
+    },
+  ] as ExportSpec[],
   vehicles: [emptyVehicle()] as Vehicle[],
   assignments: [] as Assignment[],
   yeu_cau_chi_tieu: [] as ChiTieuReq[],
@@ -599,8 +623,9 @@ export default function ExportPage() {
   const [uploadingVehicleIdx, setUploadingVehicleIdx] = useState<number | null>(null);
   const [ocrLoadingVehicleIdx, setOcrLoadingVehicleIdx] = useState<number | null>(null);
 
-  // Lot search
+  // Lot search + lọc nhanh theo quy cách bành/bọc (chỉ lọc hiển thị bên phải)
   const [lotSearch, setLotSearch] = useState("");
+  const [lotSpecFilterIdx, setLotSpecFilterIdx] = useState<number | null>(null);
 
   // Customer modal
   const [custModal, setCustModal] = useState(false);
@@ -889,13 +914,26 @@ export default function ExportPage() {
     if (!raw) return;
 
     try {
-      const snapshot = JSON.parse(raw) as ExportDraftSnapshot;
+      const snapshot = JSON.parse(raw) as ExportDraftSnapshot & {
+        form: ExportForm & { loai_banh?: number; loai_boc?: string };
+      };
+      const legacySpecs: ExportSpec[] =
+        Array.isArray(snapshot.form.specs) && snapshot.form.specs.length > 0
+          ? snapshot.form.specs
+          : [
+              {
+                loai_banh: Number(snapshot.form.loai_banh) > 0 ? roundBanh(Number(snapshot.form.loai_banh)) : 35,
+                loai_boc: snapshot.form.loai_boc || "",
+              },
+            ];
       setForm({
         ...snapshot.form,
+        specs: legacySpecs,
         nguoi_xuat_hang_ids: snapshot.form.nguoi_xuat_hang_ids || [],
         is_eudr: snapshot.form.is_eudr === true,
       });
       setEditId(snapshot.editId);
+      setLotSpecFilterIdx(null);
       setView("add");
       setKienScanEntries([]);
       // palletOpts tự bỏ trùng với danh sách Cài đặt ⇒ thêm thẳng vào extra
@@ -974,12 +1012,11 @@ export default function ExportPage() {
     return set;
   }, [allOrderAssignments, editId, resolveAssignmentLot]);
 
-  const lotsExt = useMemo<LotExt[]>(() => {
-    const formBoc = normalizeText(form.loai_boc);
-    // Sau Thay bọc tròn kiện, 1 lô có kiện khác bọc: kiện không đúng bọc của đơn coi như còn 0.
+  // Tồn vật lý của TẤT CẢ lô (không lọc theo form.specs) — dùng cho maxVal khi sửa số bành
+  // của lô ĐÃ GÁN trên xe, để đổi/bớt bộ lọc quy cách không làm rụng maxVal về 0.
+  const allLotsWithPhys = useMemo<LotExt[]>(() => {
     const kienOk = (lot: LotRaw, k: (typeof KIEN_KEYS)[number]) =>
-      !formBoc ||
-      normalizeText(kienBocOf(kienBocMap, lot.id, k, lot.boc)) === formBoc ||
+      kienMatchesSpecs(Number(lot.loai_banh), kienBocOf(kienBocMap, lot.id, k, lot.boc), form.specs) ||
       editOriginalKien.has(`${lot.id}|${k}`);
     const pastAssignments = allOrderAssignments
       .filter((o) => o.id !== editId)
@@ -989,30 +1026,46 @@ export default function ExportPage() {
           return resolvedLot ? { ...assignment, lot_id: resolvedLot.id } : assignment;
         }),
       );
-    return dedupeLotsByMaLo(lotsRaw)
-      .map((lot) => {
-        const expA = pastAssignments
-          .filter((a) => a.lot_id === lot.id)
-          .reduce((s, a) => s + (a.kien_a || 0), 0);
-        const expB = pastAssignments
-          .filter((a) => a.lot_id === lot.id)
-          .reduce((s, a) => s + (a.kien_b || 0), 0);
-        const expC = pastAssignments
-          .filter((a) => a.lot_id === lot.id)
-          .reduce((s, a) => s + (a.kien_c || 0), 0);
-        const expD = pastAssignments
-          .filter((a) => a.lot_id === lot.id)
-          .reduce((s, a) => s + (a.kien_d || 0), 0);
-        return {
-          ...lot,
-          rem_a: kienOk(lot, "a") ? lot.kien_a - expA : 0,
-          rem_b: kienOk(lot, "b") ? lot.kien_b - expB : 0,
-          rem_c: kienOk(lot, "c") ? lot.kien_c - expC : 0,
-          rem_d: kienOk(lot, "d") ? lot.kien_d - expD : 0,
-        };
-      })
-      .filter((l) => l.rem_a + l.rem_b + l.rem_c + l.rem_d > 0);
-  }, [lotsRaw, allOrderAssignments, editId, resolveAssignmentLot, form.loai_boc, kienBocMap, editOriginalKien]);
+    return dedupeLotsByMaLo(lotsRaw).map((lot) => {
+      const expA = pastAssignments
+        .filter((a) => a.lot_id === lot.id)
+        .reduce((s, a) => s + (a.kien_a || 0), 0);
+      const expB = pastAssignments
+        .filter((a) => a.lot_id === lot.id)
+        .reduce((s, a) => s + (a.kien_b || 0), 0);
+      const expC = pastAssignments
+        .filter((a) => a.lot_id === lot.id)
+        .reduce((s, a) => s + (a.kien_c || 0), 0);
+      const expD = pastAssignments
+        .filter((a) => a.lot_id === lot.id)
+        .reduce((s, a) => s + (a.kien_d || 0), 0);
+      const phys_rem_a = lot.kien_a - expA;
+      const phys_rem_b = lot.kien_b - expB;
+      const phys_rem_c = lot.kien_c - expC;
+      const phys_rem_d = lot.kien_d - expD;
+      return {
+        ...lot,
+        phys_rem_a,
+        phys_rem_b,
+        phys_rem_c,
+        phys_rem_d,
+        rem_a: kienOk(lot, "a") ? phys_rem_a : 0,
+        rem_b: kienOk(lot, "b") ? phys_rem_b : 0,
+        rem_c: kienOk(lot, "c") ? phys_rem_c : 0,
+        rem_d: kienOk(lot, "d") ? phys_rem_d : 0,
+      };
+    });
+  }, [lotsRaw, allOrderAssignments, editId, resolveAssignmentLot, form.specs, kienBocMap, editOriginalKien]);
+
+  const allLotsPhysById = useMemo(
+    () => new Map(allLotsWithPhys.map((l) => [l.id, l] as const)),
+    [allLotsWithPhys],
+  );
+
+  const lotsExt = useMemo<LotExt[]>(
+    () => allLotsWithPhys.filter((l) => l.rem_a + l.rem_b + l.rem_c + l.rem_d > 0),
+    [allLotsWithPhys],
+  );
 
   const latestQcByLotId = useMemo(() => {
     const byId = new Map<string, QcResult>();
@@ -1057,11 +1110,10 @@ export default function ExportPage() {
   }, [orders]);
 
   // -- Filter lots for picker -----------------------------------------------
-  const availLots = useMemo(() => {
+  const availLotsAllSpecs = useMemo(() => {
     let base = lotsExt.filter((l) => {
       if (normalizeCsrCode(l.loai_csr) !== normalizeCsrCode(form.chung_loai)) return false;
-      if (Number(l.loai_banh) !== Number(form.loai_banh)) return false;
-      // Bọc đã lọc theo TỪNG KIỆN trong lotsExt (lots.boc chỉ là bản chụp).
+      // Loại bành & bọc đã lọc theo từng kiện trong allLotsWithPhys (form.specs).
       return latestQcByLotId.has(l.id);
     });
     if (lotSearch)
@@ -1092,11 +1144,39 @@ export default function ExportPage() {
   }, [
     lotsExt,
     form.chung_loai,
-    form.loai_banh,
     form.yeu_cau_chi_tieu,
     lotSearch,
     latestQcByLotId,
   ]);
+
+  const activeSpecFilter =
+    lotSpecFilterIdx !== null && form.specs[lotSpecFilterIdx] ? form.specs[lotSpecFilterIdx] : null;
+
+  const specMatchCount = useMemo(
+    () =>
+      form.specs.map(
+        (spec) =>
+          availLotsAllSpecs.filter((l) =>
+            KIEN_KEYS.some(
+              (k) =>
+                l[`rem_${k}`] > 0 &&
+                kienMatchesSpecs(Number(l.loai_banh), kienBocOf(kienBocMap, l.id, k, l.boc), [spec]),
+            ),
+          ).length,
+      ),
+    [availLotsAllSpecs, form.specs, kienBocMap],
+  );
+
+  const availLots = useMemo(() => {
+    if (!activeSpecFilter) return availLotsAllSpecs;
+    return availLotsAllSpecs.filter((l) =>
+      KIEN_KEYS.some(
+        (k) =>
+          l[`rem_${k}`] > 0 &&
+          kienMatchesSpecs(Number(l.loai_banh), kienBocOf(kienBocMap, l.id, k, l.boc), [activeSpecFilter]),
+      ),
+    );
+  }, [availLotsAllSpecs, activeSpecFilter, kienBocMap]);
 
   // -- Ma don auto -----------------------------------------------------------
   useEffect(() => {
@@ -1187,23 +1267,54 @@ export default function ExportPage() {
     const rawCsr = order.chung_loai || (isNMCP ? "SVR10" : "CSR10");
     const editCsr =
       lotsRaw.find((l) => normalizeCsrCode(l.loai_csr) === normalizeCsrCode(rawCsr))?.loai_csr || rawCsr;
-    // Bọc: ưu tiên bọc thật của lô trong đơn (nếu chỉ 1 loại), sau đó bí danh của đơn, cuối cùng mặc định.
-    // Bọc: ƯU TIÊN bọc đã ghi trên đơn (đơn đã duyệt không được tự đổi bọc khi mở sửa). Chỉ khi đơn
-    // trống bọc mới suy từ bọc của các KIỆN đã gán (1 loại duy nhất), cuối cùng là mặc định.
-    const kienBocs = [
-      ...new Set(
-        editAssignments.flatMap((a) => {
-          const lot = lotsRaw.find((l) => l.id === a.lot_id);
-          return KIEN_KEYS.filter((k) => (Number(a[`kien_${k}`]) || 0) > 0).map((k) =>
-            kienBocOf(kienBocMap, a.lot_id, k, lot?.boc),
-          );
-        }),
-      ),
-    ].filter(Boolean);
-    const editBoc =
-      normalizeBocAlias(order.loai_boc, editCsr) ||
-      (kienBocs.length === 1 ? kienBocs[0] : null) ||
-      defaultBoc(packaging, dayChuyenForCsr(editCsr, grade), editCsr);
+    // Quy cách bành & bọc: suy tất cả các cặp (loai_banh, boc) thực tế từ các kiện đã gán;
+    // nếu đơn trống lô thì tách order.loai_boc (ngăn cách "; ").
+    const fallbackOrderBoc =
+      normalizeBocAlias(splitSavedLoaiBoc(order.loai_boc)[0], editCsr) ||
+      defaultBoc(packaging, dayChuyenForCsr(editCsr, grade), editCsr) ||
+      getBocOpts(editCsr, packaging, grade)[0] ||
+      "";
+    const editSpecs: ExportSpec[] = [];
+    const seenSpec = new Set<string>();
+    const pushSpec = (loaiBanhRaw: number, loaiBocRaw: string) => {
+      const lb = Number(loaiBanhRaw) > 0 ? roundBanh(Number(loaiBanhRaw)) : 35;
+      const b = String(loaiBocRaw ?? "").trim();
+      const key = `${lb}||${normalizeBocText(b)}`;
+      if (seenSpec.has(key)) return;
+      seenSpec.add(key);
+      editSpecs.push({ loai_banh: lb, loai_boc: b });
+    };
+    for (const a of editAssignments) {
+      const lot = resolveAssignmentLot(a);
+      const lb = Number(lot?.loai_banh) || Number(a.loai_banh) || Number(order.loai_banh) || 35;
+      for (const k of KIEN_KEYS) {
+        if ((Number(a[`kien_${k}`]) || 0) <= 0) continue;
+        const fromTxOrKien =
+          kienBocOf(kienBocMap, lot?.id || a.lot_id, k, lot?.boc) ||
+          String(a.kien_boc?.[k] ?? "").trim();
+        if (fromTxOrKien) {
+          pushSpec(lb, fromTxOrKien);
+          continue;
+        }
+        const fromAssignBoc = splitSavedLoaiBoc(a.boc);
+        if (fromAssignBoc.length > 0) {
+          for (const b of fromAssignBoc) pushSpec(lb, b);
+        } else {
+          pushSpec(lb, fallbackOrderBoc);
+        }
+      }
+    }
+    if (editSpecs.length === 0) {
+      const fallbackLb = Number(order.loai_banh) || getLoaiBanhOptions(editCsr, grade)[0] || 35;
+      const savedBocs = splitSavedLoaiBoc(order.loai_boc)
+        .map((b) => normalizeBocAlias(b, editCsr) || b)
+        .filter(Boolean);
+      if (savedBocs.length > 0) {
+        for (const b of savedBocs) pushSpec(fallbackLb, b);
+      } else {
+        pushSpec(fallbackLb, fallbackOrderBoc);
+      }
+    }
     setForm({
       ma_don: order.ma_don || "",
       ngay: order.ngay?.slice(0, 10) || new Date().toISOString().slice(0, 10),
@@ -1214,8 +1325,7 @@ export default function ExportPage() {
       chung_loai: editCsr,
       loai_pallet: order.loai_pallet || "Rời",
       xuat_nap: order.xuat_nap === true,
-      loai_banh: order.loai_banh || 35,
-      loai_boc: editBoc,
+      specs: editSpecs,
       vehicles: order.vehicles?.length
         ? order.vehicles.map((v) => ({
             ...v,
@@ -1233,6 +1343,7 @@ export default function ExportPage() {
         prev.includes(order.loai_pallet) ? prev : [...prev, order.loai_pallet],
       );
     }
+    setLotSpecFilterIdx(null);
     setEditId(order.id);
     setView("add");
     setKienScanEntries([]);
@@ -1285,7 +1396,17 @@ export default function ExportPage() {
     0,
   );
 
-  const totalTan = banhToTan(totalBanh, Number(form.loai_banh));
+  const orderSpecSummary = useMemo(
+    () =>
+      summarizeOrderSpecs(form.assignments, {
+        lotById,
+        canonicalLotByCode,
+        kienBocMap,
+        fallbackLoaiBanh: form.specs[0]?.loai_banh ?? 35,
+      }),
+    [form.assignments, lotById, canonicalLotByCode, kienBocMap, form.specs],
+  );
+  const totalTan = orderSpecSummary.totalTan;
 
   const vehicleStats = useMemo(
     () =>
@@ -1296,10 +1417,14 @@ export default function ExportPage() {
           0,
         );
         const lo = new Set(assigns.map((a) => a.lot_id)).size;
-        const tan = banhToTan(banh, Number(form.loai_banh));
+        const tan = calcAssignmentsTan(assigns, {
+          lotById,
+          canonicalLotByCode,
+          fallbackLoaiBanh: form.specs[0]?.loai_banh ?? 35,
+        });
         return { banh, lo, tan };
       }),
-    [form.vehicles, form.assignments, form.loai_banh],
+    [form.vehicles, form.assignments, lotById, canonicalLotByCode, form.specs],
   );
 
   useEffect(() => {
@@ -1339,6 +1464,24 @@ export default function ExportPage() {
       const usedC = currentAssignments.reduce((sum, item) => sum + (item.kien_c || 0), 0);
       const usedD = currentAssignments.reduce((sum, item) => sum + (item.kien_d || 0), 0);
 
+      const kienA = Math.max(0, lot.rem_a - usedA);
+      const kienB = Math.max(0, lot.rem_b - usedB);
+      const kienC = Math.max(0, lot.rem_c - usedC);
+      const kienD = Math.max(0, lot.rem_d - usedD);
+      const kienBocSnap: Partial<Record<KienKey, string>> = {};
+      for (const [k, cnt] of [
+        ["a", kienA],
+        ["b", kienB],
+        ["c", kienC],
+        ["d", kienD],
+      ] as const) {
+        if (cnt > 0) {
+          const b = kienBocOf(kienBocMap, lot.id, k, lot.boc);
+          if (b) kienBocSnap[k] = b;
+        }
+      }
+      const bocSnap = formatLoaiBocSummary(Object.values(kienBocSnap));
+
       return {
         ...prev,
         assignments: [
@@ -1347,10 +1490,13 @@ export default function ExportPage() {
             lot_id: lot.id,
             ma_lo: lot.ma_lo,
             vehicleIdx: pendingRetestAttach.vehicleIdx,
-            kien_a: Math.max(0, lot.rem_a - usedA),
-            kien_b: Math.max(0, lot.rem_b - usedB),
-            kien_c: Math.max(0, lot.rem_c - usedC),
-            kien_d: Math.max(0, lot.rem_d - usedD),
+            kien_a: kienA,
+            kien_b: kienB,
+            kien_c: kienC,
+            kien_d: kienD,
+            loai_banh: roundBanh(Number(lot.loai_banh) || 35),
+            ...(bocSnap ? { boc: bocSnap } : {}),
+            ...(Object.keys(kienBocSnap).length > 0 ? { kien_boc: kienBocSnap } : {}),
           },
         ],
       };
@@ -1363,7 +1509,7 @@ export default function ExportPage() {
       window.sessionStorage.removeItem(EXPORT_DRAFT_SESSION_KEY);
     }
     setPendingRetestAttach(null);
-  }, [latestQcByLotId, lotsExt, pendingRetestAttach]);
+  }, [latestQcByLotId, lotsExt, pendingRetestAttach, kienBocMap]);
 
   // -- Drag & Drop -----------------------------------------------------------
   const handleDragStart = (e: React.DragEvent, lotId: string) => {
@@ -1417,6 +1563,23 @@ export default function ExportPage() {
     );
     if (alreadyInVehicle) return false;
     const rem = getFormRemaining(lot);
+    const kienA = Math.max(0, rem.a);
+    const kienB = Math.max(0, rem.b);
+    const kienC = Math.max(0, rem.c);
+    const kienD = Math.max(0, rem.d);
+    const kienBocSnap: Partial<Record<KienKey, string>> = {};
+    for (const [k, cnt] of [
+      ["a", kienA],
+      ["b", kienB],
+      ["c", kienC],
+      ["d", kienD],
+    ] as const) {
+      if (cnt > 0) {
+        const b = kienBocOf(kienBocMap, lot.id, k, lot.boc);
+        if (b) kienBocSnap[k] = b;
+      }
+    }
+    const bocSnap = formatLoaiBocSummary(Object.values(kienBocSnap));
     setForm((prev) => ({
       ...prev,
       assignments: [
@@ -1425,10 +1588,13 @@ export default function ExportPage() {
           lot_id: lot.id,
           ma_lo: lot.ma_lo,
           vehicleIdx: vIdx,
-          kien_a: Math.max(0, rem.a),
-          kien_b: Math.max(0, rem.b),
-          kien_c: Math.max(0, rem.c),
-          kien_d: Math.max(0, rem.d),
+          kien_a: kienA,
+          kien_b: kienB,
+          kien_c: kienC,
+          kien_d: kienD,
+          loai_banh: roundBanh(Number(lot.loai_banh) || 35),
+          ...(bocSnap ? { boc: bocSnap } : {}),
+          ...(Object.keys(kienBocSnap).length > 0 ? { kien_boc: kienBocSnap } : {}),
         },
       ],
     }));
@@ -1508,13 +1674,6 @@ export default function ExportPage() {
         msg: `Lô ${rawLot.ma_lo} khác chủng loại: ${rawLot.loai_csr}, đơn cần ${form.chung_loai}.`,
       };
     }
-    if (Number(rawLot.loai_banh) !== Number(form.loai_banh)) {
-      return {
-        ok: false,
-        label,
-        msg: `Lô ${rawLot.ma_lo} bành ${formatBanhKg(rawLot.loai_banh)} kg, đơn cần ${formatBanhKg(form.loai_banh)} kg.`,
-      };
-    }
     if (Number(rawLot[`kien_${k}`] || 0) <= 0) {
       return { ok: false, label, msg: `Kiện ${label} chưa sản xuất.` };
     }
@@ -1534,15 +1693,23 @@ export default function ExportPage() {
       return { ok: false, label, msg: `Lô ${rawLot.ma_lo} không đạt chỉ tiêu: ${qcFail}.` };
     }
     const boc = kienBocOf(kienBocMap, rawLot.id, k, rawLot.boc) || "";
+    const lotLoaiBanh = roundBanh(Number(rawLot.loai_banh) || 35);
     if (
-      form.loai_boc &&
-      normalizeText(boc) !== normalizeText(form.loai_boc) &&
+      !kienMatchesSpecs(lotLoaiBanh, boc, form.specs) &&
       !editOriginalKien.has(`${rawLot.id}|${k}`)
     ) {
+      const allowedWeights = [...new Set(form.specs.map((s) => roundBanh(Number(s.loai_banh) || 0)))];
+      if (!allowedWeights.includes(lotLoaiBanh)) {
+        return {
+          ok: false,
+          label,
+          msg: `Lô ${rawLot.ma_lo} bành ${formatBanhKg(lotLoaiBanh)} kg — đơn chỉ chọn bành ${allowedWeights.map((w) => `${formatBanhKg(w)} kg`).join(", ")}.`,
+        };
+      }
       return {
         ok: false,
         label,
-        msg: `Kiện ${label} khác bọc: kiện là ${boc || "—"}, đơn cần ${form.loai_boc}.`,
+        msg: `Kiện ${label} (${formatBanhKg(lotLoaiBanh)} kg · ${boc || "—"}) không thuộc quy cách bành/bọc đã chọn của đơn.`,
       };
     }
     const field = `kien_${k}` as const;
@@ -1626,9 +1793,24 @@ export default function ExportPage() {
       if (existing) {
         return {
           ...prev,
-          assignments: prev.assignments.map((a) =>
-            a === existing ? { ...a, [field]: (a[field] || 0) + banh } : a,
-          ),
+          assignments: prev.assignments.map((a) => {
+            if (a !== existing) return a;
+            const nextKienBoc = {
+              ...(a.kien_boc || {}),
+              ...(cand.boc ? { [cand.k]: cand.boc } : {}),
+            };
+            const nextBoc = formatLoaiBocSummary([
+              ...splitSavedLoaiBoc(a.boc),
+              ...Object.values(nextKienBoc),
+            ]);
+            return {
+              ...a,
+              [field]: (a[field] || 0) + banh,
+              loai_banh: roundBanh(Number(cand.loaiBanh) || Number(a.loai_banh) || 35),
+              ...(nextBoc ? { boc: nextBoc } : {}),
+              ...(Object.keys(nextKienBoc).length > 0 ? { kien_boc: nextKienBoc } : {}),
+            };
+          }),
         };
       }
       return {
@@ -1644,6 +1826,8 @@ export default function ExportPage() {
             kien_c: 0,
             kien_d: 0,
             [field]: banh,
+            loai_banh: roundBanh(Number(cand.loaiBanh) || 35),
+            ...(cand.boc ? { boc: cand.boc, kien_boc: { [cand.k]: cand.boc } } : {}),
           },
         ],
       };
@@ -2227,12 +2411,22 @@ export default function ExportPage() {
     }
     setSaving(true);
     try {
+      // Loại bỏ các dòng assignment có tổng 4 kiện = 0 trước khi validate & lưu DB
+      const activeAssignments = form.assignments.filter(
+        (a) =>
+          (Number(a.kien_a) || 0) +
+            (Number(a.kien_b) || 0) +
+            (Number(a.kien_c) || 0) +
+            (Number(a.kien_d) || 0) >
+          0,
+      );
+
       // Server-side validation: ngăn over-commit khi nhiều đơn cùng assign một lô
-      if (form.assignments.length > 0) {
+      if (activeAssignments.length > 0) {
         const { error: validErr } = await supabase.rpc("validate_export_assignments", {
           p_factory_id: factoryId,
           p_exclude_order_id: editId ?? null,
-          p_assignments: form.assignments,
+          p_assignments: activeAssignments,
         });
         if (validErr) {
           showToast(validErr.message, "error");
@@ -2240,7 +2434,68 @@ export default function ExportPage() {
         }
       }
 
-      const payload = {
+      // Enrich từng dòng assignment với loại bành và bọc thật của từng kiện (snapshot JSONB)
+      // để PDF/Thống kê/EUDR không bao giờ bị lệch khi lô đổi bọc hoặc đơn có nhiều quy cách.
+      // Dựng object sạch (không spread ...a) để không giữ lại boc/kien_boc cũ khi kiện hạ về 0.
+      const enrichedAssignments: Assignment[] = activeAssignments.map((a) => {
+        const lot = resolveAssignmentLot(a);
+        const actualLoaiBanh = resolveAssignmentLoaiBanh(a, {
+          lotById,
+          canonicalLotByCode,
+          fallbackLoaiBanh: form.specs[0]?.loai_banh ?? 35,
+        });
+        const kienBocSnap: Partial<Record<KienKey, string>> = {};
+        for (const k of KIEN_KEYS) {
+          if ((Number(a[`kien_${k}`]) || 0) <= 0) continue;
+          const b = lot
+            ? kienBocOf(kienBocMap, lot.id, k, lot.boc) ||
+              String(a.kien_boc?.[k] ?? "").trim() ||
+              String(a.boc ?? "").trim()
+            : String(a.kien_boc?.[k] ?? "").trim() || String(a.boc ?? "").trim();
+          if (b) kienBocSnap[k] = b;
+        }
+        const bocSummary = formatLoaiBocSummary(Object.values(kienBocSnap));
+        return {
+          lot_id: a.lot_id,
+          ma_lo: lot?.ma_lo || a.ma_lo,
+          vehicleIdx: a.vehicleIdx,
+          kien_a: Number(a.kien_a) || 0,
+          kien_b: Number(a.kien_b) || 0,
+          kien_c: Number(a.kien_c) || 0,
+          kien_d: Number(a.kien_d) || 0,
+          loai_banh: actualLoaiBanh,
+          ...(bocSummary ? { boc: bocSummary } : {}),
+          ...(Object.keys(kienBocSnap).length > 0 ? { kien_boc: kienBocSnap } : {}),
+        };
+      });
+
+      const savedSummary = summarizeOrderSpecs(enrichedAssignments, {
+        lotById,
+        canonicalLotByCode,
+        kienBocMap,
+        fallbackLoaiBanh: form.specs[0]?.loai_banh ?? 35,
+      });
+
+      // Cột tóm tắt export_orders.loai_banh = loại bành có tổng bành lớn nhất (hoặc dòng đầu)
+      const banhByWeight = new Map<number, number>();
+      for (const row of savedSummary.bySpec) {
+        banhByWeight.set(row.loai_banh, (banhByWeight.get(row.loai_banh) || 0) + row.banh);
+      }
+      let primaryLoaiBanh = form.specs[0]?.loai_banh ?? 35;
+      let maxBanhForWeight = -1;
+      for (const [w, b] of banhByWeight.entries()) {
+        if (b > maxBanhForWeight) {
+          maxBanhForWeight = b;
+          primaryLoaiBanh = w;
+        }
+      }
+      // Cột tóm tắt export_orders.loai_boc = các bọc không trùng nối "; " (tránh đứt ở dấu phẩy "0,04")
+      const summaryLoaiBoc =
+        savedSummary.distinctBoc.length > 0
+          ? formatLoaiBocSummary(savedSummary.distinctBoc)
+          : formatLoaiBocSummary(form.specs.map((s) => s.loai_boc));
+
+      const basePayload = {
         factory_id: factoryId,
         ma_don: form.ma_don,
         ngay: form.ngay,
@@ -2253,13 +2508,18 @@ export default function ExportPage() {
         // GĐ3B (cột của migration 20261118): Rời luôn false.
         xuat_nap: !isRoiPallet(form.loai_pallet) && form.xuat_nap === true,
         vehicles: form.vehicles,
-        assignments: form.assignments,
+        assignments: enrichedAssignments,
         yeu_cau_chi_tieu: form.yeu_cau_chi_tieu,
         nguoi_xuat_hang_ids: form.nguoi_xuat_hang_ids,
         is_eudr: form.is_eudr === true,
         tong_banh: totalBanh,
       };
-      const newLotIds = [...new Set(form.assignments.map((a) => a.lot_id))];
+      const payload = {
+        ...basePayload,
+        loai_banh: primaryLoaiBanh,
+        loai_boc: summaryLoaiBoc,
+      };
+      const newLotIds = [...new Set(enrichedAssignments.map((a) => a.lot_id))];
       if (editId) {
         const oldOrder = orders.find((o) => o.id === editId);
         if (!oldOrder || !canEditOrder(oldOrder)) {
@@ -2269,16 +2529,22 @@ export default function ExportPage() {
         const oldLotIds = oldOrder?.assignments?.length
           ? [...new Set(oldOrder.assignments.map((a: Assignment) => a.lot_id))]
           : [];
-        const { error } = await supabase
+        const metaFields = {
+          trang_thai: getExportOrderStatus(oldOrder),
+          created_by: oldOrder.created_by || currentUser?.id || null,
+          approved_by: oldOrder.approved_by || null,
+          approved_at: oldOrder.approved_at || null,
+        };
+        let { error } = await supabase
           .from("export_orders")
-          .update({
-            ...payload,
-            trang_thai: getExportOrderStatus(oldOrder),
-            created_by: oldOrder.created_by || currentUser?.id || null,
-            approved_by: oldOrder.approved_by || null,
-            approved_at: oldOrder.approved_at || null,
-          })
+          .update({ ...payload, ...metaFields })
           .eq("id", editId);
+        if (error && (error.code === "42703" || /loai_banh|loai_boc/i.test(error.message || ""))) {
+          ({ error } = await supabase
+            .from("export_orders")
+            .update({ ...basePayload, ...metaFields })
+            .eq("id", editId));
+        }
         if (error) {
           showToast(
             /is_eudr|column/i.test(error.message || "")
@@ -2302,23 +2568,29 @@ export default function ExportPage() {
         );
         showToast("Đã cập nhật đơn xuất hàng");
       } else {
-        const insertPayload = {
-          ...payload,
+        const metaFields = {
           trang_thai: EXPORT_ORDER_STATUS_PENDING,
           created_by: currentUser?.id || null,
           approved_by: null,
           approved_at: null,
         };
-        const { data: insertedOrder, error } = await supabase
+        let { data: insertedOrder, error } = await supabase
           .from("export_orders")
-          .insert(insertPayload)
+          .insert({ ...payload, ...metaFields })
           .select("id")
           .single();
-        if (error) {
+        if (error && (error.code === "42703" || /loai_banh|loai_boc/i.test(error.message || ""))) {
+          ({ data: insertedOrder, error } = await supabase
+            .from("export_orders")
+            .insert({ ...basePayload, ...metaFields })
+            .select("id")
+            .single());
+        }
+        if (error || !insertedOrder) {
           showToast(
-            /is_eudr|column/i.test(error.message || "")
+            error && /is_eudr|column/i.test(error.message || "")
               ? "Cần chạy migration 20261279_export_orders_is_eudr.sql trước khi lưu trường Hàng EUDR."
-              : error.message,
+              : error?.message || "Không tạo được đơn xuất hàng",
             "error",
           );
           return;
@@ -2340,7 +2612,8 @@ export default function ExportPage() {
       }
       setView("list");
       setEditId(null);
-      setForm(emptyForm());
+      setLotSpecFilterIdx(null);
+      setForm(emptyForm(isNMCP ? "SVR" : "CSR"));
       void loadData(factoryId);
       void loadLots(factoryId);
       void loadQcResults(factoryId);
@@ -2637,8 +2910,19 @@ export default function ExportPage() {
             canCreateOrder ? (
               <button
                 onClick={() => {
-                  setForm(emptyForm());
+                  const prefix: "CSR" | "SVR" = isNMCP ? "SVR" : "CSR";
+                  const initCsr = csrOpts[0] || `${prefix}10`;
+                  const initBanh = getLoaiBanhOptions(initCsr, grade)[0] ?? 35;
+                  const initBoc =
+                    defaultBoc(packaging, dayChuyenForCsr(initCsr, grade), initCsr) ||
+                    getBocOpts(initCsr, packaging, grade)[0] ||
+                    "";
+                  setForm({
+                    ...emptyForm(prefix, { loai_banh: initBanh, loai_boc: initBoc }),
+                    chung_loai: initCsr,
+                  });
                   setEditId(null);
+                  setLotSpecFilterIdx(null);
                   setView("add");
                   setKienScanEntries([]);
                 }}
@@ -2823,6 +3107,15 @@ export default function ExportPage() {
                     canApproveOrders && orderStatus === EXPORT_ORDER_STATUS_PENDING;
                   const orderGrants = grantsByOrderId[order.id] || [];
 
+                  const orderSpecInfo = summarizeOrderSpecs(order.assignments, {
+                    lotById,
+                    canonicalLotByCode,
+                    kienBocMap,
+                    fallbackLoaiBanh: order.loai_banh,
+                    fallbackLoaiBoc: order.loai_boc,
+                    fallbackTongBanh: order.tong_banh,
+                  });
+
                   const detail = (
                     <div className="grid grid-cols-1 gap-4 text-xs lg:grid-cols-3">
                       {/* Khách hàng & hợp đồng */}
@@ -2867,12 +3160,45 @@ export default function ExportPage() {
                             </div>
                           )}
                           <div className="flex gap-2">
+                            <span className="w-24 text-slate-400">Loại bành:</span>
+                            <span className="font-semibold">
+                              {formatLoaiBanhSummary(orderSpecInfo.distinctLoaiBanh, order.loai_banh)}
+                            </span>
+                          </div>
+                          <div className="flex gap-2">
+                            <span className="w-24 text-slate-400">Tổng tấn:</span>
+                            <span className="font-bold text-emerald-700">
+                              {orderSpecInfo.totalTan.toLocaleString("vi-VN", {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 3,
+                              })}{" "}
+                              tấn
+                            </span>
+                          </div>
+                          <div className="flex gap-2">
                             <span className="w-24 text-slate-400">Hàng EUDR:</span>
                             <span className={`font-bold ${order.is_eudr ? "text-emerald-700" : "text-slate-600"}`}>
                               {order.is_eudr ? "Có" : "Không"}
                             </span>
                           </div>
                         </div>
+                        {orderSpecInfo.bySpec.length > 0 && (
+                          <div className="mt-2 rounded-lg border border-sky-200 bg-sky-50/70 p-2">
+                            <div className="mb-1 font-bold text-sky-800">Quy cách bành &amp; bọc</div>
+                            <div className="space-y-1">
+                              {orderSpecInfo.bySpec.map((sp) => (
+                                <div key={`${sp.loai_banh}|${sp.boc}`} className="flex items-start justify-between gap-2 text-[11px] text-sky-900">
+                                  <span className="min-w-0">
+                                    <b>{formatBanhLabel(sp.loai_banh)} kg</b> · {sp.boc || "—"}
+                                  </span>
+                                  <span className="shrink-0 font-semibold">
+                                    {sp.banh.toLocaleString("vi-VN")} bành ({sp.tan.toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 3 })} t)
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         {(order.yeu_cau_chi_tieu || []).length > 0 && (
                           <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
                             <div className="mb-1 font-bold text-amber-700">Yêu cầu chỉ tiêu</div>
@@ -2897,7 +3223,11 @@ export default function ExportPage() {
                             (s, a) => s + (a.kien_a || 0) + (a.kien_b || 0) + (a.kien_c || 0) + (a.kien_d || 0),
                             0,
                           );
-                          const totalTan = banhToTan(totalBanh, order.loai_banh || 0);
+                          const totalTan = calcAssignmentsTan(vAssignments, {
+                            lotById,
+                            canonicalLotByCode,
+                            fallbackLoaiBanh: order.loai_banh,
+                          });
                           const imgs = [
                             ...(v.image_urls ?? []),
                             ...(!v.image_urls?.length
@@ -2955,11 +3285,13 @@ export default function ExportPage() {
                                 <tr>
                                   <th>Mã lô</th>
                                   <th>Xe</th>
+                                  <th className="text-right">Bành</th>
                                   <th className="text-right">A</th>
                                   <th className="text-right">B</th>
                                   <th className="text-right">C</th>
                                   <th className="text-right">D</th>
                                   <th className="text-right">Tổng</th>
+                                  <th className="text-right">Tấn</th>
                                 </tr>
                               </thead>
                               <tbody>
@@ -2969,15 +3301,23 @@ export default function ExportPage() {
                                     (a.ma_lo?.toLowerCase().includes(searchTrim.toLowerCase()) ||
                                       (Boolean(searchNorm) && normalizeLotCode(a.ma_lo).includes(searchNorm)));
                                   const tong = (a.kien_a || 0) + (a.kien_b || 0) + (a.kien_c || 0) + (a.kien_d || 0);
+                                  const lotLb = resolveAssignmentLoaiBanh(a, {
+                                    lotById,
+                                    canonicalLotByCode,
+                                    fallbackLoaiBanh: order.loai_banh,
+                                  });
+                                  const rowTan = banhToTan(tong, lotLb);
                                   return (
                                     <tr key={`${a.lot_id}-${a.vehicleIdx}-${aIdx}`} className={isMatchedLot ? "bg-amber-50" : undefined}>
                                       <td className={isMatchedLot ? "font-bold text-amber-900" : "font-semibold"}>{a.ma_lo}</td>
                                       <td>Xe {a.vehicleIdx + 1}</td>
+                                      <td className="text-right whitespace-nowrap text-slate-500">{formatBanhLabel(lotLb)} kg</td>
                                       <td className="text-right">{a.kien_a || ""}</td>
                                       <td className="text-right">{a.kien_b || ""}</td>
                                       <td className="text-right">{a.kien_c || ""}</td>
                                       <td className="text-right">{a.kien_d || ""}</td>
                                       <td className="text-right font-semibold">{tong.toLocaleString("vi-VN")}</td>
+                                      <td className="text-right whitespace-nowrap text-slate-600">{rowTan.toFixed(3)}</td>
                                     </tr>
                                   );
                                 })}
@@ -3262,6 +3602,36 @@ export default function ExportPage() {
             </div>
           </div>
         </div>
+        {orderSpecSummary.bySpec.length > 1 && (
+          <div className="mt-3 border-t border-slate-100 pt-3">
+            <div className="text-xs font-bold text-slate-500 mb-2">Phân bổ theo quy cách</div>
+            <ResponsiveTableWrapper>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-slate-400">
+                    <th className="text-left pb-1 font-medium">Quy cách</th>
+                    <th className="text-right pb-1 font-medium">Lô</th>
+                    <th className="text-right pb-1 font-medium">Bành</th>
+                    <th className="text-right pb-1 font-medium">Tấn</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {orderSpecSummary.bySpec.map((sp) => (
+                    <tr key={`${sp.loai_banh}|${sp.boc}`} className="border-t border-slate-50">
+                      <td className="py-1 text-slate-700 font-medium">
+                        <span className="font-bold">{formatBanhLabel(sp.loai_banh)} kg</span>
+                        {sp.boc ? <span className="text-slate-500"> · {sp.boc}</span> : null}
+                      </td>
+                      <td className="text-right text-slate-700">{sp.lotCount}</td>
+                      <td className="text-right text-slate-700">{sp.banh.toLocaleString("vi-VN")}</td>
+                      <td className="text-right font-semibold text-emerald-700">{sp.tan.toFixed(3)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ResponsiveTableWrapper>
+          </div>
+        )}
         {form.vehicles.length > 0 && form.assignments.length > 0 && (
           <div className="mt-3 border-t border-slate-100 pt-3">
             <div className="text-xs font-bold text-slate-500 mb-2">Chi tiết theo xe</div>
@@ -3553,11 +3923,13 @@ export default function ExportPage() {
                     onChange={(e) => {
                       const cl = e.target.value;
                       const bOpts = getBocOpts(cl, packaging, grade);
+                      const initBanh = getLoaiBanhOptions(cl, grade)[0] ?? 35;
+                      const initBoc = defaultBoc(packaging, dayChuyenForCsr(cl, grade), cl) || bOpts[0] || "";
+                      setLotSpecFilterIdx(null);
                       setForm((p) => ({
                         ...p,
                         chung_loai: cl,
-                        loai_banh: getLoaiBanhOptions(cl, grade)[0],
-                        loai_boc: defaultBoc(packaging, dayChuyenForCsr(cl, grade), cl) || bOpts[0] || "",
+                        specs: [{ loai_banh: initBanh, loai_boc: initBoc }],
                         assignments: [],
                       }));
                     }}
@@ -3672,44 +4044,158 @@ export default function ExportPage() {
                 />
               </div>
 
-              {/* Loại bành - Loại bọc: mỗi trường 1 dòng riêng */}
-              <div>
-                <label className="text-xs font-bold text-slate-600 block mb-1.5">
-                  Loại bành (kg)
-                </label>
-                <div className="flex gap-2 flex-wrap">
-                  {getLoaiBanhOptions(form.chung_loai, grade, form.loai_banh).map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      onClick={() => setForm((p) => ({ ...p, loai_banh: opt }))}
-                      className={`px-4 py-2 rounded-xl text-sm font-bold border-2 transition-all ${
-                        form.loai_banh === opt
-                          ? "border-emerald-500 bg-emerald-50 text-emerald-700"
-                          : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"
-                      }`}
-                    >
-                      {opt} kg
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <label className="text-xs font-bold text-slate-600 block mb-1.5">
-                  Loại bọc
-                </label>
-                <select
-                  value={form.loai_boc}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, loai_boc: e.target.value }))
+              {/* Quy cách bành & bọc (hỗ trợ nhiều cặp trong cùng 1 đơn CSR) */}
+              {(() => {
+                const banhOpts = getLoaiBanhOptions(form.chung_loai, grade);
+                const bocOpts = getBocOpts(form.chung_loai, packaging, grade);
+                const specKey = (w: number, b: string) => `${roundBanh(w)}||${normalizeBocText(b)}`;
+                const usedKeys = new Set(form.specs.map((s) => specKey(s.loai_banh, s.loai_boc)));
+                const findNextUnusedSpec = (): ExportSpec | null => {
+                  const preferredBanh = form.specs[form.specs.length - 1]?.loai_banh ?? banhOpts[0] ?? 35;
+                  const orderedBanh = [
+                    preferredBanh,
+                    ...banhOpts.filter((w) => roundBanh(w) !== roundBanh(preferredBanh)),
+                  ];
+                  for (const w of orderedBanh) {
+                    for (const b of bocOpts) {
+                      if (!usedKeys.has(specKey(w, b))) {
+                        return { loai_banh: w, loai_boc: b };
+                      }
+                    }
                   }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500"
-                >
-                  {mergeWithLegacy(getBocOpts(form.chung_loai, packaging, grade), form.loai_boc).map((b) => (
-                    <option key={b}>{b}</option>
-                  ))}
-                </select>
-              </div>
+                  return null;
+                };
+                const nextSpec = findNextUnusedSpec();
+                return (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-slate-700">
+                        Quy cách bành &amp; bọc ({form.specs.length})
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const candidate =
+                            nextSpec ?? {
+                              loai_banh: banhOpts[0] ?? 35,
+                              loai_boc: bocOpts[0] ?? "",
+                            };
+                          setForm((p) => ({
+                            ...p,
+                            specs: [...p.specs, candidate],
+                          }));
+                        }}
+                        disabled={!nextSpec}
+                        title={
+                          nextSpec
+                            ? "Thêm một quy cách bành & bọc khác"
+                            : "Đã thêm đủ các tổ hợp bành/bọc khả dụng"
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                      >
+                        <Plus size={12} /> Thêm quy cách
+                      </button>
+                    </div>
+                    <div className="space-y-2">
+                      {form.specs.map((spec, sIdx) => {
+                        const rowBanhOpts = getLoaiBanhOptions(form.chung_loai, grade, spec.loai_banh);
+                        const rowBocOpts = mergeWithLegacy(bocOpts, spec.loai_boc);
+                        return (
+                          <div
+                            key={sIdx}
+                            className="flex flex-col gap-1.5 rounded-lg border border-slate-200 bg-white p-2 sm:flex-row sm:items-center"
+                          >
+                            <select
+                              value={spec.loai_banh}
+                              aria-label={`Loại bành quy cách ${sIdx + 1}`}
+                              onChange={(e) => {
+                                const nextW = Number(e.target.value);
+                                const nextKey = specKey(nextW, spec.loai_boc);
+                                if (
+                                  form.specs.some(
+                                    (it, i) => i !== sIdx && specKey(it.loai_banh, it.loai_boc) === nextKey,
+                                  )
+                                ) {
+                                  showToast("Quy cách này đã có trong danh sách", "error");
+                                  return;
+                                }
+                                setForm((p) => ({
+                                  ...p,
+                                  specs: p.specs.map((it, i) =>
+                                    i === sIdx ? { ...it, loai_banh: nextW } : it,
+                                  ),
+                                }));
+                              }}
+                              className="w-full sm:w-28 shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-emerald-700 outline-none focus:border-emerald-500"
+                            >
+                              {rowBanhOpts.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {formatBanhLabel(opt)} kg
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              value={spec.loai_boc}
+                              aria-label={`Loại bọc quy cách ${sIdx + 1}`}
+                              onChange={(e) => {
+                                const nextB = e.target.value;
+                                const nextKey = specKey(spec.loai_banh, nextB);
+                                if (
+                                  form.specs.some(
+                                    (it, i) => i !== sIdx && specKey(it.loai_banh, it.loai_boc) === nextKey,
+                                  )
+                                ) {
+                                  showToast("Quy cách này đã có trong danh sách", "error");
+                                  return;
+                                }
+                                setForm((p) => ({
+                                  ...p,
+                                  specs: p.specs.map((it, i) =>
+                                    i === sIdx ? { ...it, loai_boc: nextB } : it,
+                                  ),
+                                }));
+                              }}
+                              className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-emerald-500"
+                            >
+                              {spec.loai_boc === "" && (
+                                <option value="">Tất cả loại bọc</option>
+                              )}
+                              {rowBocOpts.map((b) => (
+                                <option key={b} value={b}>
+                                  {b}
+                                </option>
+                              ))}
+                            </select>
+                            {form.specs.length > 1 && (
+                              <button
+                                type="button"
+                                title="Xóa quy cách này"
+                                onClick={() => {
+                                  setLotSpecFilterIdx((cur) => {
+                                    if (cur === null) return null;
+                                    if (cur === sIdx) return null;
+                                    return cur > sIdx ? cur - 1 : cur;
+                                  });
+                                  setForm((p) => ({
+                                    ...p,
+                                    specs: p.specs.filter((_, i) => i !== sIdx),
+                                  }));
+                                }}
+                                className="self-end sm:self-center shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500 transition-colors"
+                              >
+                                <X size={13} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <p className="mt-2 text-[11px] text-slate-500">
+                      Có thể thêm nhiều cặp loại bành và loại bọc trong cùng đơn {form.chung_loai}. Khối lượng luôn tính theo loại bành thực tế của từng lô.
+                    </p>
+                  </div>
+                );
+              })()}
 
               {/* Hàng EUDR (Có / Không) */}
               <div>
@@ -4139,82 +4625,149 @@ export default function ExportPage() {
                     ) : (
                       <div className="mx-3 mb-3 space-y-1.5">
                         {vAssigns.map((a) => {
-                          const lot = lotsExt.find((l) => l.id === a.lot_id);
+                          const resolvedLot = resolveAssignmentLot(a);
+                          const physLot =
+                            (resolvedLot && allLotsPhysById.get(resolvedLot.id)) ||
+                            allLotsPhysById.get(a.lot_id) ||
+                            null;
+                          const lotLoaiBanh = resolveAssignmentLoaiBanh(a, {
+                            lotById,
+                            canonicalLotByCode,
+                            fallbackLoaiBanh: form.specs[0]?.loai_banh ?? 35,
+                          });
+                          const rowBanh =
+                            (a.kien_a || 0) + (a.kien_b || 0) + (a.kien_c || 0) + (a.kien_d || 0);
+                          const rowTan = banhToTan(rowBanh, lotLoaiBanh);
+                          const activeKienBocs = physLot
+                            ? [
+                                ...new Set(
+                                  KIEN_KEYS.filter((k) => (Number(a[`kien_${k}`]) || 0) > 0)
+                                    .map((k) => kienBocOf(kienBocMap, physLot.id, k, physLot.boc))
+                                    .filter(Boolean),
+                                ),
+                              ]
+                            : splitSavedLoaiBoc(a.boc);
+                          const outsideSpec = physLot
+                            ? KIEN_KEYS.some(
+                                (k) =>
+                                  (Number(a[`kien_${k}`]) || 0) > 0 &&
+                                  !kienMatchesSpecs(
+                                    lotLoaiBanh,
+                                    kienBocOf(kienBocMap, physLot.id, k, physLot.boc),
+                                    form.specs,
+                                  ) &&
+                                  !editOriginalKien.has(`${physLot.id}|${k}`),
+                              )
+                            : false;
                           return (
                             <div
                               key={a.lot_id}
-                              className="text-xs bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 sm:grid sm:grid-cols-[16px_minmax(84px,1fr)_repeat(4,minmax(78px,92px))_16px] sm:items-center sm:gap-2"
+                              className={`text-xs border rounded-lg px-3 py-2 ${
+                                outsideSpec
+                                  ? "bg-amber-50 border-amber-300"
+                                  : "bg-emerald-50 border-emerald-200"
+                              }`}
                             >
-                              <div className="flex items-center justify-between gap-2 sm:contents">
-                                <div className="flex items-center gap-2 min-w-0 flex-1 sm:contents">
-                                  <Package
-                                    size={12}
-                                    className="text-emerald-500 shrink-0"
-                                  />
-                                  <span className="font-bold text-emerald-700 min-w-0 truncate">
-                                    {a.ma_lo}
-                                  </span>
+                              <div className="sm:grid sm:grid-cols-[16px_minmax(84px,1fr)_repeat(4,minmax(78px,92px))_16px] sm:items-center sm:gap-2">
+                                <div className="flex items-center justify-between gap-2 sm:contents">
+                                  <div className="flex items-center gap-2 min-w-0 flex-1 sm:contents">
+                                    <Package
+                                      size={12}
+                                      className={`shrink-0 ${outsideSpec ? "text-amber-500" : "text-emerald-500"}`}
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className={`font-bold truncate ${outsideSpec ? "text-amber-800" : "text-emerald-700"}`}>
+                                          {a.ma_lo}
+                                        </span>
+                                      </div>
+                                      <div className="text-[10px] text-slate-500 leading-tight mt-0.5 truncate">
+                                        <span className={`font-semibold ${roundBanh(lotLoaiBanh) !== 35 ? "text-indigo-700" : "text-slate-600"}`}>
+                                          {formatBanhLabel(lotLoaiBanh)} kg
+                                        </span>
+                                        {" · "}
+                                        <span className="font-semibold text-emerald-700">{rowTan.toFixed(3)} tấn</span>
+                                        {activeKienBocs.length > 0 && (
+                                          <span> · {activeKienBocs.map((b) => shortBocLabel(b, form.chung_loai)).join(", ")}</span>
+                                        )}
+                                        {outsideSpec && (
+                                          <span className="ml-1 inline-block rounded bg-amber-200/80 px-1 py-0 text-[9px] font-bold text-amber-900">
+                                            Ngoài quy cách lọc
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <button
+                                    onClick={() => removeAssignment(a.lot_id, idx)}
+                                    className="text-red-400 hover:text-red-600 sm:hidden"
+                                  >
+                                    <X size={11} />
+                                  </button>
+                                </div>
+                                <div className="mt-1.5 grid grid-cols-4 gap-1.5 sm:contents sm:mt-0">
+                                  {(
+                                    [
+                                      "kien_a",
+                                      "kien_b",
+                                      "kien_c",
+                                      "kien_d",
+                                    ] as const
+                                  ).map((k, ki) => {
+                                    const kk = KIEN_KEYS[ki];
+                                    const usedOtherVehicles = form.assignments
+                                      .filter((other) => other.lot_id === a.lot_id && other.vehicleIdx !== idx)
+                                      .reduce((s, other) => s + (Number(other[k]) || 0), 0);
+                                    const physRem = physLot
+                                      ? physLot[`phys_rem_${kk}`]
+                                      : 0;
+                                    const kMatches = physLot
+                                      ? kienMatchesSpecs(
+                                          lotLoaiBanh,
+                                          kienBocOf(kienBocMap, physLot.id, kk, physLot.boc),
+                                          form.specs,
+                                        ) || editOriginalKien.has(`${physLot.id}|${kk}`)
+                                      : false;
+                                    const maxVal = kMatches
+                                      ? Math.max(0, physRem - usedOtherVehicles)
+                                      : Math.max(Number(a[k]) || 0, 0);
+                                    return (
+                                      <div
+                                        key={k}
+                                        className="flex items-center justify-end gap-0.5"
+                                      >
+                                        <span className="text-slate-400">
+                                          {["A", "B", "C", "D"][ki]}:
+                                        </span>
+                                        <input
+                                          type="number"
+                                          value={a[k]}
+                                          min={0}
+                                          max={maxVal}
+                                          onChange={(e) =>
+                                            updateAssignment(
+                                              a.lot_id,
+                                              idx,
+                                              k,
+                                              Math.min(
+                                                maxVal,
+                                                Math.max(0, +e.target.value),
+                                              ),
+                                            )
+                                          }
+                                          className="w-[3.75rem] px-1.5 py-1 border border-emerald-200 rounded text-center font-mono text-xs outline-none focus:border-emerald-400"
+                                        />
+                                      </div>
+                                    );
+                                  })}
                                 </div>
                                 <button
                                   onClick={() => removeAssignment(a.lot_id, idx)}
-                                  className="text-red-400 hover:text-red-600 sm:hidden"
+                                  className="hidden text-red-400 hover:text-red-600 sm:block sm:justify-self-end"
                                 >
                                   <X size={11} />
                                 </button>
                               </div>
-                              <div className="mt-1.5 grid grid-cols-4 gap-1.5 sm:contents sm:mt-0">
-                              {(
-                                [
-                                  "kien_a",
-                                  "kien_b",
-                                  "kien_c",
-                                  "kien_d",
-                                ] as const
-                              ).map((k, ki) => {
-                                const maxVal =
-                                  k === "kien_a"
-                                    ? (lot?.rem_a ?? 0)
-                                    : k === "kien_b"
-                                      ? (lot?.rem_b ?? 0)
-                                      : k === "kien_c"
-                                        ? (lot?.rem_c ?? 0)
-                                        : (lot?.rem_d ?? 0);
-                                return (
-                                  <div
-                                    key={k}
-                                    className="flex items-center justify-end gap-0.5"
-                                  >
-                                    <span className="text-slate-400">
-                                      {["A", "B", "C", "D"][ki]}:
-                                    </span>
-                                    <input
-                                      type="number"
-                                      value={a[k]}
-                                      min={0}
-                                      max={maxVal}
-                                      onChange={(e) =>
-                                        updateAssignment(
-                                          a.lot_id,
-                                          idx,
-                                          k,
-                                          Math.min(
-                                            maxVal,
-                                            Math.max(0, +e.target.value),
-                                          ),
-                                        )
-                                      }
-                                      className="w-[3.75rem] px-1.5 py-1 border border-emerald-200 rounded text-center font-mono text-xs outline-none focus:border-emerald-400"
-                                    />
-                                  </div>
-                                );
-                              })}
-                              </div>
-                              <button
-                                onClick={() => removeAssignment(a.lot_id, idx)}
-                                className="hidden text-red-400 hover:text-red-600 sm:block sm:justify-self-end"
-                              >
-                                <X size={11} />
-                              </button>
                             </div>
                           );
                         })}
@@ -4256,6 +4809,35 @@ export default function ExportPage() {
               placeholder="Tìm mã lô..."
               className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none focus:border-emerald-400"
             />
+            {form.specs.length > 1 && (
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setLotSpecFilterIdx(null)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold border transition-colors ${
+                    lotSpecFilterIdx === null
+                      ? "border-emerald-600 bg-emerald-600 text-white"
+                      : "border-slate-200 bg-slate-50 text-slate-600 hover:border-emerald-300"
+                  }`}
+                >
+                  Tất cả ({availLotsAllSpecs.length})
+                </button>
+                {form.specs.map((spec, sIdx) => (
+                  <button
+                    key={sIdx}
+                    type="button"
+                    onClick={() => setLotSpecFilterIdx(sIdx)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold border transition-colors ${
+                      lotSpecFilterIdx === sIdx
+                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        : "border-slate-200 bg-slate-50 text-slate-600 hover:border-emerald-300"
+                    }`}
+                  >
+                    {formatBanhLabel(spec.loai_banh)}kg · {shortBocLabel(spec.loai_boc, form.chung_loai)} ({specMatchCount[sIdx] ?? 0})
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Pill cards grid */}
@@ -4305,9 +4887,48 @@ export default function ExportPage() {
                     }`}
                   >
                     {/* Lot name */}
-                    <div className="text-center font-extrabold text-slate-800 mb-2 text-sm">
+                    <div className="text-center font-extrabold text-slate-800 mb-1 text-sm">
                       {lot.ma_lo}
                     </div>
+
+                    {/* Quy cách lô (bành + bọc + tấn còn lại) */}
+                    {(() => {
+                      const lotW = roundBanh(Number(lot.loai_banh) || 35);
+                      const isSpecialW = lotW !== 35;
+                      const lotBocs = [
+                        ...new Set(
+                          KIEN_KEYS.filter((k) => lot[`rem_${k}`] > 0)
+                            .map((k) => kienBocOf(kienBocMap, lot.id, k, lot.boc))
+                            .filter(Boolean),
+                        ),
+                      ];
+                      const remTan = banhToTan(totalRem, lotW);
+                      return (
+                        <div className="mb-2 flex flex-col items-center gap-1">
+                          <div className="flex flex-wrap items-center justify-center gap-1">
+                            <span
+                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                                isSpecialW
+                                  ? "bg-indigo-100 text-indigo-700 border border-indigo-200"
+                                  : "bg-slate-100 text-slate-600 border border-slate-200"
+                              }`}
+                            >
+                              {formatBanhLabel(lotW)} kg
+                            </span>
+                            {totalRem > 0 && (
+                              <span className="rounded-full bg-teal-50 border border-teal-200 px-1.5 py-0.5 text-[10px] font-bold text-teal-700">
+                                {remTan.toFixed(3)} t
+                              </span>
+                            )}
+                          </div>
+                          {lotBocs.length > 0 && (
+                            <div className="text-center text-[10px] font-medium text-slate-500 leading-tight">
+                              {lotBocs.map((b) => shortBocLabel(b, form.chung_loai)).join(" · ")}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     <div
                       className={`mb-2 text-center text-[10px] font-bold rounded-full px-2 py-0.5 ${

@@ -3,7 +3,13 @@ import { ensurePdfFont, addQrImage, safeName, PDF_FONT_NAME } from "@/lib/pdf-qr
 import { formatDateDisplay } from "@/lib/date-utils"
 import { fetchImageForPdf, isPdfImageFailure, type PdfImage } from "@/lib/image-format"
 import { drawStampEventPdf, linkStampPdf } from "@/lib/pdf-approval-stamp"
-import { banhToTan } from "@/lib/product-lot-config"
+import {
+  calcAssignmentsTan,
+  formatBanhLabel,
+  formatLoaiBanhSummary,
+  summarizeOrderSpecs,
+} from "@/lib/export-order-specs"
+import type { KienKey } from "@/lib/lot-kien-boc"
 
 export type ExportOrderPdfVehicle = {
   id: string
@@ -25,6 +31,9 @@ export type ExportOrderPdfAssignment = {
   kien_b: number
   kien_c: number
   kien_d: number
+  loai_banh?: number | null
+  boc?: string | null
+  kien_boc?: Partial<Record<KienKey, string>> | null
 }
 
 export type ExportOrderPdfInput = {
@@ -203,13 +212,25 @@ async function buildExportOrderDoc(order: ExportOrderPdfInput, factoryName?: str
   doc.setLineWidth(0.2)
   doc.roundedRect(MARGIN, y, CONTENT_W, infoBoxH, 2, 2, "FD")
 
-  const tanTotal = banhToTan(order.tong_banh, order.loai_banh).toLocaleString("vi-VN")
+  const specSummary = summarizeOrderSpecs(order.assignments, {
+    fallbackLoaiBanh: order.loai_banh,
+    fallbackLoaiBoc: order.loai_boc,
+    fallbackTongBanh: order.tong_banh,
+  })
+  const tanTotal = specSummary.totalTan.toLocaleString("vi-VN", {
+    maximumFractionDigits: 3,
+  })
+  const isMultiSpec = specSummary.bySpec.length > 1 || specSummary.distinctBoc.length > 1
+  const multiSpecCount = Math.max(specSummary.bySpec.length, specSummary.distinctBoc.length)
+  const singleBocText = specSummary.distinctBoc[0] || order.loai_boc || "—"
   const infoRows: [string, string][] = [
     [`Khách hàng: ${order.customerName || "—"}`, `Mã đơn: ${order.ma_don}`],
     [`Số hóa đơn / Hợp đồng: ${order.so_hoa_don || "—"} / ${order.so_hop_dong || "—"}`, `Số thông báo: ${order.so_thong_bao || "—"}`],
-    [`Chủng loại SP: ${order.chung_loai} · ${order.loai_banh}kg/bành`, `Tổng lượng: ${order.tong_banh.toLocaleString("vi-VN")} bành (${tanTotal} Tấn)`],
+    [`Chủng loại SP: ${order.chung_loai} · ${formatLoaiBanhSummary(specSummary.distinctLoaiBanh, order.loai_banh)}/bành`, `Tổng lượng: ${(order.tong_banh || 0).toLocaleString("vi-VN")} bành (${tanTotal} Tấn)`],
     [
-      `Loại bọc: ${order.loai_boc || "—"}`,
+      isMultiSpec
+        ? `Loại bọc: Nhiều quy cách (${multiSpecCount} loại)`
+        : `Loại bọc: ${singleBocText}`,
       `Pallet: ${order.loai_pallet || "—"}${
         order.xuat_nap !== undefined && order.xuat_nap !== null && !isRoiName(order.loai_pallet)
           ? ` · Kèm nắp: ${order.xuat_nap ? "Có" : "Không"}`
@@ -222,10 +243,40 @@ async function buildExportOrderDoc(order: ExportOrderPdfInput, factoryName?: str
   doc.setTextColor(...INK)
   infoRows.forEach(([left, right], i) => {
     const rowY = y + 5 + i * infoRowH
-    doc.text(left, MARGIN + 4, rowY)
-    doc.text(right, MARGIN + CONTENT_W / 2 + 2, rowY)
+    doc.text(left, MARGIN + 4, rowY, { maxWidth: CONTENT_W / 2 - 6 })
+    doc.text(right, MARGIN + CONTENT_W / 2 + 2, rowY, { maxWidth: CONTENT_W / 2 - 6 })
   })
-  y += infoBoxH + 8
+  y += infoBoxH + (isMultiSpec ? 4 : 8)
+
+  if (isMultiSpec && (specSummary.bySpec.length > 0 || specSummary.distinctBoc.length > 1)) {
+    doc.setFont(PDF_FONT_NAME, "normal")
+    doc.setFontSize(8)
+    const specLineItems =
+      specSummary.bySpec.length > 0
+        ? specSummary.bySpec.flatMap((sp) => {
+            const txt = `• ${formatBanhLabel(sp.loai_banh)} kg · ${sp.boc || "—"}: ${sp.banh.toLocaleString("vi-VN")} bành (${sp.tan.toLocaleString("vi-VN", { maximumFractionDigits: 3 })} Tấn)`
+            return doc.splitTextToSize(txt, CONTENT_W - 8) as string[]
+          })
+        : specSummary.distinctBoc.flatMap((boc) => {
+            return doc.splitTextToSize(`• ${boc}`, CONTENT_W - 8) as string[]
+          })
+    const specBoxH = 6 + specLineItems.length * 4.5 + 3
+    y = ensureSpace(doc, y, specBoxH + 4)
+    doc.setFillColor(...PANEL_BG)
+    doc.setDrawColor(...BORDER)
+    doc.setLineWidth(0.2)
+    doc.roundedRect(MARGIN, y, CONTENT_W, specBoxH, 2, 2, "FD")
+    doc.setFont(PDF_FONT_NAME, "bold")
+    doc.setFontSize(8.5)
+    doc.setTextColor(...INK)
+    doc.text("QUY CÁCH BÀNH & BỌC", MARGIN + 4, y + 5)
+    doc.setFont(PDF_FONT_NAME, "normal")
+    doc.setFontSize(8)
+    specLineItems.forEach((line, idx) => {
+      doc.text(line, MARGIN + 4, y + 9.5 + idx * 4.5)
+    })
+    y += specBoxH + 6
+  }
 
   // ── Chi tiết phương tiện & lô hàng ───────────────────────────────────────
   doc.setFont(PDF_FONT_NAME, "bold")
@@ -245,6 +296,8 @@ async function buildExportOrderDoc(order: ExportOrderPdfInput, factoryName?: str
       (s, a) => s + (a.kien_a || 0) + (a.kien_b || 0) + (a.kien_c || 0) + (a.kien_d || 0),
       0,
     )
+    const vTan = calcAssignmentsTan(assignedLots, { fallbackLoaiBanh: order.loai_banh })
+      .toLocaleString("vi-VN", { maximumFractionDigits: 3 })
     const hasLots = assignedLots.length > 0
     const photoUrlsForVehicle = getVehiclePhotoUrls(v)
     const hasPhotos = photoUrlsForVehicle.length > 0
@@ -279,7 +332,7 @@ async function buildExportOrderDoc(order: ExportOrderPdfInput, factoryName?: str
     doc.setFont(PDF_FONT_NAME, "bold")
     doc.setFontSize(9)
     doc.setTextColor(...EMERALD)
-    doc.text(`${vBanh} bành`, PAGE_W - MARGIN - 4, innerY, { align: "right" })
+    doc.text(`${vBanh.toLocaleString("vi-VN")} bành (${vTan} tấn)`, PAGE_W - MARGIN - 4, innerY, { align: "right" })
 
     innerY += 4.5
     doc.setFont(PDF_FONT_NAME, "normal")

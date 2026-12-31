@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { banhToKg } from "@/lib/product-lot-config"
+import { calcOrderKg, isUuid, type ExportAssignmentLike, type LotSpecInfo } from "@/lib/export-order-specs"
+import { normalizeLotCode } from "@/app/dashboard/product/shared"
 import {
   AreaChart,
   Area,
@@ -45,6 +46,7 @@ export type ExportStatsOrderRow = {
   chung_loai: string | null
   loai_banh: number | null
   tong_banh: number | null
+  assignments?: ExportAssignmentLike[] | null
   vehicles: unknown[] | null
   trang_thai: string | null
   is_eudr?: boolean | null
@@ -115,6 +117,8 @@ export function ExportStatsTab({
 }) {
   const [loading, setLoading] = useState(true)
   const [orders, setOrders] = useState<ExportStatsOrderRow[]>([])
+  const [lotById, setLotById] = useState<Map<string, LotSpecInfo>>(() => new Map())
+  const [lotByCode, setLotByCode] = useState<Map<string, LotSpecInfo>>(() => new Map())
   const [error, setError] = useState<string | null>(null)
   const [missingEudrCol, setMissingEudrCol] = useState(false)
 
@@ -154,7 +158,7 @@ export function ExportStatsTab({
           if (hasEudr) {
             return supabase
               .from("export_orders")
-              .select("id,ma_don,ngay,customer_id,chung_loai,loai_banh,tong_banh,vehicles,trang_thai,is_eudr,customers(ma_kh,ten_kh_en)")
+              .select("id,ma_don,ngay,customer_id,chung_loai,loai_banh,tong_banh,assignments,vehicles,trang_thai,is_eudr,customers(ma_kh,ten_kh_en)")
               .eq("factory_id", factoryId)
               .order("ngay", { ascending: false })
               .order("id", { ascending: true })
@@ -162,13 +166,55 @@ export function ExportStatsTab({
           }
           return supabase
             .from("export_orders")
-            .select("id,ma_don,ngay,customer_id,chung_loai,loai_banh,tong_banh,vehicles,trang_thai,customers(ma_kh,ten_kh_en)")
+            .select("id,ma_don,ngay,customer_id,chung_loai,loai_banh,tong_banh,assignments,vehicles,trang_thai,customers(ma_kh,ten_kh_en)")
             .eq("factory_id", factoryId)
             .order("ngay", { ascending: false })
             .order("id", { ascending: true })
             .range(from, to) as unknown as PromiseLike<{ data: ExportStatsOrderRow[] | null; error: unknown }>
         })
-        if (alive) setOrders(all)
+        // Tải loại bành thật từ bảng lots cho các đơn cũ chưa có snapshot a.loai_banh
+        const missingIds = new Set<string>()
+        const missingCodes = new Set<string>()
+        for (const o of all) {
+          for (const a of o.assignments || []) {
+            if (Number(a.loai_banh) > 0) continue
+            if (isUuid(a.lot_id)) missingIds.add(a.lot_id.trim())
+            if (a.ma_lo) missingCodes.add(a.ma_lo)
+          }
+        }
+        const nextById = new Map<string, LotSpecInfo>()
+        const nextByCode = new Map<string, LotSpecInfo>()
+        const idList = [...missingIds]
+        const codeList = [...missingCodes]
+        const CHUNK = 200
+        for (let i = 0; i < idList.length; i += CHUNK) {
+          const { data: ls } = await supabase
+            .from("lots")
+            .select("id,ma_lo,loai_banh")
+            .eq("factory_id", factoryId)
+            .in("id", idList.slice(i, i + CHUNK))
+          for (const l of (ls || []) as LotSpecInfo[]) {
+            nextById.set(l.id, l)
+            if (l.ma_lo) nextByCode.set(normalizeLotCode(l.ma_lo), l)
+          }
+        }
+        const stillMissingCodes = codeList.filter((c) => !nextByCode.has(normalizeLotCode(c)))
+        for (let i = 0; i < stillMissingCodes.length; i += CHUNK) {
+          const { data: ls } = await supabase
+            .from("lots")
+            .select("id,ma_lo,loai_banh")
+            .eq("factory_id", factoryId)
+            .in("ma_lo", stillMissingCodes.slice(i, i + CHUNK))
+          for (const l of (ls || []) as LotSpecInfo[]) {
+            nextById.set(l.id, l)
+            if (l.ma_lo) nextByCode.set(normalizeLotCode(l.ma_lo), l)
+          }
+        }
+        if (alive) {
+          setOrders(all)
+          setLotById(nextById)
+          setLotByCode(nextByCode)
+        }
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : "Không tải được dữ liệu thống kê.")
       } finally {
@@ -272,6 +318,7 @@ export function ExportStatsTab({
       banh: number
       kg: number
       vehicles: number
+      eudrBanh: number
       eudrKg: number
       eudrOrders: number
     }
@@ -290,6 +337,7 @@ export function ExportStatsTab({
         banh: 0,
         kg: 0,
         vehicles: 0,
+        eudrBanh: 0,
         eudrKg: 0,
         eudrOrders: 0,
       }
@@ -300,6 +348,7 @@ export function ExportStatsTab({
       cur.kg += kg
       cur.vehicles += veh
       if (eudr) {
+        cur.eudrBanh += banh
         cur.eudrKg += kg
         cur.eudrOrders += 1
       }
@@ -308,8 +357,7 @@ export function ExportStatsTab({
 
     for (const o of filtered) {
       const banh = Number(o.tong_banh || 0)
-      const loaiBanh = Number(o.loai_banh || 35)
-      const kg = banhToKg(banh, loaiBanh)
+      const kg = calcOrderKg(o, { lotById, canonicalLotByCode: lotByCode })
       const veh = Array.isArray(o.vehicles) ? o.vehicles.length : 0
       const eudr = o.is_eudr === true
       const approved = isApprovedOrder(o)
@@ -381,12 +429,12 @@ export function ExportStatsTab({
 
     const customerChart = customerRows.slice(0, 8).map((c) => ({
       name: c.label.length > 14 ? `${c.label.slice(0, 12)}…` : c.label,
-      eudr: metric === "tan" ? +(c.eudrKg / 1000).toFixed(2) : metric === "banh" ? Math.round(c.eudrKg / (c.kg / (c.banh || 1) || 35)) : c.eudrOrders,
+      eudr: metric === "tan" ? +(c.eudrKg / 1000).toFixed(2) : metric === "banh" ? c.eudrBanh : c.eudrOrders,
       nonEudr:
         metric === "tan"
           ? +((c.kg - c.eudrKg) / 1000).toFixed(2)
           : metric === "banh"
-            ? Math.max(0, c.banh - Math.round(c.eudrKg / (c.kg / (c.banh || 1) || 35)))
+            ? Math.max(0, c.banh - c.eudrBanh)
             : c.orders - c.eudrOrders,
     }))
 
@@ -434,7 +482,7 @@ export function ExportStatsTab({
       statusPie,
       totalKg,
     }
-  }, [filtered, fromDate, toDate, metric])
+  }, [filtered, fromDate, toDate, metric, lotById, lotByCode])
 
   const metricUnit = metric === "tan" ? "tấn" : metric === "banh" ? "bành" : "đơn"
   const activeTableRows =

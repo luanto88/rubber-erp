@@ -5,6 +5,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { dedupeLotsByMaLo, normalizeLotCode, normalizeLotStatus } from "@/app/dashboard/product/shared"
 import { banhToKg } from "@/lib/product-lot-config"
+import { calcOrderKg, isUuid, type LotSpecInfo } from "@/lib/export-order-specs"
 import {
   EXPORT_STATUS,
   LOT_STATUS,
@@ -233,6 +234,8 @@ type ExportAssignment = {
   kien_b?: number
   kien_c?: number
   kien_d?: number
+  loai_banh?: number | null
+  boc?: string | null
 }
 
 type ExportCustomerRef = {
@@ -958,6 +961,43 @@ async function handleQueryExportOrders(
     return q.order("ngay", { ascending: false }).order("id").range(from, to)
   })
 
+  // Tra cứu loại bành thật từ bảng lots cho các assignment cũ chưa có snapshot loai_banh
+  const missingLotIds = new Set<string>()
+  const missingLotCodes = new Set<string>()
+  for (const o of orders) {
+    for (const a of Array.isArray(o.assignments) ? o.assignments : []) {
+      if (Number(a.loai_banh) > 0) continue
+      if (isUuid(a.lot_id)) missingLotIds.add(a.lot_id.trim())
+      if (a.ma_lo) missingLotCodes.add(a.ma_lo)
+    }
+  }
+  const lotSpecById = new Map<string, LotSpecInfo>()
+  const lotSpecByCode = new Map<string, LotSpecInfo>()
+  const missingIdList = [...missingLotIds]
+  for (let i = 0; i < missingIdList.length; i += CHUNK) {
+    const { data: ls } = await sb
+      .from("lots")
+      .select("id, ma_lo, loai_banh")
+      .eq("factory_id", ctx.actor.factoryId)
+      .in("id", missingIdList.slice(i, i + CHUNK))
+    for (const l of (ls || []) as LotSpecInfo[]) {
+      lotSpecById.set(l.id, l)
+      if (l.ma_lo) lotSpecByCode.set(normalizeLotCode(l.ma_lo), l)
+    }
+  }
+  const stillMissingCodes = [...missingLotCodes].filter((c) => !lotSpecByCode.has(normalizeLotCode(c)))
+  for (let i = 0; i < stillMissingCodes.length; i += CHUNK) {
+    const { data: ls } = await sb
+      .from("lots")
+      .select("id, ma_lo, loai_banh")
+      .eq("factory_id", ctx.actor.factoryId)
+      .in("ma_lo", stillMissingCodes.slice(i, i + CHUNK))
+    for (const l of (ls || []) as LotSpecInfo[]) {
+      lotSpecById.set(l.id, l)
+      if (l.ma_lo) lotSpecByCode.set(normalizeLotCode(l.ma_lo), l)
+    }
+  }
+
   const enriched = orders
     .map((o) => {
       const cust = unwrapSingle(o.customers)
@@ -965,8 +1005,16 @@ async function handleQueryExportOrders(
       const assignments = Array.isArray(o.assignments) ? o.assignments : []
       const lotCodes = [...new Set(assignments.map((a) => (a.ma_lo || "").trim()).filter(Boolean))]
       const bales = Number(o.tong_banh || 0)
-      const baleWeight = Number(o.loai_banh || 33.33)
-      const kg = banhToKg(bales, baleWeight)
+      const kg = calcOrderKg(
+        {
+          assignments: assignments
+            .filter((a) => Boolean(a.lot_id || a.ma_lo))
+            .map((a) => ({ ...a, lot_id: a.lot_id || "" })),
+          tong_banh: o.tong_banh,
+          loai_banh: o.loai_banh,
+        },
+        { lotById: lotSpecById, canonicalLotByCode: lotSpecByCode },
+      )
       return {
         order: o,
         customerCode: cust?.ma_kh || "",

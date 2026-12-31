@@ -18,6 +18,8 @@ import { getFactoryTodayISO } from "@/lib/date-utils"
 import { formatKg } from "@/lib/chart-theme"
 import { makeNguonResolver, nguonShortCode, suffixOfMaLo, type LotSuffixRow } from "@/lib/lot-source"
 import { banhToKg, effectiveBaleKg } from "@/lib/product-lot-config"
+import { isUuid, type ExportAssignmentLike, type LotSpecInfo } from "@/lib/export-order-specs"
+import { normalizeLotCode } from "@/app/dashboard/product/shared"
 import { cachedQuery } from "./dashboard-cache"
 import type { SessionUser } from "@/lib/auth"
 
@@ -515,6 +517,7 @@ export type ExportOrderLiteRow = {
   ngay: string | null
   tong_banh: number | null
   loai_banh: number | null
+  assignments?: ExportAssignmentLike[] | null
   chung_loai: string | null
   trang_thai: string | null
 }
@@ -528,6 +531,7 @@ export type ExportCustomerLiteRow = {
 export type RecentExportOrdersBundle = {
   orders: ExportOrderLiteRow[]
   customers: ExportCustomerLiteRow[]
+  lotSpecs?: LotSpecInfo[]
 }
 
 /** Đơn xuất hàng 12 tháng gần nhất + danh sách khách hàng (dùng chung cho KPI strip & ExportWidget). */
@@ -539,14 +543,47 @@ export function getRecentExportOrdersWithCustomers(factoryId: string): Promise<R
     const [orders, customersRaw] = await Promise.all([
       fetchAllPaged<ExportOrderLiteRow>(
         "export_orders",
-        "id,customer_id,ngay,tong_banh,loai_banh,chung_loai,trang_thai",
+        "id,customer_id,ngay,tong_banh,loai_banh,assignments,chung_loai,trang_thai",
         (q) => q.eq("factory_id", factoryId).gte("ngay", from12mo).lte("ngay", today),
       ),
       supabase.from("customers").select("id,ma_kh,ten_kh_en").eq("factory_id", factoryId),
     ])
+    const missingIds = new Set<string>()
+    const missingCodes = new Set<string>()
+    for (const o of orders) {
+      for (const a of o.assignments || []) {
+        if (Number(a.loai_banh) > 0) continue
+        if (isUuid(a.lot_id)) missingIds.add(a.lot_id.trim())
+        if (a.ma_lo) missingCodes.add(a.ma_lo)
+      }
+    }
+    const lotSpecs: LotSpecInfo[] = []
+    const seenCodes = new Set<string>()
+    const idList = [...missingIds]
+    for (let i = 0; i < idList.length; i += 200) {
+      const { data: ls } = await supabase
+        .from("lots")
+        .select("id,ma_lo,loai_banh")
+        .eq("factory_id", factoryId)
+        .in("id", idList.slice(i, i + 200))
+      for (const l of (ls || []) as LotSpecInfo[]) {
+        lotSpecs.push(l)
+        if (l.ma_lo) seenCodes.add(normalizeLotCode(l.ma_lo))
+      }
+    }
+    const stillMissingCodes = [...missingCodes].filter((c) => !seenCodes.has(normalizeLotCode(c)))
+    for (let i = 0; i < stillMissingCodes.length; i += 200) {
+      const { data: ls } = await supabase
+        .from("lots")
+        .select("id,ma_lo,loai_banh")
+        .eq("factory_id", factoryId)
+        .in("ma_lo", stillMissingCodes.slice(i, i + 200))
+      for (const l of (ls || []) as LotSpecInfo[]) lotSpecs.push(l)
+    }
     return {
       orders,
       customers: ((customersRaw.data || []) as ExportCustomerLiteRow[]),
+      lotSpecs,
     }
   })
 }

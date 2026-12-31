@@ -7,6 +7,8 @@ import { sanitizeOrderCodeForFile } from "@/lib/eudr-filename"
 import { serializeEudrGeoJson, EUDR_EXPORT_BLOCK_ENABLED } from "@/lib/eudr-export-gate"
 import type { PlotCleanEntry } from "@/lib/eudr-feature-collection"
 import { banhToTan } from "@/lib/product-lot-config"
+import { calcOrderTan, resolveAssignmentLoaiBanh, type LotSpecInfo } from "@/lib/export-order-specs"
+import { normalizeLotCode } from "@/app/dashboard/product/shared"
 
 const PDF_FONT_FILE = "NotoSans-Regular.ttf"
 const PDF_FONT_NAME = "NotoSans"
@@ -60,6 +62,7 @@ type OrderForDDS = {
     kien_b: number
     kien_c: number
     kien_d: number
+    loai_banh?: number | null
   }[]
   customers?: {
     ten_kh_en: string
@@ -200,6 +203,7 @@ function buildDDSHeader(
   title: string,
   order: OrderForDDS,
   factory: FactoryProfile,
+  lotDetails?: LotDetail[],
 ): number {
   const cust = order.customers
   const pdf = doc as PdfWithTable
@@ -233,7 +237,11 @@ function buildDDSHeader(
   })
   y = (pdf.lastAutoTable?.finalY ?? y) + 4
 
-  const quantityTon = banhToTan(order.tong_banh, order.loai_banh || 35).toFixed(3)
+  const lotById = new Map<string, LotSpecInfo>((lotDetails || []).map((l) => [l.id, l] as const))
+  const lotByCode = new Map<string, LotSpecInfo>(
+    (lotDetails || []).filter((l) => l.ma_lo).map((l) => [normalizeLotCode(l.ma_lo), l] as const),
+  )
+  const quantityTon = calcOrderTan(order, { lotById, canonicalLotByCode: lotByCode }).toFixed(3)
   autoTable(doc, {
     startY: y,
     head: [["Date", "Contract No.", "Invoice No.", "Delivery Notice", "Product", "Quantity (tons)"]],
@@ -259,12 +267,13 @@ export async function generateDDS1(
   geoData: FeatureCollection | null,
   factory: FactoryProfile,
   lotCertMap: Record<string, string>,
+  lotDetails?: LotDetail[],
 ): Promise<Blob> {
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" })
   await ensurePdfFont(doc)
   await addOrderQr(doc, order.ma_don, order.public_token)
 
-  const startY = buildDDSHeader(doc, "RUBBER PLANTATION LOCATION DECLARATION", order, factory)
+  const startY = buildDDSHeader(doc, "RUBBER PLANTATION LOCATION DECLARATION", order, factory, lotDetails)
   const orderCert = normalizePdfText(computeOrderCert(order.assignments, lotCertMap))
 
   const rows = (geoData?.features || []).map((feature) => {
@@ -365,7 +374,7 @@ export async function buildEudrOrderZipBlob(
   cleanLog?: PlotCleanEntry[],
 ): Promise<Blob> {
   const [dds1Blob, dds2Blob] = await Promise.all([
-    generateDDS1(order, geoData, factory, lotCertMap),
+    generateDDS1(order, geoData, factory, lotCertMap, lotDetails),
     generateDDS2(order, lotDetails, extractionDates, factory),
   ])
 
@@ -454,12 +463,23 @@ export async function generateDDS2(
   await ensurePdfFont(doc)
   await addOrderQr(doc, order.ma_don, order.public_token)
 
-  const startY = buildDDSHeader(doc, "SHIPMENT LOT DECLARATION", order, factory)
+  const startY = buildDDSHeader(doc, "SHIPMENT LOT DECLARATION", order, factory, lotDetails)
+
+  const lotById = new Map<string, LotSpecInfo>(lotDetails.map((l) => [l.id, l] as const))
+  const lotByCode = new Map<string, LotSpecInfo>(
+    lotDetails.filter((l) => l.ma_lo).map((l) => [normalizeLotCode(l.ma_lo), l] as const),
+  )
 
   const rows = order.assignments.map((assignment, index) => {
-    const lot = lotDetails.find((item) => item.id === assignment.lot_id)
+    const lot =
+      lotDetails.find((item) => item.id === assignment.lot_id) ||
+      lotDetails.find((item) => item.ma_lo && normalizeLotCode(item.ma_lo) === normalizeLotCode(assignment.ma_lo))
     const banh = assignment.kien_a + assignment.kien_b + assignment.kien_c + assignment.kien_d
-    const loaiBanh = lot?.loai_banh ?? order.loai_banh ?? 35
+    const loaiBanh = resolveAssignmentLoaiBanh(assignment, {
+      lotById,
+      canonicalLotByCode: lotByCode,
+      fallbackLoaiBanh: order.loai_banh,
+    })
     const weightTon = banhToTan(banh, loaiBanh).toFixed(4)
 
     return [

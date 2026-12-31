@@ -17,13 +17,15 @@ import {
   type WidgetProps,
 } from "./widget-shared"
 import { AnimatedNumber } from "./animated-number"
-import { banhToKg } from "@/lib/product-lot-config"
+import { calcOrderKg, type LotSpecInfo } from "@/lib/export-order-specs"
+import { normalizeLotCode } from "@/app/dashboard/product/shared"
 
 export function ExportWidget({ factoryId, user }: WidgetProps) {
   const canView = hasPermission(user, "export.view")
   const [loading, setLoading] = useState(true)
   const [orders, setOrders] = useState<ExportOrderLiteRow[]>([])
   const [customers, setCustomers] = useState<ExportCustomerLiteRow[]>([])
+  const [lotSpecs, setLotSpecs] = useState<LotSpecInfo[]>([])
   const [pickedCustomerId, setPickedCustomerId] = useState<string>("ALL")
 
   useEffect(() => {
@@ -38,6 +40,7 @@ export function ExportWidget({ factoryId, user }: WidgetProps) {
         if (!alive) return
         setOrders(bundle.orders)
         setCustomers(bundle.customers)
+        setLotSpecs(bundle.lotSpecs || [])
       } finally {
         if (alive) setLoading(false)
       }
@@ -46,6 +49,13 @@ export function ExportWidget({ factoryId, user }: WidgetProps) {
       alive = false
     }
   }, [factoryId, canView])
+
+  const lotById = useMemo(() => new Map(lotSpecs.map((l) => [l.id, l] as const)), [lotSpecs])
+  const lotByCode = useMemo(() => {
+    const m = new Map<string, LotSpecInfo>()
+    for (const l of lotSpecs) if (l.ma_lo) m.set(normalizeLotCode(l.ma_lo), l)
+    return m
+  }, [lotSpecs])
 
   const customerMap = useMemo(() => {
     return new Map(customers.map((c) => [c.id, c]))
@@ -90,7 +100,6 @@ export function ExportWidget({ factoryId, user }: WidgetProps) {
       if (!o.ngay) continue
       const cid = o.customer_id || "unknown"
       const banh = Number(o.tong_banh || 0)
-      const loaiBanh = Number(o.loai_banh || 35)
 
       if (o.ngay >= yearStart) byCustomerNam[cid] = (byCustomerNam[cid] || 0) + banh
       if (o.ngay >= monthStart) byCustomerThang[cid] = (byCustomerThang[cid] || 0) + banh
@@ -99,7 +108,7 @@ export function ExportWidget({ factoryId, user }: WidgetProps) {
 
       totalOrders++
       totalBanh += banh
-      totalKg += banhToKg(banh, loaiBanh)
+      totalKg += calcOrderKg(o, { lotById, canonicalLotByCode: lotByCode })
 
       const mKey = o.ngay.slice(0, 7)
       if (monthMap[mKey]) {
@@ -132,7 +141,7 @@ export function ExportWidget({ factoryId, user }: WidgetProps) {
         tan: totalKg / 1000,
       },
     }
-  }, [orders, customerMap, effectiveCustomerId])
+  }, [orders, customerMap, effectiveCustomerId, lotById, lotByCode])
 
   if (!canView) return null
 
