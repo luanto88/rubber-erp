@@ -10,6 +10,7 @@ import { PDF_FONT_NAME, ensurePdfFont, safeName } from "@/lib/pdf-qr-shared";
 import type { ShiftReportData } from "@/app/dashboard/product/confirm/actions";
 import { SIGNATURE_BLOCK_H, drawSignatureBlock, rememberSignBoxes } from "@/lib/system-report-sign/pdf-block";
 import { SYSTEM_REPORTS, type SnapshotSignBoxes } from "@/lib/system-report-sign/registry";
+import { compareLotYearNum } from "@/lib/product-lot-config";
 
 const COMPANY_LINE = "NHÀ MÁY CHẾ BIẾN PHƯỚC HÒA KAMPONG THOM";
 const TITLE = "BÁO CÁO LÔ SẢN XUẤT";
@@ -155,7 +156,9 @@ export function renderLotReport(doc: jsPDF, data: ShiftReportData): SnapshotSign
   doc.text("1. Tên lô sản xuất", PAGE_LEFT, 36);
 
   // Chỉ lô HOÀN THÀNH (tròn lô) trong ngày báo cáo — xem loadCompletedLotsForDay (actions.ts).
-  const lots = [...data.completedLots].sort((a, b) => a.num - b.num || a.maLo.localeCompare(b.maLo));
+  const lots = [...data.completedLots].sort((a, b) =>
+    compareLotYearNum({ ma_lo: a.maLo, num: a.num }, { ma_lo: b.maLo, num: b.num }),
+  );
   const lotRows = applyDitto(
     lots.map((l) => ["", l.loaiCsr || "—", stripYear(l.maLo), formatBanh(l.loaiBanh), l.boc, l.pallet, l.ghiChu]),
     [1, 3, 4, 5],

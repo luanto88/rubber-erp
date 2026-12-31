@@ -51,13 +51,46 @@ export function dayChuyenForCsr(loaiCsr: string, cfg?: GradeConfig | null): stri
   return MU_NUOC_CSR_SUFFIX.includes(suffix) ? "Mủ nước" : "Mủ tạp"
 }
 
+/** Đệm số lô 1 chữ số thành 2 chữ số (1..9 → "01".."09"; 10+ giữ nguyên). */
+export function formatLotNum(num: number): string {
+  if (!Number.isFinite(num)) return String(num)
+  const n = Math.trunc(num)
+  if (n >= 0 && n < 10) return String(n).padStart(2, "0")
+  return String(n)
+}
+
 export function buildMaLo(num: number, suffix: string, year: string): string {
-  return suffix === "" ? `${num}/${year}` : `${num}${suffix}/${year}`
+  const formatted = formatLotNum(num)
+  return suffix === "" ? `${formatted}/${year}` : `${formatted}${suffix}/${year}`
 }
 
 // Nhãn in bỏ phần năm — vì nhãn đã có dòng "Ngày:" ghi tay, không cần lặp lại năm
 export function buildShortLotLabel(num: number, suffix: string): string {
-  return `${num}${suffix}`
+  return `${formatLotNum(num)}${suffix}`
+}
+
+/** Lấy 2 chữ số năm từ mã lô (vd "01cs/27" → "27", "01cs/2027" → "27", không có "/" → ""). */
+export function extractLotYear(maLo?: string | null): string {
+  const s = String(maLo || "").trim()
+  const idx = s.lastIndexOf("/")
+  if (idx < 0) return ""
+  const tail = s.slice(idx + 1).replace(/\D/g, "")
+  if (!tail) return ""
+  return tail.length >= 2 ? tail.slice(-2) : tail
+}
+
+/** Sắp xếp lô đa năm tăng dần theo năm rồi tới số lô (2064cs/26 luôn đứng trước 01cs/27). */
+export function compareLotYearNum(
+  a: { year?: string | null; ma_lo?: string | null; num?: number | null },
+  b: { year?: string | null; ma_lo?: string | null; num?: number | null },
+): number {
+  const ya = Number((a.year || extractLotYear(a.ma_lo) || "").replace(/\D/g, "").slice(-2)) || 0
+  const yb = Number((b.year || extractLotYear(b.ma_lo) || "").replace(/\D/g, "").slice(-2)) || 0
+  if (ya !== yb) return ya - yb
+  const na = Number(a.num || 0)
+  const nb = Number(b.num || 0)
+  if (na !== nb) return na - nb
+  return String(a.ma_lo || "").localeCompare(String(b.ma_lo || ""), "vi")
 }
 
 export function kienWeightKg(cfg: LoaiBanhConfig): number {

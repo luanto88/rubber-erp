@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { authFetch } from "@/lib/auth-fetch";
@@ -49,6 +49,7 @@ import { NapKienPicker } from "@/app/dashboard/product/_components/nap-kien-pick
 import { useNapLimitConfirm } from "@/app/dashboard/product/_components/nap-limit-banner";
 import {
   banhToKg,
+  buildMaLo,
   dayChuyenForCsr,
   getBocsForLoaiCSR as getBocsForLoaiCSRFromConfig,
   getLoaiBanhConfig as getLoaiBanhConfigFromConfig,
@@ -87,6 +88,7 @@ import {
 } from "@/app/dashboard/product/shift-lock";
 import {
   dedupeLotsByMaLo,
+  normalizeLotCode,
   normalizeLotStatus,
 } from "@/app/dashboard/product/shared";
 import { loadRequiredNotes } from "@/lib/required-notes";
@@ -744,11 +746,6 @@ function calcDraftTotals(
     trang_thai: autoTrangThai(tb, lo_tron, draft.trang_thai),
   };
 }
-
-function buildMaLo(num: number, suffix: string, year: string): string {
-  return suffix === "" ? `${num}/${year}` : `${num}${suffix}/${year}`;
-}
-
 
 function yearFromDate(dateStr: string): string {
   return dateStr
@@ -1564,6 +1561,7 @@ export default function ProductPage() {
   const [skDone, setSkDone] = useState<Set<string>>(new Set());
   const [skHistoryLoading, setSkHistoryLoading] = useState(false);
   const [session, setSession] = useState<SessionHeader>(defaultSession());
+  const sessionYearTouchedRef = useRef(false);
   const [imageCodeLoadingSlots, setImageCodeLoadingSlots] = useState<Set<1 | 2>>(
     new Set(),
   );
@@ -2362,7 +2360,7 @@ export default function ProductPage() {
       ),
     [nganProjectionMap],
   );
-  const sessionYear = normalizeLotYear(yearFromDate(session.ngay_sx));
+  const sessionYear = normalizeLotYear(session.year, session.ngay_sx);
   const createRangeConflicts = useMemo<CreateRangeConflict[]>(() => {
     const conflicts: CreateRangeConflict[] = [];
     const plannedLots = new Map<string, { blockId: string; num: number }>();
@@ -2785,7 +2783,10 @@ export default function ProductPage() {
   const updateSession = (patch: Partial<SessionHeader>) => {
     setSession((prev) => {
       const next = { ...prev, ...patch };
-      if (patch.ngay_sx !== undefined) {
+      if (patch.year !== undefined) {
+        sessionYearTouchedRef.current = true;
+        next.year = normalizeLotYear(patch.year, prev.year);
+      } else if (patch.ngay_sx !== undefined && !sessionYearTouchedRef.current) {
         next.year = normalizeLotYear(yearFromDate(patch.ngay_sx));
       }
       if (patch.day_chuyen !== undefined) {
@@ -2818,10 +2819,12 @@ export default function ProductPage() {
       patch.year !== undefined ||
       patch.day_chuyen !== undefined
     ) {
-      const newYear = normalizeLotYear(
-        patch.ngay_sx ? yearFromDate(patch.ngay_sx) : patch.year ?? session.year,
-        session.year,
-      );
+      const newYear =
+        patch.year !== undefined
+          ? normalizeLotYear(patch.year, session.year)
+          : patch.ngay_sx !== undefined && !sessionYearTouchedRef.current
+            ? normalizeLotYear(yearFromDate(patch.ngay_sx), session.year)
+            : normalizeLotYear(session.year, session.ngay_sx);
       const newSuffix = patch.suffix ?? session.suffix;
       setCaSections((prev) => {
         return prev.map((cs, ci) => {
@@ -3276,6 +3279,7 @@ export default function ProductPage() {
     const nextDay = new Date(maxDate);
     nextDay.setDate(nextDay.getDate() + 1);
     const ngaySX = presetDate || nextDay.toISOString().slice(0, 10);
+    sessionYearTouchedRef.current = false;
     const yrStr = normalizeLotYear(yearFromDate(ngaySX));
     const suggestedCaOrder = getSuggestedCaSequence(lots, ngaySX, 2);
 
@@ -3463,7 +3467,14 @@ export default function ProductPage() {
             const addedKg = banhToKg(added_banh, block.loai_banh);
 
             const ma_lo = buildMaLo(draft.num, session.suffix, year);
-            const duplicateLot = lots.find((lot) => lot.ma_lo === ma_lo);
+            const duplicateLot = lots.find(
+              (lot) =>
+                (lot.loai_csr || "").trim().toLowerCase() === (block.loai_csr || "").trim().toLowerCase() &&
+                (normalizeLotCode(lot.ma_lo) === normalizeLotCode(ma_lo) ||
+                  (Number(lot.num) === Number(draft.num) &&
+                    normalizeLotSeriesSuffix(lot.suffix) === normalizeLotSeriesSuffix(session.suffix) &&
+                    lot.year === year)),
+            );
             if (!draft.is_continuation && duplicateLot) {
               setSaveError(
                 duplicateLot.trang_thai === "D\u1edf dang"
@@ -4454,7 +4465,7 @@ export default function ProductPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-3">
             <div>
               <label className="text-xs font-bold text-slate-600 block mb-1.5">
                 Ngày sản xuất <span className="text-red-500">*</span>
@@ -4465,9 +4476,40 @@ export default function ProductPage() {
                 onChange={(e) => updateSession({ ngay_sx: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500"
               />
-              <p className="text-[10px] text-slate-400 mt-1">
-                Năm lô tự lấy theo ngày: {sessionYear}
-              </p>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-600 block mb-1.5">
+                Năm lô <span className="text-red-500">*</span>
+              </label>
+              <select
+                value={sessionYear}
+                onChange={(e) => updateSession({ year: e.target.value })}
+                className={`w-full px-3 py-2 border rounded-xl text-sm font-semibold outline-none focus:border-emerald-500 ${
+                  sessionYear !== yearFromDate(session.ngay_sx)
+                    ? "border-amber-400 bg-amber-50/40 text-amber-800"
+                    : "border-slate-300"
+                }`}
+              >
+                {Array.from(
+                  new Set([
+                    String(new Date().getFullYear() - 1).slice(-2),
+                    String(new Date().getFullYear()).slice(-2),
+                    String(new Date().getFullYear() + 1).slice(-2),
+                    sessionYear,
+                  ]),
+                )
+                  .sort()
+                  .map((yy) => (
+                    <option key={yy} value={yy}>
+                      20{yy} (/{yy})
+                    </option>
+                  ))}
+              </select>
+              {sessionYear !== yearFromDate(session.ngay_sx) && (
+                <p className="text-[10px] font-semibold text-amber-700 mt-1">
+                  Khác năm ngày SX (/{yearFromDate(session.ngay_sx)})
+                </p>
+              )}
             </div>
             <div>
               <label className="text-xs font-bold text-slate-600 block mb-1.5">

@@ -10,6 +10,16 @@ import { QualityAnalyticsView } from "@/app/dashboard/quality-analytics/quality-
 import { getActiveFactoryId, hasPermission, type SessionUser } from "@/lib/auth"
 import { formatDateDisplay, getDateParts, normalizeDateInput } from "@/lib/date-utils"
 import { normalizeLotStatus } from "@/app/dashboard/product/shared"
+import { compareLotYearNum } from "@/lib/product-lot-config"
+import {
+  canonicalLotKey,
+  extractLotYearPart,
+  findMatchingFactoryLot,
+  getStrictLotLookupKeys,
+  matchesLotCodeStrict,
+  normalizeQualityLotCode,
+  stripYearCanonical,
+} from "@/lib/quality-lot-match"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { downloadQualityKqknPdf, type QualityKqknResult } from "@/lib/quality-pdf"
 import { QualitySignModal } from "@/app/dashboard/quality/_components/quality-sign-modal"
@@ -171,23 +181,16 @@ function getVisibleFields(chungLoai: string): string[] {
 }
 
 function normalizeLotCode(maLo: string): string {
-  return String(maLo || "")
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, "")
-    .replace(/\\/g, "/")
+  return normalizeQualityLotCode(maLo)
 }
 
-// stripYear: "345cs/26" → "345cs"
+// stripYear: "01cs/27" → "1cs" (bỏ số 0 dẫn đầu + bỏ đuôi năm)
 function stripYear(maLo: string): string {
-  return normalizeLotCode(maLo).replace(/\/\d{2,4}$/, "")
+  return stripYearCanonical(maLo)
 }
 
 function getLotLookupKeys(maLo: string): string[] {
-  const normalized = normalizeLotCode(maLo)
-  if (!normalized) return []
-  const base = stripYear(normalized)
-  return normalized === base ? [base] : [normalized, base]
+  return getStrictLotLookupKeys(maLo)
 }
 
 function summarizeImportWarnings(warnings: string[]) {
@@ -323,9 +326,7 @@ function getLoaiCSR(chungLoai: string, csrPrefix: CsrPrefix): string {
 }
 
 function matchesLotCode(candidateMaLo: string, qcMaLo?: string | null): boolean {
-  if (!qcMaLo) return false
-  const candidateKeys = new Set(getLotLookupKeys(candidateMaLo))
-  return getLotLookupKeys(qcMaLo).some(key => candidateKeys.has(key))
+  return matchesLotCodeStrict(candidateMaLo, qcMaLo)
 }
 
 function getLotQcDate(lot: { ngay_sx: string; ngay_ht?: string | null }): string {
@@ -621,7 +622,7 @@ export default function QualityPage() {
       const sortedDates = Array.from(groupMap.keys()).sort((a, b) => b.localeCompare(a))
       const groups: UninspectedGroup[] = sortedDates.map(date => {
         const lots = groupMap.get(date) || []
-        lots.sort((a, b) => (a.num ?? 0) - (b.num ?? 0) || a.ma_lo.localeCompare(b.ma_lo))
+        lots.sort((a, b) => compareLotYearNum(a, b))
         return {
           date,
           formattedDate: formatDateDisplay(date) || date,
@@ -659,17 +660,18 @@ export default function QualityPage() {
     const lotByExact = new Map<string, { id: string; ma_lo: string; ngay_sx: string; ngay_ht?: string | null; trang_thai?: string; tong_banh?: number }>()
     const lotByBase = new Map<string, { id: string; ma_lo: string; ngay_sx: string; ngay_ht?: string | null; trang_thai?: string; tong_banh?: number } | null>()
     ;(lots || []).forEach(lot => {
-      const exactKey = normalizeLotCode(lot.ma_lo)
-      const baseKey = stripYear(lot.ma_lo)
+      const exactKey = canonicalLotKey(lot.ma_lo)
+      const baseKey = stripYearCanonical(lot.ma_lo)
       lotByExact.set(exactKey, pickCanonicalLot(lotByExact.get(exactKey), lot))
       lotByBase.set(baseKey, pickCanonicalLot(lotByBase.get(baseKey), lot))
     })
 
     const updates = orphanQc
       .map(row => {
-        const exactKey = normalizeLotCode(row.ma_lo || "")
-        const baseKey = stripYear(row.ma_lo || "")
-        const matched = lotByExact.get(exactKey) || lotByBase.get(baseKey) || null
+        const raw = row.ma_lo || ""
+        const exactKey = canonicalLotKey(raw)
+        const hasYear = Boolean(extractLotYearPart(raw))
+        const matched = lotByExact.get(exactKey) || (hasYear ? null : lotByBase.get(stripYearCanonical(raw)) || null)
         return matched
           ? { id: row.id, lot_id: matched.id, ma_lo: matched.ma_lo, ngay_sx: getLotQcDate(matched) }
           : null
@@ -771,8 +773,8 @@ export default function QualityPage() {
           ...(resById.data||[]).map(l => ({ ...l, prev_qc: latestByLotId.get(l.id) })),
           ...(resByMaLo.data||[]).map(l => ({
             ...l,
-            prev_qc: latestByMaLo.get(normalizeLotCode(l.ma_lo))
-              ?? latestByMaLo.get(stripYear(l.ma_lo)),
+            prev_qc: latestByMaLo.get(canonicalLotKey(l.ma_lo))
+              ?? latestByMaLo.get(stripYearCanonical(l.ma_lo)),
           })),
         ]
 
@@ -849,8 +851,8 @@ export default function QualityPage() {
             .map(l => ({
             ...l,
             prev_qc: latestQCById.get(l.id)
-              ?? latestQCByMaLo.get(normalizeLotCode(l.ma_lo))
-              ?? latestQCByMaLo.get(stripYear(l.ma_lo)),
+              ?? latestQCByMaLo.get(canonicalLotKey(l.ma_lo))
+              ?? latestQCByMaLo.get(stripYearCanonical(l.ma_lo)),
           })))
         }
 
@@ -1531,21 +1533,17 @@ export default function QualityPage() {
         }
       }
 
-      const lotByExact = new Map<string, { id: string; ma_lo: string; ngay_sx: string; ngay_ht?: string | null; trang_thai?: string; tong_banh?: number }>()
-      const lotByBase = new Map<string, { id: string; ma_lo: string; ngay_sx: string; ngay_ht?: string | null; trang_thai?: string; tong_banh?: number } | null>()
-      ;(factoryLots || []).forEach(lot => {
-        const exactKey = normalizeLotCode(lot.ma_lo)
-        const baseKey = stripYear(lot.ma_lo)
-        lotByExact.set(exactKey, pickCanonicalLot(lotByExact.get(exactKey), lot))
-        lotByBase.set(baseKey, pickCanonicalLot(lotByBase.get(baseKey), lot))
-      })
-
       const { data: existingQcRows, error: existingQcRowsError } = await supabase
         .from("qc_results")
         .select("id,lot_id,ma_lo,ngay_kn")
         .eq("factory_id", factoryId)
         .eq("loai_csr", loaiCsr)
       if (existingQcRowsError) throw existingQcRowsError
+
+      const testedLotIds = new Set(
+        (existingQcRows || []).map(qc => qc.lot_id).filter((id): id is string => Boolean(id))
+      )
+      const matchCandidates = (factoryLots || []).map(lot => ({ ...lot, loai_csr: loaiCsr }))
 
       const warnings: string[] = []
       const errors: string[] = []
@@ -1567,15 +1565,17 @@ export default function QualityPage() {
           samples[fieldKey] = vals
         }
 
-        const exactKey = normalizeLotCode(loNM)
-        const baseKey = stripYear(loNM)
-        const matched = lotByExact.get(exactKey) || lotByBase.get(baseKey) || null
+        const matched = findMatchingFactoryLot(loNM, matchCandidates, {
+          loaiCsr,
+          ngaySx: ngaySX,
+          testedLotIds,
+        })
         if (!matched) {
           errors.push(`Lô ${loNM}: không tìm thấy lô thành phẩm tương ứng để gắn lot_id`)
           continue
         }
 
-        const canonicalKey = normalizeLotCode(matched.ma_lo)
+        const canonicalKey = canonicalLotKey(matched.ma_lo)
         if (seenImportLots.has(canonicalKey)) {
           warnings.push(`Lô ${loNM}: trùng lặp trong file import, chỉ giữ lại dòng đầu tiên`)
           continue
@@ -1588,7 +1588,7 @@ export default function QualityPage() {
         }
 
         const existingQc = (existingQcRows || []).find(qc =>
-          qc.lot_id === matched.id || matchesLotCode(matched.ma_lo, qc.ma_lo)
+          qc.lot_id === matched.id || (!qc.lot_id && matchesLotCode(matched.ma_lo, qc.ma_lo))
         )
         if (existingQc) {
           warnings.push(`Lô ${loNM}: đã có phiếu kiểm nghiệm${existingQc.ngay_kn ? ` ngày ${existingQc.ngay_kn}` : ""}, tự động bỏ qua`)
