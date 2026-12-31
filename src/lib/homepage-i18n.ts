@@ -582,158 +582,165 @@ export type ProductionAnimScene = {
 
 export const PRODUCTION_ANIM_SCENES: ProductionAnimScene[] = [
   {
-    id: "dispatch",
+    id: "harvest",
     step: "01",
-    durationMs: 6800,
-    title: {
-      vi: "Điều xe NMCB",
-      en: "NMCB Dispatch",
-      km: "បញ្ជូនឡាន NMCB",
-    },
+    durationMs: 54000,
+    title: { vi: "Thu hoạch mủ", en: "Rubber Harvest", km: "ប្រមូលជ័រកៅស៊ូ" },
     caption: {
-      vi: "Xe được điều từ nhà máy chế biến trước 1 ngày",
-      en: "Truck dispatched from the processing factory 1 day in advance",
-      km: "រថយន្តត្រូវបានបញ្ជូនពីរោងចក្រកែច្នៃមុន ១ ថ្ងៃ",
+      vi: "Cạo mủ, để mủ đông trong chén, bóc vào xô, gom sọt sắt chở về nhà đội rồi cân và ghi nhận trên điện thoại",
+      en: "Tap the tree, let latex set in the cup, collect it into baskets, bring it to the team house, then weigh and record it by phone",
+      km: "ចៀរជ័រ ទុកឱ្យកកក្នុងចាន ប្រមូលដាក់កន្ត្រក ដឹកទៅផ្ទះក្រុម រួចថ្លឹង និងកត់ត្រាតាមទូរស័ព្ទ",
+    },
+  },
+  {
+    id: "dispatch",
+    step: "02",
+    durationMs: 41000,
+    title: { vi: "Điều xe NMCB", en: "NMCB Dispatch", km: "បញ្ជូនឡាន NMCB" },
+    caption: {
+      vi: "Nguyên liệu đã tập kết, nhà máy điều xe 15B chạy theo đường lô đến điểm E1, chất mủ từ sọt sắt lên đầy xe",
+      en: "Once the material is gathered, the factory sends truck 15B along the plantation roads to Point E1 to load the baskets",
+      km: "ពេលវត្ថុធាតុដើមប្រមូលរួច រោងចក្របញ្ជូនឡាន 15B តាមផ្លូវចម្ការទៅចំណុច E1 ដើម្បីផ្ទុកជ័រពីកន្ត្រក",
     },
   },
   {
     id: "intake",
-    step: "02",
-    durationMs: 7600,
+    step: "03",
+    durationMs: 13500,
     title: {
       vi: "Tiếp nhận & Cân xe",
-      en: "Pickup & Weighing",
+      en: "Intake & Weighing",
       km: "ទទួលជ័រ & ថ្លឹងឡាន",
     },
     caption: {
-      vi: "Xe vận chuyển đi đến đúng điểm giao nhận được chỉ định nhận nguyên liệu sau đó di chuyển về nhà máy",
-      en: "Transport truck arrives at the assigned pickup point to load raw rubber and returns to the factory",
-      km: "រថយន្តដឹកជញ្ជូនទៅដល់ចំណុចទទួលដែលបានកំណត់ ដើម្បីផ្ទុកវត្ថុធាតុដើម ហើយត្រឡប់មករោងចក្រវិញ",
+      vi: "Xe 15B chở đầy mủ về nhà máy → qua trạm cân điện tử 80T (8.000 kg LED đỏ) → ben đổ vơi dần hết sạch vào bãi tiếp nhận",
+      en: "Truck 15B returns fully loaded → crosses the 80T weighbridge (8,000 kg red LED) → tip and empty fully into the receiving bay",
+      km: "ឡាន 15B ដឹកជ័រពេញមករោងចក្រ → ជញ្ជីង 80T (8.000 kg LED ក្រហម) → ចាក់ឱ្យអស់ចូលទីលានទទួល",
     },
   },
   {
     id: "shred1",
-    step: "03",
-    durationMs: 7200,
+    step: "04",
+    durationMs: 12500,
     title: {
       vi: "Xé 1 & Lưu kho ủ",
       en: "1st Shred & Storage",
       km: "កាត់ទី១ & ឃ្លាំងផ្ទុក",
     },
     caption: {
-      vi: "Xe xúc đổ vào hồ R1 → Máy xé X1 → Hồ R2 → Vận chuyển bằng xe nội bộ đổ vào ngăn lưu ủ theo quy trình",
-      en: "Loader dumps into Wash Pit R1 → Shredder X1 → Wash Pit R2 → Internal transport tips shredded rubber into process-aging storage bay",
-      km: "រថយន្តចាក់អាង R1 → ម៉ាស៊ីនកាត់ X1 → អាង R2 → ដឹកជញ្ជូនដោយរថយន្តផ្ទៃក្នុងចាក់រក្សាទុកតាមដំណើរការ",
+      vi: "Xe xúc đổ vào hồ R1 → lên phễu máy xé X1 → máng xuống hồ R2 (mở rộng 50%) → vít xoắn đưa mủ lên xe nội bộ → ben vơi hết vào ngăn lưu ủ 10",
+      en: "Loader dumps into tank R1 → top hopper of Shredder X1 → chute into widened tank R2 (+50%) → screw conveyor into truck 1B → tips empty into Aging Bay 10",
+      km: "រថយន្តចាក់អាង R1 → ឡើងម៉ាស៊ីនកាត់ X1 → ទរចុះអាង R2 (ពង្រីក 50%) → ឡាន 1B ចាក់អស់ចូលឃ្លាំង 10",
     },
   },
   {
     id: "shred2",
-    step: "04",
-    durationMs: 6600,
+    step: "05",
+    durationMs: 7600,
     title: {
       vi: "Xé rửa lần 2",
       en: "2nd Wash & Shred",
       km: "លាង & កាត់ទី២",
     },
     caption: {
-      vi: "Xe xúc lấy mủ từ ngăn lưu ủ theo quy trình đổ vào hồ R3 → Máy xé X2 → Máng inox ngắn dẫn thẳng xuống hồ trộn rửa 4 (R4)",
-      en: "Loader scoops rubber from process-aging bay into Wash Pit R3 → Shredder X2 → Short stainless chute straight into Mixing Wash Tank 4 (R4)",
-      km: "រថយន្តលើកពីបន្ទប់រក្សាទុកតាមដំណើរការចាក់អាង R3 → ម៉ាស៊ីនកាត់ X2 → ទរដែកអ៊ីណុកខ្លីចូលអាង R4",
+      vi: "Xe xúc từ ngăn 12 vào hồ R3 (dài +50%, không cánh khuấy) → phễu máy xé X2 → máng inox xuống hồ R4 (1 cánh khuấy lớn) → vít xoắn lên MC-3T1",
+      en: "Loader moves aged rubber from Bay 12 into extended tank R3 (+50%, no agitator) → Shredder X2 → chute into R4 (1 central agitator) → screw auger to MC-3T1",
+      km: "រថយន្តលើកពីឃ្លាំង 12 ចូលអាង R3 (+50%) → ម៉ាស៊ីនកាត់ X2 → ទរចុះ R4 (កូរ 1) → វីសរមូរឡើង MC-3T1",
     },
   },
   {
     id: "coarse",
-    step: "05",
-    durationMs: 6800,
+    step: "06",
+    durationMs: 11000,
     title: {
       vi: "Cán thô & Băm thô",
       en: "Coarse Mill & Crumb",
       km: "កិនគ្រើម & កិនដុំ",
     },
     caption: {
-      vi: "Cốm vụn hồ R4 qua MC-3T1 tạo tờ mủ mỏng → MC-1 → MC-2 → Băm thô tạo nhiều cốm vụn vào hồ nước → Bơm lên SR-1 tách nước",
-      en: "R4 crumbs pass through 3-roll mill MC-3T1 into a thin sheet → MC-1 → MC-2 → Coarse crumbler produces abundant crumbs into sump → Pump to SR-1",
-      km: "គ្រាប់កៅស៊ូ R4 ឆ្លង MC-3T1 ជាសន្លឹកស្តើង → MC-1 → MC-2 → កិនគ្រើមចូលអាងទឹក → បូមឡើង SR-1",
+      vi: "Tờ mủ qua MC-3T1 (3 trục tách rời) → MC-1, MC-2 (2 trục đặt xéo) → Băm thô có lưỡi thép cắt → bơm lên SR-1 (nước hồi lưu về hồ)",
+      en: "Rubber sheet runs through spaced 3-roll MC-3T1 → diagonal mills MC-1, MC-2 → coarse crumbler with cutter blade → pump to SR-1 with water return loop",
+      km: "សន្លឹកកៅស៊ូឆ្លង MC-3T1 → MC-1, MC-2 (បញ្ឆិត) → កិនគ្រើមមានកាំបិត → បូមឡើង SR-1 (ទឹកវិលត្រឡប់)",
     },
   },
   {
     id: "fine",
-    step: "06",
-    durationMs: 6800,
+    step: "07",
+    durationMs: 11000,
     title: {
       vi: "Cán tinh & Thùng sấy",
       en: "Fine Mill & Boxes",
       km: "កិនម្សៅ & ធុងសម្ងួត",
     },
     caption: {
-      vi: "Cốm vụn vào MC-3T2 tạo tờ mỏng tinh → MC-3, MC-4, MC-5 → Băm tinh thành cốm nhỏ vào hồ nước → SR-2 đổ thẳng vào thùng sấy inox",
-      en: "Crumbs enter MC-3T2 into a fine sheet → MC-3, MC-4, MC-5 → Fine crumbler into sump → SR-2 pours directly into stainless drying box",
-      km: "ចូល MC-3T2 → MC-3, MC-4, MC-5 → កិនម្សៅចូលអាងទឹក → SR-2 ចាក់ចូលធុងសម្ងួតអ៊ីណុកផ្ទាល់",
+      vi: "Tờ mủ qua MC-3T2 → MC-3, MC-4, MC-5 (trục xéo) → Băm tinh có tấm sắt cắt → bơm cốm lên SR-2 (nước hồi lưu về hồ) → thùng sấy inox",
+      en: "Sheet runs through MC-3T2 → diagonal mills MC-3, MC-4, MC-5 → fine crumbler with cutter blade → crumb pump to SR-2 (water return loop) → drying box",
+      km: "ឆ្លង MC-3T2 → MC-3, MC-4, MC-5 → កិនម្សៅមានកាំបិត → បូមឡើង SR-2 (ទឹកវិលត្រឡប់) → ធុងសម្ងួតអ៊ីណុក",
     },
   },
   {
     id: "drying",
-    step: "07",
-    durationMs: 7400,
+    step: "08",
+    durationMs: 14000,
     title: {
       vi: "Lò sấy & Ép bành 150T",
       en: "Oven & 150T Press",
       km: "ឡសម្ងួត & ចុច 150T",
     },
     caption: {
-      vi: "Đẩy thùng mủ vào lò sấy - Ra lò đặt lên bàn xoay để nguội - Cân ép bằng máy ép 150 tấn",
-      en: "Push drying boxes into the oven - Unload onto rotary table to cool - Weigh and press with 150-ton hydraulic press",
-      km: "រុញធុងកៅស៊ូចូលឡសម្ងួត - ដាក់លើតុបង្វិលឱ្យត្រជាក់ - ថ្លឹងនិងចុចដោយម៉ាស៊ីន ១៥០តោន",
+      vi: "Đẩy thùng mủ vào lò sấy 30 thùng → ra lò để nguội trên bàn xoay rulo (2 vĩ chồng nhau) → ép thủy lực 150T thành 1 bành 35 kg",
+      en: "Push trays into 30-box tunnel dryer → cool on oval roller turntable (2 stacked slabs) → 150T hydraulic press fuses into one 35 kg bale",
+      km: "រុញចូលឡ 30 ធុង → ត្រជាក់លើតុរំកិល (2 ស្រទាប់) → ចុច 150T ជាកញ្ចប់ 35 kg",
     },
   },
   {
     id: "qcpack",
-    step: "08",
-    durationMs: 6800,
+    step: "09",
+    durationMs: 8400,
     title: {
       vi: "Dò KL, Cắt KT & Vô kiện",
       en: "Detect, Cut QC & Pack",
       km: "រកលោហៈ កាត់KT & ដាក់ប៉ាឡែត",
     },
     caption: {
-      vi: "Dò kim loại 100% → Cắt kiểm tra 10% → Bao gói → Vô kiện",
-      en: "100% Metal Detection → 10% Cut Check → Wrapping → Pallet Packing",
-      km: "រកលោហៈ 100% → កាត់ត្រួតពិនិត្យ 10% → វេចខ្ចប់ → ដាក់ប៉ាឡែត",
+      vi: "Dò kim loại 100% → cắt mở hở kiểm tra 10% → bọc PE → băng tải rớt từng bành xếp đủ 6 lớp → dán QR khi đủ kiện ABCD",
+      en: "100% metal detection → 10% open-slit QC check → PE wrap → conveyor drops bales filling layers 1–6 → apply QR across ABCD lot pallets",
+      km: "រកលោហៈ 100% → កាត់បើក 10% → រុំ PE → ទម្លាក់កញ្ចប់ 6 ជាន់ → បិទ QR គ្រប់ ABCD",
     },
   },
   {
     id: "pallet",
-    step: "09",
-    durationMs: 6600,
+    step: "10",
+    durationMs: 8000,
     title: {
       vi: "Dán QR & Xếp kho TP",
       en: "QR Label & Warehouse",
       km: "បិទ QR & ឃ្លាំងផលិតផល",
     },
     caption: {
-      vi: "Xếp đầy kiện theo quy định - Dán nhãn vòng đời kiện - Xe nâng vào kho thành phẩm",
-      en: "Fill pallets to specification - Apply pallet lifecycle QR label - Forklift into finished goods warehouse",
-      km: "រៀបពេញប៉ាឡែតតាមកំណត់ - បិទស្លាក QR វដ្តជីវិត - រថយន្តលើកចូលឃ្លាំងផលិតផល",
+      vi: "Xếp đầy kiện theo quy định → dán nhãn vòng đời kiện → xe nâng nâng kiện đặt lên tầng 2 trong kho thành phẩm",
+      en: "Complete pallet specs → apply lifecycle QR label → forklift lifts and places the pallet cleanly onto tier 2 in the warehouse",
+      km: "រៀបពេញប៉ាឡែត → បិទស្លាក QR → ឡានលើកដាក់ឡើងជាន់ទី 2 ក្នុងឃ្លាំង",
     },
   },
   {
     id: "export",
-    step: "10",
-    durationMs: 6800,
+    step: "11",
+    durationMs: 20300,
     title: {
       vi: "Xuất hàng Container",
       en: "Container Export",
       km: "នាំចេញកុងតឺន័រ",
     },
     caption: {
-      vi: "Khi có đơn hàng xe nâng lấy hàng từ kho thành phẩm ra khu vực xuất hàng - Công nhân xếp hàng lên xe container",
-      en: "On export order, forklift moves pallets from finished goods warehouse to loading yard - Workers load bales into container",
-      km: "ពេលមានការបញ្ជាទិញ រថយន្តលើកយកទំនិញពីឃ្លាំងទៅទីលាននាំចេញ - កម្មកររៀបចូលកុងតឺន័រ",
+      vi: "Xe nâng lấy kiện tầng 2 xếp vào xe đầu kéo container → đóng cửa → xe chạy qua trạm cân xuất (45.320 kg LED đỏ) rời nhà máy",
+      en: "Forklift unloads tier-2 pallet into tractor-container → closes door → truck crosses exit weighbridge (45,320 kg red LED) and departs",
+      km: "ឡានលើកយកពីជាន់ទី 2 ដាក់កុងតឺន័រ → បិទទ្វារ → ឆ្លងជញ្ជីងចេញ (45.320 kg LED ក្រហម) ចាកចេញ",
     },
   },
   {
     id: "eudr",
-    step: "11",
+    step: "12",
     durationMs: 8600,
     title: {
       vi: "Truy xuất EUDR",
@@ -741,12 +748,91 @@ export const PRODUCTION_ANIM_SCENES: ProductionAnimScene[] = [
       km: "តាមដានប្រភព EUDR",
     },
     caption: {
-      vi: "Mỗi đơn hàng EUDR có QR truy xuất khách hàng có thể quét và kiểm tra ngay trên hệ thống của Công ty và download các bằng chứng nếu cần.",
-      en: "Each EUDR order includes a traceability QR code so customers can scan, verify directly on the Company system, and download compliance evidence as needed.",
-      km: "រាល់ការបញ្ជាទិញ EUDR មាន QR តាមដានប្រភព អតិថិជនអាចស្កេនពិនិត្យផ្ទាល់លើប្រព័ន្ធក្រុមហ៊ុន និងទាញយកភស្តុតាងបាន។",
+      vi: "Quét QR đơn hàng → bản đồ GIS sáng lên, vẽ viền định vị và phóng to lô E1 kèm thông tin diện tích, giống cây và tọa độ GPS",
+      en: "Scan order QR → GIS map highlights, draws boundary outline, and zooms into Plot E1 with area, clone, and GPS details",
+      km: "ស្កេន QR → ផែនទី GIS ភ្លឺឡើង គូសព្រំប្រទល់ និងពង្រីកឡូត៍ E1 ជាមួយព័ត៌មាន GPS",
+    },
+  },
+  {
+    id: "whisp",
+    step: "13",
+    durationMs: 9400,
+    title: {
+      vi: "Kiểm tra GeoJSON · Whisp",
+      en: "GeoJSON Check · Whisp",
+      km: "ពិនិត្យ GeoJSON · Whisp",
+    },
+    caption: {
+      vi: "Khách hàng tải file .geojson từ đơn hàng, tải lên hệ thống Whisp phân tích tự động — xác nhận 434/434 lô hợp lệ, 0 mất rừng, sẵn sàng nộp DDS.",
+      en: "Customers download the order .geojson and upload it to Whisp — confirming 434/434 valid plots, zero deforestation, ready for DDS filing.",
+      km: "អតិថិជនទាញយក .geojson ពីការបញ្ជាទិញ ផ្ទុកឡើង Whisp ផ្ទៀងផ្ទាត់ 434/434 ឡូត៍ត្រឹមត្រូវ 0 កាប់ព្រៃ សម្រាប់ DDS។",
     },
   },
 ]
+
+/** Màn mở đầu / kết thúc của mô phỏng — chứng nhận lấy đúng theo MILESTONES / CERTS_I18N */
+/** 10 cảnh ngoài vườn (6 cảnh Thu hoạch + 4 cảnh Điều xe) — `seconds` phải khớp `d` trong harvest-scenes.mjs */
+export const HARVEST_SCENES: { name: LStr; seconds: number }[] = [
+  { name: { vi: "Cạo mủ", en: "Tapping the tree", km: "ចៀរជ័រ" }, seconds: 15 },
+  { name: { vi: "Mủ đông trong chén", en: "Latex sets in the cup", km: "ជ័រកកក្នុងចាន" }, seconds: 9 },
+  { name: { vi: "Bóc chén vào xô nhựa", en: "Emptying cups into the bucket", km: "ប្រមូលជ័រពីចានដាក់ធុង" }, seconds: 10 },
+  { name: { vi: "Đổ xô vào sọt sắt", en: "Filling the steel baskets", km: "ចាក់ពីធុងទៅកន្ត្រកដែក" }, seconds: 8 },
+  { name: { vi: "Chở về nhà đội", en: "Hauling to the team house", km: "ដឹកទៅផ្ទះក្រុម" }, seconds: 10 },
+  { name: { vi: "Cân và ghi số trên điện thoại", en: "Weighing and recording by phone", km: "ថ្លឹង និងកត់ត្រាតាមទូរស័ព្ទ" }, seconds: 15 },
+  { name: { vi: "Nhà máy gửi lệnh điều xe", en: "Factory sends the truck", km: "រោងចក្របញ្ជូនឡាន" }, seconds: 16 },
+  { name: { vi: "Xe 15B vào điểm E1", en: "Truck 15B reaches Point E1", km: "ឡាន 15B មកដល់ចំណុច E1" }, seconds: 8 },
+  { name: { vi: "Chất từng sọt lên xe", en: "Loading the baskets", km: "លើកកន្ត្រកដាក់ឡាន" }, seconds: 19 },
+  { name: { vi: "Xe trùm bạt chở mủ về nhà máy", en: "Covered truck returns to the factory", km: "ឡានគ្របតង់ដឹកជ័រត្រឡប់រោងចក្រ" }, seconds: 7 },
+]
+
+/** Chữ địa danh của màn bay từ không gian xuống lô cao su (giây) */
+export const EARTH_CAPTIONS: { from: number; to: number; kicker?: LStr; name: LStr }[] = [
+  { from: 7.2, to: 9.5, name: { vi: "Vương quốc Campuchia", en: "Kingdom of Cambodia", km: "ព្រះរាជាណាចក្រកម្ពុជា" } },
+  { from: 9.5, to: 11.1, name: { vi: "Tỉnh Kampong Thom", en: "Kampong Thom Province", km: "ខេត្តកំពង់ធំ" } },
+  { from: 11.1, to: 12.5, kicker: { vi: "Huyện Santuk", en: "Santuk District", km: "ស្រុកសន្ទុក" }, name: { vi: "Xã Kroyea và xã Boeng Lvea", en: "Kroyea and Boeng Lvea Communes", km: "ឃុំក្រយា និងឃុំបឹងល្វា" } },
+  { from: 12.7, to: 15, kicker: { vi: "Phước Hòa Kampong Thom", en: "Phuoc Hoa Kampong Thom", km: "ភឿក ហ្វា កំពង់ធំ" }, name: { vi: "Rừng cao su", en: "Rubber plantation", km: "ចម្ការកៅស៊ូ" } },
+  { from: 15.1, to: 17.4, kicker: { vi: "Đội 1", en: "Team 1", km: "ក្រុមទី ១" }, name: { vi: "Lô E1", en: "Plot E1", km: "ឡូត៍ E1" } },
+]
+
+/** Ghi nguồn ảnh vệ tinh và ranh giới (điều kiện sử dụng) */
+export const EARTH_CREDIT = "NASA Blue Marble · Copernicus Sentinel-2 (2025) · geoBoundaries CC BY 4.0"
+
+export const PRODUCTION_BOOKENDS: {
+  introTitle: LStr
+  introText: LStr
+  outroTitle: LStr
+  outroText: LStr
+  proofs: { name: string; desc: LStr }[]
+} = {
+  introTitle: {
+    vi: "Chất lượng được kiểm chứng. Nguồn gốc minh bạch.",
+    en: "Proven quality. Transparent origin.",
+    km: "គុណភាពបានផ្ទៀងផ្ទាត់ ប្រភពដើមមានតម្លាភាព។",
+  },
+  introText: {
+    vi: "Từ gốc cây cao su đến kiện hàng xuất khẩu, mỗi lô đều có kết quả kiểm nghiệm và truy xuất được về lô vườn.",
+    en: "From the rubber tree to the export pallet, every lot has its test results and can be traced back to the plantation plot.",
+    km: "ចាប់ពីដើមកៅស៊ូរហូតដល់កញ្ចប់នាំចេញ គ្រប់ឡូត៍មានលទ្ធផលពិសោធន៍ និងអាចតាមដានដល់ដីឡូត៍ចម្ការ។",
+  },
+  outroTitle: {
+    vi: "Khẳng định bằng minh chứng",
+    en: "Our word, backed by evidence",
+    km: "ការអះអាងដោយភស្តុតាង",
+  },
+  outroText: {
+    vi: "Chúng tôi tiếp tục thích nghi để đáp ứng ngày càng nhiều yêu cầu và tiêu chuẩn quốc tế, vì sự phát triển bền vững.",
+    en: "We keep adapting to meet ever more international requirements and standards, for sustainable development.",
+    km: "យើងបន្តសម្របខ្លួន ដើម្បីបំពេញតម្រូវការ និងស្តង់ដារអន្តរជាតិកាន់តែច្រើនឡើង ដើម្បីការអភិវឌ្ឍប្រកបដោយចីរភាព។",
+  },
+  proofs: [
+    { name: "ISO 9001:2015", desc: { vi: "Quản lý chất lượng", en: "Quality management", km: "គ្រប់គ្រងគុណភាព" } },
+    { name: "ISO 14001:2015", desc: { vi: "Quản lý môi trường", en: "Environmental management", km: "គ្រប់គ្រងបរិស្ថាន" } },
+    { name: "VILAS 1472", desc: { vi: "Phòng kiểm nghiệm ISO/IEC 17025", en: "ISO/IEC 17025 laboratory", km: "មន្ទីរពិសោធន៍ ISO/IEC 17025" } },
+    { name: "PEFC EUDR DDS", desc: { vi: "Chuỗi hành trình sản phẩm", en: "Chain of custody", km: "ខ្សែសង្វាក់ផលិតផល" } },
+    { name: "ISO 14067:2018", desc: { vi: "Dấu vết carbon sản phẩm", en: "Product carbon footprint", km: "បាតុកម្មកាបូនផលិតផល" } },
+    { name: "TCCS 112:2022", desc: { vi: "Tiêu chuẩn cao su của VRG", en: "VRG rubber standard", km: "ស្តង់ដារកៅស៊ូ VRG" } },
+  ],
+}
 
 export const PRODUCTION_ANIM_UI = {
   badge: {
@@ -821,4 +907,629 @@ export const PRODUCTION_ANIM_UI = {
   labelArea: { vi: "Diện tích lô", en: "Plot Area", km: "ផ្ទៃដីឡូត៍" },
   labelGps: { vi: "Tọa độ GPS", en: "GPS Coordinates", km: "កូអរដោនេ GPS" },
   labelLab: { vi: "Kiểm nghiệm", en: "Lab Result", km: "លទ្ធផលពិសោធន៍" },
+  headerTitle: {
+    vi: "QUY TRÌNH SẢN XUẤT",
+    en: "PRODUCTION PROCESS",
+    km: "ដំណើរការផលិតកម្ម",
+  },
+  headerSubtitle: {
+    vi: "Từ tiếp nhận nguyên liệu đến thành phẩm",
+    en: "From raw material intake to finished product",
+    km: "ចាប់ពីទទួលវត្ថុធាតុដើមដល់ផលិតផលសម្រេច",
+  },
+  dashboardBtn: {
+    vi: "Dashboard ERP",
+    en: "ERP Dashboard",
+    km: "ផ្ទាំងគ្រប់គ្រង ERP",
+  },
+  modeCupLump: {
+    vi: "Mủ tạp · CSR10",
+    en: "Cup Lump · CSR10",
+    km: "ជ័រកក · CSR10",
+  },
+  modeLatex: {
+    vi: "Mủ nước · CSRL/3L/CV50/60",
+    en: "Field Latex · CSRL/3L/CV50/60",
+    km: "ទឹកកៅស៊ូ · CSRL/3L/CV50/60",
+  },
+  equipmentLabel: {
+    vi: "Thiết bị",
+    en: "Equipment",
+    km: "ឧបករណ៍",
+  },
+  specLabel: {
+    vi: "Thông số",
+    en: "Spec",
+    km: "លក្ខណៈបច្ចេកទេស",
+  },
+  statusLabel: {
+    vi: "Trạng thái",
+    en: "Status",
+    km: "ស្ថានភាព",
+  },
+  statusSimulating: {
+    vi: "Đang mô phỏng",
+    en: "Simulating",
+    km: "កំពុងដំណើរការ",
+  },
+  statusPaused: {
+    vi: "Tạm dừng",
+    en: "Paused",
+    km: "បានផ្អាក",
+  },
+  zoomIn: {
+    vi: "Phóng to",
+    en: "Zoom in",
+    km: "ពង្រីក",
+  },
+  zoomOut: {
+    vi: "Thu nhỏ",
+    en: "Zoom out",
+    km: "បង្រួម",
+  },
+  resetCamera: {
+    vi: "Đặt lại góc nhìn",
+    en: "Reset view",
+    km: "កំណត់ឡើងវិញ",
+  },
+  fullscreen: {
+    vi: "Toàn màn hình",
+    en: "Fullscreen",
+    km: "ពេញអេក្រង់",
+  },
+  exitFullscreen: {
+    vi: "Thoát toàn màn hình",
+    en: "Exit fullscreen",
+    km: "ចាកចេញពីពេញអេក្រង់",
+  },
+  panHint: {
+    vi: "Nhấp để dừng / phát · Kéo để di chuyển",
+    en: "Click to pause / play · Drag to pan",
+    km: "ចុចដើម្បីផ្អាក / ចាក់ · អូសដើម្បីរំកិល",
+  },
+  prevStep: {
+    vi: "Công đoạn trước",
+    en: "Previous step",
+    km: "ជំហានមុន",
+  },
+  nextStep: {
+    vi: "Công đoạn sau",
+    en: "Next step",
+    km: "ជំហានបន្ទាប់",
+  },
 } as const
+
+export type ProductionStepMeta = {
+  equipment: LStr
+  spec: LStr
+  zoneTag: LStr
+}
+
+export const CUP_LUMP_STEP_META: Record<string, ProductionStepMeta> = {
+  harvest: {
+    equipment: {
+      vi: "Dao cạo · Chén, kiềng · Sọt sắt · Cân điện tử",
+      en: "Tapping knife · Cup and hanger · Steel basket · Digital scale",
+      km: "កាំបិតចៀរ · ចាន · កន្ត្រកដែក · ជញ្ជីងអេឡិចត្រូនិក",
+    },
+    spec: {
+      vi: "Ghi số theo từng công nhân, từng ngày",
+      en: "Recorded per worker, per day",
+      km: "កត់ត្រាតាមកម្មករ និងតាមថ្ងៃ",
+    },
+    zoneTag: {
+      vi: "BƯỚC 01 · THU HOẠCH",
+      en: "STEP 01 · HARVEST",
+      km: "ជំហាន 01 · ប្រមូលជ័រ",
+    },
+  },
+  dispatch: {
+    equipment: {
+      vi: "Hệ thống điều xe ERP · Xe 15B",
+      en: "ERP Dispatch · Truck 15B",
+      km: "ប្រព័ន្ធបញ្ជូន ERP · ឡាន 15B",
+    },
+    spec: {
+      vi: "Phiên A · Lô A1–B3 · Điểm E1",
+      en: "Session A · Plots A1–B3 · Point E1",
+      km: "វេន A · ឡូត៍ A1–B3 · ចំណុច E1",
+    },
+    zoneTag: {
+      vi: "BƯỚC 02 · ĐIỀU XE",
+      en: "STEP 02 · DISPATCH",
+      km: "ជំហាន 02 · បញ្ជូន",
+    },
+  },
+  intake: {
+    equipment: {
+      vi: "Trạm cân điện tử 80T · Bãi tiếp nhận",
+      en: "80T Weighbridge · Intake Bay",
+      km: "ជញ្ជីង 80T · ទីលានទទួល",
+    },
+    spec: {
+      vi: "Cân xe 8.000 kg · Phân loại riêng theo nguồn gốc",
+      en: "Truck weight 8,000 kg · Segregated by source",
+      km: "ទម្ងន់ឡាន 8.000 kg · បែងចែកតាមប្រភព",
+    },
+    zoneTag: {
+      vi: "BƯỚC 03 · TIẾP NHẬN",
+      en: "STEP 03 · INTAKE",
+      km: "ជំហាន 03 · ទទួល",
+    },
+  },
+  shred1: {
+    equipment: {
+      vi: "Hồ R1 · Máy xé X1 · Hồ R2 · Xe nội bộ 1B",
+      en: "Tank R1 · Shredder X1 · Tank R2 · Truck 1B",
+      km: "អាង R1 · កាត់ X1 · អាង R2 · ឡាន 1B",
+    },
+    spec: {
+      vi: "Ngăn lưu ủ 10 · Đông chén · Lưu ủ ≥ 21 ngày",
+      en: "Aging Bay 10 · Cup Lump · Aged ≥ 21 days",
+      km: "ឃ្លាំង 10 · ជ័រកក · រក្សាទុក ≥ 21 ថ្ងៃ",
+    },
+    zoneTag: {
+      vi: "BƯỚC 04 · XÉ 1 & LƯU Ủ",
+      en: "STEP 04 · SHRED 1 & AGING",
+      km: "ជំហាន 04 · កាត់ 1 & រក្សាទុក",
+    },
+  },
+  shred2: {
+    equipment: {
+      vi: "Máy xé X2 · Hồ R3 · Hồ trộn rửa R4",
+      en: "Shredder X2 · Tank R3 · Wash Tank R4",
+      km: "ម៉ាស៊ីនកាត់ X2 · អាង R3 · អាង R4",
+    },
+    spec: {
+      vi: "Từ ngăn lưu ủ 12 → Máng inox → Hồ trộn rửa R4",
+      en: "From Aging Bay 12 → Stainless chute → Tank R4",
+      km: "ពីឃ្លាំង 12 → ទរអ៊ីណុក → អាងលាង R4",
+    },
+    zoneTag: {
+      vi: "BƯỚC 05 · XÉ RỬA 2",
+      en: "STEP 05 · 2ND SHRED",
+      km: "ជំហាន 05 · កាត់លាង 2",
+    },
+  },
+  coarse: {
+    equipment: {
+      vi: "MC-3T1 · MC-1 · MC-2 · Băm thô · Bơm · SR-1",
+      en: "MC-3T1 · MC-1 · MC-2 · Coarse Crumbler · SR-1",
+      km: "MC-3T1 · MC-1 · MC-2 · កិនគ្រើម · SR-1",
+    },
+    spec: {
+      vi: "Hạt cốm thô đồng đều · Tách nước tại sàn rung SR-1",
+      en: "Uniform coarse crumb · Dewatered on screen SR-1",
+      km: "គ្រាប់គ្រើមស្មើ · បំបែកទឹកលើ SR-1",
+    },
+    zoneTag: {
+      vi: "BƯỚC 06 · CÁN & BĂM THÔ",
+      en: "STEP 06 · COARSE MILL",
+      km: "ជំហាន 06 · កិនគ្រើម",
+    },
+  },
+  fine: {
+    equipment: {
+      vi: "MC-3T2 · MC-3/4/5 · Băm tinh · SR-2 · Thùng sấy",
+      en: "MC-3T2 · MC-3/4/5 · Fine Crumbler · SR-2 · Box",
+      km: "MC-3T2 · MC-3/4/5 · កិនម្សៅ · SR-2 · ធុង",
+    },
+    spec: {
+      vi: "Tờ mỏng tinh → Cốm mịn vào thùng sấy inox 14 ngăn",
+      en: "Fine sheet → Micro-crumb into 14-cell drying box",
+      km: "សន្លឹកស្តើង → គ្រាប់ម្សៅចូលធុងសម្ងួត 14 ប្រអប់",
+    },
+    zoneTag: {
+      vi: "BƯỚC 07 · CÁN & BĂM TINH",
+      en: "STEP 07 · FINE MILL",
+      km: "ជំហាន 07 · កិនម្សៅ",
+    },
+  },
+  drying: {
+    equipment: {
+      vi: "Lò sấy 30 thùng · Bàn xoay rulo inox · Máy ép 150T",
+      en: "30-Box Tunnel Dryer · Rotary Table · 150T Press",
+      km: "ឡ 30 ធុង · តុបង្វិល · ម៉ាស៊ីនចុច 150T",
+    },
+    spec: {
+      vi: "Lò sấy 30 thùng · Bàn xoay rulo · Ép 2 vĩ → 1 bành 35 kg",
+      en: "30-box tunnel dryer · Roller table · 2 slabs → 1 bale (35 kg)",
+      km: "ឡ 30 ធុង · តុរំកិល · ចុច 2 ស្រទាប់ → 1 កញ្ចប់ 35 kg",
+    },
+    zoneTag: {
+      vi: "BƯỚC 08 · LÒ SẤY & ÉP",
+      en: "STEP 08 · DRY & PRESS",
+      km: "ជំហាន 08 · សម្ងួត & ចុច",
+    },
+  },
+  qcpack: {
+    equipment: {
+      vi: "Máy dò KL 100% · Bàn cắt KCS · Bọc PE · Vô kiện",
+      en: "100% Metal Detector · QC Bench · PE Wrap · Pallet",
+      km: "រកលោហៈ 100% · កាត់ KCS · រុំ PE · ប៉ាឡែត",
+    },
+    spec: {
+      vi: "Cắt KT 10% (2 đường 1/3, sâu 3/4) · Xếp 6 lớp",
+      en: "10% cut check (1/3 spacing, 3/4 depth) · 6 layers",
+      km: "កាត់ 10% (ចន្លោះ 1/3, ជម្រៅ 3/4) · 6 ជាន់",
+    },
+    zoneTag: {
+      vi: "BƯỚC 09 · KIỂM TRA & ĐÓNG GÓI",
+      en: "STEP 09 · QC & PACK",
+      km: "ជំហាន 09 · ត្រួតពិនិត្យ",
+    },
+  },
+  pallet: {
+    equipment: {
+      vi: "Máy in tem QR vòng đời · Xe nâng hàng · Kho TP",
+      en: "QR Lifecycle Labeler · Forklift · Warehouse",
+      km: "ស្លាក QR · ឡានលើក · ឃ្លាំងផលិតផល",
+    },
+    spec: {
+      vi: "36 bành (35 / 33,33 kg) hoặc 60 bành (20 kg) · Xếp 2 tầng",
+      en: "36 bales (35/33.33 kg) or 60 bales (20 kg) · 2 tiers",
+      km: "36 កញ្ចប់ (35/33,33 kg) ឬ 60 កញ្ចប់ (20 kg)",
+    },
+    zoneTag: {
+      vi: "BƯỚC 10 · KHO THÀNH PHẨM",
+      en: "STEP 10 · WAREHOUSE",
+      km: "ជំហាន 10 · ឃ្លាំង TP",
+    },
+  },
+  export: {
+    equipment: {
+      vi: "Kho TP · Xe nâng · Bãi xuất hàng · Container",
+      en: "Warehouse · Forklift · Loading Yard · Container",
+      km: "ឃ្លាំង · ឡានលើក · ទីលាន · កុងតឺន័រ",
+    },
+    spec: {
+      vi: "Đơn XH-KH-161226/1 · KUMHO TIRES · 24 lô · 4 xe",
+      en: "Order XH-KH-161226/1 · KUMHO TIRES · 24 lots",
+      km: "បញ្ជា XH-KH-161226/1 · KUMHO · 24 ឡូត៍",
+    },
+    zoneTag: {
+      vi: "BƯỚC 11 · XUẤT HÀNG",
+      en: "STEP 11 · EXPORT",
+      km: "ជំហាន 11 · នាំចេញ",
+    },
+  },
+  eudr: {
+    equipment: {
+      vi: "Cổng QR EUDR · Bản đồ GIS 434 lô · Hồ sơ DDS",
+      en: "EUDR QR Portal · 434-Plot GIS Map · DDS File",
+      km: "QR EUDR · ផែនទី GIS 434 ឡូត៍ · DDS",
+    },
+    spec: {
+      vi: "Lô E1 (5.14PH.01.09.010) · 17,80 ha · Vilas 1472",
+      en: "Plot E1 (5.14PH.01.09.010) · 17.80 ha · Vilas 1472",
+      km: "ឡូត៍ E1 (5.14PH.01.09.010) · 17,80 ha · Vilas 1472",
+    },
+    zoneTag: {
+      vi: "BƯỚC 12 · TRUY XUẤT EUDR",
+      en: "STEP 12 · EUDR TRACE",
+      km: "ជំហាន 12 · តាមដាន EUDR",
+    },
+  },
+  whisp: {
+    equipment: {
+      vi: "Cổng tải .geojson · Hệ thống Whisp · Bản đồ Kampong Thom",
+      en: ".geojson Portal · Whisp System · Kampong Thom Map",
+      km: "ច្រក .geojson · ប្រព័ន្ធ Whisp · ផែនទី Kampong Thom",
+    },
+    spec: {
+      vi: "434/434 lô hợp lệ · 0 lỗi hình học · 0 mất rừng · Đạt EUDR 100%",
+      en: "434/434 valid plots · 0 geometry errors · 0 deforestation · EUDR 100%",
+      km: "434/434 ឡូត៍ត្រឹមត្រូវ · 0 កំហុស · 0 កាប់ព្រៃ · EUDR 100%",
+    },
+    zoneTag: {
+      vi: "BƯỚC 13 · KIỂM TRA WHISP",
+      en: "STEP 13 · WHISP CHECK",
+      km: "ជំហាន 13 · ពិនិត្យ WHISP",
+    },
+  },
+}
+
+export type LatexAnimScene = ProductionAnimScene & ProductionStepMeta
+
+export const LATEX_ANIM_SCENES: LatexAnimScene[] = [
+  {
+    id: "lx-dispatch",
+    step: "01",
+    durationMs: 6500,
+    title: {
+      vi: "Điều xe bồn NMCB",
+      en: "Tanker Dispatch",
+      km: "បញ្ជូនឡានស៊ីទែន",
+    },
+    caption: {
+      vi: "Điều phối xe bồn từ nhà máy đến điểm giao nhận mủ nước theo lịch khai thác ngày.",
+      en: "Dispatch tanker trucks from the factory to assigned field-latex pickup stations.",
+      km: "បញ្ជូនឡានស៊ីទែនពីរោងចក្រទៅចំណុចទទួលទឹកកៅស៊ូ។",
+    },
+    equipment: {
+      vi: "Hệ thống điều xe ERP · Xe bồn 15B",
+      en: "ERP Dispatch · Tanker 15B",
+      km: "ប្រព័ន្ធបញ្ជូន ERP · ឡានស៊ីទែន 15B",
+    },
+    spec: {
+      vi: "Đội 4 · Điểm E4 · Cấp NH3 ổn định mủ",
+      en: "Team 4 · Point E4 · NH3 stabilization",
+      km: "ក្រុម 4 · ចំណុច E4 · NH3",
+    },
+    zoneTag: {
+      vi: "BƯỚC 01 · ĐIỀU XE BỒN",
+      en: "STEP 01 · TANKER DISPATCH",
+      km: "ជំហាន 01 · បញ្ជូន",
+    },
+  },
+  {
+    id: "lx-intake",
+    step: "02",
+    durationMs: 6800,
+    title: {
+      vi: "Tiếp nhận, Cân & Kiểm DRC",
+      en: "Intake, Weigh & DRC Check",
+      km: "ទទួល ថ្លឹង & ពិនិត្យ DRC",
+    },
+    caption: {
+      vi: "Xe bồn qua trạm cân điện tử 80T, xả mủ qua lưới lọc inox và kiểm tra hàm lượng DRC / NH3.",
+      en: "Tanker crosses the 80T weighbridge, discharges through stainless mesh filters for DRC/NH3 testing.",
+      km: "ឡានឆ្លងជញ្ជីង 80T ច្រោះតាមសំណាញ់អ៊ីណុក ពិនិត្យ DRC/NH3។",
+    },
+    equipment: {
+      vi: "Trạm cân 80T · Lưới lọc inox · Thiết bị DRC",
+      en: "80T Weighbridge · Mesh Filter · DRC Lab",
+      km: "ជញ្ជីង 80T · តម្រង · ពិសោធន៍ DRC",
+    },
+    spec: {
+      vi: "Quy đổi NH3 chuẩn 10% · Loại sạch tạp chất thô",
+      en: "NH3 normalized to 10% · Coarse debris removed",
+      km: "NH3 ស្តង់ដារ 10% · ដកកខ្វក់គ្រើម",
+    },
+    zoneTag: {
+      vi: "BƯỚC 02 · TIẾP NHẬN & DRC",
+      en: "STEP 02 · INTAKE & DRC",
+      km: "ជំហាន 02 · ទទួល & DRC",
+    },
+  },
+  {
+    id: "lx-blend",
+    step: "03",
+    durationMs: 7000,
+    title: {
+      vi: "Hồ hỗn hợp H03 & Hóa chất",
+      en: "Blending Tank H03 & Dosing",
+      km: "អាងលាយ H03 & គីមី",
+    },
+    caption: {
+      vi: "Đồng nhất mủ nước tại hồ hỗn hợp H03 và định lượng hóa chất theo đúng chủng loại (Meta 10%, HAS, LP152).",
+      en: "Homogenize field latex in tank H03 and dose chemicals by grade (Meta 10%, HAS, LP152).",
+      km: "លាយទឹកកៅស៊ូក្នុងអាង H03 និងដាក់គីមី (Meta 10%, HAS, LP152)។",
+    },
+    equipment: {
+      vi: "Hồ hỗn hợp H03 · Cánh khuấy · Bơm định lượng",
+      en: "Mixing Tank H03 · Agitator · Dosing Pumps",
+      km: "អាងលាយ H03 · ម៉ាស៊ីនកូរ · ម៉ាស៊ីនបូមគីមី",
+    },
+    spec: {
+      vi: "Meta 10% (sáng màu) · HAS & LP152 (CV50/CV60)",
+      en: "Meta 10% (color) · HAS & LP152 (CV50/CV60)",
+      km: "Meta 10% · HAS & LP152 (CV50/CV60)",
+    },
+    zoneTag: {
+      vi: "BƯỚC 03 · HỒ HỖN HỢP H03",
+      en: "STEP 03 · BLEND H03",
+      km: "ជំហាន 03 · អាង H03",
+    },
+  },
+  {
+    id: "lx-coagulate",
+    step: "04",
+    durationMs: 7000,
+    title: {
+      vi: "Mương đánh đông Acid Formic",
+      en: "Formic Acid Coagulation",
+      km: "ប្រឡាយកក Acid Formic",
+    },
+    caption: {
+      vi: "Chuyển mủ từ H03 vào mương inox ngăn vách, châm Acid Formic định mức tạo khối đông trắng đồng nhất.",
+      en: "Transfer latex into partitioned stainless troughs with formic acid to form uniform white coagulum.",
+      km: "បង្ហូរចូលប្រឡាយអ៊ីណុក ដាក់ Acid Formic បង្កើតដុំកៅស៊ូស។",
+    },
+    equipment: {
+      vi: "Mương đánh đông inox · Vách ngăn · Hệ thống Acid",
+      en: "Stainless Troughs · Partitions · Acid System",
+      km: "ប្រឡាយអ៊ីណុក · ជញ្ជាំងខ័ណ្ឌ · ប្រព័ន្ធ Acid",
+    },
+    spec: {
+      vi: "Acid Formic định mức · Tách serum sạch",
+      en: "Metered formic acid · Clean serum separation",
+      km: "Acid Formic តាមកម្រិត · បំបែកទឹកស",
+    },
+    zoneTag: {
+      vi: "BƯỚC 04 · ĐÁNH ĐÔNG",
+      en: "STEP 04 · COAGULATION",
+      km: "ជំហាន 04 · កក",
+    },
+  },
+  {
+    id: "lx-crepe",
+    step: "05",
+    durationMs: 6800,
+    title: {
+      vi: "Cán kéo liên hoàn MC-1 → MC-3",
+      en: "Creping Mills MC-1 to MC-3",
+      km: "កិនសន្លឹក MC-1 → MC-3",
+    },
+    caption: {
+      vi: "Khối đông đi qua tổ hợp máy cán kéo MC-1, MC-2, MC-3 để ép tách nước và kiểm soát độ dày chuẩn.",
+      en: "Coagulum passes through creping mills MC-1 to MC-3 for dewatering and precision sheet thickness.",
+      km: "ដុំកៅស៊ូឆ្លងកាត់ MC-1, MC-2, MC-3 ដើម្បីច្របាច់ទឹក និងវាស់កម្រាស់។",
+    },
+    equipment: {
+      vi: "Máy cán kéo MC-1 · MC-2 · MC-3 · Thước đo dày",
+      en: "Creping Mills MC-1 · MC-2 · MC-3 · Gauge",
+      km: "ម៉ាស៊ីនកិន MC-1 · MC-2 · MC-3",
+    },
+    spec: {
+      vi: "Bề dày sau MC-3 đạt chuẩn 7,5 – 10,5 mm",
+      en: "Sheet thickness after MC-3: 7.5 – 10.5 mm",
+      km: "កម្រាស់ក្រោយ MC-3: 7,5 – 10,5 mm",
+    },
+    zoneTag: {
+      vi: "BƯỚC 05 · CÁN KÉO",
+      en: "STEP 05 · CREPING",
+      km: "ជំហាន 05 · កិនសន្លឹក",
+    },
+  },
+  {
+    id: "lx-crumb",
+    step: "06",
+    durationMs: 6800,
+    title: {
+      vi: "Băm cốm trắng & Để ráo",
+      en: "White Crumb & Draining",
+      km: "កិនគ្រាប់ស & សម្រក់ទឹក",
+    },
+    caption: {
+      vi: "Tờ mủ trắng qua máy băm cốm, bơm lên sàn rung rửa sạch và để ráo nước trong thùng sấy inox.",
+      en: "White crepe enters the crumbler, pumps to the vibrating screen, and drains in stainless drying boxes.",
+      km: "សន្លឹកសឆ្លងកិនគ្រាប់ បូមឡើងក្រឡាញ័រ និងសម្រក់ទឹកក្នុងធុងអ៊ីណុក។",
+    },
+    equipment: {
+      vi: "Máy băm cốm · Bơm cốm · Sàn rung · Thùng sấy inox",
+      en: "Crumbler · Pump · Vibrating Screen · Stainless Box",
+      km: "កិនគ្រាប់ · បូម · ក្រឡាញ័រ · ធុងអ៊ីណុក",
+    },
+    spec: {
+      vi: "Để ráo tối đa ≤ 60 phút trước khi đẩy vào lò sấy",
+      en: "Drain time ≤ 60 min before entering tunnel dryer",
+      km: "សម្រក់ទឹក ≤ 60 នាទី មុនចូលឡ",
+    },
+    zoneTag: {
+      vi: "BƯỚC 06 · BĂM CỐM & RÁO",
+      en: "STEP 06 · CRUMB & DRAIN",
+      km: "ជំហាន 06 · កិនគ្រាប់",
+    },
+  },
+  {
+    id: "lx-drying",
+    step: "07",
+    durationMs: 7200,
+    title: {
+      vi: "Lò sấy 18 thùng & Ép 150T",
+      en: "18-Box Dryer & 150T Press",
+      km: "ឡ 18 ធុង & ចុច 150T",
+    },
+    caption: {
+      vi: "Sấy kiểm soát màu trong lò 18 thùng, làm nguội trên bàn xoay rulo, cân chính xác và ép bành 150 tấn.",
+      en: "Color-controlled drying in the 18-box oven, rotary cooling, precision weighing, and 150T baling.",
+      km: "សម្ងួតក្នុងឡ 18 ធុង ត្រជាក់លើតុបង្វិល ថ្លឹង និងចុច 150T។",
+    },
+    equipment: {
+      vi: "Lò sấy 18 thùng · Bàn xoay inox · Máy ép 150T",
+      en: "18-Box Dryer · Cooling Table · 150T Press",
+      km: "ឡ 18 ធុង · តុត្រជាក់ · ចុច 150T",
+    },
+    spec: {
+      vi: "Bành 35/33,33 kg (±20 g) · 20 kg (±10 g) · ≤ 45°C",
+      en: "35/33.33 kg (±20 g) · 20 kg (±10 g) · ≤ 45°C",
+      km: "35/33,33 kg (±20 g) · 20 kg (±10 g) · ≤ 45°C",
+    },
+    zoneTag: {
+      vi: "BƯỚC 07 · LÒ SẤY & ÉP",
+      en: "STEP 07 · DRY & PRESS",
+      km: "ជំហាន 07 · សម្ងួត & ចុច",
+    },
+  },
+  {
+    id: "lx-qc",
+    step: "08",
+    durationMs: 6800,
+    title: {
+      vi: "Dò KL, Kiểm màu & Bọc PE",
+      en: "Detect, Color QC & PE Wrap",
+      km: "រកលោហៈ ពិនិត្យពណ៌ & PE",
+    },
+    caption: {
+      vi: "Kiểm tra dò kim loại 100%, cắt kiểm tra 10%, lấy mẫu đo màu Lovibond / Po-Mo rồi bọc PE đúng quy cách.",
+      en: "100% metal detection, 10% cut check, Lovibond color / Po-Mo sampling, and specification PE wrap.",
+      km: "រកលោហៈ 100% កាត់ 10% ពិនិត្យពណ៌ Lovibond / Po-Mo និងរុំ PE។",
+    },
+    equipment: {
+      vi: "Máy dò KL 100% · KCS Lovibond · Bọc màng PE",
+      en: "100% Metal Detector · Lovibond QC · PE Wrapper",
+      km: "រកលោហៈ 100% · Lovibond · រុំ PE",
+    },
+    spec: {
+      vi: "Đạt chuẩn CSRL / CSR3L / CV50 / CV60 · Vilas 1472",
+      en: "Meets CSRL / CSR3L / CV50 / CV60 · Vilas 1472",
+      km: "ស្តង់ដារ CSRL / CSR3L / CV50 / CV60 · Vilas 1472",
+    },
+    zoneTag: {
+      vi: "BƯỚC 08 · KIỂM TRA & BỌC PE",
+      en: "STEP 08 · QC & WRAP",
+      km: "ជំហាន 08 · ពិនិត្យ & PE",
+    },
+  },
+  {
+    id: "lx-warehouse",
+    step: "09",
+    durationMs: 6500,
+    title: {
+      vi: "Dán QR & Xếp kho TP",
+      en: "QR Label & Warehouse",
+      km: "បិទ QR & ឃ្លាំង TP",
+    },
+    caption: {
+      vi: "Đóng kiện pallet 14/15/24 bành hoặc kiện tiêu chuẩn 36/60 bành, dán tem QR vòng đời và nhập kho thành phẩm.",
+      en: "Stack pallets per spec, apply lifecycle QR labels, and move finished goods into the warehouse.",
+      km: "រៀបប៉ាឡែត បិទស្លាក QR និងដឹកចូលឃ្លាំងផលិតផល។",
+    },
+    equipment: {
+      vi: "Trạm dán nhãn QR · Xe nâng · Kho thành phẩm",
+      en: "QR Label Station · Forklift · Warehouse",
+      km: "ស្ថានីយ QR · ឡានលើក · ឃ្លាំង TP",
+    },
+    spec: {
+      vi: "Lô mẫu CSR3L · 2045CS/26 · 36 bành × 35 kg",
+      en: "Sample CSR3L · 2045CS/26 · 36 × 35 kg bales",
+      km: "គំរូ CSR3L · 2045CS/26 · 36 × 35 kg",
+    },
+    zoneTag: {
+      vi: "BƯỚC 09 · KHO TP",
+      en: "STEP 09 · WAREHOUSE",
+      km: "ជំហាន 09 · ឃ្លាំង TP",
+    },
+  },
+  {
+    id: "lx-eudr",
+    step: "10",
+    durationMs: 7800,
+    title: {
+      vi: "Xuất hàng & Truy xuất EUDR",
+      en: "Export & EUDR Traceability",
+      km: "នាំចេញ & តាមដាន EUDR",
+    },
+    caption: {
+      vi: "Mỗi kiện CSR3L / CV50 / CV60 mang mã QR truy xuất ngược về lô vườn mủ nước và chứng nhận phòng Lab.",
+      en: "Each CSR3L / CV50 / CV60 pallet carries an EUDR QR linking back to the latex plot and lab dossier.",
+      km: "ប៉ាឡែតនីមួយៗមាន QR តាមដានដល់ឡូត៍ទឹកកៅស៊ូ និងវិញ្ញាបនបត្រ Lab។",
+    },
+    equipment: {
+      vi: "Cổng QR EUDR · Bản đồ GIS · Container xuất khẩu",
+      en: "EUDR QR Portal · GIS Map · Export Container",
+      km: "QR EUDR · ផែនទី GIS · កុងតឺន័រ",
+    },
+    spec: {
+      vi: "Đội 4 · Điểm E4 · Lô 08B · 19,2 ha · Vilas 1472",
+      en: "Team 4 · Point E4 · Plot 08B · 19.2 ha · Vilas 1472",
+      km: "ក្រុម 4 · E4 · ឡូត៍ 08B · 19,2 ha · Vilas 1472",
+    },
+    zoneTag: {
+      vi: "BƯỚC 10 · XUẤT & EUDR",
+      en: "STEP 10 · EXPORT & EUDR",
+      km: "ជំហាន 10 · នាំចេញ & EUDR",
+    },
+  },
+]

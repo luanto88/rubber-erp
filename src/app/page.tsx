@@ -377,8 +377,11 @@ export default function LandingPage() {
 
       {/* ── HERO ── */}
       <section className="pt-20 px-4 md:px-6">
-        <div className="max-w-7xl mx-auto space-y-4">
-          {/* Banner 1: Ảnh nhà máy toàn chiều rộng */}
+        <div className="max-w-7xl mx-auto space-y-5">
+          {/* Khu vực trải nghiệm quy trình sản xuất: Modern Industrial Digital Twin (đặt ngay đầu trang chủ) */}
+          <ProductionFlowAnimation lang={lang} onLangChange={handleLangChange} />
+
+          {/* Banner ảnh nhà máy toàn chiều rộng */}
           <div
             onClick={() => openLightboxById("factory")}
             className="relative h-[300px] sm:h-[380px] lg:h-[450px] w-full rounded-3xl overflow-hidden group cursor-zoom-in shadow-md"
@@ -399,37 +402,6 @@ export default function LandingPage() {
                 <p className="text-white/85 text-sm sm:text-base md:text-lg max-w-2xl">{s.hero.subtitle[lang]}</p>
               </div>
             </div>
-          </div>
-
-          {/* Banner 2: Khung ngang màu vàng mở rộng toàn chiều rộng — không icon nhà máy, chỉ giữ text + quy trình 9 tab */}
-          <div
-            className="relative w-full rounded-3xl overflow-hidden flex flex-col gap-4 p-4 sm:p-6 lg:p-7 shadow-md"
-            style={{ backgroundColor: "#fbbf24" }}
-          >
-            <div className="sr flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <h2 className="text-xl sm:text-2xl lg:text-3xl font-black text-slate-900 leading-tight">
-                  {s.hero.ctaTitle[lang]}
-                </h2>
-                <p className="mt-1 text-xs sm:text-sm font-semibold text-slate-900/75">
-                  {s.hero.ctaDesc[lang]}
-                </p>
-              </div>
-
-              <Link
-                href="/login"
-                className="group inline-flex shrink-0 items-center justify-center gap-3 self-start sm:self-auto rounded-2xl bg-slate-900 px-5 py-3 text-white shadow-md transition-all hover:bg-slate-800 hover:-translate-y-0.5 active:scale-[0.99]"
-              >
-                <span className="text-sm font-extrabold whitespace-nowrap">{s.hero.ctaButton[lang]}</span>
-                <span className="w-8 h-8 bg-amber-400 text-slate-900 rounded-full flex items-center justify-center shrink-0 group-hover:translate-x-0.5 transition-transform duration-200">
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M17 8l4 4m0 0l-4 4m4-4H3" />
-                  </svg>
-                </span>
-              </Link>
-            </div>
-
-            <ProductionFlowAnimation lang={lang} />
           </div>
         </div>
       </section>
