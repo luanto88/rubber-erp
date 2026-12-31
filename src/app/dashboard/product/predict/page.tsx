@@ -29,6 +29,7 @@ import { ResponsiveTableWrapper } from "@/app/dashboard/_components/responsive-t
 import { FilterMultiSelect } from "@/app/dashboard/_components/filter-multi-select";
 import {
   banhToKg,
+  buildMaLo,
   effectiveBaleKg,
   getLoaiBanhConfig,
   getLoaiBanhOptions,
@@ -217,6 +218,14 @@ function currentYear2() {
   return new Date().getFullYear().toString().slice(-2);
 }
 
+function lotYearOptions(): Array<{ value: string; label: string }> {
+  const y = new Date().getFullYear();
+  return [y - 1, y, y + 1].map((full) => {
+    const yy = String(full).slice(-2);
+    return { value: yy, label: `${full} (/${yy})` };
+  });
+}
+
 // Mục tiêu mặc định nhắm 100-105% (nghiệp vụ chốt) — dùng 102% làm điểm giữa. Chỉ áp dụng khi
 // chọn đúng 1 ngăn (xem canCreate/preview effect); chọn nhiều ngăn vẫn auto-max 110%/ngăn như cũ.
 const TARGET_FILL_RATIO = 1.02;
@@ -243,6 +252,9 @@ export default function ProductPredictPage() {
   const [tham, setTham] = useState<string>(() => defaultTham(DEFAULT_PACKAGING));
   // null = CHƯA chọn hậu tố (bắt buộc chọn rõ ràng); "" = đã chọn "Trống (không hậu tố)".
   const [suffix, setSuffix] = useState<string | null>(null);
+  const yearOptions = useMemo(() => lotYearOptions(), []);
+  const [lotYear, setLotYear] = useState<string>(() => currentYear2());
+  const isCustomYear = lotYear !== currentYear2();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [suffixOptions, setSuffixOptions] = useState<SuffixOption[]>([]);
   const [requestedLotCount, setRequestedLotCount] = useState<number | "">("");
@@ -709,8 +721,7 @@ export default function ProductPredictPage() {
       return;
     }
     let alive = true;
-    const year = currentYear2();
-    void withFreshTok((token) => findSeriesCarryState(token, factoryId, loaiCsr, loaiBanh, suffix, year))
+    void withFreshTok((token) => findSeriesCarryState(token, factoryId, loaiCsr, loaiBanh, suffix, lotYear))
       .then((state) => {
         if (!alive) return;
         setPendingCarry(state.pending);
@@ -724,26 +735,26 @@ export default function ProductPredictPage() {
     return () => {
       alive = false;
     };
-  }, [factoryId, loaiCsr, loaiBanh, suffix, carryRefreshTick]);
+  }, [factoryId, loaiCsr, loaiBanh, suffix, lotYear, carryRefreshTick]);
 
-  // Reset "Số lô bắt đầu" mỗi khi đổi series (CSR/bành/hậu tố) — tránh giữ số cũ không còn hợp lệ
+  // Reset "Số lô bắt đầu" mỗi khi đổi series (CSR/bành/hậu tố/năm) — tránh giữ số cũ không còn hợp lệ
   const overrideStartNumTouchedRef = useRef(false);
   useEffect(() => {
     overrideStartNumTouchedRef.current = false;
     setOverrideStartNum("");
     setOverrideStartNumSuggested(null);
     setOverrideStartNumError(null);
-  }, [loaiCsr, loaiBanh, suffix]);
+  }, [loaiCsr, loaiBanh, suffix, lotYear]);
 
   // Gợi ý số lô kế tiếp khi ở chế độ "bắt đầu lô mới" (carryResolution === "skip") — chỉ tự
-  // điền vào ô khi người dùng CHƯA tự gõ tay (overrideStartNumTouchedRef), có phân lập theo suffix.
+  // điền vào ô khi người dùng CHƯA tự gõ tay (overrideStartNumTouchedRef), có phân lập theo suffix + năm.
   useEffect(() => {
     if (!factoryId || !loaiCsr || !loaiBanh || suffix === null || carryResolution !== "skip") {
       setOverrideStartNumSuggested(null);
       return;
     }
     let alive = true;
-    void tok().then((token) => suggestNextLotNum(token, factoryId, loaiCsr, loaiBanh, suffix, currentYear2())).then((num) => {
+    void tok().then((token) => suggestNextLotNum(token, factoryId, loaiCsr, loaiBanh, suffix, lotYear)).then((num) => {
       if (!alive) return;
       setOverrideStartNumSuggested(num);
       if (!overrideStartNumTouchedRef.current) setOverrideStartNum(String(num));
@@ -751,7 +762,7 @@ export default function ProductPredictPage() {
     return () => {
       alive = false;
     };
-  }, [factoryId, loaiCsr, loaiBanh, suffix, carryResolution]);
+  }, [factoryId, loaiCsr, loaiBanh, suffix, lotYear, carryResolution]);
 
   // Kiểm tra trùng mã lô khi người dùng gõ tay "Số lô bắt đầu" — debounce 400ms, chặn Tạo dự
   // đoán nếu trùng.
@@ -770,7 +781,7 @@ export default function ProductPredictPage() {
     let alive = true;
     setOverrideStartNumChecking(true);
     const timer = window.setTimeout(() => {
-      void withFreshTok((token) => checkLotNumTaken(token, factoryId, loaiCsr, suffix ?? "", currentYear2(), num))
+      void withFreshTok((token) => checkLotNumTaken(token, factoryId, loaiCsr, suffix ?? "", lotYear, num))
         .then((res) => {
           if (!alive) return;
           setOverrideStartNumError(res.taken ? `Mã lô ${res.maLo} (${loaiCsr}) đã tồn tại, vui lòng chọn số khác.` : null);
@@ -787,7 +798,7 @@ export default function ProductPredictPage() {
       window.clearTimeout(timer);
       setOverrideStartNumChecking(false);
     };
-  }, [factoryId, loaiCsr, loaiBanh, suffix, overrideStartNum, carryResolution]);
+  }, [factoryId, loaiCsr, loaiBanh, suffix, lotYear, overrideStartNum, carryResolution]);
 
   // "Hết dung lượng": Mủ nước cần tối thiểu 1 bành (effectiveBaleKg kg); Mủ tạp cần tối thiểu 1 kiện (kienWeightKg).
   const minUnitKg = preview ? (isLatexLine ? effectiveBaleKg(preview.loaiBanh) : preview.kienWeightKg) : 0;
@@ -871,7 +882,7 @@ export default function ProductPredictPage() {
         boc,
         tham,
         suffix: suffix ?? "",
-        year: currentYear2(),
+        year: lotYear,
         requestedLotCount: requestedLotCount === "" ? null : Number(requestedLotCount),
         carryResolution: pendingCarry ? carryResolution : null,
         continueLotId: pendingCarry && carryResolution === "continue" ? pendingCarry.id : null,
@@ -1446,7 +1457,7 @@ export default function ProductPredictPage() {
                         ))}
                       </select>
                     </div>
-                    <div className="sm:col-span-2">
+                    <div>
                       <label className="mb-1.5 block text-xs font-bold text-slate-600">Hậu tố mã lô *</label>
                       <select
                         value={suffix ?? SUFFIX_UNSET}
@@ -1475,6 +1486,25 @@ export default function ProductPredictPage() {
                       {suffixOptions.length === 0 && (
                         <p className="mt-1 text-xs text-slate-400">
                           Chưa có hậu tố nào trong danh mục — vào Cài đặt → Danh mục → Hậu tố lô để thêm.
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-bold text-slate-600">Năm lô *</label>
+                      <select
+                        value={lotYear}
+                        onChange={(e) => setLotYear(e.target.value)}
+                        className={`w-full min-h-[42px] rounded-xl border px-3 py-2 text-sm font-semibold outline-none focus:border-emerald-500 ${isCustomYear ? "border-amber-400 bg-amber-50/40 text-amber-800" : "border-slate-300"}`}
+                      >
+                        {yearOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      {isCustomYear && (
+                        <p className="mt-1 text-xs font-semibold text-amber-700">
+                          Đang dự đoán cho năm 20{lotYear} (khác năm hiện tại)
                         </p>
                       )}
                     </div>
@@ -1552,17 +1582,24 @@ export default function ProductPredictPage() {
                             <span className="ml-1 font-normal text-slate-400">— gợi ý: {overrideStartNumSuggested}</span>
                           )}
                         </label>
-                        <input
-                          type="number"
-                          min={1}
-                          value={overrideStartNum}
-                          onChange={(e) => {
-                            overrideStartNumTouchedRef.current = true;
-                            setOverrideStartNum(e.target.value);
-                          }}
-                          placeholder={overrideStartNumSuggested != null ? String(overrideStartNumSuggested) : ""}
-                          className={`w-40 min-h-[38px] rounded-lg border px-3 py-1.5 text-sm outline-none focus:border-emerald-500 ${overrideStartNumError ? "border-red-400" : "border-slate-300"}`}
-                        />
+                        <div className="flex flex-wrap items-center gap-3">
+                          <input
+                            type="number"
+                            min={1}
+                            value={overrideStartNum}
+                            onChange={(e) => {
+                              overrideStartNumTouchedRef.current = true;
+                              setOverrideStartNum(e.target.value);
+                            }}
+                            placeholder={overrideStartNumSuggested != null ? String(overrideStartNumSuggested) : ""}
+                            className={`w-40 min-h-[38px] rounded-lg border px-3 py-1.5 text-sm outline-none focus:border-emerald-500 ${overrideStartNumError ? "border-red-400" : "border-slate-300"}`}
+                          />
+                          {suffix !== null && (
+                            <span className="font-mono text-sm font-bold text-slate-700">
+                              → {buildMaLo(Number(overrideStartNum) || overrideStartNumSuggested || 1, suffix, lotYear)}
+                            </span>
+                          )}
+                        </div>
                         {overrideStartNumChecking && (
                           <div className="mt-1 text-xs text-slate-400">Đang kiểm tra trùng mã lô...</div>
                         )}
@@ -2187,6 +2224,7 @@ export default function ProductPredictPage() {
                       </td>
                       <td className="text-xs">
                         {batch.loai_csr} · {batch.loai_banh} kg
+                        {batch.year ? <span className="font-mono font-bold text-slate-600"> · /{batch.year}</span> : null}
                         {batch.boc ? <div className="text-slate-500">{batch.boc}</div> : null}
                       </td>
                       <td className="text-right">{batch.suggested_lot_count}</td>
@@ -2251,6 +2289,7 @@ export default function ProductPredictPage() {
                 ["Loại bọc", boc],
                 ["Thảm", tham],
                 ["Hậu tố mã lô", suffix ? `${suffix}${suffixOptions.find((s) => s.code === suffix)?.name ? ` - ${suffixOptions.find((s) => s.code === suffix)?.name}` : ""}` : "Trống (không hậu tố)"],
+                ["Năm lô", `20${lotYear} (/${lotYear})`],
                 [
                   "Số lô",
                   requestedLotCount === ""
@@ -2274,11 +2313,11 @@ export default function ProductPredictPage() {
                         "Lô dở dang",
                         carryResolution === "continue"
                           ? `Tiếp tục ${pendingCarry.ma_lo}`
-                          : `Bỏ qua, bắt đầu lô mới${overrideStartNum ? ` từ số ${overrideStartNum}` : ""}`,
+                          : `Bỏ qua, bắt đầu lô mới${overrideStartNum ? ` từ ${buildMaLo(Number(overrideStartNum), suffix ?? "", lotYear)}` : ""}`,
                       ],
                     ]
                   : overrideStartNum
-                    ? [["Số lô bắt đầu", overrideStartNum]]
+                    ? [["Số lô bắt đầu", buildMaLo(Number(overrideStartNum), suffix ?? "", lotYear)]]
                     : []),
                 ...(singleNgan && liveCalc
                   ? [[`Tỷ lệ ${isLatexLine ? "hồ" : "ngăn"} sau khi tạo`, `~${liveCalc.livePct.toFixed(1)}%`]]

@@ -9,6 +9,12 @@ import {
 import { PageBackgroundMotif } from "@/app/dashboard/_components/page-background-motif"
 import { supabase } from "@/lib/supabase"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
+import {
+  extractLotYearPart,
+  findMatchingFactoryLot,
+  matchesLotCodeStrict,
+  stripYearCanonical,
+} from "@/lib/quality-lot-match"
 import type { SessionUser } from "@/lib/auth"
 import { addDaysISO, formatDateDisplay } from "@/lib/date-utils"
 
@@ -263,18 +269,14 @@ export function QualityConverterView({
     return () => { active = false }
   }, [factoryId, propFactoryLots?.length, propExistingQcRows])
 
-  // Map tra cứu lô trong kho nhanh
-  const { lotByExact, lotByBase } = useMemo(() => {
-    const byExact = new Map<string, FactoryLot>()
-    const byBase = new Map<string, FactoryLot>()
-    factoryLots.forEach((lot) => {
-      const exactKey = normalizeLotCode(lot.ma_lo)
-      const baseKey = stripYear(lot.ma_lo)
-      if (!byExact.has(exactKey)) byExact.set(exactKey, lot)
-      if (!byBase.has(baseKey)) byBase.set(baseKey, lot)
+  // Tập lot_id đã có phiếu kiểm nghiệm để ưu tiên khớp đúng lô chưa kiểm nghiệm khi PDF không ghi /yy
+  const testedLotIds = useMemo(() => {
+    const s = new Set<string>()
+    existingQcRows.forEach((qc) => {
+      if (qc.lot_id) s.add(qc.lot_id)
     })
-    return { lotByExact: byExact, lotByBase: byBase }
-  }, [factoryLots, normalizeLotCode, stripYear])
+    return s
+  }, [existingQcRows])
 
   // Đánh giá 4 tiêu chí cho từng lô từ PDF
   const evaluations = useMemo<MatchEvaluation[]>(() => {
@@ -289,11 +291,19 @@ export function QualityConverterView({
 
     const seenLotIds = new Set<string>()
     return parseResult.lots.map((lot) => {
-      const exactKey = normalizeLotCode(lot.lo_nm_full)
-      const baseKey = stripYear(lot.lo_nm)
+      const hasExplicitYearInPdf = lot.lo_nm.includes("/")
       const matched = lot.lo_nm_missing
         ? null
-        : lotByExact.get(exactKey) || lotByBase.get(baseKey) || null
+        : findMatchingFactoryLot(
+            hasExplicitYearInPdf ? lot.lo_nm : stripYearCanonical(lot.lo_nm),
+            factoryLots,
+            {
+              loaiCsr: lot.loai_csr,
+              ngaySx: ngaySX_Iso,
+              testedLotIds,
+              preferYear: extractLotYearPart(lot.lo_nm_full),
+            },
+          )
 
       let status: MatchEvaluation["status"] = "match_ready"
       let message = "Khớp 4 tiêu chí — Sẵn sàng nhập"
@@ -312,7 +322,7 @@ export function QualityConverterView({
         const lotLoaiCsrNormalized = matched.loai_csr.replace(/^SVR/, "CSR")
         const pdfLoaiCsrNormalized = lot.loai_csr.replace(/^SVR/, "CSR")
         const alreadyQc = existingQcRows.find(
-          (qc) => qc.lot_id === matched.id || normalizeLotCode(qc.ma_lo) === exactKey
+          (qc) => qc.lot_id === matched.id || (!qc.lot_id && matchesLotCodeStrict(matched.ma_lo, qc.ma_lo))
         )
         if (lotLoaiCsrNormalized !== pdfLoaiCsrNormalized) {
           status = "wrong_csr"
@@ -363,10 +373,8 @@ export function QualityConverterView({
   }, [
     knOverride,
     parseResult,
-    lotByExact,
-    lotByBase,
-    normalizeLotCode,
-    stripYear,
+    factoryLots,
+    testedLotIds,
     getLotQcDate,
     existingQcRows,
     signingStatusByDate,

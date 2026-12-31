@@ -6,7 +6,7 @@
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { resolveTankSuffix, type SuffixWithCert } from "@/lib/lot-source";
-import { banhToKg, getLoaiBanhConfig, kienWeightKg as calcKienWeightKg } from "@/lib/product-lot-config";
+import { banhToKg, buildMaLo, compareLotYearNum, getLoaiBanhConfig, kienWeightKg as calcKienWeightKg } from "@/lib/product-lot-config";
 import { loadGradeConfigServer } from "@/lib/product-grade-server";
 import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import {
@@ -648,24 +648,34 @@ export async function checkLotNumTaken(
   num: number,
 ): Promise<{ taken: boolean; maLo: string }> {
   await viewer(token, factoryId);
-  const maLo = suffix ? `${num}${suffix}/${year}` : `${num}/${year}`;
+  const normSuffix = (suffix || "").trim();
+  const maLo = buildMaLo(num, normSuffix, year);
   const supabase = getSupabaseAdmin();
-  let lotsQuery = supabase.from("lots").select("id").eq("factory_id", factoryId).eq("ma_lo", maLo);
+  let lotsQuery = supabase
+    .from("lots")
+    .select("id,suffix,ma_lo")
+    .eq("factory_id", factoryId)
+    .eq("year", year)
+    .eq("num", num);
   let predQuery = supabase
     .from("lot_prediction_lots")
-    .select("id")
+    .select("id,suffix,ma_lo")
     .eq("factory_id", factoryId)
-    .eq("ma_lo", maLo)
+    .eq("year", year)
+    .eq("num", num)
     .neq("trang_thai", "Hủy");
   if (loaiCsr) {
     lotsQuery = lotsQuery.eq("loai_csr", loaiCsr);
     predQuery = predQuery.eq("loai_csr", loaiCsr);
   }
-  const [lotsRes, predictionRes] = await Promise.all([
-    lotsQuery.limit(1).maybeSingle(),
-    predQuery.limit(1).maybeSingle(),
-  ]);
-  return { taken: !!lotsRes.data || !!predictionRes.data, maLo };
+  const [lotsRes, predictionRes] = await Promise.all([lotsQuery, predQuery]);
+  const suffixKey = normSuffix.toLowerCase();
+  const matchRow = (r: { suffix: string | null; ma_lo: string | null }) =>
+    String(r.suffix || "").trim().toLowerCase() === suffixKey ||
+    String(r.ma_lo || "").trim().toLowerCase() === maLo.toLowerCase();
+  const takenInLots = (lotsRes.data || []).some(matchRow);
+  const takenInPred = (predictionRes.data || []).some(matchRow);
+  return { taken: takenInLots || takenInPred, maLo };
 }
 
 // Lưu URL PDF nhãn vừa render (icon "mở lại PDF đã lưu"). In / in lại tem cần quyền quản lý (P9).
@@ -858,7 +868,7 @@ async function loadLotsTouchingBatches(factoryId: string, batchIds: string[]): P
     }
     for (const r of rows) byId.set(r.id, r);
   }
-  return [...byId.values()].sort((a, b) => a.num - b.num);
+  return [...byId.values()].sort((a, b) => compareLotYearNum(a, b));
 }
 
 // Lô thuộc 1 đợt: do đợt tạo HOẶC có kiện được đợt gán (đợt nối tiếp / đợt chuyển ngăn).
@@ -1735,7 +1745,7 @@ async function loadKienStates(factoryId: string, preds: PredFull[]): Promise<Tra
         kiens,
       };
     })
-    .sort((a, b) => a.num - b.num || a.ma_lo.localeCompare(b.ma_lo));
+    .sort((a, b) => compareLotYearNum(a, b));
 }
 
 async function loadActivePredRows(factoryId: string, nganId?: string): Promise<PredFull[]> {
