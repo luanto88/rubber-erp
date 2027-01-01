@@ -3689,8 +3689,16 @@ export default function ProductPage() {
     setEditModal(true);
   };
 
+  /** Các lô đang hiện ở dòng ngày `date`: nhóm theo ngày GIAO DỊCH, lô chưa có giao dịch thì theo ngày mở lô. */
+  const lotsOfDate = (date: string) =>
+    lots.filter((lot) =>
+      lot.lot_transactions?.length
+        ? lot.lot_transactions.some((tx) => (tx.ngay_nhap || lot.ngay_sx) === date)
+        : lot.ngay_sx === date,
+    );
+
   const openEditDate = (date: string) => {
-    const dateLots = lots
+    const dateLots = lotsOfDate(date)
       .filter((lot) => lot.ngay_sx === date)
       .sort((a, b) => (CA_ORDER_MAP[a.ca] || 0) - (CA_ORDER_MAP[b.ca] || 0));
     const firstLot = dateLots[0];
@@ -3802,13 +3810,10 @@ export default function ProductPage() {
     }
     const previousDate = editDateModal;
     const nextDate = dateEditHeader.ngay_sx;
-    const editableLots = lots.filter(
-      (lot) =>
-        lot.ngay_sx === editDateModal &&
-        normalizeLotStatus(lot.trang_thai) !== "Xuất hàng",
-    );
+    const dateLots = lotsOfDate(editDateModal);
+    const editableLots = dateLots.filter((lot) => normalizeLotStatus(lot.trang_thai) !== "Xuất hàng");
     if (editableLots.length === 0) {
-      setSaveError("Ngày này không còn lô nào sửa được (các lô đã Xuất hàng).");
+      setSaveError(dateLots.length ? "Mọi lô của ngày này đã Xuất hàng, không sửa được." : "Không tìm thấy lô nào của ngày này, vui lòng tải lại trang.");
       return;
     }
 
@@ -4472,6 +4477,7 @@ export default function ProductPage() {
               </label>
               <input
                 type="date"
+                max={getFactoryTodayISO()}
                 value={session.ngay_sx}
                 onChange={(e) => updateSession({ ngay_sx: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500"
@@ -6161,6 +6167,7 @@ export default function ProductPage() {
                         </label>
                         <input
                           type="date"
+                          max={getFactoryTodayISO()}
                           value={editForm.ngay_sx}
                           onChange={(e) => updateEditForm({ ngay_sx: e.target.value })}
                           className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-500 bg-white"
@@ -6576,6 +6583,7 @@ export default function ProductPage() {
                             </label>
                             <input
                               type="date"
+                              max={getFactoryTodayISO()}
                               value={dateEditHeader.ngay_sx}
                               onChange={(e) =>
                                 setDateEditHeader((prev) =>

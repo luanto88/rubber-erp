@@ -14,6 +14,7 @@ import {
 } from "@/app/dashboard/product/confirm/report-access";
 import { getBocsForLoaiCSR, getLoaiBanhConfig } from "@/lib/product-lot-config";
 import { loadGradeConfigServer } from "@/lib/product-grade-server";
+import { getFactoryTodayISO } from "@/lib/date-utils";
 import { isConfiguredOption } from "@/lib/product-packaging";
 import { loadPackagingConfigServer } from "@/lib/product-packaging-server";
 import { loadPalletComponentsServer } from "@/lib/pallet-components-server";
@@ -26,6 +27,13 @@ import {
   type KienBoc,
   type KienPallet,
 } from "@/lib/lot-kien-boc";
+
+/** Chọn nhầm tháng / năm ⇒ ngày ở tương lai: chặn ngay, không để lọt vào Thành phẩm. */
+function assertNotFutureDate(ngay: string): void {
+  if (ngay.slice(0, 10) > getFactoryTodayISO()) {
+    throw new Error(`Ngày sản xuất ${ngay.slice(0, 10).split("-").reverse().join("/")} ở tương lai — chọn lại ngày.`);
+  }
+}
 
 type SaveLotTransactionInput = {
   lot: {
@@ -155,6 +163,8 @@ export async function saveLotTransaction(input: SaveLotTransactionInput) {
     if (transaction.id) {
       throw new Error("Giao dịch đã gửi chỉ được sửa qua chức năng Sửa của admin.");
     }
+
+    assertNotFutureDate(transaction.ngay_nhap);
 
     const actorUserId = await assertProductAccess(
       input.accessToken,
@@ -466,6 +476,7 @@ export async function adminUpdateLotTransaction(
   try {
     if (!input.lyDo?.trim()) throw new Error("Vui lòng nhập lý do sửa.");
     if (!input.nganId) throw new Error("Chưa chọn ngăn nguồn.");
+    assertNotFutureDate(input.ngayNhap);
     const actorUserId = await assertProductAdmin(
       input.accessToken,
       input.factoryId,
@@ -547,6 +558,8 @@ export async function saveDateHeaderEdits(input: SaveDateHeaderEditsInput): Prom
   try {
     if (!input.lyDo?.trim()) throw new Error("Vui lòng nhập lý do sửa.");
     if (!input.patch.ngay_sx) throw new Error("Thiếu ngày sản xuất.");
+    assertNotFutureDate(input.patch.ngay_sx);
+    const newDate = input.patch.ngay_sx;
     const actorUserId = await assertProductAdmin(
       input.accessToken,
       input.factoryId,
@@ -573,37 +586,48 @@ export async function saveDateHeaderEdits(input: SaveDateHeaderEditsInput): Prom
         skipped.push({ maLo: lot.ma_lo, reason: "đã Xuất hàng" });
         continue;
       }
-      if (lot.ngay_sx !== input.oldDate) {
-        skipped.push({ maLo: lot.ma_lo, reason: "ngày sản xuất đã thay đổi, vui lòng tải lại" });
+      // Lô mở ngày khác, chỉ có giao dịch ở ngày này: CHỈ đổi ngày giao dịch. Ghi chú (Mã nguồn gốc), ảnh, chỉ thị là của ngày mở lô.
+      const openedHere = lot.ngay_sx === input.oldDate;
+      if (!openedHere && newDate === input.oldDate) {
+        skipped.push({ maLo: lot.ma_lo, reason: "lô mở ngày khác, chỉ đổi được ngày ở đây" });
         continue;
       }
 
       // Chỉ thị là thông tin của đúng các giao dịch ngày này — sync_lot_master_snapshot lấy chỉ thị
       // mới nhất từ giao dịch, nên phải ghi xuống giao dịch thì lots.chi_thi mới không bị ghi đè lại.
-      const txPatch: Record<string, unknown> = { ngay_nhap: input.patch.ngay_sx };
-      if ((input.patch.chi_thi || null) !== (lot.chi_thi || null)) txPatch.chi_thi = input.patch.chi_thi || null;
-      const { error: txError } = await supabase
+      const txPatch: Record<string, unknown> = { ngay_nhap: newDate };
+      if (openedHere && (input.patch.chi_thi || null) !== (lot.chi_thi || null)) txPatch.chi_thi = input.patch.chi_thi || null;
+      const { data: movedTx, error: txError } = await supabase
         .from("lot_transactions")
         .update(txPatch)
         .eq("lot_id", lot.id)
-        .eq("ngay_nhap", input.oldDate);
+        .eq("ngay_nhap", input.oldDate)
+        .select("id");
       if (txError) {
         skipped.push({ maLo: lot.ma_lo, reason: txError.message });
         continue;
       }
+      if (!openedHere && !movedTx?.length) {
+        skipped.push({ maLo: lot.ma_lo, reason: "dữ liệu đã thay đổi, vui lòng tải lại" });
+        continue;
+      }
 
-      const { error: lotError } = await supabase
-        .from("lots")
-        .update({
-          ngay_sx: input.patch.ngay_sx,
-          chi_thi: input.patch.chi_thi || null,
-          ghi_chu: input.patch.ghi_chu || null,
-          image_url_1: input.patch.image_url_1 || null,
-          image_url_2: input.patch.image_url_2 || null,
-          image_code_1: input.patch.image_code_1 || null,
-          image_code_2: input.patch.image_code_2 || null,
-        })
-        .eq("id", lot.id);
+      const lotPatch = openedHere
+        ? {
+            ngay_sx: newDate,
+            chi_thi: input.patch.chi_thi || null,
+            ghi_chu: input.patch.ghi_chu || null,
+            image_url_1: input.patch.image_url_1 || null,
+            image_url_2: input.patch.image_url_2 || null,
+            image_code_1: input.patch.image_code_1 || null,
+            image_code_2: input.patch.image_code_2 || null,
+          }
+        : !lot.ngay_sx || newDate < lot.ngay_sx
+          ? { ngay_sx: newDate }
+          : null;
+      const { error: lotError } = lotPatch
+        ? await supabase.from("lots").update(lotPatch).eq("id", lot.id)
+        : { error: null };
       if (lotError) {
         skipped.push({ maLo: lot.ma_lo, reason: lotError.message });
         continue;
@@ -621,8 +645,10 @@ export async function saveDateHeaderEdits(input: SaveDateHeaderEditsInput): Prom
         loai: "sua_theo_ngay",
         actor_id: actorUserId,
         ly_do: input.lyDo.trim(),
-        truoc: { ngay_sx: lot.ngay_sx, chi_thi: lot.chi_thi, ghi_chu: lot.ghi_chu },
-        sau: { ngay_sx: input.patch.ngay_sx, chi_thi: input.patch.chi_thi, ghi_chu: input.patch.ghi_chu },
+        truoc: openedHere ? { ngay_sx: lot.ngay_sx, chi_thi: lot.chi_thi, ghi_chu: lot.ghi_chu } : { ngay_sx: lot.ngay_sx, ngay_nhap: input.oldDate },
+        sau: openedHere
+          ? { ngay_sx: newDate, chi_thi: input.patch.chi_thi, ghi_chu: input.patch.ghi_chu }
+          : { ngay_sx: lotPatch ? newDate : lot.ngay_sx, ngay_nhap: newDate },
       });
       if (auditError) console.error("lot_admin_edits:", auditError);
       updated.push(lot.ma_lo);

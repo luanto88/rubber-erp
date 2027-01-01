@@ -163,7 +163,7 @@ function ReportPartCard({
         {chip && <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-bold ${chip.cls}`}>{chip.label}</span>}
       </div>
       <div className="grid grid-cols-3 gap-2">
-        <button type="button" className={btn} onClick={() => openShiftReportPdfInNewTab(doc)} title={`Xem ${code}`}>
+        <button type="button" className={btn} onClick={() => { if (!openShiftReportPdfInNewTab(doc)) downloadShiftReportPdfDoc(doc, fileName); }} title={`Xem ${code}`}>
           <Eye size={14} /> Xem
         </button>
         <button type="button" className={btn} onClick={() => downloadShiftReportPdfDoc(doc, fileName)} title={`Tải PDF ${code}`}>

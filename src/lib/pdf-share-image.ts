@@ -15,12 +15,20 @@ export function pdfSourceToBlob(source: PdfSource): Blob {
   return isBlobSource(source) ? source : (source.output("blob") as Blob);
 }
 
-export function openShiftReportPdfInNewTab(doc: PdfSource): void {
-  if (typeof window === "undefined") return;
+/**
+ * false = máy không mở được tab mới (trình duyệt trong Zalo / Telegram không có `window.open`, hoặc bị chặn). Không ném lỗi: phiếu đã
+ * dựng xong, thanh xem trước vẫn có nút Tải / Chia sẻ.
+ */
+export function openShiftReportPdfInNewTab(doc: PdfSource): boolean {
+  if (typeof window === "undefined") return false;
   const url = isBlobSource(doc)
     ? URL.createObjectURL(doc)
     : (doc.output("bloburl") as unknown as string);
-  window.open(url, "_blank");
+  try {
+    return !!window.open(url, "_blank");
+  } catch {
+    return false;
+  }
 }
 
 export function downloadShiftReportPdfDoc(doc: PdfSource, fileName: string): void {
