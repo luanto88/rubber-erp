@@ -593,10 +593,12 @@ export function GateSheet({ data, session, t, kienId, by, onClose, run, latex }:
   const info = session.info[kienId];
   const recent = useMemo(() => [...[...session.gates].reverse().flatMap((x) => (x.ep ? [x.ep] : [])), ...(data.packs ?? [])], [session.gates, data.packs]);
   const [ep, setEp] = useState<PackInput>(() => {
-    if (old?.ep) return { ...old.ep, boc: info?.boc || old.ep.boc, tham: info?.tham ?? old.ep.tham };
-    const boc = info?.boc ?? "", tham = info?.tham ?? "";
+    const boc = info?.boc ?? "", tham = info?.tham ?? old?.ep?.tham ?? "";
+    const thamLo = tham === THAM_CU ? THAM_CU_LO : recentLots(recent, "tham", tham)[0] ?? "";
+    // Đổi loại thảm sau khi đã cân ép ⇒ số lô cũ không còn đúng
+    if (old?.ep) return { ...old.ep, boc: boc || old.ep.boc, tham, ...(tham === old.ep.tham ? {} : { thamLo }) };
     return {
-      boc, bocLo: recentLots(recent, "boc", boc)[0] ?? "", tham, thamLo: recentLots(recent, "tham", tham)[0] ?? (tham === THAM_CU ? THAM_CU_LO : ""),
+      boc, bocLo: recentLots(recent, "boc", boc)[0] ?? "", tham, thamLo,
       ...PACK_MOULD, cao: k ? defaultCao(k.key, baleOf(k, cfg)) : 0, nhiet: k ? defaultNhiet(k.key, !!cfg.mc3) : 0,
     };
   });

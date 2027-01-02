@@ -100,8 +100,8 @@ export function OfflineQueueCard({
                 </button>
               </div>
             </div>
-            {item.status === "loi" && item.error && (
-              <div className="mt-1.5 rounded-lg bg-red-50 px-2 py-1 text-xs font-semibold text-red-600">{item.error}</div>
+            {(item.status === "loi" || item.status === "cho_dong_bo") && item.error && (
+              <div className={`mt-1.5 rounded-lg px-2 py-1 text-xs font-semibold ${item.status === "loi" ? "bg-red-50 text-red-600" : "bg-amber-50 text-amber-800"}`}>{item.error}</div>
             )}
           </div>
         ))}

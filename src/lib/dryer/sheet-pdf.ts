@@ -440,7 +440,7 @@ export async function buildF07PdfBytes(m: F07Model, verifyToken?: string | null)
     { w: 72, km: "ឡូលេខ", vi: "Lô số", group: tham, get: (r) => r.thamLo },
     { w: 102, km: "កំណត់សម្គាល់", vi: "Ghi chú khác", align: "left", get: (r) => r.ghiChu ?? "" },
   ], shifts.map((x) => ({ band: [`${shiftName(x)} · ចំនួនឡូ/ Số lô: ${x.rows.length}`], rows: x.rows })))
-  notes(p, [`Mỗi lô 1 dòng. Nhiệt độ đo trước khi ép, không quá ${packMaxTemp(!!m.mc3)}°C. Chiều cao: bành 35 và 33,33 kg 17 ± 0,5 cm, bành 20 kg 11 ± 0,5 cm; chữ nghiêng = trực ca nhập, chữ đứng = số điền sẵn. C = thảm cũ tận dụng. Chữ đỏ = ngoài mức yêu cầu.`])
+  notes(p, [`Mỗi lô 1 dòng. Nhiệt độ đo trước khi ép, không quá ${packMaxTemp(!!m.mc3)}°C. Chiều cao: bành 35 và 33,33 kg 17 ± 0,5 cm, bành 20 kg 11 ± 0,5 cm. C = thảm cũ tận dụng. Chữ đỏ = ngoài mức yêu cầu.`])
   return finish(p, m, form, url, verifyToken)
 }
 

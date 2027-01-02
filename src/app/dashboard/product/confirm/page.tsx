@@ -50,7 +50,7 @@ import {
 import { logoutWithConfirmQueueCheck } from "@/lib/confirm-logout";
 import { FACTORY_TIME_ZONE, getFactoryProductionDayISO, getTodayISODate } from "@/lib/date-utils";
 import { getBocsForLoaiCSR, getLoaiBanhConfig, getLoaiBanhOptions, getLoaiCSRByDayChuyen } from "@/lib/product-lot-config";
-import { mergeWithLegacy, resolvePalletOptions } from "@/lib/product-packaging";
+import { defaultTham, mergeWithLegacy, normalizeTham, resolvePalletOptions, resolveThamOptions } from "@/lib/product-packaging";
 import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
 import type { DryerTask } from "@/app/dashboard/product/confirm/dryer/dryer-view";
 import { DRYER_LINE, LATEX_LINE, type DryerLine } from "@/lib/dryer/config";
@@ -77,21 +77,18 @@ import {
 import { PACK_STALE_MS, useOfflineQueue } from "@/app/dashboard/product/confirm/use-offline-queue";
 import { NetworkStatusBar } from "@/app/dashboard/product/confirm/network-status-bar";
 import { OfflineQueueCard } from "@/app/dashboard/product/confirm/offline-queue-card";
+import { KienBanhCard } from "@/app/dashboard/product/confirm/kien-banh-card";
 import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs";
 import { LatexTankStrip } from "@/app/dashboard/product/confirm/latex-tank-strip";
 import { buildProductLabelLookupPath, KIEN_LETTERS, parseScannedQr, type KienLetter } from "@/lib/product-label";
-import {
-  deleteDraft,
-  deleteShiftHistoryEntry,
-  saveDraftKien,
-  updateDraftKien,
-  type ActiveNganOption,
-  type ConfirmDraftRow,
-  type ConfirmKienLookup,
-  type LotCompletenessWarning,
-  type OtherIncompleteLot,
-  type ShiftHistoryEntry,
-  type ShiftLockStatus,
+import type {
+  ActiveNganOption,
+  ConfirmDraftRow,
+  ConfirmKienLookup,
+  LotCompletenessWarning,
+  OtherIncompleteLot,
+  ShiftHistoryEntry,
+  ShiftLockStatus,
 } from "@/app/dashboard/product/confirm/actions";
 import { CA_OPTS, EditEntryModal, Field, saveEntryEdit, type EntryEditInput } from "@/app/dashboard/product/confirm/edit-entry-modal";
 import type { ShiftAttendanceStatus } from "@/app/dashboard/product/confirm/shift-attendance";
@@ -401,6 +398,8 @@ export default function ConfirmKienProductionPage() {
   const [ca, setCa] = useState<string>("A");
   const [caPicked, setCaPicked] = useState(false);
   const [boc, setBoc] = useState("");
+  /** Thảm chọn từng kiện (gợi ý theo lô); số lô thảm nhập ở sổ cân ép bao gói */
+  const [tham, setTham] = useState("");
   const [pallet, setPallet] = useState<string[]>([]);
   // GĐ3B: nắp của kiện đang quét (chỉ có nghĩa khi pallet cần nắp).
   const [nap, setNap] = useState("");
@@ -911,6 +910,7 @@ export default function ConfirmKienProductionPage() {
           kien: q.kien,
           so_banh: q.soBanh,
           boc: q.boc,
+          tham: q.tham,
           pallet: q.pallet,
           created_by: userId,
           loai_csr: q.loaiCsr,
@@ -1000,6 +1000,7 @@ export default function ConfirmKienProductionPage() {
           // Kiện cuối ca quét bù: chưa có thì lấy theo kiện trước, trực ca chỉ nhập số bành
           const like = forDryer?.like;
           setBoc(result.existingLotBoc || result.boc || like?.boc || "");
+          setTham(normalizeTham(result.tham) || defaultTham(packaging, result.dayChuyen, result.loaiCsr));
           setPallet(result.pallet?.length ? result.pallet : like?.pallet.split(", ").filter(Boolean) ?? []);
           setNap("");
           setChiThi(result.chiThi || like?.chiThi || "");
@@ -1198,6 +1199,7 @@ export default function ConfirmKienProductionPage() {
     !!ngaySx &&
     !!ca &&
     !!boc &&
+    !!tham &&
     pallet.length > 0 &&
     !kienMismatch &&
     !lotPropsMismatch;
@@ -1333,7 +1335,7 @@ export default function ConfirmKienProductionPage() {
             boc,
             pallet,
             chiThi: chiThi || null,
-            tham: lookup.tham,
+            tham,
             ghiChu: originToSave,
             ghiChuQuet: trimmedNoteQuet,
             isTankSplit: entry.isTankSplit,
@@ -1375,7 +1377,7 @@ export default function ConfirmKienProductionPage() {
       const session = await getFreshAuthSession();
       let allAlreadySaved = true;
       for (const entry of entriesToSave) {
-        const result = await saveDraftKien({
+        const result = await scanApi.saveDraftKien({
           draftId: entry.id,
           accessToken: session?.access_token ?? null,
           factoryId,
@@ -1392,7 +1394,7 @@ export default function ConfirmKienProductionPage() {
           boc,
           pallet,
           chiThi,
-          tham: lookup.tham,
+          tham,
           ghiChu: originToSave,
           ghiChuQuet: trimmedNoteQuet,
           isTankSplit: entry.isTankSplit,
@@ -1422,7 +1424,7 @@ export default function ConfirmKienProductionPage() {
       const token = (await getFreshAuthSession())?.access_token ?? null;
       for (const draftId of draftIds) {
         if (!factoryId) return;
-        const result = await deleteDraft(token, factoryId, draftId);
+        const result = await scanApi.deleteDraft(token, factoryId, draftId);
         if (!result.success) {
           setPendingDraftsError(result.error);
           return;
@@ -1457,7 +1459,7 @@ export default function ConfirmKienProductionPage() {
     setDraftEditError(null);
     try {
       const session = await getFreshAuthSession();
-      const result = await updateDraftKien({
+      const result = await scanApi.updateDraftKien({
         draftId: editingDraft.id,
         factoryId,
         accessToken: session?.access_token ?? null,
@@ -1543,7 +1545,7 @@ export default function ConfirmKienProductionPage() {
     try {
       if (!factoryId) return;
       const session = await getFreshAuthSession();
-      const result = await deleteShiftHistoryEntry(entry.transactionId, factoryId, session?.access_token ?? null);
+      const result = await scanApi.deleteShiftHistoryEntry(entry.transactionId, factoryId, session?.access_token ?? null);
       if (!result.success) {
         setHistoryError(result.error);
         setToast({ message: result.error, variant: "error" });
@@ -2289,65 +2291,14 @@ export default function ConfirmKienProductionPage() {
                   </div>
                 </div>
 
-                {/* Thẻ gộp Mã lô + Kiện + Số bành — số bành nhập tay được (xóa/gõ số khác), không
-                    chỉ tăng giảm bằng nút +/-. */}
-                <div className="rounded-2xl bg-emerald-600 p-5 text-white shadow-md">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <div className="text-xs font-bold uppercase tracking-wide text-emerald-100">{tt("soLo")}</div>
-                      <div className="text-2xl font-extrabold">{lookup.maLo}</div>
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold uppercase tracking-wide text-emerald-100">
-                        {tt("kienLabel")}
-                      </div>
-                      <div className="text-2xl font-extrabold">{lookup.kien}</div>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 border-t border-white/20 pt-4">
-                    <div className="flex items-center gap-1 text-xs font-bold uppercase tracking-wide text-emerald-100">
-                      <Package size={12} /> {tt("soBanh")}
-                    </div>
-                    <div className="mt-1.5 flex items-center justify-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setSoBanh((v) => Math.max(0, v - 1))}
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/20 hover:bg-white/30"
-                      >
-                        <Minus size={18} />
-                      </button>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        max={stepperMax}
-                        value={soBanh === 0 ? "" : soBanh}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          if (raw === "") {
-                            setSoBanh(0);
-                            return;
-                          }
-                          const parsed = Math.floor(Number(raw));
-                          if (!Number.isFinite(parsed)) return;
-                          setSoBanh(Math.max(0, Math.min(stepperMax, parsed)));
-                        }}
-                        className="w-20 rounded-xl border border-white/30 bg-white/10 py-1.5 text-center text-3xl font-extrabold text-white outline-none focus:border-white [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setSoBanh((v) => Math.min(stepperMax, v + 1))}
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/20 hover:bg-white/30"
-                      >
-                        <Plus size={18} />
-                      </button>
-                    </div>
-                    <div className="mt-1 text-center text-[11px] text-emerald-100">
-                      {tt("stepperHint", { max: stepperMax })}
-                    </div>
-                  </div>
-                </div>
+                <KienBanhCard
+                  maLo={lookup.maLo}
+                  kien={lookup.kien}
+                  banh={soBanh}
+                  max={stepperMax}
+                  onChange={setSoBanh}
+                  labels={{ lo: tt("soLo"), kien: tt("kienLabel"), banh: tt("soBanh"), hint: tt("stepperHint", { max: stepperMax }) }}
+                />
 
                 {lookup.status === "partial_kien" && (
                   <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm font-semibold text-amber-700">
@@ -2625,6 +2576,17 @@ export default function ConfirmKienProductionPage() {
                     ))}
                     {boc && !bocOptions.includes(boc) && <option value={boc}>{boc}</option>}
                   </select>
+                </Field>
+
+                <Field label={tt("tham")} icon={<Layers size={13} />}>
+                  <div className="grid grid-cols-2 gap-2">
+                    {mergeWithLegacy(resolveThamOptions(packaging, lookup.dayChuyen, lookup.loaiCsr), tham).map((x) => (
+                      <button key={x} type="button" aria-pressed={x === tham} onClick={() => setTham(x)}
+                        className={`min-h-[48px] rounded-xl border-2 px-3 text-[15px] font-bold ${x === tham ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
+                        {x}
+                      </button>
+                    ))}
+                  </div>
                 </Field>
 
                 {/* Loại pallet: chọn 1, không phải chọn nhiều — click lại pallet đang chọn để bỏ

@@ -17,10 +17,7 @@ import {
   type ConfirmQueueItem,
   type ConfirmQueueStatus,
 } from "@/lib/confirm-offline-store";
-import {
-  saveDraftKien,
-  type ConfirmOfflinePack,
-} from "@/app/dashboard/product/confirm/actions";
+import type { ConfirmOfflinePack } from "@/app/dashboard/product/confirm/actions";
 import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
 
 const PACK_REFRESH_MIN_MS = 2 * 60 * 1000;
@@ -107,9 +104,9 @@ export function useOfflineQueue(params: {
         }
         setAuthExpired(false);
         await setStatus(item, "dang_gui");
-        let result: Awaited<ReturnType<typeof saveDraftKien>>;
+        let result: Awaited<ReturnType<typeof scanApi.saveDraftKien>>;
         try {
-          result = await saveDraftKien({
+          result = await scanApi.saveDraftKien({
             draftId: item.id,
             accessToken: session.access_token,
             factoryId: item.factoryId,
@@ -135,9 +132,11 @@ export function useOfflineQueue(params: {
             savedOffline: item.savedOffline === true,
             queuedAt: item.scannedAt,
           });
-        } catch {
-          // Server action ném lỗi = không tới được server (mạng). Lỗi nghiệp vụ luôn là success:false.
-          await setStatus(item, "cho_dong_bo");
+        } catch (e) {
+          // Không tới được máy chủ, hoặc máy chủ trục trặc ⇒ giữ lại gửi sau, nhưng phải nói lý do khi máy vẫn có mạng.
+          // Lỗi nghiệp vụ luôn là success:false.
+          const why = e instanceof TypeError ? "Không tới được máy chủ" : e instanceof Error ? e.message : String(e);
+          await setStatus(item, "cho_dong_bo", readOnline() ? `${why} — app tự gửi lại sau 1 phút, hoặc bấm Đồng bộ ngay.` : null);
           return { kind: "network" };
         }
         if (result.success) {

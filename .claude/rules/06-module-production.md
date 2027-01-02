@@ -1062,7 +1062,7 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 Đặc tả đầy đủ + test tay: `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md`. Màn quét → 🔥 Lò sấy.
 - Engine THUẦN `src/lib/dryer/` (`pacing.ts` giờ ra lò / phân bổ / chốt ca, `ops.ts` thao tác, `commit.ts` gói ghi); máy chủ `confirm/dryer-actions.ts` áp lại
   đúng engine rồi ghi bằng RPC `dryer_commit` (chống ghi đè bằng `version`). Sửa quy tắc thì sửa engine + `scripts/check-dryer-pacing.mjs`, không viết lại ở
-  UI / SQL. Mọi `CREATE OR REPLACE dryer_commit` về sau chép từ `20261294_dryer_handover.sql`.
+  UI / SQL. Mọi `CREATE OR REPLACE dryer_commit` về sau chép từ `20261296_tham_theo_kien.sql`.
 - Mủ tạp CHỈ gửi kiện và chốt ca ở lò (máy chủ từ chối đường cũ, trừ admin). Kiện "Lưu tạm" của ca đang chạy tự vào lò, tự gửi khi thùng cuối đã ra + thùng kế
   đã ra + lô đã KT thiết bị; `lot_transactions.quet_luc` = giờ ra lò. Mủ nước giữ "Gửi tất cả" + "Kết thúc ca".
 - 1 thùng chứa nhiều lô / chủng loại, mỗi kiện chỉ tính đúng số bành của nó (10 CSR10 + 2 CSR20 + 2 ngoại lệ = 14, KL/vỉ theo 14; dư tự sang thùng kế).
@@ -1112,7 +1112,10 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 - Mẫu nóng Po / Mo (2026-12-29, chờ test, migration 20261287): số thùng của mẫu SUY từ lô + kiện + số mẫu (`src/lib/dryer/sample-plan.ts`, `sample-server.ts`),
   tính lại sau mỗi lần lò ghi thay đổi, chốt khi kết thúc ca. Đổi quy tắc ở `pacing.ts` / F05 ⇒ chạy thêm `scripts/check-dryer-samples.mjs`. Chi tiết: rule 23 mục cuối.
 - Lò Mủ nước (2026-12-29, nhánh `feature/lo-say-mu-nuoc`, chờ test): 2 lò chạy song song, mỗi lò 1 màn riêng, mọi hàm lò nhận `line`. Quy tắc riêng: rule 32 mục cuối. Mọi `CREATE OR
-  REPLACE dryer_commit` nay chép từ `20261294_dryer_handover.sql`. Phiếu ↔ dây chuyền: `DRYER_SHEETS` (`src/lib/dryer/sheet-doc.ts`).
+  REPLACE dryer_commit` nay chép từ `20261296_tham_theo_kien.sql`. Phiếu ↔ dây chuyền: `DRYER_SHEETS` (`src/lib/dryer/sheet-doc.ts`).
 - Phiếu F07 cân ép bao gói cả 2 lò (2026-12-30, chờ test, migration 20261292): nhập ở tab 2 của tấm KT thiết bị, 1 lô 1 lần, bắt buộc. Quy tắc `src/lib/dryer/pack.ts`; số liệu ở `DryerGate.ep`,
   F07 lọc từ `dryer_shifts.f13`. `caoNhap` không có = số điền sẵn, KHÔNG phải số đo (phiếu in đứng, số trực ca nhập in nghiêng). Đọc lần KT thiết bị luôn qua `latestGates`.
+- Thảm chọn ở màn quét theo TỪNG KIỆN (Cũ | Mới, điền sẵn theo kiện trước của lô), lưu `lot_transactions.tham` (20261296; NULL = theo `lots.tham`). Số lô thảm CHỈ nhập ở tab cân ép; F07 lấy
+  loại thảm của kiện được KT thiết bị. `product_confirm_drafts.tham_lo` (20261295) không dùng. Mọi `CREATE OR REPLACE` submit_confirm_draft_batch / dryer_edit_kien / shift_update_lot_transaction_info / dryer_commit chép từ 20261296.
+- Lưu tạm / sửa / xoá kiện ở màn quét cũng đi qua `scanApi`, KHÔNG gọi thẳng server action (trang mở trước khi cập nhật app sẽ gọi hỏng, hàng đợi kẹt "Chờ đồng bộ").
 - Màn quét chỉ hiện 1 dây chuyền (`hubLine`), kể cả điểm danh và F09; thêm khối mới vào Hub thì phải lọc theo nó. Giờ lò chạy (`startedAt`) chỉ để ghi nhận, đồng hồ thùng tính từ `t0`.
