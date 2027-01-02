@@ -1,3 +1,25 @@
+import {
+  BLOCKED_DELIVERY_POINT_CODES,
+  BLOCKED_DELIVERY_POINT_SET,
+  computeRoadRoute,
+  DEFAULT_ROAD_CONFIG,
+  isBlockedDeliveryPoint,
+  routeTemplateKey,
+  type DispatchRoadSettings,
+  type RoadConfig,
+} from "@/lib/dispatch-road-network"
+
+export {
+  BLOCKED_DELIVERY_POINT_CODES,
+  BLOCKED_DELIVERY_POINT_SET,
+  computeRoadRoute,
+  DEFAULT_ROAD_CONFIG,
+  isBlockedDeliveryPoint,
+  routeTemplateKey,
+  type DispatchRoadSettings,
+  type RoadConfig,
+}
+
 export type DiemGN = {
   ma_lo: string
   lat: number
@@ -128,24 +150,10 @@ export function calcManhattanKm(
   points: DiemGN[],
   factoryLat = FACTORY_LAT,
   factoryLng = FACTORY_LNG,
+  roadConfig?: Partial<RoadConfig> | null,
 ) {
   if (stops.length === 0) return 0
-
-  const coords: [number, number][] = []
-  for (const stop of stops) {
-    const point = points.find(item => item.ma_lo === stop)
-    if (point) coords.push([point.lat, point.lng])
-  }
-  if (coords.length === 0) return 0
-
-  let total = 0
-  total += Math.abs(factoryLat - coords[0][0]) + Math.abs(factoryLng - coords[0][1])
-  for (let i = 1; i < coords.length; i++) {
-    total += Math.abs(coords[i][0] - coords[i - 1][0]) + Math.abs(coords[i][1] - coords[i - 1][1])
-  }
-  total += Math.abs(coords[coords.length - 1][0] - factoryLat) + Math.abs(coords[coords.length - 1][1] - factoryLng)
-
-  return Math.round(total * 111.32 * 10) / 10
+  return computeRoadRoute(stops, points, roadConfig, factoryLat, factoryLng).totalKm
 }
 
 export function buildLoThuHoach(

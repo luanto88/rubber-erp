@@ -1,10 +1,30 @@
 "use client"
-import { useState, useEffect, useMemo, useCallback } from "react"
-import { MapContainer, TileLayer, GeoJSON, useMap } from "react-leaflet"
+import { useState, useEffect, useMemo, useCallback, useRef } from "react"
+import { MapContainer, TileLayer, GeoJSON, Marker, Polyline, Tooltip, useMap } from "react-leaflet"
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
-import { Layers, Filter, X, ChevronDown, ChevronUp, MapPin, TreePine, Calendar, Ruler, Search } from "lucide-react"
+import { Layers, Filter, X, MapPin, TreePine, Ruler, Search, Home, Camera, Trash2, Route, Loader2 } from "lucide-react"
 import type { Feature, FeatureCollection, Geometry } from "geojson"
+import { supabase } from "@/lib/supabase"
+import { getActiveFactoryId, readCachedSessionUser } from "@/lib/auth"
+import {
+  computeRoadRoute,
+  createDefaultRoadSettings,
+  getEffectiveRoadEdges,
+  gridToLatLng,
+  KEY_FACILITIES,
+  ROAD_TYPE_META,
+  roadEdgeKey,
+  TEAM_HOUSES,
+  type DispatchRoadSettings,
+  type KeyFacility,
+  type TeamHouse,
+} from "@/lib/dispatch-road-network"
+import {
+  loadDispatchRoadSettings,
+  saveDispatchRoadSettings,
+  uploadTeamHousePhoto,
+} from "@/lib/dispatch-road-settings-client"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface LotProperties {
@@ -103,6 +123,47 @@ function MapResizeFix() {
   return null
 }
 
+function FlyToPoint({ target }: { target: { lat: number; lng: number; seq: number } | null }) {
+  const map = useMap()
+  useEffect(() => {
+    if (!target) return
+    map.flyTo([target.lat, target.lng], Math.max(map.getZoom(), 15), { duration: 0.55 })
+  }, [target, map])
+  return null
+}
+
+type MapHouseItem = (TeamHouse & { kind: "house" }) | KeyFacility
+
+const ALL_MAP_HOUSES: MapHouseItem[] = [
+  ...TEAM_HOUSES.map((h) => ({ ...h, kind: "house" as const })),
+  ...KEY_FACILITIES.filter((f) => f.kind !== "bridge"),
+]
+
+const NT_MARKER_COLOR: Record<string, string> = {
+  "NT 1": "#059669",
+  "NT 2": "#0284c7",
+  "NT 3": "#d97706",
+  "Công trình": "#7c3aed",
+}
+
+function createHouseDivIcon(item: MapHouseItem, isSelected: boolean): L.DivIcon {
+  const bg = item.kind === "factory" ? "#e11d48" : (NT_MARKER_COLOR[item.nt] || "#059669")
+  const size = item.kind === "factory" ? 30 : (item.kind === "facility" ? 26 : 24)
+  const ring = isSelected ? `box-shadow:0 0 0 4px #fbbf24,0 3px 10px rgba(15,23,42,.38);` : `box-shadow:0 2px 8px rgba(15,23,42,.32);`
+  const svg =
+    item.kind === "factory"
+      ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="#fff"><path d="M2 20V10l6 4V10l6 4V6h8v14H2z"/></svg>`
+      : item.kind === "facility"
+      ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/></svg>`
+      : `<svg width="13" height="13" viewBox="0 0 24 24" fill="#fff"><path d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3l9-8z"/></svg>`
+  return L.divIcon({
+    className: "team-house-div-icon",
+    html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:${bg};border:2.2px solid #fff;display:flex;align-items:center;justify-content:center;${ring}transition:transform .12s;">${svg}</div>`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+  })
+}
+
 // ─── Main Component ──────────────────────────────────────────────────────────
 export default function MapClient() {
   const [geoData, setGeoData] = useState<FeatureCollection | null>(null)
@@ -116,11 +177,37 @@ export default function MapClient() {
   const [searchLot, setSearchLot] = useState("")
   const [showFilters, setShowFilters] = useState(true)
 
+  // Nhà đội & Đường xe tải
+  const [factoryId, setFactoryId] = useState<string>("")
+  const [roadSettings, setRoadSettings] = useState<DispatchRoadSettings>(() => createDefaultRoadSettings())
+  const [showHouses, setShowHouses] = useState(true)
+  const [showRoads, setShowRoads] = useState(true)
+  const [houseFilterNt, setHouseFilterNt] = useState<string>("all")
+  const [houseSearch, setHouseSearch] = useState("")
+  const [selectedHouse, setSelectedHouse] = useState<MapHouseItem | null>(null)
+  const [flyTarget, setFlyTarget] = useState<{ lat: number; lng: number; seq: number } | null>(null)
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const [photoNotice, setPhotoNotice] = useState<string | null>(null)
+  const photoInputRef = useRef<HTMLInputElement>(null)
+
   // Selected lot details
   const [selectedLot, setSelectedLot] = useState<LotProperties | null>(null)
 
   // Phiên bản dữ liệu GeoJSON — tăng mỗi lần tải xong file, dùng làm key buộc <GeoJSON> vẽ lại
   const [geoVersion, setGeoVersion] = useState(0)
+
+  // ── Load road settings & factory id ───────────────────────────────────────
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      const fid = await getActiveFactoryId().catch(() => null)
+      if (!alive || !fid) return
+      setFactoryId(fid)
+      const loaded = await loadDispatchRoadSettings(supabase, fid)
+      if (alive) setRoadSettings(loaded)
+    })()
+    return () => { alive = false }
+  }, [])
 
   // ── Load GeoJSON ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -218,7 +305,10 @@ export default function MapClient() {
     )
 
     // Click to select
-    layer.on("click", () => setSelectedLot(p))
+    layer.on("click", () => {
+      setSelectedHouse(null)
+      setSelectedLot(p)
+    })
 
     // Hover highlight
     layer.on("mouseover", (e) => {
@@ -227,7 +317,6 @@ export default function MapClient() {
     })
     layer.on("mouseout", (e) => {
       const target = e.target as L.Path
-      const team = p.Doi_2026 || "0"
       target.setStyle({
         weight: 1.5,
         fillOpacity: 0.55,
@@ -235,6 +324,91 @@ export default function MapClient() {
       })
     })
   }, [])
+
+  // ── Filtered team houses & road polylines ─────────────────────────────────
+  const filteredHouses = useMemo(() => {
+    const q = houseSearch.trim().toLowerCase()
+    return ALL_MAP_HOUSES.filter((item) => {
+      if (houseFilterNt === "Công trình") {
+        if (item.kind !== "factory" && item.kind !== "facility") return false
+      } else if (houseFilterNt !== "all" && item.nt !== houseFilterNt) return false
+      if (q) {
+        const text = `${item.name} ${item.code} ${item.cell} ${item.nt} ${"oldName" in item ? item.oldName : ""}`.toLowerCase()
+        if (!text.includes(q)) return false
+      }
+      return true
+    })
+  }, [houseFilterNt, houseSearch])
+
+  const activeRoadPolylines = useMemo(() => {
+    const cfg = roadSettings.roadConfig
+    const disabled = new Set(cfg.disabledEdgeKeys)
+    return getEffectiveRoadEdges(cfg)
+      .filter((e) => {
+        if (e.type === "dat_8m" && !cfg.allowDat8) return false
+        if (e.type === "dat_6m" && !cfg.allowDat6) return false
+        if (disabled.has(roadEdgeKey(e.r1, e.c1, e.r2, e.c2))) return false
+        return true
+      })
+      .map((e, i) => ({
+        key: `${e.r1},${e.c1}-${e.r2},${e.c2}-${e.type}-${i}`,
+        positions: [gridToLatLng(e.r1, e.c1), gridToLatLng(e.r2, e.c2)] as [number, number][],
+        meta: ROAD_TYPE_META[e.type],
+        label: e.label,
+        km: e.km,
+      }))
+  }, [roadSettings.roadConfig])
+
+  const selectedHouseRoute = useMemo(() => {
+    if (!selectedHouse || selectedHouse.kind !== "house") return null
+    return computeRoadRoute([selectedHouse.code], undefined, roadSettings.roadConfig)
+  }, [selectedHouse, roadSettings.roadConfig])
+
+  const handleSelectHouse = useCallback((item: MapHouseItem) => {
+    setSelectedLot(null)
+    setSelectedHouse(item)
+    setPhotoNotice(null)
+    setFlyTarget((prev) => ({ lat: item.lat, lng: item.lng, seq: (prev?.seq ?? 0) + 1 }))
+  }, [])
+
+  const handleHousePhotoUpload = async (file: File | undefined) => {
+    if (!file || !selectedHouse || !factoryId) return
+    setPhotoBusy(true)
+    setPhotoNotice(null)
+    try {
+      const res = await uploadTeamHousePhoto(supabase, factoryId, selectedHouse.id, file)
+      if (!res.ok) {
+        setPhotoNotice(`Không tải lên được: ${res.reason}`)
+        return
+      }
+      const nextSettings: DispatchRoadSettings = {
+        ...roadSettings,
+        housePhotos: { ...roadSettings.housePhotos, [selectedHouse.id]: res.url },
+      }
+      setRoadSettings(nextSettings)
+      const user = readCachedSessionUser()
+      const saved = await saveDispatchRoadSettings(supabase, factoryId, nextSettings, user?.id)
+      setPhotoNotice(
+        saved.savedToDb
+          ? "Đã cập nhật & lưu ảnh Nhà đội."
+          : "Đã lưu tạm trên trình duyệt (chưa chạy migration bảng dispatch_road_settings).",
+      )
+    } finally {
+      setPhotoBusy(false)
+      if (photoInputRef.current) photoInputRef.current.value = ""
+    }
+  }
+
+  const handleHousePhotoRemove = async () => {
+    if (!selectedHouse || !factoryId) return
+    const nextPhotos = { ...roadSettings.housePhotos }
+    delete nextPhotos[selectedHouse.id]
+    const nextSettings: DispatchRoadSettings = { ...roadSettings, housePhotos: nextPhotos }
+    setRoadSettings(nextSettings)
+    const user = readCachedSessionUser()
+    await saveDispatchRoadSettings(supabase, factoryId, nextSettings, user?.id)
+    setPhotoNotice("Đã xóa ảnh Nhà đội.")
+  }
 
   // ── Clear filters ──────────────────────────────────────────────────────────
   const clearFilters = () => {
@@ -371,6 +545,77 @@ export default function MapClient() {
               </div>
             </div>
 
+            {/* Layers & Team Houses (26 Nhà đội + 5 Công trình) */}
+            <div className="border-t border-slate-200 pt-4 space-y-3">
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">
+                <Layers size={13} /> Lớp hạ tầng & Nhà đội
+              </label>
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input type="checkbox" checked={showHouses} onChange={(e) => setShowHouses(e.target.checked)} className="accent-emerald-600" />
+                  <span>26 Nhà đội & 5 Công trình</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input type="checkbox" checked={showRoads} onChange={(e) => setShowRoads(e.target.checked)} className="accent-emerald-600" />
+                  <span>Đường xe tải (500m/lô + nhánh tránh suối)</span>
+                </label>
+              </div>
+              <div className="relative">
+                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={houseSearch}
+                  onChange={(e) => setHouseSearch(e.target.value)}
+                  placeholder="Tìm nhà đội (K10, L12, S12...)"
+                  className="w-full pl-8 pr-3 py-1.5 border border-slate-200 rounded-lg text-xs bg-slate-50 outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {["all", "NT 1", "NT 2", "NT 3", "Công trình"].map((nt) => (
+                  <button
+                    key={nt}
+                    type="button"
+                    onClick={() => setHouseFilterNt(nt)}
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold transition-colors ${
+                      houseFilterNt === nt
+                        ? "bg-slate-800 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {nt === "all" ? "Tất cả" : nt}
+                  </button>
+                ))}
+              </div>
+              <div className="max-h-52 overflow-y-auto space-y-1 pr-0.5">
+                {filteredHouses.map((item) => {
+                  const bg = item.kind === "factory" ? "#e11d48" : (NT_MARKER_COLOR[item.nt] || "#059669")
+                  const isSel = selectedHouse?.id === item.id
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectHouse(item)}
+                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition-all border ${
+                        isSel
+                          ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                          : "bg-white border-slate-100 hover:bg-slate-50 text-slate-700"
+                      }`}
+                    >
+                      <span
+                        className="w-5 h-5 rounded-full flex items-center justify-center text-white flex-shrink-0"
+                        style={{ backgroundColor: bg }}
+                      >
+                        <Home size={11} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-bold truncate">{item.name}</span>
+                        <span className="block text-[10px] text-slate-400 truncate">{item.nt} · {item.cell}</span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
             {/* Legend */}
             <div className="border-t border-slate-200 pt-4">
               <label className="text-xs font-bold text-slate-500 uppercase tracking-wide block mb-3">Chú thích màu</label>
@@ -432,6 +677,7 @@ export default function MapClient() {
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
           <MapResizeFix />
+          <FlyToPoint target={flyTarget} />
           {filteredData && (
             <>
               <GeoJSON
@@ -443,6 +689,40 @@ export default function MapClient() {
               <FitBoundsToGeoJSON data={filteredData} />
             </>
           )}
+          {showRoads &&
+            activeRoadPolylines.map((seg) => (
+              <Polyline
+                key={seg.key}
+                positions={seg.positions}
+                pathOptions={{
+                  color: seg.meta.color,
+                  weight: seg.meta.width,
+                  dashArray: seg.meta.dash || undefined,
+                  opacity: 0.9,
+                }}
+              >
+                <Tooltip sticky>
+                  <div style={{ fontSize: 11.5, fontWeight: 700 }}>{seg.label}</div>
+                  <div style={{ fontSize: 10.5, color: "#475569" }}>
+                    {seg.meta.label} · {seg.km.toFixed(2)} km
+                  </div>
+                </Tooltip>
+              </Polyline>
+            ))}
+          {showHouses &&
+            filteredHouses.map((item) => (
+              <Marker
+                key={item.id}
+                position={[item.lat, item.lng]}
+                icon={createHouseDivIcon(item, selectedHouse?.id === item.id)}
+                eventHandlers={{ click: () => handleSelectHouse(item) }}
+              >
+                <Tooltip direction="top" offset={[0, -12]}>
+                  <div style={{ fontSize: 12, fontWeight: 700 }}>{item.name}</div>
+                  <div style={{ fontSize: 10.5, color: "#475569" }}>{item.corner}</div>
+                </Tooltip>
+              </Marker>
+            ))}
         </MapContainer>
 
         {/* Top stats bar */}
@@ -466,8 +746,128 @@ export default function MapClient() {
         </div>
       </div>
 
+      {/* ── RIGHT: Selected House Detail (File-First chuẩn AGENTS.md) ──── */}
+      {selectedHouse && (
+        <div className="w-full lg:w-80 max-h-[52vh] lg:max-h-none lg:h-full bg-slate-50 border-l border-slate-200 flex flex-col flex-shrink-0 animate-[slideInRight_0.3s_ease-out]">
+          <div className="px-4 py-3 bg-white border-b border-slate-200 flex items-center justify-between">
+            <h3 className="font-extrabold text-slate-800 text-sm">
+              {selectedHouse.kind === "factory" ? "Thông tin Nhà máy" : selectedHouse.kind === "facility" ? "Thông tin Công trình" : "Chi tiết Nhà đội"}
+            </h3>
+            <button onClick={() => setSelectedHouse(null)} className="p-1 hover:bg-slate-100 rounded-lg">
+              <X size={16} className="text-slate-400" />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+            {/* Top Card: Ảnh Nhà đội (File-First) */}
+            <div className="bg-white border border-slate-200/90 rounded-2xl p-3 shadow-sm">
+              <div className="aspect-video w-full rounded-xl overflow-hidden bg-gradient-to-br from-emerald-50 to-sky-50 border border-dashed border-slate-300 flex flex-col items-center justify-center text-center">
+                {roadSettings.housePhotos[selectedHouse.id] ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={roadSettings.housePhotos[selectedHouse.id]}
+                    alt={selectedHouse.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="px-3 text-slate-500">
+                    <Home size={30} className="mx-auto mb-1.5 text-emerald-600/70" />
+                    <p className="text-xs font-bold text-slate-700">{selectedHouse.name}</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">Chưa có ảnh thực tế — cập nhật bên dưới</p>
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center gap-2 mt-2.5">
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => void handleHousePhotoUpload(e.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  disabled={photoBusy || !factoryId}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2 px-3 disabled:opacity-50 transition-colors"
+                >
+                  {photoBusy ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />}
+                  {roadSettings.housePhotos[selectedHouse.id] ? "Đổi ảnh" : "Cập nhật ảnh"}
+                </button>
+                {roadSettings.housePhotos[selectedHouse.id] && (
+                  <button
+                    type="button"
+                    onClick={() => void handleHousePhotoRemove()}
+                    className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 p-2"
+                    title="Xóa ảnh"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+              {photoNotice && <p className="mt-2 text-[11px] font-medium text-emerald-700">{photoNotice}</p>}
+            </div>
+
+            {/* Info Card (grid 2 cột) */}
+            <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-sm">
+              <div className="text-base font-extrabold text-slate-800">{selectedHouse.name}</div>
+              {"oldName" in selectedHouse && selectedHouse.oldName && (
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Tên bản đồ 2024: <strong className="text-slate-700">{selectedHouse.oldName}</strong>
+                </p>
+              )}
+              <div className="grid grid-cols-2 gap-2 mt-3">
+                <div className="rounded-xl bg-amber-50/70 p-2.5 border border-amber-100">
+                  <div className="text-[10px] font-bold text-amber-700 uppercase">Khu vực</div>
+                  <div className="text-xs font-extrabold text-slate-800 mt-0.5">{selectedHouse.nt}</div>
+                </div>
+                <div className="rounded-xl bg-rose-50/70 p-2.5 border border-rose-100">
+                  <div className="text-[10px] font-bold text-rose-700 uppercase">Lô / Đội</div>
+                  <div className="text-xs font-extrabold text-slate-800 mt-0.5">
+                    {selectedHouse.cell}
+                    {selectedHouse.kind === "house" ? ` · Đội ${selectedHouse.doi}` : ""}
+                  </div>
+                </div>
+                {selectedHouseRoute && (
+                  <>
+                    <div className="rounded-xl bg-emerald-50/80 p-2.5 border border-emerald-100">
+                      <div className="text-[10px] font-bold text-emerald-700 uppercase flex items-center gap-1">
+                        <Route size={10} /> Km 2 chiều
+                      </div>
+                      <div className="text-xs font-extrabold text-emerald-800 mt-0.5">
+                        {selectedHouseRoute.totalKm} km
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-200/70">
+                      <div className="text-[10px] font-bold text-slate-500 uppercase">Manhattan cũ</div>
+                      <div className="text-xs font-extrabold text-slate-700 mt-0.5">
+                        {selectedHouseRoute.oldManhattanKm} km
+                      </div>
+                    </div>
+                  </>
+                )}
+                <div className="col-span-2 rounded-xl bg-sky-50/70 p-2.5 border border-sky-100">
+                  <div className="text-[10px] font-bold text-sky-700 uppercase">Vị trí góc & đường tiếp giáp</div>
+                  <div className="text-xs font-bold text-slate-800 mt-0.5">{selectedHouse.corner}</div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">{selectedHouse.roadNote}</div>
+                </div>
+                <div className="col-span-2 rounded-xl bg-slate-50 p-2.5 border border-slate-200/70">
+                  <div className="text-[10px] font-bold text-slate-500 uppercase">Tọa độ GPS</div>
+                  <div className="text-xs font-mono font-bold text-slate-700 mt-0.5">
+                    {selectedHouse.lat.toFixed(6)}, {selectedHouse.lng.toFixed(6)}
+                  </div>
+                </div>
+                <div className="col-span-2 rounded-xl bg-slate-50 p-2.5 border border-slate-200/70">
+                  <div className="text-[10px] font-bold text-slate-500 uppercase">Ghi chú</div>
+                  <div className="text-xs text-slate-700 mt-0.5">{selectedHouse.note}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── RIGHT: Selected Lot Detail ─────────────────────────────────── */}
-      {selectedLot && (
+      {!selectedHouse && selectedLot && (
         <div className="w-full lg:w-80 max-h-[50vh] lg:max-h-none lg:h-full bg-white border-l border-slate-200 flex flex-col flex-shrink-0 animate-[slideInRight_0.3s_ease-out]">
           <div className="p-4 border-b border-slate-200 flex items-center justify-between">
             <h3 className="font-bold text-slate-700 text-sm">Chi tiết lô</h3>

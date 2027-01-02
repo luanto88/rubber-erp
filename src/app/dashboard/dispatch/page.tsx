@@ -6,7 +6,10 @@ import dynamic from "next/dynamic"
 import { supabase } from "@/lib/supabase"
 import { getActiveFactoryId, hasPermission, type SessionUser } from "@/lib/auth"
 import { buildDispatchAnalytics, DISPATCH_MATERIAL_OPTIONS, formatKg, formatKm, formatTon, getTripDois, getTripMaterialFlags } from "@/lib/dispatch-analytics"
-import { buildLoThuHoach as buildLoThuHoachFromPoints, calcManhattanKm as calcManhattanKmFromPoints, compareDoiNho, DOI_NHO_UNASSIGNED, doiOfDoiNho, FACTORY_LAT, FACTORY_LNG, getAllowedDoi as getAllowedDoiFromPoints, normalizeDeliveryPoints, resolveTripDoiNhos } from "@/lib/dispatch-master"
+import { buildLoThuHoach as buildLoThuHoachFromPoints, BLOCKED_DELIVERY_POINT_SET, calcManhattanKm as calcManhattanKmFromPoints, compareDoiNho, DOI_NHO_UNASSIGNED, doiOfDoiNho, FACTORY_LAT, FACTORY_LNG, getAllowedDoi as getAllowedDoiFromPoints, normalizeDeliveryPoints, resolveTripDoiNhos, routeTemplateKey, type DispatchRoadSettings } from "@/lib/dispatch-master"
+import { createDefaultRoadSettings } from "@/lib/dispatch-road-network"
+import { loadDispatchRoadSettings, saveDispatchRoadSettings } from "@/lib/dispatch-road-settings-client"
+import { DispatchRouteModal } from "@/app/dashboard/dispatch/_components/dispatch-route-modal"
 import { replaceDispatchEntryRows } from "@/lib/dispatch-entry-rows"
 import { formatDateDisplay, getFactoryTodayISO, getTodayISODate, isDateInRange } from "@/lib/date-utils"
 import { renderDispatchPlanImage, shareDispatchPlanImage } from "@/lib/dispatch-plan-image"
@@ -220,27 +223,9 @@ const DIEM_GN: DiemGN[] = [
 
 const DRIVERS = [...new Set(VEHICLES.map(v => v.tai_xe))].sort()
 
-// Manhattan distance calc
-function calcManhattanKm(stops: string[]) {
-  if (stops.length === 0) return 0
-  const coords: [number,number][] = []
-  for (const s of stops) {
-    const d = DIEM_GN.find(g => g.ma_lo === s)
-    if (d) coords.push([d.lat, d.lng])
-  }
-  if (coords.length === 0) return 0
-
-  let total = 0
-  // Factory → first stop
-  total += Math.abs(FACTORY_LAT - coords[0][0]) + Math.abs(FACTORY_LNG - coords[0][1])
-  // Between stops
-  for (let i = 1; i < coords.length; i++) {
-    total += Math.abs(coords[i][0] - coords[i-1][0]) + Math.abs(coords[i][1] - coords[i-1][1])
-  }
-  // Last stop → factory
-  total += Math.abs(coords[coords.length-1][0] - FACTORY_LAT) + Math.abs(coords[coords.length-1][1] - FACTORY_LNG)
-
-  return Math.round(total * 111.32 * 10) / 10  // degrees to km
+// Khoảng cách đường xe tải thực tế (Dijkstra 500m/lô + 12 nhánh tránh suối)
+function calcManhattanKm(stops: string[], points: typeof DIEM_GN = DIEM_GN, roadConfig?: DispatchRoadSettings["roadConfig"]) {
+  return calcManhattanKmFromPoints(stops, points, FACTORY_LAT, FACTORY_LNG, roadConfig)
 }
 
 function autoCalcKLK(kl_tuoi: string, drc: string): string {
@@ -477,12 +462,14 @@ function MultiSelect({ options, selected, onChange, placeholder }: {
 }
 
 // Main component
-function SmartMultiSelect({ options, selected, onChange, placeholder, labels }: {
+function SmartMultiSelect({ options, selected, onChange, placeholder, labels, disabledOptions, disabledHint }: {
   options: string[]
   selected: string[]
   onChange: (val: string[]) => void
   placeholder?: string
   labels?: Record<string, string>
+  disabledOptions?: Set<string>
+  disabledHint?: string
 }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
@@ -599,7 +586,8 @@ function SmartMultiSelect({ options, selected, onChange, placeholder, labels }: 
   }, [open, isMobile, updatePosition])
 
   const filtered = options.filter((option) => option.toLowerCase().includes(search.toLowerCase()))
-  const allSelected = filtered.length > 0 && filtered.every((option) => selected.includes(option))
+  const selectableFiltered = filtered.filter((option) => !disabledOptions?.has(option))
+  const allSelected = selectableFiltered.length > 0 && selectableFiltered.every((option) => selected.includes(option))
   const selectedPreview = selected.slice(0, 2)
   const labelOf = (value: string) => labels?.[value] || value
 
@@ -622,7 +610,7 @@ function SmartMultiSelect({ options, selected, onChange, placeholder, labels }: 
       <div className="flex shrink-0 gap-1 border-b border-slate-100 px-2 py-1.5">
         <button
           type="button"
-          onClick={() => onChange([...new Set([...selected, ...filtered])])}
+          onClick={() => onChange([...new Set([...selected, ...selectableFiltered])])}
           className="flex-1 rounded-lg px-2 py-2 text-[11px] font-bold text-emerald-600 transition-colors hover:bg-emerald-50"
         >
           {allSelected ? "Giữ nguyên tất cả" : "Chọn tất cả"}
@@ -642,25 +630,45 @@ function SmartMultiSelect({ options, selected, onChange, placeholder, labels }: 
         {filtered.length === 0 ? (
           <p className="py-5 text-center text-xs text-slate-400">Không tìm thấy kết quả phù hợp</p>
         ) : (
-          filtered.map((option) => (
-            <label key={option} className="flex cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2.5 text-sm hover:bg-amber-50">
-              <input
-                type="checkbox"
-                checked={selected.includes(option)}
-                onChange={(e) =>
-                  onChange(
-                    e.target.checked
-                      ? [...selected, option]
-                      : selected.filter((item) => item !== option),
-                  )
-                }
-                className="h-4 w-4 shrink-0 accent-amber-500"
-              />
-              <span className={`min-w-0 truncate ${selected.includes(option) ? "font-semibold text-amber-700" : "text-slate-700"}`}>
-                {labelOf(option)}
-              </span>
-            </label>
-          ))
+          filtered.map((option) => {
+            const isChecked = selected.includes(option)
+            const isBlocked = Boolean(disabledOptions?.has(option))
+            const cannotToggle = isBlocked && !isChecked
+            return (
+              <label
+                key={option}
+                title={isBlocked ? (disabledHint || "Bị chặn chọn mới") : undefined}
+                className={`flex items-center gap-2 rounded-xl px-2.5 py-2.5 text-sm ${
+                  cannotToggle
+                    ? "cursor-not-allowed bg-slate-50/70 text-slate-400"
+                    : "cursor-pointer hover:bg-amber-50"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={isChecked}
+                  disabled={cannotToggle}
+                  onChange={(e) => {
+                    if (cannotToggle) return
+                    onChange(
+                      e.target.checked
+                        ? [...selected, option]
+                        : selected.filter((item) => item !== option),
+                    )
+                  }}
+                  className="h-4 w-4 shrink-0 accent-amber-500 disabled:opacity-40"
+                />
+                <span className={`min-w-0 truncate ${isBlocked ? "line-through text-rose-500/80" : isChecked ? "font-semibold text-amber-700" : "text-slate-700"}`}>
+                  {labelOf(option)}
+                </span>
+                {isBlocked && (
+                  <span className="ml-auto shrink-0 rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-600">
+                    {disabledHint || "Chặn"}
+                  </span>
+                )}
+              </label>
+            )
+          })
         )}
       </div>
     </>
@@ -785,6 +793,15 @@ export default function DispatchPage() {
   // Điểm GN từ DB đã tải xong (thành công hoặc lỗi) — chỉ tải phiếu sau mốc này để không chạy
   // loadData 2 lần (hard-code → DB) gây nhấp nháy cột Ký duyệt.
   const [deliveryPointsLoaded, setDeliveryPointsLoaded] = useState(false)
+  const [roadSettings, setRoadSettings] = useState<DispatchRoadSettings>(() => createDefaultRoadSettings())
+  const [routeModalTarget, setRouteModalTarget] = useState<{
+    mode: "form" | "detail"
+    rowIndex?: number
+    tripLabel: string
+    diemGn: string[]
+    loTrinh: string[]
+    canEditTrip: boolean
+  } | null>(null)
   // Danh sách phiếu đã tải xong ít nhất 1 lần — trước mốc này map trạng thái ký rỗng KHÔNG có
   // nghĩa là "chưa gửi ký".
   const [entriesLoaded, setEntriesLoaded] = useState(false)
@@ -1077,8 +1094,32 @@ export default function DispatchPage() {
   )
 
   const resolveSoKm = useCallback((stops: string[]) => {
-    return calcManhattanKmFromPoints(stops, deliveryPoints)
-  }, [deliveryPoints])
+    return calcManhattanKmFromPoints(stops, deliveryPoints, FACTORY_LAT, FACTORY_LNG, roadSettings.roadConfig)
+  }, [deliveryPoints, roadSettings.roadConfig])
+
+  const handleSaveRoadSettings = useCallback(async (nextSettings: DispatchRoadSettings, toastMsg?: string) => {
+    setRoadSettings(nextSettings)
+    if (factoryId) {
+      const res = await saveDispatchRoadSettings(supabase, factoryId, nextSettings, currentUser?.id)
+      // Tự tính lại km cho các dòng chưa khóa trên form khi mạng đường thay đổi
+      setFormRows((prev) =>
+        prev.map((r) => {
+          if (r.locked) return r
+          const stops = r.lo_trinh.length > 0 ? r.lo_trinh : (r.diem_gn || [])
+          if (stops.length === 0) return r
+          return {
+            ...r,
+            so_km: calcManhattanKmFromPoints(stops, deliveryPoints, FACTORY_LAT, FACTORY_LNG, nextSettings.roadConfig),
+          }
+        }),
+      )
+      showToast(
+        toastMsg
+          ? (res.savedToDb ? toastMsg : `${toastMsg} (lưu tạm trình duyệt)`)
+          : (res.savedToDb ? "Đã lưu cấu hình lộ trình" : "Đã lưu tạm cấu hình trên trình duyệt"),
+      )
+    }
+  }, [currentUser?.id, deliveryPoints, factoryId])
 
   // Load
   const loadData = useCallback(async (fid: string, points = deliveryPoints) => {
@@ -1184,6 +1225,11 @@ export default function DispatchPage() {
     if (!factoryId) return
     void loadNoteOptions(factoryId)
   }, [factoryId, loadNoteOptions])
+
+  useEffect(() => {
+    if (!factoryId) return
+    void loadDispatchRoadSettings(supabase, factoryId).then(setRoadSettings)
+  }, [factoryId])
 
   useEffect(() => {
     if (!factoryId || !deliveryPointsLoaded) return
@@ -1854,11 +1900,15 @@ export default function DispatchPage() {
         }
       }
 
-      // Khi Điểm GN thay đổi: lọc lộ trình theo đội
+      // Khi Điểm GN thay đổi: lọc lộ trình theo đội & tự áp dụng lộ trình mẫu đã lưu (nếu có)
       if (field === "diem_gn") {
-        const allowed = resolveAllowedDoi(val as string[])
+        const nextDiem = val as string[]
+        const allowed = resolveAllowedDoi(nextDiem)
         next.doi = allowed
-        if (allowed.length > 0) {
+        const savedTpl = nextDiem.length > 0 ? roadSettings.routeTemplates[routeTemplateKey(nextDiem)] : undefined
+        if (savedTpl && savedTpl.loTrinh.length > 0) {
+          next.lo_trinh = [...savedTpl.loTrinh]
+        } else if (allowed.length > 0) {
           next.lo_trinh = next.lo_trinh.filter(lt => {
             const d = deliveryPoints.find(g => g.ma_lo === lt)
             return d && allowed.includes(d.doi)
@@ -1866,7 +1916,7 @@ export default function DispatchPage() {
         }
       }
 
-      // Auto-calc khoảng cách Manhattan khi lộ trình / điểm GN thay đổi
+      // Auto-calc khoảng cách đường xe tải thực tế (cột lộ trình quy định thứ tự xe đi trước/sau)
       if (field === "lo_trinh" || field === "diem_gn") {
         const stops = field === "lo_trinh" ? val as string[] : next.lo_trinh
         next.so_km = resolveSoKm(stops.length > 0 ? stops : (next.diem_gn || []))
@@ -1956,7 +2006,7 @@ export default function DispatchPage() {
         phien: phiens,
         lo_thu_hoach: buildLoThuHoach(dgns, phiens), xu_ly: xu_ly.trim() || "Xé",
         lo_trinh: lo_trinh_raw.split(",").map(s => s.trim()).filter(Boolean),
-        so_km: parseFloat(so_km) || calcManhattanKm(dgns),
+        so_km: parseFloat(so_km) || calcManhattanKm(lo_trinh_raw.split(",").map(s => s.trim()).filter(Boolean).length > 0 ? lo_trinh_raw.split(",").map(s => s.trim()).filter(Boolean) : dgns, deliveryPoints, roadSettings.roadConfig),
         kl_ct, drc_c, kl_ck: autoCalcKLK(kl_ct, drc_c),
         kl_dct, drc_dc, kl_dck: autoCalcKLK(kl_dct, drc_dc),
         kl_dkt: "", drc_dk, kl_dkk: "",
@@ -2114,6 +2164,35 @@ export default function DispatchPage() {
       </div>
     )
   }
+
+  // Modal xem & điều chỉnh lộ trình thực tế (dùng chung form + chi tiết phiếu).
+  const routeModalNode = routeModalTarget && (
+    <DispatchRouteModal
+      open={true}
+      onClose={() => setRouteModalTarget(null)}
+      tripLabel={routeModalTarget.tripLabel}
+      diemGn={routeModalTarget.diemGn}
+      loTrinh={routeModalTarget.loTrinh}
+      deliveryPoints={deliveryPoints}
+      roadSettings={roadSettings}
+      canEditTrip={routeModalTarget.canEditTrip}
+      canEditRoadNetwork={currentUser?.role === "admin" || hasPermission(currentUser, "dispatch.edit")}
+      onApplyTrip={(nextLoTrinh, nextKm) => {
+        if (routeModalTarget.mode === "form" && typeof routeModalTarget.rowIndex === "number") {
+          const targetIdx = routeModalTarget.rowIndex
+          setFormRows((prev) =>
+            prev.map((r, i) =>
+              i === targetIdx
+                ? { ...r, lo_trinh: [...nextLoTrinh], so_km: nextKm }
+                : r,
+            ),
+          )
+          showToast(`Đã áp dụng lộ trình (${nextKm} km) cho dòng ${targetIdx + 1}`)
+        }
+      }}
+      onSaveRoadSettings={handleSaveRoadSettings}
+    />
+  )
 
   // GĐ8 — hộp nhập lý do Trả về / Huỷ duyệt (dùng chung danh sách + chi tiết).
   const reasonDialogNode = reasonDialog && (
@@ -2717,7 +2796,29 @@ export default function DispatchPage() {
                 <td className="max-w-48 truncate text-[11px]" title={Array.isArray(row.lo_thu_hoach) ? row.lo_thu_hoach.join(", ") : String(row.lo_thu_hoach || "")}>
                   {Array.isArray(row.lo_thu_hoach) ? row.lo_thu_hoach.join(", ") : row.lo_thu_hoach}
                 </td>
-                <td className="text-right tabular-nums">{row.so_km} km</td>
+                <td className="whitespace-nowrap text-right tabular-nums">
+                  <span className="inline-flex items-center justify-end gap-1.5">
+                    <span>{row.so_km} km</span>
+                    {((row.lo_trinh || []).length > 0 || (row.diem_gn || []).length > 0) && (
+                      <button
+                        type="button"
+                        title="Xem lộ trình xe tải thực tế"
+                        onClick={() =>
+                          setRouteModalTarget({
+                            mode: "detail",
+                            tripLabel: `${row.so_xe || "Xe"} · Chuyến ${row.chuyen}${row.tai_xe ? ` · ${row.tai_xe}` : ""}`,
+                            diemGn: row.diem_gn || [],
+                            loTrinh: row.lo_trinh || [],
+                            canEditTrip: false,
+                          })
+                        }
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors"
+                      >
+                        <MapIcon size={12} />
+                      </button>
+                    )}
+                  </span>
+                </td>
                 <td className="whitespace-nowrap text-right tabular-nums">{getDispatchRowFresh(row).toLocaleString()} kg</td>
                 <td className="whitespace-nowrap text-right tabular-nums font-semibold text-slate-800">{getDispatchRowDry(row).toLocaleString()} kg</td>
                 <td className="whitespace-nowrap">{row.ghi_chu || "—"}</td>
@@ -2852,6 +2953,7 @@ export default function DispatchPage() {
       />
       {deleteConfirmNode}
       {reasonDialogNode}
+      {routeModalNode}
     </div>
     )
   }
@@ -3009,6 +3111,7 @@ export default function DispatchPage() {
                   {row.locked
                     ? <span className="text-slate-600">{row.diem_gn.join(", ") || "—"}</span>
                     : <SmartMultiSelect options={deliveryPoints.map(d => d.ma_lo)} selected={row.diem_gn} labels={deliveryPointLabels}
+                        disabledOptions={BLOCKED_DELIVERY_POINT_SET} disabledHint="Không có nhà đội"
                         onChange={val => updateRow(idx,"diem_gn",val)} placeholder="Chọn điểm..."/>
                   }
                 </td>
@@ -3088,6 +3191,7 @@ export default function DispatchPage() {
                         return (
                           <div className="space-y-1">
                             <SmartMultiSelect options={opts} selected={row.lo_trinh} labels={deliveryPointLabels}
+                              disabledOptions={BLOCKED_DELIVERY_POINT_SET} disabledHint="Không có nhà đội"
                               onChange={val => updateRow(idx,"lo_trinh",val)} placeholder="Chọn lộ trình..."/>
                             {row.lo_trinh.length > 1 && (
                               <div className="flex flex-wrap items-center gap-0.5">
@@ -3115,9 +3219,28 @@ export default function DispatchPage() {
                   }
                 </td>
 
-                {/* Km */}
+                {/* Km + Nút xem/điều chỉnh lộ trình thực tế */}
                 <td className="px-2 py-1.5 text-center font-bold text-slate-700 whitespace-nowrap">
-                  {row.so_km ? `${row.so_km} km` : "—"}
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>{row.so_km ? `${row.so_km} km` : "—"}</span>
+                    <button
+                      type="button"
+                      title="Xem & điều chỉnh lộ trình thực tế"
+                      onClick={() =>
+                        setRouteModalTarget({
+                          mode: "form",
+                          rowIndex: idx,
+                          tripLabel: `${row.so_xe || `Dòng ${idx + 1}`} · Chuyến ${row.chuyen}${row.tai_xe ? ` · ${row.tai_xe}` : ""}`,
+                          diemGn: row.diem_gn || [],
+                          loTrinh: row.lo_trinh || [],
+                          canEditTrip: !row.locked,
+                        })
+                      }
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors"
+                    >
+                      <MapIcon size={12} />
+                    </button>
+                  </span>
                 </td>
 
                 {/* NH3 cấp xe (chỉ Mủ nước) */}
@@ -3385,6 +3508,7 @@ export default function DispatchPage() {
               )}
         </ModalShell>
       )}
+      {routeModalNode}
     </div>
   )
 }
