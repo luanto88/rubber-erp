@@ -1,10 +1,12 @@
 // Kiểm tra TSC → DRC + tank-completeness (pH đđ) + hậu tố hồ bằng code thật (sau test 2026-12-13).
 // Chạy: node --experimental-strip-types scripts/check-latex-tsc.mjs
-import { DEFAULT_THRESHOLD_VERSION, pickTscFactor, readTscFactors, tscGroupOf, tscToDrc } from "../src/lib/latex/settings-version.ts"
-import { tankMissingFields } from "../src/lib/latex/tank-completeness.ts"
-import { resolveTankSuffix } from "../src/lib/lot-source.ts"
-import { toFixedInputText } from "../src/lib/latex/num.ts"
-import { calcMetaKg, tankQkHoKg } from "../src/lib/latex/f04-model.ts"
+import { register } from "node:module"
+register("./_ts-alias-hook.mjs", import.meta.url)
+const { DEFAULT_THRESHOLD_VERSION, pickTscFactor, readTscFactors, tscGroupOf, tscToDrc } = await import("../src/lib/latex/settings-version.ts")
+const { tankMissingFields } = await import("../src/lib/latex/tank-completeness.ts")
+const { resolveTankSuffix } = await import("../src/lib/lot-source.ts")
+const { toFixedInputText } = await import("../src/lib/latex/num.ts")
+const { calcMetaKg, tankQkHoKg } = await import("../src/lib/latex/f04-model.ts")
 
 let fail = 0
 const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"} ${msg}`); if (!cond) fail++ }
