@@ -599,7 +599,20 @@ export function reconcileOutputAndDispatch(params: {
     warnings: string[]
   }
 
-  const workingReal: WorkingRealRow[] = slDoiRows.map((inputRow, idx) => {
+  // Tách dòng thật & dòng khống (T) — cả dòng T có sẵn trong file lẫn dòng tách từ bảng Số thêm vô
+  interface WorkingPhantomRow extends ParsedSlTruckRow {
+    uid: string
+    source_added_id: string
+    doi_nho_hint: string | null
+    line: ReconcileLine
+    blockingErrors: string[]
+    warnings: string[]
+  }
+
+  const workingReal: WorkingRealRow[] = []
+  const workingPhantoms: WorkingPhantomRow[] = []
+
+  slDoiRows.forEach((inputRow, idx) => {
     let row = { ...inputRow }
     const thuMua = isThuMuaRow(row)
     if (!row.chuyen_tu_ten) {
@@ -622,26 +635,31 @@ export function reconcileOutputAndDispatch(params: {
       row.base_xe = normalizeVehicleBase(row.base_xe || row.raw_xe)
     }
 
-    return {
+    const isFilePhantom = (row.ghi_chu || "").trim().toUpperCase() === "T"
+    if (isFilePhantom) {
+      workingPhantoms.push({
+        ...row,
+        ghi_chu: "T",
+        uid: `phantom_file_${idx}_${row.doi}_${row.base_xe}_${row.chuyen}`,
+        source_added_id: "",
+        doi_nho_hint: null,
+        line: detectRowLine(row),
+        blockingErrors: [],
+        warnings: [],
+      })
+      return
+    }
+
+    workingReal.push({
       ...row,
       uid: `real_${idx}_${row.doi}_${row.base_xe}_${row.chuyen}`,
       line: detectRowLine(row),
       blockingErrors: [],
       warnings: [],
-    }
+    })
   })
 
   // Step A: Tách dòng thật & dòng khống (T) từ bảng Số thêm vô
-  interface WorkingPhantomRow extends ParsedSlTruckRow {
-    uid: string
-    source_added_id: string
-    doi_nho_hint: string | null
-    line: ReconcileLine
-    blockingErrors: string[]
-    warnings: string[]
-  }
-
-  const workingPhantoms: WorkingPhantomRow[] = []
   const usedRealIndicesForAdded = new Set<number>()
 
   for (const added of addedRows) {
@@ -935,6 +953,8 @@ export function reconcileOutputAndDispatch(params: {
         })
         const needsManual = unresolvedReasons.length > 0
 
+        const rowGhiChu = (r.ghi_chu || "").trim() || (thuMua ? "TM" : "")
+
         patches.push({
           id: patchId,
           kind: "update_trip",
@@ -951,7 +971,7 @@ export function reconcileOutputAndDispatch(params: {
           stops_detail: effStopsDetail,
           lo_trinh: effLoTrinh,
           so_km: effKm,
-          ghi_chu: "",
+          ghi_chu: rowGhiChu,
           needs_manual_route: needsManual,
           unresolvedReasons,
           reason: needsManual
@@ -1053,6 +1073,7 @@ export function reconcileOutputAndDispatch(params: {
         requireDoiMatch: false,
       })
 
+      const rowGhiChu = (r.ghi_chu || "").trim() || (thuMua ? "TM" : "")
       const patch: DispatchPatchItem = {
         id: patchId,
         kind: "swap_vehicle",
@@ -1069,7 +1090,7 @@ export function reconcileOutputAndDispatch(params: {
         stops_detail: effStopsDetail,
         lo_trinh: effLoTrinh,
         so_km: effKm,
-        ghi_chu: "",
+        ghi_chu: rowGhiChu,
         needs_manual_route: unresolvedReasons.length > 0,
         unresolvedReasons,
         reason: `Đội ${r.doi}: Điều xe kế hoạch ghi xe ${swapCandidate.so_xe}, thực tế QLCL chạy xe ${effXe}`,
@@ -1146,6 +1167,7 @@ export function reconcileOutputAndDispatch(params: {
         requireDoiMatch: !thuMua,
       })
 
+      const rowGhiChu = (r.ghi_chu || "").trim() || (thuMua ? "TM" : "")
       const patch: DispatchPatchItem = {
         id: patchId,
         kind: "update_trip",
@@ -1162,7 +1184,7 @@ export function reconcileOutputAndDispatch(params: {
         stops_detail: effStopsDetail,
         lo_trinh: effLoTrinh,
         so_km: effKm,
-        ghi_chu: "",
+        ghi_chu: rowGhiChu,
         needs_manual_route: unresolvedReasons.length > 0,
         unresolvedReasons,
         reason: `Xe ${r.base_xe} C${effChuyen} trên Điều xe đang gán Điểm GN (${sameVehOtherTeam.diem_gn.join(", ") || "trống"}) không thuộc Đội ${r.doi}`,
@@ -1234,6 +1256,7 @@ export function reconcileOutputAndDispatch(params: {
     })
     const needsManual = unresolvedReasons.length > 0
 
+    const rowGhiChu = (r.ghi_chu || "").trim() || (thuMua ? "TM" : "")
     const patch: DispatchPatchItem = {
       id: patchId,
       kind: "add_real_trip",
@@ -1248,7 +1271,7 @@ export function reconcileOutputAndDispatch(params: {
       stops_detail: effStopsDetail,
       lo_trinh: defaultDiem,
       so_km: effKm,
-      ghi_chu: "",
+      ghi_chu: rowGhiChu,
       needs_manual_route: needsManual,
       unresolvedReasons,
       reason: noThuMuaEntry
@@ -1294,8 +1317,9 @@ export function reconcileOutputAndDispatch(params: {
   }
 
   // Step C: Gán số chuyến & tạo patch cho các dòng khống (T) theo Phương án A:
-  // max chuyến hiện có của xe đó trong cả ngày + 1 (nếu xe chưa có chuyến nào -> C1)
+  // ưu tiên khớp chuyến T sẵn có trong Điều xe; nếu chưa có thì max chuyến hiện có + 1 (chưa có chuyến -> C1)
   const phantomAssigned = new Map<string, { trip: VirtualTripState; needsManual: boolean }>()
+  const matchedPhantomDispatchUids = new Set<string>()
 
   for (const ph of workingPhantoms) {
     const patchId = `patch_phantom_${ph.uid}`
@@ -1319,14 +1343,142 @@ export function reconcileOutputAndDispatch(params: {
       null
 
     const existingMax = maxChuyenByVehicle.get(effXe) || 0
-    const autoChuyen = existingMax > 0 ? existingMax + 1 : 1
+    const unmatchedExistingPhantoms = allDispatchTrips.filter(
+      (t) => t.isPhantom && !matchedPhantomDispatchUids.has(t.rowUid) && t.so_xe === effXe,
+    )
+    const existingPhantomCandidate =
+      (ph.doi ? unmatchedExistingPhantoms.find((t) => t.dois.includes(ph.doi)) : undefined) ||
+      unmatchedExistingPhantoms[0]
+    const autoChuyen = ph.chuyen_tu_ten
+      ? ph.chuyen
+      : existingPhantomCandidate
+        ? existingPhantomCandidate.chuyen
+        : existingMax > 0
+          ? existingMax + 1
+          : 1
     const effChuyen = ov.chuyen ?? autoChuyen
     maxChuyenByVehicle.set(effXe, Math.max(existingMax, effChuyen))
 
-    // Kiểm tra xem trong Điều xe đã có sẵn chuyến khống T cho xe+chuyến này chưa
+    // Kiểm tra xem trong Điều xe đã có sẵn chuyến khống T chưa ghép cho xe+chuyến này chưa
     const alreadyInDispatch = allDispatchTrips.find(
-      (t) => t.isPhantom && t.so_xe === effXe && t.chuyen === effChuyen,
+      (t) =>
+        t.isPhantom &&
+        !matchedPhantomDispatchUids.has(t.rowUid) &&
+        t.so_xe === effXe &&
+        t.chuyen === effChuyen,
     )
+
+    if (alreadyInDispatch) {
+      matchedPhantomDispatchUids.add(alreadyInDispatch.rowUid)
+      const hasPhien = hasValidPhien(
+        alreadyInDispatch.phien,
+        alreadyInDispatch.stops_detail,
+        alreadyInDispatch.diem_gn,
+      )
+      if (!hasPhien) {
+        const effDiem = ov.diem_gn ?? alreadyInDispatch.diem_gn
+        const effTaiXe = ov.tai_xe ?? alreadyInDispatch.tai_xe
+        const effPhien =
+          ov.phien !== undefined
+            ? normalizePhienList(ov.phien)
+            : normalizePhienList(alreadyInDispatch.phien)
+        const cleanedStops = (alreadyInDispatch.stops_detail || []).filter(
+          (st) => normalizePhienList(st.phien).length > 0,
+        )
+        const effStopsDetail =
+          ov.phien !== undefined || ov.diem_gn !== undefined
+            ? null
+            : cleanedStops.length > 0
+              ? cleanedStops
+              : null
+        const effLoTrinh = ov.diem_gn ? effDiem : alreadyInDispatch.lo_trinh
+        const effKm = ov.diem_gn ? calcManhattanKm(effDiem, deliveryPoints) : alreadyInDispatch.so_km
+        const effDois = effDiem.length > 0 ? getAllowedDoi(deliveryPoints, effDiem) : alreadyInDispatch.dois
+        const enabled = ov.enabled ?? true
+        const unresolvedReasons = computePatchUnresolvedReasons({
+          thuMua: false,
+          soXe: effXe,
+          taiXe: effTaiXe,
+          diemGn: effDiem,
+          doi: ph.doi,
+          dois: effDois,
+          phien: effPhien,
+          stopsDetail: effStopsDetail,
+          requireDoiMatch: false,
+        })
+        const needsManual = unresolvedReasons.length > 0
+
+        patches.push({
+          id: patchId,
+          kind: "update_trip",
+          target_entry_id: alreadyInDispatch.entryId,
+          line: ph.line,
+          target_row_uid: alreadyInDispatch.rowUid,
+          old_so_xe: alreadyInDispatch.so_xe,
+          so_xe: effXe,
+          chuyen: effChuyen,
+          doi: ph.doi,
+          doi_nho_hint: ph.doi_nho_hint,
+          tai_xe: effTaiXe,
+          diem_gn: effDiem,
+          phien: effPhien,
+          stops_detail: effStopsDetail,
+          lo_trinh: effLoTrinh,
+          so_km: effKm,
+          ghi_chu: "T",
+          needs_manual_route: needsManual,
+          unresolvedReasons,
+          reason: needsManual
+            ? `Chuyến tách thêm (T) ${effXe} C${effChuyen} trên Điều xe chưa có Phiên thu hoạch (bắt buộc cho hồ sơ EUDR)`
+            : `Chuyến tách thêm (T) ${effXe} C${effChuyen}: bỏ Phiên theo điểm bị rỗng — dùng ${effPhien.join(", ")} cho mọi điểm`,
+          enabled,
+          linked_output_uid: ph.uid,
+        })
+
+        ph.base_xe = effXe
+        ph.chuyen = effChuyen
+        phantomAssigned.set(ph.uid, {
+          trip: {
+            entryId: alreadyInDispatch.entryId,
+            line: ph.line,
+            rowUid: alreadyInDispatch.rowUid,
+            so_xe: effXe,
+            chuyen: effChuyen,
+            tai_xe: enabled ? effTaiXe : alreadyInDispatch.tai_xe,
+            diem_gn: enabled ? effDiem : alreadyInDispatch.diem_gn,
+            phien: enabled ? effPhien : alreadyInDispatch.phien,
+            stops_detail: enabled ? effStopsDetail : alreadyInDispatch.stops_detail,
+            lo_trinh: enabled ? effLoTrinh : alreadyInDispatch.lo_trinh,
+            so_km: enabled ? effKm : alreadyInDispatch.so_km,
+            dois: enabled ? effDois : alreadyInDispatch.dois,
+            doiNhos: resolveTripDoiNhos(enabled ? effDiem : alreadyInDispatch.diem_gn, deliveryPoints),
+          },
+          needsManual: enabled ? needsManual : true,
+        })
+      } else {
+        ph.base_xe = effXe
+        ph.chuyen = effChuyen
+        phantomAssigned.set(ph.uid, {
+          trip: {
+            entryId: alreadyInDispatch.entryId,
+            line: ph.line,
+            rowUid: alreadyInDispatch.rowUid,
+            so_xe: alreadyInDispatch.so_xe,
+            chuyen: alreadyInDispatch.chuyen,
+            tai_xe: alreadyInDispatch.tai_xe,
+            diem_gn: [...alreadyInDispatch.diem_gn],
+            phien: [...alreadyInDispatch.phien],
+            stops_detail: alreadyInDispatch.stops_detail,
+            lo_trinh: [...alreadyInDispatch.lo_trinh],
+            so_km: alreadyInDispatch.so_km,
+            dois: [...alreadyInDispatch.dois],
+            doiNhos: [...alreadyInDispatch.doiNhos],
+          },
+          needsManual: false,
+        })
+      }
+      continue
+    }
 
     if (sourceTrip) {
       const effDiem = ov.diem_gn ?? sourceTrip.diem_gn
@@ -1356,31 +1508,29 @@ export function reconcileOutputAndDispatch(params: {
       })
       const needsManual = unresolvedReasons.length > 0
 
-      if (!alreadyInDispatch) {
-        patches.push({
-          id: patchId,
-          kind: "add_phantom_trip",
-          target_entry_id: sourceTrip.rowUid ? sourceTrip.entryId : (targetEntry?.id || sourceTrip.entryId),
-          line: ph.line,
-          source_row_uid: sourceTrip.rowUid || undefined,
-          so_xe: effXe,
-          chuyen: effChuyen,
-          doi: ph.doi,
-          doi_nho_hint: ph.doi_nho_hint,
-          tai_xe: effTaiXe,
-          diem_gn: effDiem,
-          phien: effPhien,
-          stops_detail: effStopsDetail,
-          lo_trinh: effLoTrinh,
-          so_km: effKm,
-          ghi_chu: "T",
-          needs_manual_route: needsManual,
-          unresolvedReasons,
-          reason: `Thêm chuyến tách thêm (T) ${effXe} C${effChuyen} (lấy lộ trình & tài xế từ chuyến ${sourceTrip.chuyen})`,
-          enabled,
-          linked_output_uid: ph.uid,
-        })
-      }
+      patches.push({
+        id: patchId,
+        kind: "add_phantom_trip",
+        target_entry_id: sourceTrip.rowUid ? sourceTrip.entryId : (targetEntry?.id || sourceTrip.entryId),
+        line: ph.line,
+        source_row_uid: sourceTrip.rowUid || undefined,
+        so_xe: effXe,
+        chuyen: effChuyen,
+        doi: ph.doi,
+        doi_nho_hint: ph.doi_nho_hint,
+        tai_xe: effTaiXe,
+        diem_gn: effDiem,
+        phien: effPhien,
+        stops_detail: effStopsDetail,
+        lo_trinh: effLoTrinh,
+        so_km: effKm,
+        ghi_chu: "T",
+        needs_manual_route: needsManual,
+        unresolvedReasons,
+        reason: `Thêm chuyến tách thêm (T) ${effXe} C${effChuyen} (lấy lộ trình & tài xế từ chuyến ${sourceTrip.chuyen})`,
+        enabled,
+        linked_output_uid: ph.uid,
+      })
 
       ph.base_xe = effXe
       ph.chuyen = effChuyen
@@ -1388,7 +1538,7 @@ export function reconcileOutputAndDispatch(params: {
         trip: {
           entryId: targetEntry?.id || sourceTrip.entryId,
           line: ph.line,
-          rowUid: alreadyInDispatch?.rowUid || null,
+          rowUid: null,
           so_xe: effXe,
           chuyen: effChuyen,
           tai_xe: effTaiXe,
@@ -1427,30 +1577,28 @@ export function reconcileOutputAndDispatch(params: {
       })
       const needsManual = unresolvedReasons.length > 0
 
-      if (!alreadyInDispatch) {
-        patches.push({
-          id: patchId,
-          kind: "add_phantom_trip",
-          target_entry_id: targetEntry?.id || null,
-          line: ph.line,
-          so_xe: effXe,
-          chuyen: effChuyen,
-          doi: ph.doi,
-          doi_nho_hint: ph.doi_nho_hint,
-          tai_xe: effTaiXe,
-          diem_gn: autoDiem,
-          phien: effPhien,
-          stops_detail: null,
-          lo_trinh: autoDiem,
-          so_km: effKm,
-          ghi_chu: "T",
-          needs_manual_route: needsManual,
-          unresolvedReasons,
-          reason: `Xe tách thêm (T) ${effXe} chưa có chuyến nào trong Điều xe ngày → gán C1 (cần chọn Điểm giao nhận, Phiên & Tài xế)`,
-          enabled,
-          linked_output_uid: ph.uid,
-        })
-      }
+      patches.push({
+        id: patchId,
+        kind: "add_phantom_trip",
+        target_entry_id: targetEntry?.id || null,
+        line: ph.line,
+        so_xe: effXe,
+        chuyen: effChuyen,
+        doi: ph.doi,
+        doi_nho_hint: ph.doi_nho_hint,
+        tai_xe: effTaiXe,
+        diem_gn: autoDiem,
+        phien: effPhien,
+        stops_detail: null,
+        lo_trinh: autoDiem,
+        so_km: effKm,
+        ghi_chu: "T",
+        needs_manual_route: needsManual,
+        unresolvedReasons,
+        reason: `Xe tách thêm (T) ${effXe} chưa có chuyến nào trong Điều xe ngày → gán C1 (cần chọn Điểm giao nhận, Phiên & Tài xế)`,
+        enabled,
+        linked_output_uid: ph.uid,
+      })
 
       ph.base_xe = effXe
       ph.chuyen = effChuyen
@@ -1458,7 +1606,7 @@ export function reconcileOutputAndDispatch(params: {
         trip: {
           entryId: targetEntry?.id || null,
           line: ph.line,
-          rowUid: alreadyInDispatch?.rowUid || null,
+          rowUid: null,
           so_xe: effXe,
           chuyen: effChuyen,
           tai_xe: effTaiXe,
@@ -1723,6 +1871,7 @@ export function applyDispatchPatchesToRows(
       lo_trinh: diemChanged ? (patch.lo_trinh.length > 0 ? patch.lo_trinh : diemGn) : (Array.isArray(row.lo_trinh) ? row.lo_trinh : patch.lo_trinh),
       so_km: soKm,
       doi: dois,
+      ghi_chu: String(row.ghi_chu || "").trim() || patch.ghi_chu || "",
     }
   }
 

@@ -573,7 +573,6 @@ const isPhantomTrip = (t: Pick<TripItem, "ghi_chu">) =>
 
           return true
         })
-      if (autoSelect) setSelectedTrips(new Set(trips.filter(t => !isPhantomTrip(t)).map(t => t.ref)))
       return trips
     } finally {
       setLoadingTrips(false)
@@ -602,6 +601,7 @@ const isPhantomTrip = (t: Pick<TripItem, "ghi_chu">) =>
     setTripNoteFilter(next)
     if (next.length !== 1 || next[0] === EMPTY_NOTE_FILTER) return
     const wanted = next[0].trim().toLowerCase()
+    if (wanted === "t") return
     const note = requiredNotes.find((n) => n.trim().toLowerCase() === wanted)
     if (!note || note === form.ghi_chu) return
     if (form.ghi_chu && form.ghi_chu !== autoNoteRef.current) return
@@ -2030,10 +2030,13 @@ const isPhantomTrip = (t: Pick<TripItem, "ghi_chu">) =>
               {form.ngay_bd && (
                 <div className="border border-slate-200 rounded-xl relative z-30">
                   <div className="bg-slate-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 rounded-t-xl relative z-30">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Truck size={14} className="text-slate-500" />
                       <span className="text-xs font-bold text-slate-700">
                         Chuyến xe từ Điều xe ({fmtDate(form.ngay_bd)} → {fmtDate(form.ngay_kt || form.ngay_bd)})
+                      </span>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Đã chọn {dispatchTrips.filter(t => selectedTrips.has(t.ref)).length}/{dispatchTrips.length}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -2047,12 +2050,23 @@ const isPhantomTrip = (t: Pick<TripItem, "ghi_chu">) =>
                         className="min-w-48 relative z-30"
                       />
                       <button
-                        onClick={() => setSelectedTrips(new Set(noteFilteredTrips.map(t => t.ref)))}
+                        onClick={() =>
+                          setSelectedTrips(prev => {
+                            const next = new Set(prev)
+                            for (const t of noteFilteredTrips) next.add(t.ref)
+                            return next
+                          })
+                        }
                         className="text-xs px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg transition-colors">
                         Chọn tất cả
                       </button>
                       <button
-                        onClick={() => setSelectedTrips(new Set())}
+                        onClick={() =>
+                          setSelectedTrips(prev => {
+                            const filteredRefs = new Set(noteFilteredTrips.map(t => t.ref))
+                            return new Set(Array.from(prev).filter(ref => !filteredRefs.has(ref)))
+                          })
+                        }
                         className="text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-lg transition-colors">
                         Bỏ tất cả
                       </button>

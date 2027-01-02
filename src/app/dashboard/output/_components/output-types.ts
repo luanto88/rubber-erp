@@ -316,22 +316,28 @@ export async function writeBackToDispatch(
 
   const { data: prods, error: prodsError } = await supabase
     .from("production_records")
-    .select("so_xe,chuyen,mn_tuoi,mn_kho,ct_tuoi,ct_kho,dct_tuoi,dct_kho,dkt_tuoi,dkt_kho,dt_tuoi,dt_kho")
+    .select("so_xe,chuyen,ghi_chu,ma_nguon,mn_tuoi,mn_kho,ct_tuoi,ct_kho,dct_tuoi,dct_kho,dkt_tuoi,dkt_kho,dt_tuoi,dt_kho")
     .eq("factory_id", factoryId)
     .eq("ngay", normalizedNgay)
 
   if (prodsError) throw new Error(prodsError.message)
 
   const groups = new Map<string, DispatchKg>()
-  for (const p of (prods ?? []) as Array<Record<string, number>>) {
+  const notesByKey = new Map<string, Set<string>>()
+  for (const p of (prods ?? []) as Array<Record<string, unknown>>) {
     const key = `${p.so_xe}:${p.chuyen}`
     const g = groups.get(key) ?? { ...ZERO_KG }
-    g.mn_tuoi += p.mn_tuoi ?? 0; g.mn_kho += p.mn_kho ?? 0
-    g.ct_tuoi += p.ct_tuoi ?? 0; g.ct_kho += p.ct_kho ?? 0
-    g.dct_tuoi += p.dct_tuoi ?? 0; g.dct_kho += p.dct_kho ?? 0
-    g.dkt_tuoi += p.dkt_tuoi ?? 0; g.dkt_kho += p.dkt_kho ?? 0
-    g.dt_tuoi += p.dt_tuoi ?? 0; g.dt_kho += p.dt_kho ?? 0
+    g.mn_tuoi += Number(p.mn_tuoi ?? 0); g.mn_kho += Number(p.mn_kho ?? 0)
+    g.ct_tuoi += Number(p.ct_tuoi ?? 0); g.ct_kho += Number(p.ct_kho ?? 0)
+    g.dct_tuoi += Number(p.dct_tuoi ?? 0); g.dct_kho += Number(p.dct_kho ?? 0)
+    g.dkt_tuoi += Number(p.dkt_tuoi ?? 0); g.dkt_kho += Number(p.dkt_kho ?? 0)
+    g.dt_tuoi += Number(p.dt_tuoi ?? 0); g.dt_kho += Number(p.dt_kho ?? 0)
     groups.set(key, g)
+
+    const noteSet = notesByKey.get(key) ?? new Set<string>()
+    const n = String(p.ghi_chu ?? "").trim() || (p.ma_nguon === "m" ? "TM" : "")
+    noteSet.add(n)
+    notesByKey.set(key, noteSet)
   }
 
   const entries = await fetchAllPaginated<{ id: string; ngay: string; day_chuyen?: string | null; rows?: Array<Record<string, unknown>> }>((from, to) =>
@@ -409,6 +415,13 @@ export async function writeBackToDispatch(
           ...payload,
           _date: rowDate,
         } as Record<string, unknown>
+        if (String(row.ghi_chu ?? "").trim() === "") {
+          const noteSet = notesByKey.get(keyExact) ?? notesByKey.get(keyParsed)
+          if (noteSet && noteSet.size === 1) {
+            const [onlyNote] = [...noteSet]
+            if (onlyNote) next.ghi_chu = onlyNote
+          }
+        }
         const uid = String(next.uid ?? "")
         const ref = buildDispatchTripRef({
           dispatchEntryId: entry.id,
