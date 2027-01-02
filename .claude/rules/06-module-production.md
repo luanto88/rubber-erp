@@ -1119,3 +1119,14 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
   loại thảm của kiện được KT thiết bị. `product_confirm_drafts.tham_lo` (20261295) không dùng. Mọi `CREATE OR REPLACE` submit_confirm_draft_batch / dryer_edit_kien / shift_update_lot_transaction_info / dryer_commit chép từ 20261296.
 - Lưu tạm / sửa / xoá kiện ở màn quét cũng đi qua `scanApi`, KHÔNG gọi thẳng server action (trang mở trước khi cập nhật app sẽ gọi hỏng, hàng đợi kẹt "Chờ đồng bộ").
 - Màn quét chỉ hiện 1 dây chuyền (`hubLine`), kể cả điểm danh và F09; thêm khối mới vào Hub thì phải lọc theo nó. Giờ lò chạy (`startedAt`) chỉ để ghi nhận, đồng hồ thùng tính từ `t0`.
+
+## 4.38. Mủ ngoại lệ (NL) (2027-01-02, migration 20261298 đã chạy, chờ test production)
+- Luôn bành 35 kg (kể cả đang ép 20 / 33,33 kg), bọc không nhãn, kiện 36, lô 144. `loai_csr = "Ngoại lệ"`, mọi chủng loại chung 1 lô, tách theo dây chuyền + hậu tố nguồn:
+  `01NLT/27`, `01mNLT/27` (Mủ tạp), `01NLN/27` (Mủ nước). Quy tắc ở `src/lib/ngoai-le.ts`; máy chủ `product/predict/nl-server.ts`.
+- Dây chuyền của 1 lô PHẢI lấy bằng `dayChuyenOfLot(lot)` (`product-lot-config.ts`), không dùng `dayChuyenForCsr`: chủng loại "Ngoại lệ" dùng chung 2 dây chuyền. Nguồn theo hậu tố đã bỏ
+  đuôi NLT / NLN (`nlBaseSuffix`), không theo ngăn.
+- Dự kiến: Dự đoán số lô → "Lô ngoại lệ (NL)", không chọn ngăn (`lot_prediction_batches.ngan_id` NULL, `kien_X_ngan_id` NULL), không trừ sức chứa, không giữ chỗ ngăn.
+- Ghi bành CHỈ ở màn Lò sấy: chạm thùng → "Bành ngoại lệ (NL)" (`addNlBanh`: 1 nháp `dryer_manual` + op `manual`), ngăn + chỉ thị theo kiện chính của thùng, pallet theo kiện NL đang dở.
+  Quét tem NL ở Hub bị từ chối kèm hướng dẫn. Lô đầy tự ẩn (`nlPickable`), lô dở năm cũ làm tiếp với mã cũ, không dán lại tem, lô mở mới năm sau đánh số lại từ 01 (người dùng chốt); sản lượng tính theo ngày nhập từng bành.
+- Không nhắc lô dở dang với NL. F05 có cột Loại CSR ("10, NL"), cột lô ghi "13cs-B (13), 01NLT-A (1)". Xuất hàng / Kiểm nghiệm chưa nhận lô NL.
+- Mẫu mã lô trong `submit_confirm_draft_batch` nay là `[A-Za-z]*`: chép hàm từ 20261296 thì phải sửa theo 20261298.

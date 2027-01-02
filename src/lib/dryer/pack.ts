@@ -33,8 +33,8 @@ export const THAM_CU = "Cũ"
 /** Thảm cũ tận dụng không còn số lô */
 export const THAM_CU_LO = "Tận dụng"
 
-/** "csrcv60|07cs/26" ⇒ "CV60" */
-export const hangOf = (key: string): string => key.split("|")[0].toUpperCase().replace(/^[CS]VR|^CSR/, "")
+/** "csrcv60|07cs/26" ⇒ "CV60"; lô ngoại lệ ⇒ "NL" */
+export const hangOf = (key: string): string => key.split("|")[0].toUpperCase().replace("NGOẠI LỆ", "NL").replace(/^[CS]VR|^CSR/, "")
 
 /** Chiều cao yêu cầu (cm). Lệch quá `PACK_CAO_TOL` vẫn lưu được nhưng tô đỏ. */
 export const PACK_CAO_TOL = 0.5

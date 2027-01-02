@@ -6,6 +6,7 @@
 
 import { palletComponents, type PalletComponent } from "@/lib/pallet-usage"
 import { isPalletComponentCode } from "@/lib/pallet-components"
+import { isNgoaiLe } from "@/lib/ngoai-le"
 
 export type PackagingKind = "boc" | "pallet_sx" | "tham"
 
@@ -126,7 +127,8 @@ function matches(item: PackagingType, dc: string | null | undefined, csr: string
     if (!csr) return false
     if (!item.loai_csr.includes(normCsr(csr))) return false
   }
-  return true
+  // Mủ ngoại lệ dùng bọc không nhãn
+  return item.kind !== "boc" || !isNgoaiLe(csr) || !item.ten.includes(PACKAGING_CSR_TOKEN)
 }
 
 function sorted(items: PackagingType[]): PackagingType[] {

@@ -42,7 +42,7 @@ type Props = {
   task: DryerTask | null;
   onBack: () => void;
   /** Quét kiện cho ca `ca`; có `box` = bành lô khác vào thùng đó */
-  onScan: (p: { ca: string; box?: number; /** Kiện trước cùng ca: lấy sẵn bọc, pallet, chỉ thị */ like?: { boc: string; pallet: string; chiThi?: string } }) => void;
+  onScan: (p: { ca: string; box?: number; /** Kiện trước cùng ca: lấy sẵn bọc, pallet, chỉ thị */ like?: { boc: string; pallet: string; chiThi?: string; nganId?: string } }) => void;
   onShiftEnded: (p: { ca: string; ngaySx: string }) => void;
 };
 
@@ -317,8 +317,8 @@ export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, l
             void act(op);
             if (op.t === "late_stop") setPanel({ t: "reason" });
           }}
-          onKien={(id) => setPanel({ t: "kien", id })}
-          onOther={() => { close(); onScan({ ca: st.ca, box: panel.box }); }} />
+          onKien={(id) => setPanel({ t: "kien", id })} nl={d}
+          onOther={(main) => { close(); onScan({ ca: st.ca, box: panel.box, like: main ? session.info[main] : undefined }); }} />
       )}
       {session && st?.wait && panel?.t === "receive" && (
         <ReceiveSheet data={data} session={session} now={now} t={t} online={d.connected} onClose={close} onOff={async (box, ca) => {

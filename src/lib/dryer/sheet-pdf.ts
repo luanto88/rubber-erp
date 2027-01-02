@@ -287,7 +287,13 @@ export function stopNote(s: DryerStop): string {
 /** 14,5 = 1 bành vắt 2 thùng */
 const bn = (n: number) => String(Math.round(n * 100) / 100).replace(".", ",")
 const lech = (sec: number) => { const n = Math.abs(sec); return n < 60 ? `${n}″` : `${Math.floor(n / 60)}′${n % 60 ? `${n % 60}″` : ""}` }
-const lotsText = (r: F05Row) => (r.lots.length === 1 ? r.lots[0].lo : r.lots.map((l) => `${l.lo} (${bn(l.banh)})`).join(", "))
+/** Cùng kiện ghi nhiều lần trong 1 thùng thì gộp */
+const lotsText = (r: F05Row) => {
+  const by = new Map<string, number>()
+  for (const l of r.lots) by.set(l.lo, (by.get(l.lo) ?? 0) + l.banh)
+  return by.size === 1 ? r.lots[0].lo : [...by].map(([lo, n]) => `${lo} (${bn(n)})`).join(", ")
+}
+const csrText = (r: F05Row) => uniq(r.lots.map((l) => hangOf(l.key))) || "—"
 const noteText = (r: F05Row) => [
   r.banh < r.banhThung ? `Thùng ${bn(r.banhThung)} bành, ca này ${bn(r.banh)}` : "",
   ...r.stops.map(stopNote),
@@ -332,7 +338,7 @@ export async function buildF05PdfBytes(m: F05Model, verifyToken?: string | null)
   }))
   table<F05Row>(p, [
     { w: 30, km: "ឡាំង លេខ", vi: "Thùng số", get: (r) => String(r.so).padStart(2, "0") },
-    { w: 74, km: "កន្លែងរក្សាទុក", vi: "Ngăn lưu", align: "left", get: (r) => ({ ...extra.get(r)!.ngan }) },
+    { w: 70, km: "កន្លែងរក្សាទុក", vi: "Ngăn lưu", align: "left", get: (r) => ({ ...extra.get(r)!.ngan }) },
     { w: 38, km: "ស្ថានភាពជ័រ", vi: "Tình trạng NL", get: (r) => extra.get(r)!.tt },
     { w: 38, km: "ស្ថានភាពជ័រជិញ្ច្រាំ", vi: "Tình trạng cốm", get: (r) => ({ t: COM[r.com ?? COM_VUA], italic: (r.com ?? COM_VUA) !== COM_VUA }) },
     { w: 38, km: "ម៉ោង ចូលឡ", vi: "Giờ vào lò", get: (r) => hm(r.vao) },
@@ -343,8 +349,9 @@ export async function buildF05PdfBytes(m: F05Model, verifyToken?: string | null)
     { w: 40, km: "ថ្លឹងសាថ្មី", vi: "Cân lại bành mủ", get: (r) => ({ t: dec(r.canLai), color: r.canLech ? RED : undefined, italic: !r.canDienSan }) },
     { w: 42, km: "កាត់ត្រួតពិនិត្យ", vi: "Cắt kiểm tra", get: (r) => (r.catLoi ? loi(r.catLoi) : "Đạt") },
     { w: 54, km: "រកលោហៈ", vi: "Dò kim loại", get: (r) => (r.klLoi ? loi(r.klLoi, ` (${r.klMau.join(", ")})`) : "Đạt") },
-    { w: 108, km: "ឡូ", vi: "Lô TP", align: "left", get: lotsText },
-    { w: 106, km: "កំណត់សម្គាល់", vi: "Ghi chú", align: "left", get: noteText },
+    { w: 42, km: "ប្រភេទ CSR", vi: "Loại CSR", get: csrText },
+    { w: 112, km: "ឡូ", vi: "Lô TP (số bành)", align: "left", get: lotsText },
+    { w: 84, km: "កំណត់សម្គាល់", vi: "Ghi chú", align: "left", get: noteText },
   ], m.shifts.map((x) => ({ band: band(x), rows: x.f05 })))
   notes(p, ["Tình trạng NL: T = Tốt, TB = Trung bình, D = Dẻo. Số bành kiểm: 10% số bành ra lò, cộng dồn trong ca. Chữ nghiêng = trực ca nhập hoặc chỉnh."])
   return finish(p, m, "F05", url, verifyToken)
@@ -404,7 +411,7 @@ export async function buildF06PdfBytes(m: F06Model, verifyToken?: string | null)
     { w: 86, km: "ចំនួនដុំ/ធុង", vi: "SL bành/ thùng", get: banhCell },
     { w: 46, km: "ថ្លឹងសាថ្មី", vi: "Cân lại bành mủ", get: (r) => ({ t: dec(r.canLai), color: r.canLech ? RED : undefined, italic: !r.canDienSan }) },
     { w: 46, km: "កាត់ ត្រួតពិនិត្យ", vi: "Cắt kiểm tra", get: (r) => (r.catLoi ? loi(r.catLoi) : "Đạt") },
-    { w: 48, km: "ទំនិញ គ្រោងទុក", vi: "Hạng dự kiến CSR", get: (r) => uniq(r.lots.map((l) => hangOf(l.key))) || "—" },
+    { w: 48, km: "ទំនិញ គ្រោងទុក", vi: "Hạng dự kiến CSR", get: csrText },
     { w: 108, km: "ឡូ", vi: "Lô TP", align: "left", get: lotsText },
     { w: 106, km: "កំណត់សម្គាល់", vi: "Ghi chú", align: "left", get: (r) => [r.klLoi ? `Dò kim loại: ${r.klLoi} lỗi (${r.klMau.join(", ")})` : "", noteText(r)].filter(Boolean).join("; ") },
   ], m.shifts.map((x) => ({ band: band(x), rows: x.f05 })))

@@ -4,7 +4,7 @@
 // KHÔNG import gì chạy server (supabase-admin, fs...) — file này bị bundle cho trình duyệt.
 
 import type { KienLetter } from "@/lib/product-label";
-import { banhToKg, dayChuyenForCsr, getLoaiBanhConfig } from "@/lib/product-lot-config";
+import { banhToKg, dayChuyenForCsr, dayChuyenOfLot, getLoaiBanhConfig } from "@/lib/product-lot-config";
 import type { GradeConfig } from "@/lib/product-grade";
 import { resolveAutoOriginCode, type LotSuffixRow } from "@/lib/lot-source";
 import {
@@ -302,7 +302,7 @@ function lookupKien(
   };
 
   if (lot) {
-    const effectiveDayChuyen = lot.day_chuyen ?? dayChuyenFromBatch ?? (lot.loai_csr ? dayChuyenForCsr(lot.loai_csr, ctx.grade) : null);
+    const effectiveDayChuyen = lot.day_chuyen ?? dayChuyenFromBatch ?? (lot.loai_csr ? dayChuyenOfLot({ ma_lo: maLo, loai_csr: lot.loai_csr }, ctx.grade) : null);
     const existingBanh = txRows.reduce((sum, row) => sum + Number(row[kienField] || 0), 0);
     const lastKienTx = [...txRows].reverse().find((row) => Number(row[kienField] || 0) > 0) || null;
     const existingKienBoc = pendingAgg.lastBoc ?? lastKienTx?.boc ?? null;
@@ -413,7 +413,7 @@ function lookupKien(
 
   if (predicted) {
     const config = getLoaiBanhConfig(predicted.loai_csr, Number(predicted.loai_banh) || undefined, ctx.grade);
-    const effectiveDayChuyen = dayChuyenFromBatch ?? dayChuyenForCsr(predicted.loai_csr, ctx.grade);
+    const effectiveDayChuyen = dayChuyenFromBatch ?? dayChuyenOfLot({ ma_lo: maLo, loai_csr: predicted.loai_csr }, ctx.grade);
     const totalClaimed = pendingAgg.totalBanh; // lô chưa tồn tại nên committed = 0
     const kienRemainingBanh = Math.max(0, config.max_per_kien - totalClaimed);
 

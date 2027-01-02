@@ -20,7 +20,7 @@ const STALE_MS = 60_000;
 /** Chờ quá mức này coi như mất mạng, cho bấm trên bản đang có */
 const STALE_WAIT_MS = 10_000;
 
-const { cancelDryer, deleteLooseDraft, loadDryerKien, runDryerOp, saveDryerKien, sendLooseDraft, startDryer, syncDryer } = scanApi;
+const { addNlBanh, cancelDryer, deleteLooseDraft, loadDryerKien, loadNlKiens, runDryerOp, saveDryerKien, sendLooseDraft, startDryer, syncDryer } = scanApi;
 
 const token = async () => (await getFreshAuthSession())?.access_token ?? null;
 
@@ -286,7 +286,20 @@ export function useDryer(factoryId: string, userId: string, line: DryerLine, hid
     return r.ok ? null : r.error;
   }, [call, clock, factoryId, flush, line, refreshSamples, serial]);
 
-  return { loadKien, saveKien, data, stale, session, latex, now, clock, pending: pending.length, connected, error, clearError: useCallback(() => setError(null), []), run, start, cancel, sync, loose };
+  /** Các kiện ngoại lệ đang nhận bành; ném lỗi khi mất mạng */
+  const nlKiens = useCallback(async () => loadNlKiens(await token(), factoryId, line), [factoryId, line]);
+  /** Ghi bành ngoại lệ của 1 thùng. Trả câu lỗi hoặc null. */
+  const addNl = useCallback(async (box: number, k: { maLo: string; kien: "A" | "B" | "C" | "D" }, banh: number): Promise<string | null> => {
+    await flush();
+    const s = dataRef.current?.session;
+    if (!s || pendingRef.current.length) return "Mất mạng — bành ngoại lệ cần có mạng.";
+    const p = { sessionId: s.id, shiftIdx: s.st.shiftIdx, clientId: crypto.randomUUID(), clientAt: clock(), box, maLo: k.maLo, kien: k.kien, banh };
+    const r = await serial(() => call(async () => addNlBanh(await token(), factoryId, p, line)));
+    if (!r) return "Mất mạng — kiểm tra thùng rồi thử lại.";
+    return r.ok ? null : r.error;
+  }, [call, clock, factoryId, flush, line, serial]);
+
+  return { loadKien, saveKien, nlKiens, addNl, data, stale, session, latex, now, clock, pending: pending.length, connected, error, clearError: useCallback(() => setError(null), []), run, start, cancel, sync, loose };
 }
 
 export type Dryer = ReturnType<typeof useDryer>;

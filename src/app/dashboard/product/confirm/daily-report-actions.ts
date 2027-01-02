@@ -25,6 +25,7 @@
 //   kiện không ảnh hưởng.
 import { makeNguonResolver, type LotSuffixRow } from "@/lib/lot-source";
 import { banhToKg } from "@/lib/product-lot-config";
+import { nlLineOf } from "@/lib/ngoai-le";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { applyTxToKienBoc, KIEN_KEYS, kienBocOf, type KienBoc } from "@/lib/lot-kien-boc";
 import { buildBocLedger, buildKienBocSets, shortBocLabel, type SkHistoryEvent } from "@/lib/sk-boc-ledger";
@@ -220,13 +221,14 @@ type StockComputation = {
 /**
  * Lõi tính Mục 1 + Mục 2. `useOpening=false` bỏ qua bảng tồn đầu kỳ (dùng cho nút "Gợi ý từ hệ
  * thống" khi chốt tồn — gợi ý phải là số hệ thống TỰ TÍNH, không phải số đã chốt trước đó).
+ * `nlLine` = lô ngoại lệ chỉ lấy của dây chuyền này (F09 tách theo dây chuyền, mà chủng loại "Ngoại lệ" dùng chung 2 dây chuyền).
  */
-async function computeStock(factoryId: string, ngay: string, useOpening: boolean): Promise<StockComputation> {
+async function computeStock(factoryId: string, ngay: string, useOpening: boolean, nlLine?: string | null): Promise<StockComputation> {
   const supabase = getSupabaseAdmin();
   const yearStart = `${ngay.slice(0, 4)}-01-01`;
   const monthStart = `${ngay.slice(0, 7)}-01`;
 
-  const [txRows, laterTxRows, exportRows, allLots, suffixRes, shiftNames] = await Promise.all([
+  const [txAll, laterTxRows, exportRows, lotAll, suffixRes, shiftNames] = await Promise.all([
     fetchAllPages<TxRow>((from, to) =>
       supabase
         .from("lot_transactions")
@@ -271,6 +273,9 @@ async function computeStock(factoryId: string, ngay: string, useOpening: boolean
     resolveShiftNamesAt(factoryId, ngay),
   ]);
   if (suffixRes.error) throw new Error(suffixRes.error.message);
+  const otherNl = (suffix: string | null | undefined) => !!nlLine && (nlLineOf(suffix) ?? nlLine) !== nlLine;
+  const txRows = txAll.filter((t) => !otherNl(t.lots?.suffix));
+  const allLots = lotAll.filter((l) => !otherNl(l.suffix));
   const resolveNguon = makeNguonResolver((suffixRes.data || []) as SuffixRow[]);
   const skEvents = await loadThayBocEvents(factoryId);
 
@@ -754,6 +759,7 @@ export async function loadProductionCumulative(
   factoryId: string,
   ngay: string,
   accessToken: string | null,
+  nlLine?: string | null,
 ): Promise<ProductionCumulative> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ngay)) throw new Error("Ngày báo cáo không hợp lệ.");
   await assertReportAccess(
@@ -762,7 +768,7 @@ export async function loadProductionCumulative(
     [...REPORT_SHIFT_PERMISSIONS, ...REPORT_DAILY_PERMISSIONS],
     "lũy kế sản xuất",
   );
-  const { stockRows, thayBocYear } = await computeStock(factoryId, ngay, false);
+  const { stockRows, thayBocYear } = await computeStock(factoryId, ngay, false, nlLine);
   const map = new Map<string, ProductionCumulativeRow>();
   for (const r of stockRows) {
     const nguon = r.nguonGoc === "Công ty" ? "Chế biến" : r.nguonGoc;

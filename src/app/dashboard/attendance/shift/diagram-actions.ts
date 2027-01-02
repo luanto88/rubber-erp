@@ -7,7 +7,7 @@
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { loadGradeConfigServer } from "@/lib/product-grade-server"
-import { dayChuyenForCsr } from "@/lib/product-lot-config"
+import { dayChuyenOfLot } from "@/lib/product-lot-config"
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access"
 import type { ProdWindow } from "@/lib/attendance/diagram"
 
@@ -29,18 +29,18 @@ export async function loadProductionWindows(
   if (unitRes.error) throw new Error(unitRes.error.message)
   const caCodes = new Set(((unitRes.data || []) as { code: string; loai: string }[]).filter((u) => u.loai === "ca").map((u) => u.code))
 
-  type TxRow = { ca: string | null; created_at: string | null; quet_luc?: string | null; lots: { loai_csr: string | null } | null }
+  type TxRow = { ca: string | null; created_at: string | null; quet_luc?: string | null; lots: { loai_csr: string | null; ma_lo: string | null } | null }
   const txs = (await fetchAllPaginated<TxRow>((from, to) =>
     // "*" để vẫn chạy khi thiếu cột quet_luc (migration 20261213). lots!inner nhiều-1 ⇒ 1 object.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (sb as any)
       .from("lot_transactions")
-      .select("*, lots!inner(factory_id, loai_csr)")
+      .select("*, lots!inner(factory_id, loai_csr, ma_lo)")
       .eq("lots.factory_id", factoryId)
       .eq("ngay_nhap", ngay)
       .order("id", { ascending: true })
       .range(from, to),
-  )).filter((t) => t.lots?.loai_csr && dayChuyenForCsr(t.lots.loai_csr, grade) === dayChuyen)
+  )).filter((t) => t.lots?.loai_csr && dayChuyenOfLot(t.lots, grade) === dayChuyen)
 
   const span = new Map<string, { s: number; e: number; start: string; end: string }>()
   for (const t of txs) {

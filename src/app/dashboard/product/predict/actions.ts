@@ -36,6 +36,8 @@ import {
   loadPredictedKgMap,
   type PredictAvailableNgan,
 } from "@/app/dashboard/product/predict/prediction-server";
+import { createNlBatch, loadNlLots, type NlBatchInput } from "@/app/dashboard/product/predict/nl-server";
+import { isNgoaiLe, type NlLine, type NlLot } from "@/lib/ngoai-le";
 
 export type { PredictAvailableNgan } from "@/app/dashboard/product/predict/prediction-server";
 
@@ -63,6 +65,20 @@ export async function loadPredictAvailableNgans(token: Token, factoryId: string)
   await viewer(token, factoryId);
   const rows = await loadPredictNgansWithCapacity(factoryId);
   return rows.filter((x) => x.availableKg > 0.5).map((x) => x.ngan);
+}
+
+export async function loadNlPredictionLots(token: Token, factoryId: string, line: NlLine): Promise<NlLot[]> {
+  await viewer(token, factoryId);
+  return loadNlLots(factoryId, line);
+}
+
+export async function createNlPrediction(token: Token, factoryId: string, input: NlBatchInput): Promise<{ ok: true; batchId: string } | { ok: false; message: string }> {
+  try {
+    const userId = await manager(token, factoryId, "tạo dự đoán số lô");
+    return { ok: true, batchId: await createNlBatch(factoryId, userId, input) };
+  } catch (err) {
+    return { ok: false, message: errMsg(err, "Không tạo được lô ngoại lệ.") };
+  }
 }
 
 // Lấy ngăn theo id (kể cả đã đóng dự kiến / hết dung lượng) — CHỈ trong nhà máy (P8).
@@ -703,7 +719,8 @@ export async function updateBatchPdfUrl(
 
 export type PredictionBatchRow = {
   id: string;
-  ngan_id: string;
+  /** null = lô ngoại lệ, không gắn ngăn */
+  ngan_id: string | null;
   day_chuyen: string | null;
   loai_csr: string;
   loai_banh: number;
@@ -1209,7 +1226,7 @@ export async function loadNganLabelFillLookup(
   for (const tx of txRows) {
     const nid = tx.ngan_id;
     if (!nid || !nganIdSet.has(nid)) continue;
-    if (tx.lots.trang_thai === "Dở dang") dodangMetaById.set(tx.lot_id, tx.lots);
+    if (tx.lots.trang_thai === "Dở dang" && !isNgoaiLe(tx.lots.loai_csr)) dodangMetaById.set(tx.lot_id, tx.lots);
     const counts = [
       Number(tx.kien_a || 0),
       Number(tx.kien_b || 0),

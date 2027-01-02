@@ -37,6 +37,8 @@ const GUARDED = {
   deleteLooseDraft: D.deleteLooseDraft,
   sendLooseDraft: D.sendLooseDraft,
   loadDryerBrief: D.loadDryerBrief,
+  loadNlKiens: D.loadNlKiens,
+  addNlBanh: D.addNlBanh,
 }
 const FNS: ScanFns = { ...OPEN, ...GUARDED }
 

@@ -40,7 +40,8 @@ import {
 } from "@/app/dashboard/product/confirm/report-access";
 import { submitDraftsAs, type SubmitDraftBatchResult } from "@/app/dashboard/product/confirm/draft-submit";
 import { normalizeLotStatus } from "@/app/dashboard/product/shared";
-import { banhToKg, dayChuyenForCsr, getLoaiBanhConfig } from "@/lib/product-lot-config";
+import { banhToKg, dayChuyenForCsr, dayChuyenOfLot, getLoaiBanhConfig } from "@/lib/product-lot-config";
+import { isNgoaiLe } from "@/lib/ngoai-le";
 import { shiftAttendanceStatus, type ShiftAttendanceStatus } from "@/app/dashboard/product/confirm/shift-attendance";
 import { bocItemCode, type PackagingConfig } from "@/lib/product-packaging";
 import { loadPackagingConfigServer } from "@/lib/product-packaging-server";
@@ -1214,8 +1215,9 @@ export async function checkIncompleteLotsForDay(
 
   const warnings: LotCompletenessWarning[] = [];
   for (const lot of lots) {
-    if (normalizeLotStatus(lot.trang_thai) !== "Dở dang") continue;
-    const lotLine = lot.day_chuyen || dayChuyenForCsr(lot.loai_csr, grade);
+    // Lô ngoại lệ gom dần nhiều ca, dở dang là bình thường
+    if (normalizeLotStatus(lot.trang_thai) !== "Dở dang" || isNgoaiLe(lot.loai_csr)) continue;
+    const lotLine = dayChuyenOfLot(lot, grade);
     if (dayChuyen && lotLine !== dayChuyen) continue;
     const config = getLoaiBanhConfig(lot.loai_csr, Number(lot.loai_banh) || undefined, grade);
     const totals: Record<KienLetter, number> = {
@@ -1267,7 +1269,7 @@ export async function checkOtherIncompleteLotsForCategory(
   loaiCsr: string,
   excludeMaLo: string,
 ): Promise<OtherIncompleteLot[]> {
-  if (!factoryId || !loaiCsr) return [];
+  if (!factoryId || !loaiCsr || isNgoaiLe(loaiCsr)) return [];
   const supabase = getSupabaseAdmin();
   // Lô dở dang + nháp cùng chủng loại + cấu hình chạy song song (trước: tuần tự 3–4 vòng mỗi lần quét).
   const [{ data: lots }, { data: draftRows }, grade] = await Promise.all([
@@ -1773,9 +1775,7 @@ export type ShiftReportData = {
 
 /** Dây chuyền của 1 giao dịch: lots.day_chuyen, thiếu ⇒ suy theo CSR (Quy cách chủng loại). */
 function txDayChuyen(lot: ShiftTxLotInfo | undefined, grade: GradeConfig | null): string {
-  const dc = (lot?.day_chuyen || "").trim();
-  if (dc) return dc;
-  return dayChuyenForCsr(lot?.loai_csr || "", grade);
+  return dayChuyenOfLot(lot, grade);
 }
 
 const DAY_CHUYEN_ORDER = ["Mủ tạp", "Mủ nước"];
@@ -2185,9 +2185,9 @@ export async function loadShiftReportData(
   let cumulativeNotes: ProductionCumulativeNote[] | undefined;
   if (purpose === "shift") {
     try {
-      const cum = await loadProductionCumulative(factoryId, ngaySx, accessToken);
+      const cum = await loadProductionCumulative(factoryId, ngaySx, accessToken, lineFilter);
       // Phiếu theo dây chuyền ⇒ lũy kế chỉ CSR thuộc dây chuyền đó.
-      const inLine = (csr: string) => !lineFilter || dayChuyenForCsr(csr, grade) === lineFilter;
+      const inLine = (csr: string) => !lineFilter || isNgoaiLe(csr) || dayChuyenForCsr(csr, grade) === lineFilter;
       cumulative = cum.rows.filter((r) => inLine(r.loaiCsr));
       cumulativeNotes = cum.notes.filter((n) => inLine(n.loaiCsr));
     } catch (err) {
@@ -2392,6 +2392,7 @@ const DRAFT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraftKienResult> {
   const maLo = input.maLo.trim();
   if (!maLo) return { success: false, error: "Thiếu mã lô." };
+  if (isNgoaiLe(input.loaiCsr) && !input.dryerManual) return { success: false, error: "Bành ngoại lệ ghi ở màn Lò sấy: chạm thùng vừa ra, bấm Bành ngoại lệ." };
   if (!input.nganId) return { success: false, error: "Chưa xác định ngăn nguồn cho kiện này." };
   if (!input.soBanh || input.soBanh <= 0) return { success: false, error: "Số bành phải lớn hơn 0." };
   if (!input.boc) return { success: false, error: "Chưa chọn bọc." };
@@ -2438,7 +2439,7 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
     // A2 (chốt 2026-11-26): phải điểm danh Ca trước khi quét thành phẩm — phiếu Ca này (ngày + dây chuyền của kiện) phải có
     // ít nhất 1 người. Không ngoại lệ (kể cả admin); mục lưu lúc mất mạng thì bỏ qua.
     {
-      const dc = input.dayChuyen || dayChuyenForCsr(input.loaiCsr, await loadGradeConfigServer(input.factoryId));
+      const dc = dayChuyenOfLot({ day_chuyen: input.dayChuyen, ma_lo: maLo, loai_csr: input.loaiCsr }, await loadGradeConfigServer(input.factoryId));
       const att = await shiftAttendanceStatus(input.factoryId, input.ngaySx, input.ca, dc ? [dc] : []);
       // 20261235 — Ca đã "Báo nghỉ" ⇒ chặn cứng (kể cả mục lưu lúc mất mạng, kể cả Tổ phân ca có dòng Cả ngày).
       if (att.applies && (att.offDayChuyens || []).length > 0) {

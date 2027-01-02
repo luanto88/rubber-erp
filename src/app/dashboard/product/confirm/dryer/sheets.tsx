@@ -7,13 +7,14 @@ import { canOperate, NO_ACCESS } from "@/lib/dryer/access";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import {
   allocate, boxLabel, canCancelShift, COUNT_ASK_BANH, countPlan, expectedLast, handOverEarlyMax, lastKienMax, pendKiens, currentDryMs, currentPushMs, DEFAULT_PUSH_MS, canEditQc, caPhaOf, baleOf, boxBanh, boxFill, boxRoom, capOf, defaultCap, boxCheckCount, COM_VUA, defaultQc, dueKien, editableBox, exitAt, exitedCount, gateBad, handOver, inAt,
-  isStopped, kiensInBox, latestGates, maxBanh, weighTol, lateStop, powerBack, reweighOff, checkStopReason, startEmptyState, startState,
+  isStopped, kiensInBox, latestGates, maxBanh, weighTol, lateStop, powerBack, reweighOff, checkStopReason, startEmptyState, startState, stripYear,
   type BoxQc, type DryerGate, type DryerKien, type DryerState, type DryerStop, type DryerStopReason, type EarlyReason,
 } from "@/lib/dryer/pacing";
 import { caoChuan, defaultCao, defaultNhiet, PACK_MOULD, PACK_SIZE_TOL, packBad, packMaxTemp, packMissing, recentLots, THAM_CU, THAM_CU_LO, type PackInput } from "@/lib/dryer/pack";
 import { muongName, raoRange, troughError, troughOfBox, type DryerTrough, type MuDong } from "@/lib/dryer/trough";
 import { matchesSearchQuery } from "@/lib/text-normalize";
-import type { DryerData, StartDryerInput } from "@/app/dashboard/product/confirm/dryer-actions";
+import type { DryerData, NlPick, StartDryerInput } from "@/app/dashboard/product/confirm/dryer-actions";
+import type { Dryer } from "@/app/dashboard/product/confirm/dryer/use-dryer";
 import type { DryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import { cx, dec, dec1, dur, hm, Hold, Label, Mark, minutes, QrIcon, Row, SampleRow, Sheet, Stepper, StopIcon } from "@/app/dashboard/product/confirm/dryer/ui";
 import s from "./dryer.module.css";
@@ -165,14 +166,17 @@ const COLORS = ["#6ee7b7", "#7dd3fc", "#fcd34d", "#fda4af"];
 /** Mỗi lô khác trong thùng một sắc tím riêng */
 const VIOLETS = ["#c4b5fd", "#f0abfc", "#a5b4fc", "#d8b4fe"];
 
-export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, onKien, online, viewOnly, qcToo, onHand, latex }: WithSession & WithTroughs & {
+export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, onKien, online, viewOnly, qcToo, onHand, latex, nl }: WithSession & WithTroughs & {
   /** Không phải người trực ca: xem được, không sửa được */
   viewOnly: boolean;
   /** Ca vừa giao lò: vẫn sửa được kết quả kiểm tra thùng của mình */
   qcToo?: boolean;
   /** Giao ca tại thùng này; không có = không giao được */
   onHand?: () => void;
-  box: number; onOther: () => void; onKien: (id: string) => void; online: boolean;
+  /** Bành ngoại lệ */
+  nl: Pick<Dryer, "nlKiens" | "addNl">;
+  /** `main` = kiện chính trong thùng */
+  box: number; onOther: (main?: string) => void; onKien: (id: string) => void; online: boolean;
 }) {
   const { cfg } = data;
   const { st, kiens } = session;
@@ -383,7 +387,8 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
             <div className={s.kadd}>
               <button type="button" className={cx(picking && "on")} onClick={() => setPicking((v) => !v)}><Plus size={16} /> {t("pickKien")}</button>
               <button type="button" className={s.qr} disabled={!online} style={online ? undefined : { opacity: 0.4 }}
-                onClick={() => (dirty && !warned ? setWarned(true) : onOther())}><QrIcon size={18} /> {t("other")}</button>
+                onClick={() => (dirty && !warned ? setWarned(true) : onOther([...list].filter((x) => !isManual(x.id)).sort((a, b) => b.banh - a.banh)[0]?.id))}><QrIcon size={18} /> {t("other")}</button>
+              <NlAdd key={kiens.length} box={box} max={Math.ceil(n)} t={t} nl={nl} online={online} blocked={dirty} onBlocked={() => setWarned(true)} onError={setMsg} />
             </div>
             {picking && (
               <div className={s.kpick}>
@@ -433,6 +438,57 @@ export function BoxSheet({ data, session, now, t, box, onClose, run, onOther, on
       )}
       {samples.length > 0 && <><Label icon={FlaskConical}>{t("samples")}</Label>{samples.map((x) => <SampleRow key={x.id} x={x} t={t} />)}</>}
     </Sheet>
+  );
+}
+
+/** "Bành ngoại lệ": chạm vào kiện ngoại lệ đang dở là ghi luôn */
+function NlAdd({ box, max, t, nl, online, blocked, onBlocked, onError }: {
+  box: number; max: number; t: DryerText; nl: Pick<Dryer, "nlKiens" | "addNl">; online: boolean; blocked: boolean; onBlocked: () => void; onError: (m: string | null) => void;
+}) {
+  const [list, setList] = useState<NlPick[] | "load" | null>(null);
+  const [banh, setBanh] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const open = async () => {
+    if (list) return setList(null);
+    if (blocked) return onBlocked();
+    onError(null);
+    setList("load");
+    try {
+      setList(await nl.nlKiens());
+    } catch (e) {
+      setList(null);
+      onError(e instanceof Error && !(e instanceof TypeError) ? e.message : t("nlNet"));
+    }
+  };
+  const add = async (k: NlPick) => {
+    setBusy(true);
+    onError(null);
+    const error = await nl.addNl(box, k, Math.min(banh, k.con));
+    setBusy(false);
+    if (!error) return setList(null);
+    onError(error);
+    setList(await nl.nlKiens().catch(() => null));
+  };
+  return (
+    <>
+      <button type="button" className={cx("nl", !!list && "on")} disabled={!online || busy} aria-expanded={!!list} onClick={() => void open()}><Plus size={16} /> {t("nlAdd")}</button>
+      {list && (
+        <div className={cx("kpick", "nlBox")}>
+          {list === "load" ? <div className={s.kpickEmpty}>{t("nlLoad")}</div> : list.length === 0 ? <div className={s.kpickEmpty}>{t("nlNone")}</div> : (
+            <>
+              <div className={s.nlNum}><span>{t("nlBanh")}</span><Stepper big value={String(banh)} noMinus={banh <= 1} noPlus={banh >= max} onStep={(d) => setBanh((v) => Math.max(1, Math.min(max, v + d)))} /></div>
+              {list.map((k) => (
+                <button key={k.maLo} type="button" className={s.nlKien} disabled={busy} onClick={() => void add(k)}>
+                  <b>{stripYear(k.maLo)} · {k.kien}</b>
+                  <small className={s.num}>{k.co}/{k.co + k.con} {t("banh")}</small>
+                  <span className={s.num}>{busy ? "…" : `+${Math.min(banh, k.con)}`}</span>
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 

@@ -34,7 +34,7 @@ import { useIsDesktop } from "@/app/dashboard/_components/doc-ui/use-is-desktop"
 import { InspectorCard, MetaList, MetaRow, StatusSummaryBar } from "@/app/dashboard/_components/doc-ui/inspector-card"
 import { SignActionBox, type SignAction } from "@/app/dashboard/_components/doc-ui/sign-action-box"
 import { SegmentedTabs } from "@/app/dashboard/_components/doc-ui/segmented-tabs"
-import { dayChuyenForCsr } from "@/lib/product-lot-config"
+import { dayChuyenOfLot } from "@/lib/product-lot-config"
 import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge"
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state"
 import { authFetch } from "@/lib/auth-fetch"
@@ -266,7 +266,7 @@ export default function ProductDayDetailPage() {
   // F09 tách dây chuyền (2026-12-12): dây chuyền có thành phẩm trong ngày; ngày có bản cứng F09 GỘP cũ ⇒ 1 phiếu.
   const f09Lines = useMemo(() => {
     const set = new Set<string>()
-    for (const t of txs) if (t.lots) set.add((t.lots.day_chuyen || "").trim() || dayChuyenForCsr(t.lots.loai_csr || ""))
+    for (const t of txs) if (t.lots) set.add(dayChuyenOfLot(t.lots))
     const rank = (d: string) => (LINE_ORDER.includes(d) ? LINE_ORDER.indexOf(d) : LINE_ORDER.length)
     return [...set].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "vi"))
   }, [txs])
