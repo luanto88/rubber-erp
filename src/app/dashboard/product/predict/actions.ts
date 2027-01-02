@@ -37,7 +37,7 @@ import {
   type PredictAvailableNgan,
 } from "@/app/dashboard/product/predict/prediction-server";
 import { createNlBatch, loadNlLots, type NlBatchInput } from "@/app/dashboard/product/predict/nl-server";
-import { isNgoaiLe, type NlLine, type NlLot } from "@/lib/ngoai-le";
+import { isThuPham, sameMainGrade, type NlLine, type NlLot } from "@/lib/ngoai-le";
 
 export type { PredictAvailableNgan } from "@/app/dashboard/product/predict/prediction-server";
 
@@ -548,7 +548,7 @@ async function checkTankCsrSuffix(factoryId: string, nganIds: string[], loaiCsr:
   const { data: sfx } = await supabase.from("suffixes").select("code,name,nguon,chung_nhan").eq("factory_id", factoryId);
   for (const t of tanks) {
     if (!t.csr_du_kien) return `Hồ ${t.ma_ho} chưa chọn chủng loại dự kiến — chọn ở form hồ trước khi dự đoán.`;
-    if (t.csr_du_kien !== loaiCsr) return `Hồ ${t.ma_ho} dự kiến ${t.csr_du_kien} — không dự đoán ${loaiCsr} được.`;
+    if (!sameMainGrade(t.csr_du_kien, loaiCsr)) return `Hồ ${t.ma_ho} dự kiến ${t.csr_du_kien} — không dự đoán ${loaiCsr} được.`;
     const r = resolveTankSuffix(t.nguon_goc, certOf.get(t.ngan_id as string), (sfx || []) as SuffixWithCert[]);
     if (!r.ok) return `Hồ ${t.ma_ho}: ${r.reason}`;
     if (r.code !== String(suffix || "").trim().toLowerCase()) {
@@ -1226,7 +1226,7 @@ export async function loadNganLabelFillLookup(
   for (const tx of txRows) {
     const nid = tx.ngan_id;
     if (!nid || !nganIdSet.has(nid)) continue;
-    if (tx.lots.trang_thai === "Dở dang" && !isNgoaiLe(tx.lots.loai_csr)) dodangMetaById.set(tx.lot_id, tx.lots);
+    if (tx.lots.trang_thai === "Dở dang" && !isThuPham(tx.lots.loai_csr)) dodangMetaById.set(tx.lot_id, tx.lots);
     const counts = [
       Number(tx.kien_a || 0),
       Number(tx.kien_b || 0),

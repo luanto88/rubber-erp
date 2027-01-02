@@ -3,7 +3,8 @@
 import { createHash } from "crypto"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import type { ApprovalEvent, ApprovalSnapshotKind } from "@/lib/approval-snapshots/types"
-import { f07Rows } from "@/lib/dryer/pack"
+import { loadF07Lots } from "@/lib/dryer/f07-server"
+import { loadGradeConfigServer } from "@/lib/product-grade-server"
 import type { F05Row, F13Row } from "@/lib/dryer/pacing"
 import { toDryerConfig } from "@/lib/dryer/config"
 import { followShifts } from "@/lib/dryer/product-follow"
@@ -174,8 +175,9 @@ export async function loadApprovalSourceState(
     ])
     for (const r of [shifts, locks, open, cfg]) if (r.error) throw new Error(r.error.message)
     if (!shifts.data?.length) return EMPTY
-    // Ngày trước khi có mục cân ép ⇒ không có phiếu F07
-    if (sheet.loai === "F07" && !shifts.data.some((x) => f07Rows(x.f13 as F13Row[]).length)) return EMPTY
+    // Ngày chưa có lô tròn, hoặc trước khi có mục cân ép ⇒ không có phiếu F07
+    const f07 = sheet.loai === "F07" ? await loadF07Lots(sb, factoryId, id.ngay, sheet.line, await loadGradeConfigServer(factoryId)) : null
+    if (f07 && !f07.length) return EMPTY
     const cas = new Set(shifts.data.map((x) => x.ca as string))
     const own = (locks.data ?? []).filter((l) => cas.has(l.ca as string))
     const last = own[own.length - 1]
@@ -190,7 +192,7 @@ export async function loadApprovalSourceState(
       maPhieu: `${sheet.loai}${isLatexTwin(form) ? "MN" : ""}-${d}${m}${y.slice(-2)}`,
       ngay: id.ngay,
       // Số bành sửa ở Thành phẩm sau chốt làm phiếu đổi theo ⇒ cũng phải ra bản cứng mới
-      version: fingerprint([
+      version: f07 ? fingerprint([f07, own]) : fingerprint([
         (await followShifts(sb, factoryId, shifts.data as { id: string; session_id: string; shift_idx: number; ca: string; f05: F05Row[]; f13: F13Row[] }[], toDryerConfig(cfg.data, sheet.line)))
           .map(({ id, ca, f05, f13 }) => ({ id, ca, f05, f13 })),
         own,

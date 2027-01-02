@@ -74,7 +74,7 @@ async function readSession(fid: string, ses: { id: string; state: DryerState; ng
     csr: (check(csrR) as { loai_csr: string }[])[0]?.loai_csr ?? null,
     session: {
       id: ses.id, ngaySx: ses.ngay_sx, st, kiens, prev, qc: toBoxQcs(check(qR) as Row[]), samples,
-      gates: Object.fromEntries(gates.map((g) => [g.lo_key, g.data])),
+      gates: Object.fromEntries(gates.filter((g) => !g.data.packOnly).map((g) => [g.lo_key, g.data])),
     },
   };
 }

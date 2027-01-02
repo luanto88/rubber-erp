@@ -1,6 +1,7 @@
 // Mô hình dữ liệu & tính Cân đối thành phẩm cho Phiếu tiếp nhận đánh đông F04 (NMCB-QT01-F04).
 // File THUẦN (không import server/supabase) — dùng chung cho server action, PDF và UI.
 
+import { sameMainGrade } from "@/lib/ngoai-le"
 import type { ChemicalSlotCode } from "./chemicals"
 
 const normCsr = (csr: string | null | undefined): string =>
@@ -168,7 +169,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100
  * Phân loại lô thành phẩm của hồ là Chính phẩm hay Hạ cấp/bọt (Phương án A):
  * - Ghi chú lô có "bọt" / "bot" ⇒ Hạ cấp / bọt
  * - Có KQKN rớt hạng (đạt hạng kết thúc RH hoặc không đạt hoặc khác hạng dự kiến) ⇒ Hạ cấp / bọt
- * - Chủng loại lô khác `csr_du_kien` của hồ ⇒ Hạ cấp / bọt
+ * - Chủng loại lô khác dòng với `csr_du_kien` của hồ, hoặc CSR5 / ngoại lệ ⇒ Hạ cấp / bọt. L ↔ 3L, CV50 ↔ CV60 đều là chính phẩm
  */
 export function classifyTankLotGrade(input: {
   csrDuKien: string | null | undefined
@@ -189,11 +190,11 @@ export function classifyTankLotGrade(input: {
   if (qcDat.endsWith("RH") || qcSt === "khong_dat") return "ha_cap"
   if (qcDat && expected) {
     const qcNorm = normCsr(qcDat)
-    if (qcNorm && qcNorm !== expected) return "ha_cap"
+    if (qcNorm && qcNorm !== expected && !sameMainGrade(qcNorm, expected)) return "ha_cap"
   }
 
   const lotNorm = normCsr(input.lotCsr)
-  if (expected && lotNorm && lotNorm !== expected) return "ha_cap"
+  if (expected && lotNorm && lotNorm !== expected && !sameMainGrade(lotNorm, expected)) return "ha_cap"
 
   return "chinh_pham"
 }

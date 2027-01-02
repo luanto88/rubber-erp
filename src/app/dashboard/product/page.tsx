@@ -59,7 +59,7 @@ import {
 import { isThuMuaSuffix, THU_MUA_NOTE, type LotSuffixRow } from "@/lib/lot-source";
 import { promoteReadyLatexTanks } from "@/lib/latex/tanks-client";
 import { storageUnitLabel } from "@/lib/storage-status";
-import { isNgoaiLe } from "@/lib/ngoai-le";
+import { isThuPham } from "@/lib/ngoai-le";
 import { resolveFactoryPrefix, type GradeConfig } from "@/lib/product-grade";
 import { loadGradeConfig } from "@/lib/product-grade-client";
 import { ReasonConfirmBanner } from "@/app/dashboard/product/_components/reason-confirm-banner";
@@ -2238,10 +2238,10 @@ export default function ProductPage() {
     [editForm.day_chuyen, editForm.loai_csr, editForm.boc, getBocsForLoaiCSR],
   );
 
-  // Lô ngoại lệ gom dần nhiều ca, dở dang là bình thường ⇒ không nhắc
+  // Lô ngoại lệ, CSR5 gom dần nhiều ca, dở dang là bình thường ⇒ không nhắc
   const allDorDangLots = lots.filter(
     (l) =>
-      !isNgoaiLe(l.loai_csr) &&
+      !isThuPham(l.loai_csr) &&
       normalizeLotStatus(l.trang_thai) === "Dở dang" &&
       l.tong_banh > 0 &&
       (!filterDC ||
@@ -2249,7 +2249,7 @@ export default function ProductPage() {
   );
   const createDorDangLots = lots.filter(
     (l) =>
-      !isNgoaiLe(l.loai_csr) &&
+      !isThuPham(l.loai_csr) &&
       normalizeLotStatus(l.trang_thai) === "Dở dang" &&
       l.tong_banh > 0 &&
       normalizeDayChuyen(l.day_chuyen) === normalizeDayChuyen(session.day_chuyen),

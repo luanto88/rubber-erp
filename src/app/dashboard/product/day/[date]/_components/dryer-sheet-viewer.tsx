@@ -6,15 +6,14 @@ import { DocViewer } from "@/app/dashboard/_components/doc-ui/doc-viewer"
 import { loadDryerSheet, type DryerSheet } from "@/app/dashboard/product/confirm/dryer-sheet-actions"
 import { duyetStampOf, resolveApprovedPdf, type ApprovedPdfResult } from "@/lib/approval-snapshots/client"
 import type { DryerLine } from "@/lib/dryer/config"
-import { f07Rows } from "@/lib/dryer/pack"
 import { DRYER_DOC_CODE, DRYER_SHEETS, isLatexTwin, type DryerSheetForm } from "@/lib/dryer/sheet-doc"
 
 export async function fetchDryerSheet(factoryId: string, ngay: string, line: DryerLine): Promise<DryerSheet | null> {
   return loadDryerSheet((await getFreshAuthSession())?.access_token ?? null, factoryId, ngay, line)
 }
 
-/** F07 chỉ có từ khi trực ca nhập cân ép, bao gói ở lò */
-export const hasSheetRows = (form: DryerSheetForm, s: DryerSheet): boolean => DRYER_SHEETS[form].loai !== "F07" || s.shifts.some((x) => f07Rows(x.f13).length > 0)
+/** F07 chỉ có từ khi trực ca nhập cân ép, và ngày có lô tròn */
+export const hasSheetRows = (form: DryerSheetForm, s: DryerSheet): boolean => DRYER_SHEETS[form].loai !== "F07" || s.f07.length > 0
 
 export const dryerSheetFileName = (form: DryerSheetForm, s: DryerSheet) =>
   `${DRYER_DOC_CODE[DRYER_SHEETS[form].loai]}${isLatexTwin(form) ? " Mủ nước" : ""} ngày ${s.ngaySx.split("-").reverse().join("-")}`

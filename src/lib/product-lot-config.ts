@@ -42,7 +42,7 @@ export function getBocsForLoaiCSR(dc: string, loai_csr: string, cfg?: PackagingC
   return resolveBocOptions(cfg ?? DEFAULT_PACKAGING, dc, loai_csr)
 }
 
-const MU_NUOC_CSR_SUFFIX = ["L", "3L", "CV50", "CV60"]
+const MU_NUOC_CSR_SUFFIX = ["L", "3L", "5", "CV50", "CV60"]
 
 /** Dây chuyền suy từ loại CSR (CSRL/SVR3L/CSRCV50… ⇒ Mủ nước, còn lại Mủ tạp); có cấu hình thì theo cấu hình. */
 export function dayChuyenForCsr(loaiCsr: string, cfg?: GradeConfig | null): string {

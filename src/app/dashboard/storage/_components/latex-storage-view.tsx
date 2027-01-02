@@ -20,6 +20,7 @@ import { getFactoryTodayISO, getPrevMonthStartToTodayISO } from "@/lib/date-util
 import { loadGradeConfig } from "@/lib/product-grade-client"
 import { resolveFactoryPrefix } from "@/lib/product-grade"
 import { getLoaiCSRByDayChuyen } from "@/lib/product-lot-config"
+import { isCsr5 } from "@/lib/ngoai-le"
 import {
   LINE_MU_NUOC,
   STORAGE_STATUS_CLOSED,
@@ -153,7 +154,7 @@ export function LatexStorageView({ lineTabs, factoryId, currentUser, unassignedT
       ])
       if (!alive) return
       const prefix = resolveFactoryPrefix((f as { prefix?: string } | null)?.prefix, (f as { name?: string } | null)?.name)
-      setCsrOptions(getLoaiCSRByDayChuyen(LINE_MU_NUOC, prefix, grade))
+      setCsrOptions(getLoaiCSRByDayChuyen(LINE_MU_NUOC, prefix, grade).filter((c) => !isCsr5(c)))
     })().catch(() => {})
     return () => { alive = false }
   }, [factoryId])

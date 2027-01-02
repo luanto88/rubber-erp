@@ -31,9 +31,9 @@ export function denyOp(a: DryerAccess, st: DryerState, op: DryerOp): string | nu
     return canDelete(a, op.id) ? null : "Chỉ người quét kiện, Giám đốc / Phó giám đốc nhà máy hoặc quản trị viên xoá được kiện này."
   }
   const p = st.pend
-  // Ca vừa giao lò còn việc của ca mình: nhập số, hoàn tác, KT thiết bị, kết quả kiểm tra thùng đã ra
+  // Ca vừa giao lò còn việc của ca mình: nhập số, hoàn tác, KT thiết bị, cân ép, kết quả kiểm tra thùng đã ra
   if (p && (op.t === "count" || op.t === "undo_handover")) return canOperate(a, p.ca) ? null : denyCa(p.ca)
-  if (p && (op.t === "gate" || (op.t === "box" && op.box <= p.to)) && canOperate(a, p.ca)) return null
+  if (p && (op.t === "gate" || op.t === "pack" || (op.t === "box" && op.box <= p.to)) && canOperate(a, p.ca)) return null
   const ca = op.t === "receive" ? op.ca : st.ca
   return (HANDOVER.has(op.t) ? canStop(a, st) : canOperate(a, ca)) ? null : denyCa(ca)
 }

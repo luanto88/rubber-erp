@@ -23,7 +23,7 @@ import { ListState } from "@/app/dashboard/_components/doc-ui/list-state";
 import { ExpandableRow, ExpandHeaderCell } from "@/app/dashboard/_components/doc-ui/expandable-row";
 import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action";
 import { NlPanel } from "@/app/dashboard/product/predict/_components/nl-panel";
-import { isNgoaiLe } from "@/lib/ngoai-le";
+import { isThuPham, sameMainGrade } from "@/lib/ngoai-le";
 import { TransferPanel } from "@/app/dashboard/product/predict/_components/transfer-panel";
 import { supabase } from "@/lib/supabase";
 import { storageUnitLabel } from "@/lib/storage-status";
@@ -135,7 +135,7 @@ const KIEN_COLS: {
 ];
 
 type SuffixOption = { code: string; name: string; nguon?: string | null; chung_nhan?: string | null };
-/** Hồ Mủ nước: CSR + hậu tố bị khoá theo hồ (sau test 2026-12-13). error ⇒ chặn tạo dự đoán. */
+/** Hồ Mủ nước: CSR chỉ trong dòng của hồ (L ↔ 3L, CV50 ↔ CV60), hậu tố khoá theo hồ. error ⇒ chặn tạo dự đoán. */
 type TankLock = { csr: string | null; suffix: string | null; suffixName: string; label: string; error: string | null };
 
 // Tự nhận diện hậu tố mã lô từ nguồn gốc ngăn / hồ (NT, Thu mua, Gia công, Thanh lý, Mủ nước).
@@ -387,7 +387,7 @@ export default function ProductPredictPage() {
     [selectedNgans],
   );
   const csrOptions = useMemo(
-    () => getLoaiCSRByDayChuyen(dayChuyen, factoryPrefix, grade).filter((c) => !isNgoaiLe(c)),
+    () => getLoaiCSRByDayChuyen(dayChuyen, factoryPrefix, grade).filter((c) => !isThuPham(c)),
     [dayChuyen, factoryPrefix, grade],
   );
   const banhOptions = useMemo(() => (loaiCsr ? getLoaiBanhOptions(loaiCsr, grade) : []), [loaiCsr, grade]);
@@ -415,7 +415,7 @@ export default function ProductPredictPage() {
       let error: string | null = null;
       const csrs = [...new Set(tanks.map((t) => t.csr_du_kien || ""))];
       if (csrs.includes("")) error = `Hồ ${tanks.filter((t) => !t.csr_du_kien).map((t) => t.ma_ho).join(", ")} chưa chọn chủng loại dự kiến (form hồ).`;
-      else if (csrs.length > 1) error = `Các hồ đã chọn khác chủng loại dự kiến (${csrs.join(", ")}) — chọn hồ cùng chủng loại.`;
+      else if (csrs.some((c) => !sameMainGrade(c, csrs[0]))) error = `Các hồ đã chọn khác chủng loại dự kiến (${csrs.join(", ")}) — chọn hồ cùng chủng loại.`;
       const sfx: string[] = [];
       let sfxName = "";
       for (const t of tanks) {
@@ -426,7 +426,7 @@ export default function ProductPredictPage() {
         sfxName = r.name;
       }
       if (!error && new Set(sfx).size > 1) error = "Các hồ đã chọn khác hậu tố (nguồn gốc / chứng nhận) — chọn hồ cùng nguồn.";
-      const csr = csrs.length === 1 && csrs[0] ? csrs[0] : null;
+      const csr = !error && csrs[0] ? csrs[0] : null;
       const suffixCode = !error && sfx.length > 0 ? sfx[0] : null;
       setTankLock({ csr, suffix: suffixCode, suffixName: sfxName, label, error });
       if (csr) {
@@ -972,7 +972,7 @@ export default function ProductPredictPage() {
           }
           return;
         }
-        const nganId = lot[key] ?? (isNgoaiLe(lot.loai_csr) ? "" : null);
+        const nganId = lot[key] ?? (isThuPham(lot.loai_csr) ? "" : null);
         const assigningBatchId = lot[batchKey];
         if (nganId === null || !assigningBatchId || !targetBatchIds.has(assigningBatchId)) return;
         rawItems.push({
@@ -1375,7 +1375,7 @@ export default function ProductPredictPage() {
               <SegmentedTabs
                 value={nl ? "nl" : "ngan"}
                 onChange={(k) => setNl(k === "nl")}
-                items={[{ key: "ngan", label: `Lô theo ${unitLabel.toLowerCase()}` }, { key: "nl", label: "Lô ngoại lệ (NL)" }]}
+                items={[{ key: "ngan", label: `Lô theo ${unitLabel.toLowerCase()}` }, { key: "nl", label: lineFilter === "Mủ nước" ? "Lô ngoại lệ, CSR5" : "Lô ngoại lệ (NL)" }]}
                 ariaLabel="Loại lô dự kiến"
               />
               {nl && factoryId ? (
@@ -1384,6 +1384,7 @@ export default function ProductPredictPage() {
                   factoryId={factoryId}
                   line={lineFilter}
                   packaging={packaging}
+                  csr5={lineFilter === "Mủ nước" ? `${factoryPrefix}5` : undefined}
                   suffixes={suffixOptions}
                   years={yearOptions}
                   year={currentYear2()}
@@ -1434,7 +1435,7 @@ export default function ProductPredictPage() {
                       </label>
                       <select
                         value={loaiCsr}
-                        disabled={!!tankLock}
+                        disabled={!!tankLock && !tankLock.csr}
                         onChange={(e) => {
                           setLoaiCsr(e.target.value);
                           setLoaiBanh(getLoaiBanhOptions(e.target.value, grade)[0] || 35);
@@ -1443,7 +1444,8 @@ export default function ProductPredictPage() {
                         className="w-full min-h-[42px] rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
                       >
                         <option value="">-- Chọn --</option>
-                        {csrOptions.map((c) => (
+                        {/* Hồ dự kiến L ra được cả 3L, CV60 ra được cả CV50 */}
+                        {csrOptions.filter((c) => !tankLock?.csr || sameMainGrade(c, tankLock.csr)).map((c) => (
                           <option key={c} value={c}>
                             {c}
                           </option>
@@ -2216,7 +2218,7 @@ export default function ProductPredictPage() {
                                       const ma = nid ? nganMaOf(nid) : null;
                                       return (
                                         <td key={letter} className={`text-center text-xs ${mine ? "font-bold text-slate-800" : "text-slate-400"}`}>
-                                          {ma || (isNgoaiLe(lot.loai_csr) ? "Lấy ở thùng" : (lot.unassignable_kien || []).map((x) => x.toUpperCase()).includes(letter) ? "Đã có" : "—")}
+                                          {ma || (isThuPham(lot.loai_csr) ? "Lấy ở thùng" : (lot.unassignable_kien || []).map((x) => x.toUpperCase()).includes(letter) ? "Đã có" : "—")}
                                         </td>
                                       );
                                     })}
@@ -2229,7 +2231,7 @@ export default function ProductPredictPage() {
                                     </td>
                                     <td className="text-right">
                                       <div className="flex justify-end gap-2">
-                                        {canManage && lot.trang_thai !== "Hủy" && !isNgoaiLe(lot.loai_csr) && (
+                                        {canManage && lot.trang_thai !== "Hủy" && !isThuPham(lot.loai_csr) && (
                                           <button onClick={() => void openEditLot(lot)} className="text-xs font-bold text-mod-800 hover:underline">
                                             Sửa
                                           </button>
@@ -2252,7 +2254,7 @@ export default function ProductPredictPage() {
                     >
                       <td className="whitespace-nowrap text-xs">{fmtDateTime(batch.created_at)}</td>
                       <td>
-                        <div className="font-mono font-bold">{batch.ngans?.ma_ngan || (isNgoaiLe(batch.loai_csr) ? `Nhiều ${unitLabel.toLowerCase()}` : "—")}</div>
+                        <div className="font-mono font-bold">{batch.ngans?.ma_ngan || (isThuPham(batch.loai_csr) ? `Nhiều ${unitLabel.toLowerCase()}` : "—")}</div>
                         {batch.closes_ngan && <div className="text-[11px] text-slate-500">đã đóng dự kiến</div>}
                       </td>
                       <td>

@@ -224,6 +224,8 @@ export type DryerGate = {
   ep?: PackCheck
   /** Lúc sửa lại lần kiểm này; `at` vẫn là giờ kiểm */
   fix?: number
+  /** Lô ngoại lệ / CSR5 vừa đầy: chỉ có số cân ép, KHÔNG phải lần KT thiết bị (không lên F13) */
+  packOnly?: true
 }
 
 /** Mỗi lô chỉ lấy lần ghi sau cùng (lần sửa thay lần kiểm) */
@@ -1833,7 +1835,7 @@ export type F13Row = {
 
 /** 1 dòng / lần KT thiết bị, theo giờ kiểm. */
 export function f13Rows(gates: DryerGate[], cfg: DryerConfig): F13Row[] {
-  return latestGates(gates).sort((a, b) => a.at - b.at).map((g) => ({
+  return latestGates(gates).filter((g) => !g.packOnly).sort((a, b) => a.at - b.at).map((g) => ({
     at: g.at, lo: `${g.lo}-${g.kien}`, fe: g.fe, nonfe: g.nonfe, sus: g.sus, kg: g.kg, t1: g.t1, t2: g.t2,
     dryMs: g.dryMs, mc2: g.mc2, mc5: g.mc5, ...(g.mc3 == null ? {} : { mc3: g.mc3 }), by: g.by, bad: gateBad(g, cfg),
     ...(g.ep ? { ep: g.ep } : {}),

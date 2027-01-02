@@ -111,7 +111,7 @@ import { DailyReportInputForm } from "@/app/dashboard/product/confirm/daily-repo
 import type { DailyReportInputs } from "@/app/dashboard/product/confirm/daily-report-pdf";
 import { loadStoredLang, storeLang, t, tUnit, palletLabel, LANG_OPTIONS, type Lang } from "@/app/dashboard/product/confirm/i18n";
 import { banhToKg, dayChuyenForCsr, effectiveBaleKg } from "@/lib/product-lot-config";
-import { isNgoaiLe } from "@/lib/ngoai-le";
+import { isThuPham } from "@/lib/ngoai-le";
 
 const LAST_CA_STORAGE_KEY = "product_confirm_last_ca";
 
@@ -978,7 +978,7 @@ export default function ConfirmKienProductionPage() {
           setLookupError(tt("dryerWrongLine", { lo: `${maLo} · ${result.loaiCsr}`, khac: name(scanLine !== LATEX_LINE), nay: name(scanLine === LATEX_LINE) }));
           return;
         }
-        if (isNgoaiLe(result.loaiCsr) && !dryerScanRef.current?.box) {
+        if (isThuPham(result.loaiCsr) && !dryerScanRef.current?.box) {
           setLookupError(tt("nlAtOven"));
           return;
         }
@@ -1003,8 +1003,8 @@ export default function ConfirmKienProductionPage() {
           setCaPicked(false);
           if (forDryer) setCa(forDryer.ca);
           // Kiện cuối ca quét bù: chưa có thì lấy theo kiện trước, trực ca chỉ nhập số bành
-          const like = forDryer?.box && !isNgoaiLe(result.loaiCsr) ? undefined : forDryer?.like;
-          // Lô ngoại lệ không gắn ngăn: lấy ngăn của kiện chính trong thùng
+          const like = forDryer?.box && !isThuPham(result.loaiCsr) ? undefined : forDryer?.like;
+          // Lô ngoại lệ, CSR5 không gắn ngăn: lấy ngăn của kiện chính trong thùng
           if (!result.nganId && like?.nganId) setManualNganId(like.nganId);
           setBoc(result.existingLotBoc || result.boc || like?.boc || "");
           setTham(normalizeTham(result.tham) || defaultTham(packaging, result.dayChuyen, result.loaiCsr));
