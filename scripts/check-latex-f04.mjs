@@ -1,7 +1,9 @@
 // Kiểm tra định mức HAS theo mùa và tính Cân đối thành phẩm Phiếu F04.
 // Chạy: node --experimental-strip-types scripts/check-latex-f04.mjs
-import { calcHasKgFromRate } from "../src/lib/latex/settings-version.ts"
-import {
+import { register } from "node:module"
+register("./_ts-alias-hook.mjs", import.meta.url)
+const { calcHasKgFromRate } = await import("../src/lib/latex/settings-version.ts")
+const {
   calcTankQkHoKg,
   classifyTankLotGrade,
   f04CodeForDay,
@@ -10,7 +12,7 @@ import {
   isCvCsr,
   summarizeF04Balances,
   tankStirRestMinutes,
-} from "../src/lib/latex/f04-model.ts"
+} = await import("../src/lib/latex/f04-model.ts")
 
 let fail = 0
 const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"} ${msg}`); if (!cond) fail++ }

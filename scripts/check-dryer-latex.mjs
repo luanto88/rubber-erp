@@ -193,11 +193,11 @@ test("12. Cân ép (F07): thiếu số lô thì không lưu; sửa lại thay l�
   const b = good(run(a.after, a.gates, { fix: true, ep: { bocLo: "B13", cao: 11.5, caoNhap: true } }, 5))
   const rows = E.f13Rows([...a.gates, ...b.gates], cfg)
   eq(rows.length, 1)
-  eq(P.f07Rows(rows).map((r) => [r.csr, r.lo, r.loai, r.bocLo, r.cao, r.at]), [["CV60", "1cs", 20, "B13", 11.5, at(4)]])
+  eq(rows.filter((r) => r.ep).map((r) => [r.ep.csr, r.lo.slice(0, r.lo.lastIndexOf("-")), r.ep.loai, r.ep.bocLo, r.ep.cao, r.at]), [["CV60", "1cs", 20, "B13", 11.5, at(4)]])
   eq(E.latestGates([...b.gates, ...a.gates])[0].ep.bocLo, "B13") // không phụ thuộc thứ tự đọc
   const next = { ...a.after, st: { ...a.after.st, shiftIdx: 2 } }
   assert.equal(run(next, a.gates, { fix: true }, 6).ok, false)
-  eq(P.f07Rows(E.f13Rows([{ ...G, key: "k", lo: "1cs", kien: "A", shiftIdx: 1, at: 1 }], cfg)), []) // lần kiểm cũ chưa có cân ép
+  eq(E.f13Rows([{ ...G, key: "k", lo: "1cs", kien: "A", shiftIdx: 1, at: 1 }], cfg).filter((r) => r.ep), []) // lần kiểm cũ chưa có cân ép
 })
 test("14. Chạy lò: giờ bắt đầu lò và giờ #01 ra tách riêng; mương đầu vào đúng thùng; nhiệt độ điền sẵn", () => {
   const P30 = 30_000, base = { dryMs: DRY, pushMs: P30, ca: "A" }
