@@ -2,7 +2,10 @@
 
 // Dữ liệu phiếu lò sấy (F05 / F06, F13) của 1 dây chuyền trong 1 ngày sản xuất: 1 phiếu gom mọi lần chốt ca theo thứ tự. Chỉ ĐỌC bản chụp lúc kết thúc ca (`dryer_shifts`), không tính lại.
 
+import { loadF07Lots } from "@/lib/dryer/f07-server";
+import type { F07Lot } from "@/lib/dryer/pack";
 import { followShifts } from "@/lib/dryer/product-follow";
+import { loadGradeConfigServer } from "@/lib/product-grade-server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access";
 import { resolveShiftNamesAt } from "@/app/dashboard/product/confirm/shift-names";
@@ -32,6 +35,8 @@ export type DryerSheet = {
   factoryKhmer: string | null;
   ngaySx: string;
   shifts: DryerSheetShift[];
+  /** F07: các lô tròn trong ngày */
+  f07: (F07Lot & { caTruong: string | null })[];
   /** `lots[].key` + "-" + kiện ⇒ ngăn nguồn */
   ngans: Record<string, SheetNgan>;
   mau: DryerConfig["mau"];
@@ -59,13 +64,14 @@ export async function loadDryerSheet(accessToken: string | null, factoryId: stri
 
   const sessions = [...new Set(shifts.map((s) => s.session_id))];
   const lotKeys = [...new Set(shifts.flatMap((s) => s.f05.flatMap((r) => r.lots.map((l) => l.key))))];
-  const [names, fac, cfg, gates, ...kienChunks] = await Promise.all([
+  const [names, fac, cfg, gates, f07, ...kienChunks] = await Promise.all([
     resolveShiftNamesAt(factoryId, ngay),
     db.from("factories").select("name, ten_khmer").eq("id", factoryId).maybeSingle(),
     db.from("dryer_line_configs").select("*").eq("factory_id", factoryId).eq("day_chuyen", line).maybeSingle(),
     fetchAllPaginated<GateRow>((from, to) =>
       db.from("dryer_gates").select("session_id, shift_idx, data").eq("factory_id", factoryId).in("session_id", sessions)
         .order("checked_at").order("id").range(from, to)),
+    loadGradeConfigServer(factoryId).then((grade) => loadF07Lots(db, factoryId, ngay, line, grade)),
     ...Array.from({ length: Math.ceil(lotKeys.length / 200) }, (_, i) =>
       fetchAllPaginated<KienRow>((from, to) =>
         db.from("dryer_kiens").select("session_id, lo_key, kien, lot_transactions(ngan_id)").eq("factory_id", factoryId)
@@ -107,6 +113,7 @@ export async function loadDryerSheet(accessToken: string | null, factoryId: stri
         }),
       };
     }),
+    f07: f07.map((x) => ({ ...x, caTruong: (names as Record<string, string>)[x.ca] || null })),
     ngans,
     mau: c.mau,
     mc2: c.mc2,

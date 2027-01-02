@@ -24,3 +24,32 @@ const L=(maLo,num,year,suffix,A,B=0,C=0,D=0)=>({maLo,num,year,suffix,boc:"",tham
 const lots=[L("01NLT/27",1,"27","NLT",36,36,36,36),L("02NLT/27",2,"27","NLT",36,21),L("03NLT/27",3,"27","NLT",0),L("01mNLT/27",1,"27","mNLT",0),L("02mNLT/27",2,"27","mNLT",0),L("01NLT/28",1,"28","NLT",0)]
 eq(nlPickable(lots).map(x=>x.maLo+nlOpenKien(x).kien+nlOpenKien(x).con),["02NLT/27B15","01mNLT/27A36"],"lô đầy ẩn, lô dở trước")
 eq(nlTotal(lots[1]),57,"57 bành")
+
+// CSR5 và 2 dòng Mủ nước
+const { isCsr5, isThuPham, csrFamily, sameMainGrade, thuPhamOf } = await import("@/lib/ngoai-le")
+const { classifyTankLotGrade } = await import("@/lib/latex/f04-model")
+const { applyOp } = await import("@/lib/dryer/ops")
+const { f13Rows } = await import("@/lib/dryer/pacing")
+const { defaultDryerConfig } = await import("@/lib/dryer/config")
+eq(["CSR5","SVR5","5","CSR50","CSRL","Ngoại lệ"].map(isCsr5),[true,true,true,false,false,false],"nhận CSR5")
+eq(["CSR5","Ngoại lệ","CSR3L"].map(isThuPham),[true,true,false],"thứ phẩm")
+eq(["CSRL","3L","csr5","CSRCV50","CV60","CSR10"].map(csrFamily),["L","L","L","CV","CV","10"],"2 dòng L / CV")
+eq([["CSRL","CSR3L"],["CSRCV60","CSRCV50"],["CSRL","CSRCV60"],["CSRL","CSR5"],["5","L"],["CSR10","CSR20"]].map(([a,b])=>sameMainGrade(a,b)),[true,true,false,false,false,false],"chính phẩm cùng dòng")
+eq([thuPhamOf("CSR5","CSR3L"),thuPhamOf("CSR5","CSRCV60"),thuPhamOf("Ngoại lệ","CSRCV60"),thuPhamOf("Ngoại lệ","CSR10"),thuPhamOf("CSR5","CSR10")],[true,false,true,true,false],"thứ phẩm của thùng")
+eq(dayChuyenOfLot({ma_lo:"01/27",loai_csr:"CSR5"}),"Mủ nước","CSR5 là Mủ nước")
+eq([["CSRL","CSR3L"],["CSRL","CSR5"],["CSRCV60","CSRCV50"],["CSRCV60","Ngoại lệ"],["CSRL","CSRL"]].map(([a,b])=>classifyTankLotGrade({csrDuKien:a,lotCsr:b})),["chinh_pham","ha_cap","chinh_pham","ha_cap","chinh_pham"],"cân đối F04")
+const C=(csr,...a)=>({...L(...a),csr})
+eq(nlPickable([C("Ngoại lệ","01NLN/27",1,"27","NLN",3),C("CSR5","01/27",1,"27","",0),C("CSR5","02/27",2,"27","",0)]).map(x=>x.maLo),["01NLN/27","01/27"],"NL và CSR5 là 2 dãy riêng")
+{
+  const cfg=defaultDryerConfig("Mủ tạp")
+  const k={id:"n1",key:"ngoại lệ|01nlt/27",lo:"01NLT",kien:"D",banh:2,manual:true,ca:"A",shiftIdx:0,scanShiftIdx:0}
+  const st={shiftIdx:0,ca:"A",closed:[],splits:[],stops:[],pins:{},caps:{},dry:[{from:0,dryMs:1,pushMs:0}],t0:0,base:0,originBox:0,lockTo:0}
+  const ep={boc:"Bọc trơn 0,04",bocLo:" 9A ",tham:"Mới",thamLo:"1",dai:67,ngang:33,cao:17,nhiet:46}
+  const ctx={cfg,qc:{},gates:[]}
+  const r=applyOp({st,kiens:[k]},{t:"pack",kienId:"n1",by:"An",ep},ctx,1000)
+  eq([r.ok,r.gates.length,r.gates[0].ep.csr,r.gates[0].ep.bocLo,r.gates[0].packOnly],[true,1,"NL","9A",true],"nhập cân ép lô NL đầy")
+  eq(f13Rows(r.gates,cfg),[],"cân ép NL không lên F13")
+  const r2=applyOp({st,kiens:[k]},{t:"pack",kienId:"n1",by:"An",ep:{...ep,cao:18}},{...ctx,gates:r.gates},2000)
+  eq([r2.gates[0].at,r2.gates[0].fix,r2.gates[0].ep.cao],[1000,2000,18],"sửa cân ép giữ giờ cũ")
+  eq(applyOp({st,kiens:[{...k,manual:false}]},{t:"pack",kienId:"n1",by:"An",ep},ctx,1000).ok,false,"lô thường vẫn phải KT thiết bị")
+}

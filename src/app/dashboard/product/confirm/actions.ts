@@ -41,7 +41,7 @@ import {
 import { submitDraftsAs, type SubmitDraftBatchResult } from "@/app/dashboard/product/confirm/draft-submit";
 import { normalizeLotStatus } from "@/app/dashboard/product/shared";
 import { banhToKg, dayChuyenForCsr, dayChuyenOfLot, getLoaiBanhConfig } from "@/lib/product-lot-config";
-import { isNgoaiLe } from "@/lib/ngoai-le";
+import { isNgoaiLe, isThuPham } from "@/lib/ngoai-le";
 import { shiftAttendanceStatus, type ShiftAttendanceStatus } from "@/app/dashboard/product/confirm/shift-attendance";
 import { bocItemCode, type PackagingConfig } from "@/lib/product-packaging";
 import { loadPackagingConfigServer } from "@/lib/product-packaging-server";
@@ -1216,7 +1216,7 @@ export async function checkIncompleteLotsForDay(
   const warnings: LotCompletenessWarning[] = [];
   for (const lot of lots) {
     // Lô ngoại lệ gom dần nhiều ca, dở dang là bình thường
-    if (normalizeLotStatus(lot.trang_thai) !== "Dở dang" || isNgoaiLe(lot.loai_csr)) continue;
+    if (normalizeLotStatus(lot.trang_thai) !== "Dở dang" || isThuPham(lot.loai_csr)) continue;
     const lotLine = dayChuyenOfLot(lot, grade);
     if (dayChuyen && lotLine !== dayChuyen) continue;
     const config = getLoaiBanhConfig(lot.loai_csr, Number(lot.loai_banh) || undefined, grade);
@@ -1269,7 +1269,7 @@ export async function checkOtherIncompleteLotsForCategory(
   loaiCsr: string,
   excludeMaLo: string,
 ): Promise<OtherIncompleteLot[]> {
-  if (!factoryId || !loaiCsr || isNgoaiLe(loaiCsr)) return [];
+  if (!factoryId || !loaiCsr || isThuPham(loaiCsr)) return [];
   const supabase = getSupabaseAdmin();
   // Lô dở dang + nháp cùng chủng loại + cấu hình chạy song song (trước: tuần tự 3–4 vòng mỗi lần quét).
   const [{ data: lots }, { data: draftRows }, grade] = await Promise.all([
@@ -2392,7 +2392,7 @@ const DRAFT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraftKienResult> {
   const maLo = input.maLo.trim();
   if (!maLo) return { success: false, error: "Thiếu mã lô." };
-  if (isNgoaiLe(input.loaiCsr) && !input.dryerManual) return { success: false, error: "Bành ngoại lệ ghi ở màn Lò sấy: chạm thùng vừa ra, bấm Bành ngoại lệ." };
+  if (isThuPham(input.loaiCsr) && !input.dryerManual) return { success: false, error: "Bành ngoại lệ, CSR5 ghi ở màn Lò sấy: chạm thùng vừa ra, bấm Bành ngoại lệ." };
   if (!input.nganId) return { success: false, error: "Chưa xác định ngăn nguồn cho kiện này." };
   if (!input.soBanh || input.soBanh <= 0) return { success: false, error: "Số bành phải lớn hơn 0." };
   if (!input.boc) return { success: false, error: "Chưa chọn bọc." };
@@ -2658,8 +2658,8 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
         .select("code,nguon,name")
         .eq("factory_id", input.factoryId);
       const autoCode = resolveAutoOriginCode({
-        nganGhiChu: targetNgan?.ghi_chu ?? null,
-        tankNguonGoc: targetTank?.nguon_goc ?? null,
+        // CSR5 gom bành của nhiều hồ ⇒ nguồn chỉ theo hậu tố, như ngoại lệ
+        ...(isThuPham(input.loaiCsr) ? {} : { nganGhiChu: targetNgan?.ghi_chu ?? null, tankNguonGoc: targetTank?.nguon_goc ?? null }),
         maLo,
         suffixes: (suffixRows || []) as LotSuffixRow[],
       });

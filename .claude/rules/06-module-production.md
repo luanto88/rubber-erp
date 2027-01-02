@@ -1069,7 +1069,8 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
 - Giao ca 2 bước (2027-01-01, chờ chạy migration 20261294 + test; THAY cách "Kết thúc ca" 1 tấm và quy tắc "chỗ giữ" cũ): `handOver` giao lò ngay ở trọn thùng, rồi `countShift` nhập
   kiện cuối + số bành. Giữa 2 bước là `DryerState.pend`: kiện ca trước giữ shiftIdx cũ và vẫn tự xếp thùng (`isLive`), KHÔNG kiện nào gửi (`held`), ca sau chưa giao ca được.
   Số lệch chia ĐỀU: mỗi thùng thêm / bớt 1 bành từ thùng cuối lùi dần (`respread`, tối đa 18/thùng; thùng trực ca tự đặt số bành đổi sau cùng), kiện trước tự đủ 36, kiện dở + kiện dư sang đầu hàng ca sau đứng tên trực ca sau; lệch quá `COUNT_ASK_BANH` = 36 thì hỏi lại 1 lần.
-  Kiện cuối + số bành nhập ngay ở tấm Giao ca (`LastKienFields`); số bành điền sẵn theo lò đếm và BẮT BUỘC (chỉ ca chưa quét kiện nào mới nhập sau); chưa KT thiết bị hoặc lệch lớn thì nhập tiếp ở `CountSheet`. Số nhập là của CẢ kiện, không phải riêng thùng cuối (`CountNote` nói rõ). `lastKienMax`: kiện trước chưa thể đủ thì kiện sau bị khoá.
+  Tấm Giao ca KHÔNG hỏi số bành (người dùng chốt 2027-01-02): giao ngay, thùng kế là #01 của ca sau; kiện cuối + số bành nhập sau ở thẻ vàng (`CountSheet`), điền sẵn theo lò đếm, chưa KT thiết bị thì
+  nhập KT ngay tại đó. Số nhập là của CẢ kiện, không phải riêng thùng cuối (`CountNote` nói rõ). `lastKienMax`: kiện trước chưa thể đủ thì kiện sau bị khoá.
   Mọi chỗ lọc kiện theo ca phải dùng `isLive` (gồm ca chờ nhập số), không so `shiftIdx` với ca đang chạy: từng làm mất kiện khi đọc lại từ DB. Kiểm bằng ca 61 (đi qua `ovenKiens`).
   Giao tại thùng kế chưa ra: chỉ khi còn ≤ `handOverEarlyMax`. Sau khi bấm Xong, sửa số bành ở Thành phẩm.
 - Tắt lò trễ: giao tại thùng `cut` đã qua ⇒ `haltAfter` bỏ các thùng app đếm dư. Ca sau không nhận mà nghỉ = `close_wait`. Ca chưa nhận lò thì kiện của ca đó chưa gửi.
@@ -1130,3 +1131,8 @@ mở `/dashboard/product/day/<ngày>` (thẻ "Bảo chứng bản cứng F09": n
   Quét tem NL ở Hub bị từ chối kèm hướng dẫn. Lô đầy tự ẩn (`nlPickable`), lô dở năm cũ làm tiếp với mã cũ, không dán lại tem, lô mở mới năm sau đánh số lại từ 01 (người dùng chốt); sản lượng tính theo ngày nhập từng bành.
 - Không nhắc lô dở dang với NL. F05 có cột Loại CSR ("10, NL"), cột lô ghi "13cs-B (13), 01NLT-A (1)". Xuất hàng / Kiểm nghiệm chưa nhận lô NL.
 - Mẫu mã lô trong `submit_confirm_draft_batch` nay là `[A-Za-z]*`: chép hàm từ 20261296 thì phải sửa theo 20261298.
+- Đợt 2 (2027-01-02, chờ chạy migration 20261299 + test): CSR5 (Mủ nước, chỉ bành 35 kg) làm y như NL, tab "Lô ngoại lệ, CSR5" ở Dự đoán, `loai_csr = CSR5`, mã thường (`01/27`). Kiểm bằng `isThuPham` (NL hoặc CSR5), KHÔNG
+  chỉ `isNl`. Dòng L = L, 3L (thứ phẩm 5); dòng CV = CV50, CV60; `sameMainGrade`: 2 loại cùng dòng đều là chính phẩm, dự kiến theo hồ, cân đối F04 tính chính phẩm.
+- Tấm thùng: nút Lưu ghi luôn bành NL / CSR5 đang chọn, ghi xong mới đóng, lỗi thì ở lại. Màn lò: 1 kiện NL / CSR5 = 1 thẻ gộp mọi thùng.
+- F07 = lô ĐẦY trong ngày như F11 (`loadF07Lots`, `src/lib/dryer/f07-server.ts`), ghi ở ca làm đầy lô, ô trống = chưa nhập cân ép. NL / CSR5 không KT thiết bị: lô đầy thì nhập cân ép
+  bằng op `pack` (dòng `dryer_gates` có `packOnly`, không lên F13).

@@ -29,8 +29,7 @@ import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import type { PackInput } from "@/lib/dryer/pack";
 import { saveDraftKien } from "@/app/dashboard/product/confirm/actions";
 import { loadNlLots } from "@/app/dashboard/product/predict/nl-server";
-import { NGOAI_LE_CSR } from "@/lib/product-grade";
-import { NL_BANH, NL_MAX, nlOpenKien, nlPickable, type NlKien } from "@/lib/ngoai-le";
+import { NL_BANH, NL_MAX, nlOpenKien, nlPickable, nlTotal, thuPhamOf, type NlKien } from "@/lib/ngoai-le";
 import { normalizeTham } from "@/lib/product-packaging";
 import { loadBoxSamples, syncSamples } from "@/lib/dryer/sample-server";
 import type { BoxSample } from "@/lib/dryer/sample-plan";
@@ -82,6 +81,8 @@ export type DryerData = {
     full?: Record<string, number>;
     qc: Record<number, BoxQc>;
     gates: DryerGate[];
+    /** Lô ngoại lệ / CSR5 đã đầy mà chưa nhập cân ép (khoá lô) */
+    packNeed?: string[];
     sendErrors: Record<string, string>;
     /** Mẫu nóng Po / Mo của các thùng gần đây. Bản lưu cũ trên máy không có. */
     samples?: BoxSample[];
@@ -269,12 +270,13 @@ async function load(fid: string, userId: string, line: DryerLine): Promise<Ctx> 
 
   const left = last?.keep ? leftInOven(last.st, cfg) : [];
   const lastCsr = [...(session?.kiens ?? [])].reverse().map((k) => !k.manual && drafts.get(k.id)?.loai_csr).find(Boolean) || null;
-  const [p, latex, full] = await Promise.all([
+  const [p, latex, full, packNeed] = await Promise.all([
     loadLatestProcessParam(db, fid, line, lastCsr),
     line === LATEX_LINE ? loadTroughs(fid, ses && { id: ses.id, shiftIdx: ses.state.shiftIdx }) : undefined,
     session ? loadFull(fid, session.st, session.kiens, drafts, sentLots, maxPerKien) : undefined,
+    session ? loadPackNeed(fid, line, session.kiens) : undefined,
   ]);
-  if (session) session.full = full;
+  if (session) Object.assign(session, { full, packNeed });
   return {
     fid,
     line,
@@ -313,6 +315,17 @@ async function load(fid: string, userId: string, line: DryerLine): Promise<Ctx> 
       session,
     },
   };
+}
+
+/** Lô ngoại lệ / CSR5 có bành ở lò, đã đủ 4 kiện mà chưa nhập cân ép */
+async function loadPackNeed(fid: string, line: DryerLine, kiens: DryerKien[]): Promise<string[]> {
+  const keys = new Set(kiens.filter((k) => k.manual).map((k) => k.key));
+  if (!keys.size) return [];
+  const full = (await loadNlLots(fid, line)).filter((x) => nlTotal(x) >= NL_MAX * 4).map((x) => lotKey(x.csr, x.maLo)).filter((key) => keys.has(key));
+  if (!full.length) return [];
+  const done = check(await getSupabaseAdmin().from("dryer_gates").select("lo_key").eq("factory_id", fid).in("lo_key", full).not("data->ep", "is", null).limit(1000)) as { lo_key: string }[];
+  const has = new Set(done.map((g) => g.lo_key));
+  return full.filter((key) => !has.has(key));
 }
 
 async function lastShiftEnd(sessionId: string): Promise<string | null> {
@@ -593,21 +606,21 @@ export async function runDryerOp(
   });
 }
 
-/** Kiện ngoại lệ đang nhận bành */
-export type NlPick = { maLo: string; kien: NlKien; co: number; con: number };
+/** Kiện ngoại lệ / CSR5 đang nhận bành */
+export type NlPick = { csr: string; maLo: string; kien: NlKien; co: number; con: number };
 export async function loadNlKiens(token: string | null, factoryId: string, rawLine?: DryerLine): Promise<NlPick[]> {
   await assertProductAccess(token, factoryId, PRODUCT_CREATE_PERMISSIONS, "vận hành lò sấy");
   return nlPickable(await loadNlLots(factoryId, asLine(rawLine))).map((x) => {
     const k = nlOpenKien(x)!;
-    return { maLo: x.maLo, kien: k.kien, co: NL_MAX - k.con, con: k.con };
+    return { csr: x.csr, maLo: x.maLo, kien: k.kien, co: NL_MAX - k.con, con: k.con };
   });
 }
 
-/** Ghi bành ngoại lệ của 1 thùng: ngăn, chỉ thị lấy theo kiện chính của thùng; pallet theo kiện ngoại lệ đang dở. */
+/** Ghi bành ngoại lệ / CSR5 của 1 thùng: ngăn, chỉ thị lấy theo kiện chính của thùng; pallet theo kiện ngoại lệ đang dở. */
 export async function addNlBanh(
   token: string | null,
   factoryId: string,
-  p: { sessionId: string; shiftIdx: number; clientId: string; clientAt: number; box: number; maLo: string; kien: NlKien; banh: number },
+  p: { sessionId: string; shiftIdx: number; clientId: string; clientAt: number; box: number; csr: string; maLo: string; kien: NlKien; banh: number },
   rawLine?: DryerLine,
 ): Promise<DryerResult> {
   const r = await guard(token, factoryId, rawLine, async (uid, line) => {
@@ -622,30 +635,36 @@ export async function addNlBanh(
 
     const main = kiensInBox(p.box, s.kiens, s.st, ctx.data.cfg).filter((x) => x.id && !s.kiens.find((k) => k.id === x.id)?.manual)
       .sort((a, b) => b.banh - a.banh)[0]?.id;
-    if (!main) throw new Error("Thùng chưa có kiện nào. Quét kiện của thùng trước, rồi ghi bành ngoại lệ.");
+    if (!main) throw new Error("Thùng chưa có kiện nào. Quét kiện của thùng trước, rồi ghi bành loại khác.");
     const src = s.info[main];
     if (!src?.nganId) throw new Error("Không đọc được ngăn của kiện trong thùng, tải lại rồi thử lại.");
 
-    const lot = (await loadNlLots(factoryId, line)).find((x) => x.maLo === p.maLo);
+    const lot = (await loadNlLots(factoryId, line)).find((x) => x.maLo === p.maLo && x.csr === p.csr);
     const open = lot && nlOpenKien(lot);
     if (!lot || !open) throw new Error(`Lô ${p.maLo} đã đầy, chọn lô khác.`);
     if (open.kien !== p.kien || p.banh > open.con) throw new Error(`Kiện ${lot.maLo}-${open.kien} chỉ còn nhận ${open.con} bành. Kiểm tra rồi bấm lại.`);
+    if (!thuPhamOf(lot.csr, s.csr[main] ?? s.kiens.find((k) => k.id === main)!.key.split("|")[0])) throw new Error(`Thùng này không ra ${lot.csr}: CSR5 chỉ là thứ phẩm của L và 3L.`);
     const col = `kien_${p.kien.toLowerCase()}`;
     const [dr, tx] = await Promise.all([
-      db.from("product_confirm_drafts").select("pallet").eq("factory_id", factoryId).eq("ma_lo", lot.maLo).eq("kien", p.kien).limit(1),
-      db.from("lot_transactions").select("pallet, lots!inner(factory_id, ma_lo)").eq("lots.factory_id", factoryId).eq("lots.ma_lo", lot.maLo).gt(col, 0)
+      db.from("product_confirm_drafts").select("pallet").eq("factory_id", factoryId).eq("loai_csr", lot.csr).eq("ma_lo", lot.maLo).eq("kien", p.kien).limit(1),
+      db.from("lot_transactions").select("pallet, lots!inner(factory_id, ma_lo, loai_csr)").eq("lots.factory_id", factoryId).eq("lots.loai_csr", lot.csr).eq("lots.ma_lo", lot.maLo).gt(col, 0)
         .order("created_at", { ascending: false }).limit(1),
     ]);
     const old = [...(check(dr) as { pallet: string[] | null }[]), ...(check(tx) as unknown as { pallet: string[] | null }[])].find((x) => x.pallet?.length);
     const pallet = old?.pallet ?? src.pallet.split(", ").filter(Boolean);
     const saved = await saveDraftKien({
-      factoryId, accessToken: token, draftId: p.clientId, maLo: lot.maLo, kien: p.kien, isNewLot: false, nganId: src.nganId, loaiCsr: NGOAI_LE_CSR, loaiBanh: NL_BANH,
+      factoryId, accessToken: token, draftId: p.clientId, maLo: lot.maLo, kien: p.kien, isNewLot: false, nganId: src.nganId, loaiCsr: lot.csr, loaiBanh: NL_BANH,
       dayChuyen: line, soBanh: p.banh, ngaySx: getFactoryProductionDayISO(new Date()), ca: s.st.ca, boc: lot.boc, pallet, chiThi: src.chiThi ?? null, tham: lot.tham, ghiChu: null,
       dryerManual: true,
     });
     if (!saved.success) throw new Error(saved.error);
     const done = await runDryerOp(token, factoryId, { sessionId: p.sessionId, shiftIdx: p.shiftIdx, clientId: p.clientId, clientAt: p.clientAt, op: { t: "manual", id: p.clientId, box: p.box } }, line);
-    if (done.ok) return done.data;
+    if (done.ok) {
+      const key = lotKey(lot.csr, lot.maLo);
+      // Bành vừa ghi làm đầy lô ⇒ nhắc nhập cân ép ngay
+      if (done.data.session && nlTotal(lot) + p.banh >= NL_MAX * 4) done.data.session.packNeed = [...new Set([...(done.data.session.packNeed ?? []), key])];
+      return done.data;
+    }
     await db.from("product_confirm_drafts").delete().eq("id", p.clientId).eq("created_by", uid).is("dryer_session_id", null);
     throw new Error(done.error);
   });

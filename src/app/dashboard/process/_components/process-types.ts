@@ -75,15 +75,16 @@ export const CHI_TIEU_BY_CSR: Record<string, string[]> = {
   "20":   ["Po", "Mo"],
   "L":    ["Po", "Màu sắc"],
   "3L":   ["Po", "Màu sắc"],
+  "5":    ["Po"],
   "CV50": ["Po", "Mo"],
   "CV60": ["Po", "Mo"],
 }
 
-export const ALL_CSR_TYPES = ["10", "20", "L", "3L", "CV50", "CV60"]
+export const ALL_CSR_TYPES = ["10", "20", "L", "3L", "5", "CV50", "CV60"]
 
 export const CSR_BY_DAY_CHUYEN: Record<string, string[]> = {
   "Mủ tạp":  ["10", "20"],
-  "Mủ nước": ["L", "3L", "CV50", "CV60"],
+  "Mủ nước": ["L", "3L", "5", "CV50", "CV60"],
 }
 
 // Prefix mã phiếu theo dây chuyền (hoặc chủng loại — giá trị giống nhau)

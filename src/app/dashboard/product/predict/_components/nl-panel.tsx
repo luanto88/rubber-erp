@@ -1,12 +1,12 @@
 "use client";
 
-// Dự kiến lô ngoại lệ: như các chủng loại khác nhưng không chọn ngăn / hồ; bành 35 kg và bọc không nhãn cố định.
+// Dự kiến lô ngoại lệ / CSR5: như các chủng loại khác nhưng không chọn ngăn / hồ; bành 35 kg cố định (ngoại lệ: bọc không nhãn).
 
 import { useEffect, useMemo, useState } from "react";
 import { formatLotNum } from "@/lib/product-lot-config";
 import { NGOAI_LE_CSR } from "@/lib/product-grade";
 import { defaultTham, resolveBocOptions, resolveThamOptions, type PackagingConfig } from "@/lib/product-packaging";
-import { NL_BANH, NL_MAX, nlOpenKien, nlSuffix, nlTotal, type NlLine, type NlLot } from "@/lib/ngoai-le";
+import { isNgoaiLe, NL_BANH, NL_MAX, nlOpenKien, nlSuffix, nlTotal, type NlLine, type NlLot } from "@/lib/ngoai-le";
 import { createNlPrediction, loadNlPredictionLots } from "@/app/dashboard/product/predict/actions";
 
 const BOX = "w-full min-h-[42px] rounded-xl border px-3 py-2 text-sm outline-none focus:border-emerald-500";
@@ -24,9 +24,11 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-export function NlPanel({ factoryId, line, packaging, suffixes, years, year, token, onCreated }: {
+export function NlPanel({ factoryId, line, csr5, packaging, suffixes, years, year, token, onCreated }: {
   factoryId: string;
   line: NlLine;
+  /** Mủ nước: tên chủng loại CSR5 */
+  csr5?: string;
   packaging: PackagingConfig;
   suffixes: { code: string; name: string }[];
   years: { value: string; label: string }[];
@@ -35,6 +37,8 @@ export function NlPanel({ factoryId, line, packaging, suffixes, years, year, tok
   onCreated: (batchId: string) => void;
 }) {
   const [lots, setLots] = useState<NlLot[] | null>(null);
+  const [csr, setCsr] = useState<string>(NGOAI_LE_CSR);
+  const nl = isNgoaiLe(csr);
   const [suffix, setSuffix] = useState<string | null>(null);
   const [nam, setNam] = useState(year);
   const [tham, setTham] = useState(() => defaultTham(packaging));
@@ -53,22 +57,24 @@ export function NlPanel({ factoryId, line, packaging, suffixes, years, year, tok
     return () => { alive = false; };
   }, [factoryId, line, token]);
 
-  const bocs = useMemo(() => resolveBocOptions(packaging, line, NGOAI_LE_CSR), [packaging, line]);
+  const bocs = useMemo(() => resolveBocOptions(packaging, line, csr), [packaging, line, csr]);
   const boc = bocs.includes(bocPick) ? bocPick : bocs[0] ?? "";
-  const full = nlSuffix(suffix ?? "", line);
-  const row = (lots ?? []).filter((x) => x.suffix.toLowerCase() === full.toLowerCase() && x.year === nam);
+  const withTag = (base: string) => (nl ? nlSuffix(base, line) : base);
+  const full = withTag(suffix ?? "");
+  const mine = (lots ?? []).filter((x) => isNgoaiLe(x.csr) === nl);
+  const row = mine.filter((x) => x.suffix.toLowerCase() === full.toLowerCase() && x.year === nam);
   const next = Math.max(0, ...row.map((x) => x.num)) + 1;
   const from = start === null ? next : Number(start);
   const names = Array.from({ length: count }, (_, i) => `${formatLotNum(from + i)}${full}/${nam}`);
   const clash = names.find((n) => row.some((x) => `${formatLotNum(x.num)}${full}/${nam}` === n));
-  const open = (lots ?? []).filter(nlOpenKien);
+  const open = mine.filter(nlOpenKien);
   const ready = !!lots && suffix !== null && !!boc && from > 0 && !clash && !busy;
 
   const create = async () => {
     setBusy(true);
     setError(null);
     try {
-      const r = await token((t) => createNlPrediction(t, factoryId, { line, suffix: suffix ?? "", year: nam, start: from, count, boc, tham }));
+      const r = await token((t) => createNlPrediction(t, factoryId, { line, csr, suffix: suffix ?? "", year: nam, start: from, count, boc, tham }));
       if (r.ok) onCreated(r.batchId);
       else setError(r.message);
     } catch (e) {
@@ -81,14 +87,21 @@ export function NlPanel({ factoryId, line, packaging, suffixes, years, year, tok
   return (
     <div className="lg:grid lg:grid-cols-[65fr_35fr] lg:items-start lg:gap-5">
       <div className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <Field label="Loại CSR"><div className={FIXED}>{NGOAI_LE_CSR} (NL)</div></Field>
+        <Field label="Loại CSR">
+          {csr5 ? (
+            <select value={csr} onChange={(e) => { setCsr(e.target.value); setStart(null); }} className={`${BOX} border-slate-300`}>
+              <option value={NGOAI_LE_CSR}>{NGOAI_LE_CSR} (NL)</option>
+              <option value={csr5}>{csr5}</option>
+            </select>
+          ) : <div className={FIXED}>{NGOAI_LE_CSR} (NL)</div>}
+        </Field>
         <Field label="Loại bành"><div className={FIXED}>{NL_BANH} kg</div></Field>
         <Field label="Loại bọc">
           {bocs.length > 1 ? (
             <select value={boc} onChange={(e) => setBocPick(e.target.value)} className={`${BOX} border-slate-300`}>
               {bocs.map((b) => <option key={b}>{b}</option>)}
             </select>
-          ) : <div className={FIXED}>{boc || "Chưa có bọc không nhãn"}</div>}
+          ) : <div className={FIXED}>{boc || (nl ? "Chưa có bọc không nhãn" : "Chưa có bọc cho loại này")}</div>}
         </Field>
         <Field label="Thảm">
           <select value={tham} onChange={(e) => setTham(e.target.value)} className={`${BOX} border-slate-300`}>
@@ -102,8 +115,8 @@ export function NlPanel({ factoryId, line, packaging, suffixes, years, year, tok
             className={`${BOX} ${suffix === null ? "border-amber-400" : "border-slate-300"}`}
           >
             <option value={UNSET} disabled>-- Chọn hậu tố --</option>
-            <option value="">Trống · {nlSuffix("", line)}</option>
-            {suffixes.filter((x) => x.code).map((x) => <option key={x.code} value={x.code}>{x.code} · {nlSuffix(x.code, line)} ({x.name})</option>)}
+            <option value="">Trống{nl && ` · ${withTag("")}`}</option>
+            {suffixes.filter((x) => x.code).map((x) => <option key={x.code} value={x.code}>{nl ? `${x.code} · ${withTag(x.code)}` : x.code} ({x.name})</option>)}
           </select>
         </Field>
         <Field label="Năm lô">
@@ -146,7 +159,7 @@ export function NlPanel({ factoryId, line, packaging, suffixes, years, year, tok
           )}
         </div>
         <div>
-          <div className="text-sm font-bold text-slate-800">Lô ngoại lệ chưa đầy</div>
+          <div className="text-sm font-bold text-slate-800">Lô {nl ? "ngoại lệ" : csr} chưa đầy</div>
           {!lots ? <p className="mt-1 text-sm text-slate-400">{error ? "—" : "Đang tải..."}</p> : open.length === 0 ? <p className="mt-1 text-sm text-slate-400">Chưa có lô nào.</p> : (
             <ul className="mt-2 max-h-56 space-y-2 overflow-y-auto">
               {open.map((x) => (

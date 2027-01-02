@@ -76,7 +76,5 @@ export function recentLots(recent: Partial<PackInput>[], kind: "boc" | "tham", t
   return [...new Set(recent.filter((x) => x[kind] === ten).map((x) => x[lo]?.trim() ?? "").filter(Boolean))].slice(0, 3)
 }
 
-/** Dòng phiếu F07 lấy từ các lần KT thiết bị của ca (`F13Row`) */
-export type F07Row = PackCheck & { at: number; lo: string }
-export const f07Rows = (rows: { at: number; lo: string; ep?: PackCheck }[]): F07Row[] =>
-  rows.flatMap((r) => (r.ep ? [{ ...r.ep, at: r.at, lo: r.lo.slice(0, r.lo.lastIndexOf("-")) }] : []))
+/** 1 dòng phiếu F07 = 1 lô tròn trong ngày. `ca` = ca làm đầy lô; `ep` null = trực ca chưa nhập cân ép */
+export type F07Lot = { lo: string; csr: string; loai: number; boc: string; ca: string; at: number; ep: PackCheck | null }

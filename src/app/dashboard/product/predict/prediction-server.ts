@@ -7,7 +7,7 @@
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { banhToKg, getLoaiBanhConfig } from "@/lib/product-lot-config";
 import { loadGradeConfigServer } from "@/lib/product-grade-server";
-import { isNgoaiLe } from "@/lib/ngoai-le";
+import { isThuPham } from "@/lib/ngoai-le";
 import { fetchAllPaginated } from "@/lib/supabase-helpers";
 import {
   accumulatePredictionRowKgByNgan,
@@ -189,7 +189,7 @@ export async function getExistingPredictedKg(factoryId: string, nganId: string, 
 }
 
 // KL "có chủ" của kiện lô thật Dở dang (xem rule 06 mục 4.6): kiện có 1 phần bành ⇒ phần còn thiếu × loai_banh
-// ở ngăn của giao dịch gần nhất (trừ lô ngoại lệ: bành lấy từ nhiều ngăn); kiện chưa có bành nhưng đã có ngăn kế hoạch ⇒ trọn kien_weight_kg ở ngăn đó.
+// ở ngăn của giao dịch gần nhất (trừ lô ngoại lệ, CSR5: bành lấy từ nhiều ngăn); kiện chưa có bành nhưng đã có ngăn kế hoạch ⇒ trọn kien_weight_kg ở ngăn đó.
 export async function getReservedKgForPartialKien(
   factoryId: string,
   excludeLotIds: string[] = [],
@@ -207,7 +207,7 @@ export async function getReservedKgForPartialKien(
     throw toError(e);
   });
   const excludeSet = new Set(excludeLotIds);
-  const activeDodangLots = dodangLots.filter((l) => !excludeSet.has(l.id) && !isNgoaiLe(l.loai_csr));
+  const activeDodangLots = dodangLots.filter((l) => !excludeSet.has(l.id) && !isThuPham(l.loai_csr));
   const reservedByNgan: Record<string, number> = {};
   if (activeDodangLots.length === 0) return reservedByNgan;
 

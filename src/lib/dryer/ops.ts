@@ -20,6 +20,8 @@ export type DryerOp =
   | { t: "box"; box: number; cap?: number; rest?: boolean; parts?: { id: string; banh: number }[]; qc?: BoxQc }
   /** KT thiết bị + cân ép bao gói. `fix` = sửa lần kiểm đã ghi trong ca này */
   | { t: "gate"; kienId: string; fix?: boolean; gate: Omit<DryerGate, "key" | "lo" | "kien" | "shiftIdx" | "at" | "ep" | "fix"> & { ep?: PackInput } }
+  /** Cân ép của lô ngoại lệ / CSR5 vừa đầy (lô này không KT thiết bị); nhập lại = sửa */
+  | { t: "pack"; kienId: string; by: string; ep: PackInput }
   | { t: "delete_kien"; id: string }
   /** Kiện lô ngoại lệ vừa quét (id nháp) nhận `banh` bành của thùng */
   | { t: "manual"; id: string; box: number }
@@ -81,7 +83,7 @@ export type DryerOpResult =
 
 const no = (error: string): DryerOpResult => ({ ok: false, error })
 /** Việc làm được khi ca sau chưa nhận lò */
-const WHILE_WAITING = new Set<DryerOp["t"]>(["receive", "stop", "stop_reason", "resume", "change_dry", "just_out", "undo_handover", "count", "close_wait"])
+const WHILE_WAITING = new Set<DryerOp["t"]>(["receive", "stop", "stop_reason", "resume", "change_dry", "just_out", "undo_handover", "count", "close_wait", "pack"])
 /** Ca vừa giao vẫn KT thiết bị kiện của mình, sửa kết quả kiểm tra thùng của mình được */
 const ofPendCa = (op: DryerOp, s: DryerSnapshot): boolean =>
   !!s.st.pend && ((op.t === "gate" && s.kiens.some((k) => k.id === op.kienId && k.shiftIdx === s.st.pend!.shiftIdx))
@@ -93,7 +95,7 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
   const done = (kind: DryerEventKind, after: Partial<DryerSnapshot>, extra: Partial<Extract<DryerOpResult, { ok: true }>> = {}): DryerOpResult =>
     ({ ok: true, kind, after: { st, kiens, ...after }, qc: [], gates: [], shift: null, close: false, ...extra })
 
-  if (st.pend?.off && op.t !== "count" && op.t !== "undo_handover" && !ofPendCa(op, s)) return no("Lò đã tắt, chờ nhập kiện cuối và số bành.")
+  if (st.pend?.off && op.t !== "pack" && op.t !== "count" && op.t !== "undo_handover" && !ofPendCa(op, s)) return no("Lò đã tắt, chờ nhập kiện cuối và số bành.")
   if (st.wait && !WHILE_WAITING.has(op.t) && !ofPendCa(op, s)) return no(`Ca ${st.ca} chưa nhận lò.`)
   switch (op.t) {
     case "stop": {
@@ -145,6 +147,17 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
         { st: { ...st, gated: [...new Set([...(st.gated ?? []), k.key])] }, kiens: kiens.map((x) => (x === k ? { ...x, gateAt: now } : x)) },
         { gates: [{ ...data, id: k.id, key: k.key, lo: k.lo, kien: k.kien, shiftIdx: k.shiftIdx, at: now }] },
       )
+    }
+    case "pack": {
+      const k = kiens.find((x) => x.id === op.kienId)
+      if (!k?.manual) return no("Không còn kiện này ở lò.")
+      if (packMissing(op.ep)) return no("Chưa nhập đủ số liệu cân ép, bao gói.")
+      const old = latestGates(ctx.gates).find((g) => g.packOnly && g.key === k.key)
+      const ep = { ...op.ep, bocLo: op.ep.bocLo.trim(), thamLo: op.ep.thamLo.trim(), csr: hangOf(k.key), loai: baleOf(k, cfg) }
+      const none = { fe: true, nonfe: true, sus: true, kg: 0, t1: 0, t2: 0, refT1: 0, refT2: 0, dryMs: 0 }
+      return done("gate", {}, { gates: [{
+        ...none, id: k.id, key: k.key, lo: k.lo, kien: old?.kien ?? k.kien, shiftIdx: old?.shiftIdx ?? k.shiftIdx, at: old?.at ?? now, by: op.by, ep, packOnly: true, ...(old ? { fix: now } : {}),
+      }] })
     }
     case "delete_kien": {
       const i = kiens.findIndex((k) => k.id === op.id)

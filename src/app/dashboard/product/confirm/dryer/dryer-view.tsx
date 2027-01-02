@@ -6,8 +6,9 @@ import { canDelete, canOperate, canStop, NO_ACCESS } from "@/lib/dryer/access";
 import type { DryerOp } from "@/lib/dryer/ops";
 import {
   allocate, boxFill, boxLabel, canDeleteKien, editableBox, emptyBoxWarning, exitAt, exitedCount, heldKiens, kgPerTray, kienState, latestGates, needsGate, pendingGates,
-  earlyOut, isLive, powerBack, previousShift, pushByHand, qcBad, type DryerKien, type DryerState,
+  earlyOut, isLive, powerBack, previousShift, pushByHand, qcBad, type DryerKien, type DryerState, type KienState,
 } from "@/lib/dryer/pacing";
+import { hangOf } from "@/lib/dryer/pack";
 import { LATEX_LINE, type DryerLine } from "@/lib/dryer/config";
 import { muongName } from "@/lib/dryer/trough";
 import { getFactoryProductionDayISO } from "@/lib/date-utils";
@@ -15,7 +16,7 @@ import { sampleValues } from "@/lib/dryer/sample-plan";
 import type { Lang } from "@/app/dashboard/product/confirm/i18n";
 import { dryerText } from "@/app/dashboard/product/confirm/dryer/i18n";
 import { Oven } from "@/app/dashboard/product/confirm/dryer/oven";
-import { BoxSheet, CountSheet, EarlySheet, HandSheet, GateSheet, LooseSheet, TroughSheet, PowerSheet, PushSheet, ReasonSheet, ReceiveSheet, SamplesSheet, StartSheet, type LastKien } from "@/app/dashboard/product/confirm/dryer/sheets";
+import { BoxSheet, CountSheet, EarlySheet, HandSheet, GateSheet, LooseSheet, TroughSheet, PowerSheet, PushSheet, ReasonSheet, ReceiveSheet, SamplesSheet, StartSheet } from "@/app/dashboard/product/confirm/dryer/sheets";
 import { KienSheet } from "@/app/dashboard/product/confirm/dryer/kien-sheet";
 import { cx, dec1, dur, hm, minutes, QrIcon, Sheet, stopText } from "@/app/dashboard/product/confirm/dryer/ui";
 import { useDryer } from "@/app/dashboard/product/confirm/dryer/use-dryer";
@@ -24,7 +25,7 @@ import s from "./dryer.module.css";
 /** Việc trang quét giao cho màn lò khi quay lại (mỗi `key` chỉ làm 1 lần) */
 export type DryerTask = { key: string } & ({ t: "sync" } | { t: "manual"; id: string; box: number });
 
-type Panel = null | { t: "start" } | { t: "loose" } | { t: "push" } | { t: "hand"; box: number; off?: boolean } | { t: "count"; init?: LastKien } | { t: "early" } | { t: "box"; box: number } | { t: "gate"; id: string; back?: boolean } | { t: "reason"; then?: "resume" } | { t: "delete"; id: string } | { t: "receive" } | { t: "power" } | { t: "samples" } | { t: "trough" } | { t: "kien"; id: string };
+type Panel = null | { t: "start" } | { t: "loose" } | { t: "push" } | { t: "hand"; box: number; off?: boolean } | { t: "count" } | { t: "early" } | { t: "box"; box: number } | { t: "gate"; id: string; back?: boolean; pack?: boolean } | { t: "reason"; then?: "resume" } | { t: "delete"; id: string } | { t: "receive" } | { t: "power" } | { t: "samples" } | { t: "trough" } | { t: "kien"; id: string };
 
 type Props = {
   factoryId: string;
@@ -47,6 +48,8 @@ type Props = {
 };
 
 const SHOW_KIENS = 16;
+/** 1 thẻ kiện */
+type Row = { k: DryerKien; ids: string[]; banh: number; slices: { box: number; banh: number }[]; red: boolean; state: KienState; del: boolean; exit: number; ex: number };
 
 export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, lang, onLang, hidden, task, onBack, onScan, onShiftEnded }: Props) {
   const d = useDryer(factoryId, userId, line, hidden);
@@ -121,10 +124,27 @@ export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, l
       const k = kiens[i];
       const done = slices.reduce((n, x) => n + x.banh, 0) >= k.banh;
       return {
-        k, slices, red: need[i] && !k.gateAt && !k.sentAt, state: kienState(i, kiens, cur, cfg, now), del: canDeleteKien(i, kiens, cur, cfg, now),
+        k, ids: [k.id], banh: k.banh, slices, red: need[i] && !k.gateAt && !k.sentAt, state: kienState(i, kiens, cur, cfg, now), del: canDeleteKien(i, kiens, cur, cfg, now),
         exit: k.sentExit ?? (done ? exitAt(cur, slices[slices.length - 1].box, now) : NaN), ex,
       };
-    }).filter((x) => isLive(x.k, cur) || slicesLive(x.slices, cur.lockTo)).reverse().slice(0, SHOW_KIENS);
+    }).filter((x) => isLive(x.k, cur) || slicesLive(x.slices, cur.lockTo)).reverse()
+      // Ngoại lệ / CSR5: mỗi lần ghi ở 1 thùng là 1 phần riêng ⇒ gộp thành 1 thẻ / kiện, thẻ nằm theo phần mới nhất
+      .reduce<Row[]>((xs, x) => {
+        const o = x.k.manual ? xs.find((y) => y.k.manual && y.k.key === x.k.key && y.k.kien === x.k.kien && y.k.shiftIdx === x.k.shiftIdx) : undefined;
+        if (!o) return [...xs, x];
+        o.ids.push(x.k.id);
+        o.banh += x.banh;
+        for (const c of x.slices) {
+          const same = o.slices.find((y) => y.box === c.box);
+          if (same) same.banh += c.banh;
+          else o.slices.push({ ...c });
+        }
+        o.slices.sort((a, b) => a.box - b.box);
+        if (o.state === "sent") o.state = x.state;
+        o.exit = Math.max(o.exit, x.exit);
+        o.del = false; // nhiều phần: bớt bành ở từng thùng
+        return xs;
+      }, []).slice(0, SHOW_KIENS);
   }, [session, cfg, now]);
 
   if (!data || !cfg) {
@@ -142,6 +162,11 @@ export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, l
   const held = session ? heldKiens(session.kiens, session.st, cfg) : [];
   const gates = session ? pendingGates(session.kiens, session.st) : [];
   const gateNow = session ? gates.find((i) => kienState(i, session.kiens, session.st, cfg, now) === "gate") : undefined;
+  /** Lô ngoại lệ / CSR5 đã đầy, chưa nhập cân ép */
+  const packs = (session?.packNeed ?? []).flatMap((key) => {
+    const k = [...session!.kiens].reverse().find((x) => x.manual && x.key === key);
+    return k && !session!.gates.some((g) => g.key === key && g.ep) ? [k] : [];
+  });
   const sample = session?.samples?.[0];
   const message = toast ?? (d.error ? { text: d.error, bad: true } : null);
 
@@ -256,22 +281,29 @@ export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, l
             <QrIcon size={20} /> <span>{t("held", { k: `${h.lo}·${h.kien}`, n: h.banh })} · {h.boxes.map((b) => boxLabel(st, b)).join(" ")}</span>
           </button>
         ))}
+        {packs.map((k) => (
+          <div key={k.key} className={s.pendCard}>
+            <Package size={22} />
+            <div><b>{t("packFull", { k: `${k.lo} (${hangOf(k.key)})` })}</b><span>{t("packAsk")}</span></div>
+            {(mayRun || mayCount) && <button type="button" onClick={() => setPanel({ t: "gate", id: k.id, pack: true })}>{t("countBtn")}</button>}
+          </div>
+        ))}
         {data.loose?.length > 0 && <button type="button" className={s.looseBtn} onClick={() => setPanel({ t: "loose" })}><Inbox size={16} /> <span>{savedName ? t("savedRun", { k: others ? t("more", { k: savedName, n: others }) : savedName }) : t("loose", { n: data.loose.length })}</span> <ChevronDown size={14} /></button>}
         {session && <div className={s.qh}><span><Package size={15} /> {t("kien")}</span><span className={s.num}>{waiting}/{cfg.maxCho}</span></div>}
         {session && !list.length && <div className={s["empty-q"]}><QrIcon /></div>}
-        {session && st && list.map(({ k, slices, red, state, del, exit, ex }) => (
+        {session && st && list.map(({ k, ids, banh, slices, red, state, del, exit, ex }) => (
           <div key={k.id} className={cx("kien", red && "red", state === "sent" && "sent")}>
             <div className={s.krow}>
               <button type="button" className={s.kcode} title={t("kienInfo")} onClick={() => setPanel({ t: "kien", id: k.id })}>{k.lo}·{k.kien} <Pencil size={13} /></button>
               {k.shiftIdx !== st.shiftIdx && <span className={s.kb}>{t("ca")} {k.ca}</span>}
-              <span className={cx("kb", "num")}>{isLatex && k.loaiBanh != null ? `${k.banh}×${String(k.loaiBanh).replace(".", ",")} kg` : `${k.banh}b`}</span>
-              {k.manual && <span className={cx("bdg", "vio")}>{session.csr[k.id] ?? t("other")}</span>}
+              <span className={cx("kb", "num")}>{isLatex && k.loaiBanh != null ? `${banh}×${String(k.loaiBanh).replace(".", ",")} kg` : `${banh}b`}</span>
+              {k.manual && <span className={cx("bdg", "vio")}>{hangOf(k.key)}</span>}
               {state === "sent" ? <span className={cx("bdg", "ok")} title={t("sent")}>✓</span> : red && <span className={cx("bdg", "red")}>{t("gate")}</span>}
               <span className={cx("kt", "num")}>{hm(exit)}</span>
               {del && canDelete(access, k.id) && <button type="button" className={s.del} aria-label={t("del")} onClick={() => setPanel({ t: "delete", id: k.id })}><Trash2 size={15} /></button>}
             </div>
             {session.info[k.id] && <button type="button" className={s.kinfo} onClick={() => setPanel({ t: "kien", id: k.id })}>{[session.info[k.id].boc, session.info[k.id].pallet].filter(Boolean).join(" · ") || "—"}</button>}
-            {session.sendErrors[k.id] && <div className={s.kerr}><CircleAlert size={14} /> {session.sendErrors[k.id]}</div>}
+            {ids.map((id) => session.sendErrors[id] && <div key={id} className={s.kerr}><CircleAlert size={14} /> {session.sendErrors[id]}</div>)}
             <div className={s.chips}>
               {slices.map((x) => {
                 const grace = x.box === ex && editableBox(x.box, session.kiens, st, cfg, now);
@@ -313,6 +345,7 @@ export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, l
       {session && st && panel?.t === "box" && (
         <BoxSheet key={panel.box} latex={latex} data={data} session={session} now={now} t={t} box={panel.box} online={d.connected} viewOnly={!mayRun || !!wait} onClose={close}
           qcToo={mayCount && panel.box <= pend!.to} onHand={mayRun && !wait && !pend && panel.box > st.lockTo && panel.box <= ex0 + 1 ? () => setPanel({ t: "hand", box: panel.box }) : undefined}
+          save={async (op) => !!(await act(op))}
           run={(op) => {
             void act(op);
             if (op.t === "late_stop") setPanel({ t: "reason" });
@@ -331,7 +364,7 @@ export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, l
       )}
       {session && panel?.t === "kien" && (
         <KienSheet key={panel.id} factoryId={factoryId} line={line} id={panel.id} lang={lang} t={t} online={d.connected} load={d.loadKien} save={d.saveKien} onClose={close}
-          onGate={mayRun && !wait && gatedKien(panel.id) ? () => setPanel({ t: "gate", id: gatedKien(panel.id)! }) : undefined}
+          onGate={mayRun && !wait && gatedKien(panel.id) ? () => setPanel({ t: "gate", id: gatedKien(panel.id)!, pack: !!session.kiens.find((k) => k.id === panel.id)?.manual }) : undefined}
           onSaved={() => { close(); setToast({ text: t("kienSaved") }); }} />
       )}
       {session && panel?.t === "power" && <PowerSheet session={session} now={now} t={t} onClose={close} onResume={() => { close(); void act({ t: "resume" }); }} />}
@@ -341,7 +374,7 @@ export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, l
       )}
       {session && panel?.t === "samples" && <SamplesSheet session={session} t={t} onClose={close} />}
       {session && panel?.t === "push" && <PushSheet data={data} session={session} now={now} t={t} onClose={close} run={(op) => void act(op)} />}
-      {session && panel?.t === "gate" && <GateSheet key={panel.id} latex={latex} data={data} session={session} now={now} t={t} kienId={panel.id} by={userName} onClose={() => setPanel(panel.back ? { t: "count" } : null)} run={(op) => void act(op)} />}
+      {session && panel?.t === "gate" && <GateSheet key={panel.id} latex={latex} data={data} session={session} now={now} t={t} kienId={panel.id} by={userName} packOnly={panel.pack} onClose={() => setPanel(panel.back ? { t: "count" } : null)} run={(op) => void act(op)} />}
       {session && panel?.t === "reason" && openStop && (
         <ReasonSheet key={openStop.from} data={data} session={session} now={now} t={t} stop={openStop} onClose={close} onSave={(op) => {
           const resume = panel.then === "resume";
@@ -356,19 +389,10 @@ export function DryerView({ factoryId, line, userId, userName, isAdmin, hubCa, l
       {session && panel?.t === "early" && <EarlySheet session={session} now={now} t={t} onClose={close} run={(op) => void act(op)} />}
       {session && st && panel?.t === "hand" && !pend && (
         <HandSheet key={st.shiftIdx} box={panel.box} off={panel.off} online={d.connected} data={data} session={session} now={now} t={t} onClose={close} onCancel={cancelCa}
-          onScan={(like) => onScan({ ca: st.ca, ...(like && session.info[like] ? { like: session.info[like] } : {}) })}
-          onHand={async (op, count) => {
-            const ended = { ca: st.ca, ngaySx: session.ngaySx };
-            if (!(await act(op))) return;
-            if (count?.clean && await act({ t: "count", id: count.id, banh: count.banh })) {
-              close();
-              return onShiftEnded(ended);
-            }
-            setPanel({ t: "count", ...(count ? { init: { id: count.id, banh: count.banh } } : {}) });
-          }} />
+          onHand={async (op) => { if (await act(op)) close(); }} />
       )}
       {session && st && pend && (panel?.t === "count" || (panel?.t === "gate" && panel.back)) && (
-        <CountSheet key={pend.shiftIdx} hidden={panel.t !== "count"} init={panel.t === "count" ? panel.init : undefined} cfg={cfg} session={session} now={now} t={t} online={d.connected} onClose={close}
+        <CountSheet key={pend.shiftIdx} hidden={panel.t !== "count"} cfg={cfg} session={session} now={now} t={t} online={d.connected} onClose={close}
           onGate={(id) => setPanel({ t: "gate", id, back: true })}
           onScan={(like) => onScan({ ca: pend.ca, ...(like && session.info[like] ? { like: session.info[like] } : {}) })}
           onUndo={wait && !session.kiens.some((k) => k.shiftIdx === st.shiftIdx) ? async () => { if (await act({ t: "undo_handover" })) { close(); setToast({ text: t("undone", { c: pend.ca }) }); } } : undefined}
