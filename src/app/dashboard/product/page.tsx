@@ -5325,7 +5325,7 @@ export default function ProductPage() {
             )}
             {hasPermission(currentUser, "product.predict_view") && (
               <Link
-                href="/dashboard/product/predict"
+                href={`/dashboard/product/predict?dc=${encodeURIComponent(filterDC === DAY_CHUYEN_TAP ? "Mủ tạp" : "Mủ nước")}`}
                 className="flex items-center gap-1.5 px-3 py-2 border border-white/40 bg-white/15 text-white text-sm font-bold rounded-xl shadow-sm transition-all btn-press whitespace-nowrap hover:bg-white/25"
               >
                 <Wand2 size={15} /> Dự đoán số lô
@@ -5339,7 +5339,7 @@ export default function ProductPage() {
             </Link>
             {hasPermission(currentUser, "product.confirm_scan") && (
               <Link
-                href="/dashboard/product/confirm"
+                href={`/dashboard/product/confirm?dc=${encodeURIComponent(filterDC === DAY_CHUYEN_TAP ? "Mủ tạp" : "Mủ nước")}`}
                 className="flex items-center gap-1.5 px-3 py-2 border border-white/40 bg-white/15 text-white text-sm font-bold rounded-xl shadow-sm transition-all btn-press whitespace-nowrap hover:bg-white/25"
               >
                 <ScanLine size={15} /> Quét QR xác nhận SX

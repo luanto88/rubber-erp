@@ -3,7 +3,7 @@
  * Vị trí trên dải lô tính theo thùng: thùng #k chiếm đoạn [k − 1, k].
  */
 import {
-  allocate, boxLabel, boxFill, caPhaOf, currentShift, defaultQc, dueKien, exitAt, exitedCount, f05Rows, inAt, kiensInBox, manualAdjust,
+  allocate, isLive, boxLabel, boxFill, caPhaOf, currentShift, defaultQc, dueKien, exitAt, exitedCount, f05Rows, inAt, kiensInBox, manualAdjust,
   pendingGates, qcBad, reweighOff, type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState, type DryerStop, type F05Row,
 } from "./pacing"
 import type { BoxSample } from "./sample-plan"
@@ -109,7 +109,7 @@ export function kienQueue(s: LiveSession, cfg: DryerConfig, now: number): QueueR
     const k = kiens[i]
     const total = sl.reduce((n, x) => n + x.banh, 0)
     const last = sl[sl.length - 1]?.box ?? 0
-    if (k.sentAt || k.shiftIdx !== st.shiftIdx || (last <= ex && !red.has(i))) return []
+    if (k.sentAt || !isLive(k, st) || (last <= ex && !red.has(i))) return []
     return [{
       id: k.id, name: `${k.lo}·${k.kien}`, red: red.has(i), done: sl.reduce((n, x) => n + (x.box <= ex ? x.banh : 0), 0) / k.banh,
       exit: total >= k.banh ? exitAt(st, last, now) : NaN,
@@ -126,7 +126,7 @@ export function ovenBrief(s: { ngaySx: string; st: DryerState; kiens: DryerKien[
   const { st, kiens } = s
   const items = allocate(kiens, st, cfg).flatMap((sl, i): OvenItem[] => {
     const k = kiens[i]
-    if (k.sentAt || k.shiftIdx !== st.shiftIdx || !sl.length) return []
+    if (k.sentAt || !isLive(k, st) || !sl.length) return []
     const last = sl[sl.length - 1].box
     const exit = sl.reduce((n, x) => n + x.banh, 0) >= k.banh ? exitAt(st, last) : Infinity
     return [{ id: k.id, name: `${k.lo}·${k.kien}`, banh: k.banh, from: boxLabel(st, sl[0].box), to: boxLabel(st, last), exit: Number.isFinite(exit) ? exit : null }]
@@ -153,7 +153,8 @@ export function dayTotals(day: LiveDay, s: LiveSession | null, cfg: DryerConfig,
   const stops = new Map(day.stops.map((x) => [x.from, x]))
   if (s) {
     const { st } = s
-    const rows = f05Rows(st, s.kiens, cfg, s.qc, currentShift(st, now), now)
+    const wait = st.closed.find((x) => x.shiftIdx === st.pend?.shiftIdx)
+    const rows = [...(wait ? f05Rows(st, s.kiens, cfg, s.qc, wait, now) : []), ...f05Rows(st, s.kiens, cfg, s.qc, currentShift(st, now), now)]
     banh += rows.reduce((n, r) => n + r.banh, 0)
     lechKg += rowsLechKg(rows, cfg)
     // Lần ngưng của ca trước: chỉ lấy giờ chạy lại mới nhất (chốt ca lúc lò đang dừng)

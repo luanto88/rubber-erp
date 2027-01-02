@@ -10,6 +10,8 @@ import { loadOps, loadSnap, putOp, removeOp, saveSnap, type PendingOp } from "@/
 import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
 import type { DryerData, DryerResult, StartDryerInput, saveDryerKien as SaveDryerKien } from "@/app/dashboard/product/confirm/dryer-actions";
 
+/** Giao ca, nhập số, chốt ca cần mạng: màn hình chỉ đổi khi máy chủ đã ghi, không giữ trên máy gửi sau */
+const ONLINE = new Set<DryerOp["t"]>(["end_shift", "handover", "undo_handover", "count", "close_wait"]);
 const POLL_MS = 20_000;
 const SAMPLE_WAIT_MS = 2_000;
 const RETRY_MS = 5_000;
@@ -30,8 +32,7 @@ function project(data: DryerData | null, pending: PendingOp[]): { session: Sessi
   if (!data?.session) return { session: null, latex };
   let cur = data.session;
   for (const p of pending) {
-    // Kết thúc ca / tắt lò chỉ hiện khi máy chủ đã chốt
-    if (p.sessionId !== cur.id || p.op.t === "end_shift") continue;
+    if (p.sessionId !== cur.id || ONLINE.has(p.op.t)) continue;
     const r = applyOp({ st: cur.st, kiens: cur.kiens }, p.op, { cfg: data.cfg, qc: cur.qc, gates: cur.gates, troughs: latex?.troughs }, p.clientAt);
     if (!r.ok) continue; // máy chủ sẽ báo lý do
     if (latex && (r.trough || r.troughDel)) {
@@ -227,21 +228,20 @@ export function useDryer(factoryId: string, userId: string, line: DryerLine, hid
     if (!session || !cur) return { ok: false, error: "Lò chưa chạy." };
     const at = clock();
     if (op.t !== "manual") { // lô khác vừa quét: chỉ máy chủ có nháp
-      const r = applyOp({ st: session.st, kiens: session.kiens }, op, { cfg: cur.cfg, qc: session.qc, gates: session.gates, troughs: latex?.troughs }, at);
+      const r = applyOp({ st: session.st, kiens: session.kiens }, op, { cfg: cur.cfg, qc: session.qc, gates: session.gates, troughs: latex?.troughs, full: session.full }, at);
       if (!r.ok) return r;
     }
     const item: PendingOp = { id: crypto.randomUUID(), owner, sessionId: session.id, shiftIdx: session.st.shiftIdx, clientAt: at, op };
     setError(null);
     setQueue([...pendingRef.current, item]);
-    // Kết thúc ca / tắt lò phải có mạng (chốt F05, mở F09 ngay sau đó) ⇒ không giữ lại gửi sau
-    const online = op.t === "end_shift";
+    const online = ONLINE.has(op.t);
     if (!online) await putOp(item);
     const error = (await flush())[item.id];
     if (error) return { ok: false, error };
     const sent = !pendingRef.current.some((p) => p.id === item.id);
     if (!sent && online) {
       setQueue(pendingRef.current.filter((p) => p.id !== item.id));
-      return { ok: false, error: "Chưa chốt được ca — cần có mạng, thử lại." };
+      return { ok: false, error: "Mất mạng — giao ca và nhập số cần có mạng, thử lại. Lò trên máy vẫn đếm." };
     }
     return { ok: true, sent };
   }, [clock, flush, owner, setQueue]);

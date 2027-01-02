@@ -6,6 +6,7 @@ import { loadLatestProcessParam } from "@/lib/process-latest";
 import { getFactoryProductionDayISO } from "@/lib/date-utils";
 import { DRYER_LINE, msOf, ovenKiens, toBoxQcs, toDryerConfig, toDryerMode, type DryerLine, type DryerMode } from "@/lib/dryer/config";
 import { loadBoxSamples } from "@/lib/dryer/sample-server";
+import { followShifts } from "@/lib/dryer/product-follow";
 import { rowsLechKg, type LiveDay, type LiveSession } from "@/lib/dryer/live";
 import type { DryerConfig, DryerGate, DryerState, DryerStop, F05Row } from "@/lib/dryer/pacing";
 
@@ -30,10 +31,10 @@ export async function readDryerLive(fid: string, line: DryerLine = DRYER_LINE): 
   const ngaySx = ses?.ngay_sx ?? getFactoryProductionDayISO(new Date());
 
   const [dayR, open] = await Promise.all([
-    db.from("dryer_shifts").select("ca, f05, closed_at").eq("factory_id", fid).eq("day_chuyen", line).eq("ngay_sx", ngaySx).order("closed_at").limit(20),
+    db.from("dryer_shifts").select("session_id, shift_idx, ca, f05, closed_at").eq("factory_id", fid).eq("day_chuyen", line).eq("ngay_sx", ngaySx).order("closed_at").limit(20),
     ses ? readSession(fid, ses, cfg) : null,
   ]);
-  const shifts = check(dayR) as { ca: string; f05: F05Row[]; closed_at: string }[];
+  const shifts = await followShifts(db, fid, check(dayR) as { session_id: string; shift_idx: number; ca: string; f05: F05Row[]; closed_at: string }[], cfg);
   const p = await loadLatestProcessParam(db, fid, line, open?.csr ?? null);
 
   return {

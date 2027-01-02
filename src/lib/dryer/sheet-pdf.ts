@@ -284,11 +284,15 @@ export function stopNote(s: DryerStop): string {
   return `${when}: ${[REASON[s.reason ?? ""], s.assetName, s.note].filter(Boolean).join(" · ") || "—"}`
 }
 
-const lotsText = (r: F05Row) => (r.lots.length === 1 ? r.lots[0].lo : r.lots.map((l) => `${l.lo} (${l.banh})`).join(", "))
+/** 14,5 = 1 bành vắt 2 thùng */
+const bn = (n: number) => String(Math.round(n * 100) / 100).replace(".", ",")
+const lech = (sec: number) => { const n = Math.abs(sec); return n < 60 ? `${n}″` : `${Math.floor(n / 60)}′${n % 60 ? `${n % 60}″` : ""}` }
+const lotsText = (r: F05Row) => (r.lots.length === 1 ? r.lots[0].lo : r.lots.map((l) => `${l.lo} (${bn(l.banh)})`).join(", "))
 const noteText = (r: F05Row) => [
-  r.banh < r.banhThung ? `Thùng ${r.banhThung} bành, ca này ${r.banh}` : "",
+  r.banh < r.banhThung ? `Thùng ${bn(r.banhThung)} bành, ca này ${bn(r.banh)}` : "",
   ...r.stops.map(stopNote),
-  r.buGiay ? `Bù giờ ${r.buGiay > 0 ? "+" : "−"}${Math.abs(r.buGiay)}″` : "",
+  r.buGiay ? `Ra ${r.buGiay > 0 ? "trễ" : "sớm"} hơn app ${lech(r.buGiay)}` : "",
+  r.som ? `Cho ra sớm: ${r.som.lyDo === "nhao" ? "Nhão" : r.som.lyDo === "qua_nhiet" ? "Quá nhiệt" : r.som.note || "Khác"}` : "",
 ].filter(Boolean).join("; ")
 const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].join(", ")
 
@@ -334,7 +338,7 @@ export async function buildF05PdfBytes(m: F05Model, verifyToken?: string | null)
     { w: 38, km: "ម៉ោង ចូលឡ", vi: "Giờ vào lò", get: (r) => hm(r.vao) },
     { w: 38, km: "ម៉ោង ចេញឡ", vi: "Giờ ra lò", get: (r) => ({ t: hm(r.ra), italic: !!r.buGiay }) },
     { w: 40, km: "ទម្ងន់", vi: "Khối lượng /vỉ mủ", get: (r) => dec(r.kgVi, 1) },
-    { w: 38, km: "ចំនួនដុំ/ធុង", vi: "SL bành/ thùng", get: (r) => ({ t: r.banh < r.banhThung ? `${r.banh}/${r.banhThung}` : String(r.banh), italic: r.banhThung !== m.banhMacDinh }) },
+    { w: 38, km: "ចំនួនដុំ/ធុង", vi: "SL bành/ thùng", get: (r) => ({ t: r.banh < r.banhThung ? `${bn(r.banh)}/${bn(r.banhThung)}` : bn(r.banh), italic: r.banhThung !== m.banhMacDinh }) },
     { w: 38, km: "ចំនួនពិនិត្យ", vi: "Số bành kiểm", get: (r) => String(extra.get(r)!.kiem || "—") },
     { w: 40, km: "ថ្លឹងសាថ្មី", vi: "Cân lại bành mủ", get: (r) => ({ t: dec(r.canLai), color: r.canLech ? RED : undefined, italic: !r.canDienSan }) },
     { w: 42, km: "កាត់ត្រួតពិនិត្យ", vi: "Cắt kiểm tra", get: (r) => (r.catLoi ? loi(r.catLoi) : "Đạt") },
@@ -382,9 +386,9 @@ export async function buildF06PdfBytes(m: F06Model, verifyToken?: string | null)
     return again.has(r) ? { ...c, t: "\"", full: c.t } : { ...c }
   }
   const banhCell = (r: LineRow): Cell => {
-    if ((r.bales?.length ?? 0) > 1) return { t: r.bales!.map((b) => `${b.banh}×${bale(b.loai)}`).join(" + ") + (r.banh < r.banhThung ? ` (${r.banh})` : ""), bold: true }
+    if ((r.bales?.length ?? 0) > 1) return { t: r.bales!.map((b) => `${bn(b.banh)}×${bale(b.loai)}`).join(" + ") + (r.banh < r.banhThung ? ` (${bn(r.banh)})` : ""), bold: true }
     const std = m.capByBale?.[String(r.bales?.[0]?.loai ?? 35)]
-    return { t: r.banh < r.banhThung ? `${r.banh}/${r.banhThung}` : String(r.banh), italic: std != null && r.banhThung !== std }
+    return { t: r.banh < r.banhThung ? `${bn(r.banh)}/${bn(r.banhThung)}` : bn(r.banh), italic: std != null && r.banhThung !== std }
   }
   table<LineRow>(p, [
     { w: 42, km: "ម៉ោងកិន", vi: "Giờ cán", get: mg((g) => hm(g.at)) },

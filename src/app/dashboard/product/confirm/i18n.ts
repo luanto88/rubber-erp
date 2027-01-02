@@ -131,7 +131,8 @@ const DICT: Record<Lang, Record<string, string>> = {
     kienDaCoMotPhanWithPending:
       "Kiện {kien}: {existingBanh} bành đã gửi + {pendingBanh} bành đang chờ gửi (bởi {by}) — lần này chỉ được nhập tối đa {max} bành.",
     kienDaDuNhap:
-      "Kiện {kien} của lô {maLo} đã đủ {max} bành (đang chờ gửi bởi {by}, chưa gửi thật). Không cần quét thêm cho kiện này.",
+      "Kiện {kien} của lô {maLo} đã đủ {max} bành ({by} đã quét, chưa vào Thành phẩm). Không cần quét lại. Kiện đang nằm ở màn lò.",
+    moLo: "Mở {lo} xem kiện",
     otherIncompleteLotsTitle: "Lô khác cùng chủng loại còn dở dang",
     missingBanhLabel: "thiếu {missingBanh} bành",
     chiThi: "Số chỉ thị",
@@ -207,6 +208,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     chooseReportLine: "Ngày có cả 2 dây chuyền — chọn phiếu:",
     lineMuTap: "Mủ tạp",
     lineMuNuoc: "Mủ nước",
+    veThanhPham: "Về Thành phẩm",
     dailyReportShort: "Báo cáo ngày",
     reportHintShort: "Gồm mọi ca có dữ liệu trong ngày đã chọn.",
     // Quét khi mất mạng (GĐ-A)
@@ -338,6 +340,7 @@ const DICT: Record<Lang, Record<string, string>> = {
       "ឡាំង {kien}៖ {existingBanh} បន្ទះបានផ្ញើ + {pendingBanh} បន្ទះកំពុងរង់ចាំផ្ញើ (ដោយ {by}) — លើកនេះបញ្ចូលបានយ៉ាងច្រើន {max} បន្ទះ។",
     kienDaDuNhap:
       "ឡាំង {kien} នៃឡូត៍ {maLo} មានគ្រប់ {max} បន្ទះហើយ (កំពុងរង់ចាំផ្ញើដោយ {by} មិនទាន់ផ្ញើពិតប្រាកដ)។ មិនចាំបាច់ស្កេនបន្ថែមសម្រាប់ឡាំងនេះទេ។",
+    moLo: "បើក {lo} មើលឡាំង",
     otherIncompleteLotsTitle: "ឡូត៍ផ្សេងទៀតប្រភេទដូចគ្នានៅខ្វះ",
     missingBanhLabel: "ខ្វះ {missingBanh} បន្ទះ",
     chiThi: "លេខការណែនាំ",
@@ -409,6 +412,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     chooseReportLine: "ថ្ងៃនេះមានខ្សែផលិតកម្មទាំងពីរ — ជ្រើសរើសប័ណ្ណ៖",
     lineMuTap: "ជ័រកក",
     lineMuNuoc: "ជ័រទឹក",
+    veThanhPham: "ត្រឡប់ទៅផលិតផល",
     dailyReportShort: "របាយការណ៍ប្រចាំថ្ងៃ",
     reportHintShort: "រួមគ្រប់វេនដែលមានទិន្នន័យក្នុងថ្ងៃដែលបានជ្រើសរើស។",
     doiNgan: "ប្តូរផ្លង់",

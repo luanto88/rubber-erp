@@ -1,5 +1,5 @@
 // Dòng DB ⇒ kiểu của engine lò sấy. Dùng chung cho màn trực ca (dryer-actions) và màn máy tính (product/dryer/live-actions).
-import { COM_VUA, DEFAULT_DRYER_CONFIG, dropKiens, type BoxQc, type DryerConfig, type DryerKien, type DryerState } from "@/lib/dryer/pacing";
+import { COM_VUA, DEFAULT_DRYER_CONFIG, dropKiens, isLive, type BoxQc, type DryerConfig, type DryerKien, type DryerState } from "@/lib/dryer/pacing";
 import type { DryerTrough, MuDong } from "@/lib/dryer/trough";
 import type { LatestProcessParam } from "@/lib/process-latest";
 
@@ -57,7 +57,7 @@ export const isDeletedKien = (r: Row): boolean => !!r.sent_at && !r.transaction_
 /** Dòng `dryer_kiens` của phiên ⇒ các kiện còn ở lò, đã bỏ kiện bị xoá ở Thành phẩm */
 export function ovenKiens(st: DryerState, rows: Row[], cfg: DryerConfig): { st: DryerState; kiens: DryerKien[] } {
   const pinned = new Set(Object.values(st.pins).flat().map((p) => p.id))
-  const all = rows.map(toDryerKien).filter((k) => k.shiftIdx >= st.shiftIdx || pinned.has(k.id))
+  const all = rows.map(toDryerKien).filter((k) => k.shiftIdx >= st.shiftIdx || isLive(k, st) || pinned.has(k.id))
   return dropKiens(st, all, cfg, new Set(rows.filter(isDeletedKien).map((r) => String(r.id))))
 }
 

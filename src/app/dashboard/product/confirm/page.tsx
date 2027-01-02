@@ -185,6 +185,7 @@ const highlightFieldClassAmber =
 type Briefs = Record<DryerLine, OvenBrief | null>;
 const OVENS: DryerLine[] = [DRYER_LINE, LATEX_LINE];
 const NO_BRIEFS: Briefs = { [DRYER_LINE]: null, [LATEX_LINE]: null };
+const otherLine = (line: DryerLine): DryerLine => (line === LATEX_LINE ? DRYER_LINE : LATEX_LINE);
 const ovenLine = (dc: string | null | undefined): DryerLine => (dc === LATEX_LINE ? LATEX_LINE : DRYER_LINE);
 
 type ViewMode = "hub" | "scanning" | "form" | "dryer";
@@ -338,9 +339,12 @@ export default function ConfirmKienProductionPage() {
   /** Lượt đọc lò mới nhất: số liệu của lượt cũ về muộn thì bỏ */
   const briefSeq = useRef(0);
   const [staffLine, setStaffLine] = useState<string | null>(null);
-  const dryerScanRef = useRef<{ line: DryerLine; ca: string; box?: number } | null>(null);
-  /** Hub chỉ hiện 1 dây chuyền. Tự chọn: dây chuyền trong hồ sơ Nhân sự → lần chọn trước trên máy → Mủ tạp */
-  const [pickedLine, setPickedLine] = useState<DryerLine | null>(null);
+  const dryerScanRef = useRef<{ line: DryerLine; ca: string; box?: number; like?: { boc: string; pallet: string; chiThi?: string } } | null>(null);
+  /** Hub chỉ hiện 1 dây chuyền: theo tab ở Thành phẩm (`?dc=`), không cho đổi. Vào thẳng không có `?dc=` (trang chủ, quét tem) mới hiện 2 lựa chọn,
+   * chọn sẵn: dây chuyền trong hồ sơ Nhân sự → lần chọn trước trên máy → Mủ tạp */
+  const lineParam = searchParams.get("dc");
+  const lineFixed = !!lineParam || searchParams.get("view") === "dryer";
+  const [pickedLine, setPickedLine] = useState<DryerLine | null>(() => (lineParam ? ovenLine(lineParam) : null));
   const [storedLine, setStoredLine] = useState<string | null>(null);
   useEffect(() => setStoredLine(loadStoredLine()), []);
   const hubLine: DryerLine = pickedLine ?? ovenLine(staffLine ?? storedLine);
@@ -993,10 +997,12 @@ export default function ConfirmKienProductionPage() {
           setNgaySx(getDefaultNgaySx(new Date()));
           setCaPicked(false);
           if (forDryer) setCa(forDryer.ca);
-          setBoc(result.existingLotBoc || result.boc || "");
-          setPallet(result.pallet || []);
+          // Kiện cuối ca quét bù: chưa có thì lấy theo kiện trước, trực ca chỉ nhập số bành
+          const like = forDryer?.like;
+          setBoc(result.existingLotBoc || result.boc || like?.boc || "");
+          setPallet(result.pallet?.length ? result.pallet : like?.pallet.split(", ").filter(Boolean) ?? []);
           setNap("");
-          setChiThi(result.chiThi || "");
+          setChiThi(result.chiThi || like?.chiThi || "");
           // Mã nguồn gốc tự động điền theo hồ/ngăn hoặc hậu tố (chỉ đọc trên màn quét).
           const resolvedOrigin =
             result.autoOriginCode !== undefined
@@ -1484,6 +1490,11 @@ export default function ConfirmKienProductionPage() {
   const hubDrafts = pendingDrafts.filter((d) => ovenLine(draftLineOf(d)) === hubLine);
   /** Kiện chờ của dây chuyền kia: hiện số trên nút chuyển, để không bị quên */
   const otherDrafts = pendingDrafts.length - hubDrafts.length;
+  const switchHubLine = (line: DryerLine) => {
+    pickLine(line);
+    setHistoryPicked(false); // ngày, ca chạy theo lò của dây chuyền vừa chọn
+    resetReportState();
+  };
   const lineName = (line: DryerLine) => tt(line === LATEX_LINE ? "lineMuNuoc" : "lineMuTap");
 
   // Lò đang chạy đúng ca của kiện vừa Lưu tạm ⇒ đưa vào lò ngay, không cần ai đang mở màn Lò sấy. Mỗi kiện thử 1 lần.
@@ -1943,16 +1954,27 @@ export default function ConfirmKienProductionPage() {
                 </div>
               </div>
             )}
-            {view === "hub" && (
+            {view === "hub" && (lineFixed || hasPermission(currentUser, "product.view")) && (
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <span className={`text-lg font-extrabold ${hubLine === LATEX_LINE ? "text-teal-800" : "text-emerald-800"}`}>{lineFixed && tt(hubLine === LATEX_LINE ? "lineMuNuoc" : "lineMuTap")}</span>
+                {hasPermission(currentUser, "product.view") && (
+                  <button
+                    type="button"
+                    disabled={!isOnline}
+                    onClick={() => router.push(`/dashboard/product?dc=${encodeURIComponent(hubLine)}`)}
+                    className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white pl-2.5 pr-4 text-[15px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    <ChevronLeft size={19} className="shrink-0" /> {tt("veThanhPham")}
+                  </button>
+                )}
+              </div>
+            )}
+            {view === "hub" && !lineFixed && (
               <LineTabs
                 value={hubLine}
-                onChange={(line) => {
-                  pickLine(ovenLine(line));
-                  setHistoryPicked(false); // ngày, ca chạy theo lò của dây chuyền vừa chọn
-                  resetReportState();
-                }}
+                onChange={(line) => switchHubLine(ovenLine(line))}
                 labels={{ "Mủ tạp": tt("lineMuTap"), "Mủ nước": tt("lineMuNuoc") }}
-                counts={otherDrafts > 0 ? { [hubLine === LATEX_LINE ? "Mủ tạp" : "Mủ nước"]: otherDrafts } : undefined}
+                counts={otherDrafts > 0 ? { [otherLine(hubLine)]: otherDrafts } : undefined}
                 className="mb-3"
               />
             )}
@@ -2147,6 +2169,14 @@ export default function ConfirmKienProductionPage() {
                     by: lookup.pendingDraftBy.join(", ") || "—",
                   })}
                 />
+                <button
+                  type="button"
+                  onClick={() => openDryer(ovenLine(lookup.dayChuyen))}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-orange-300 bg-orange-50 py-3.5 text-base font-extrabold text-orange-900 hover:bg-orange-100"
+                >
+                  <Flame size={20} />
+                  {tt("moLo", { lo: tt(ovenLine(lookup.dayChuyen) === LATEX_LINE ? "ovenNuoc" : "ovenTap") })}
+                </button>
                 <button
                   type="button"
                   onClick={() => {

@@ -31,7 +31,7 @@ import { normalizeTham } from "@/lib/product-packaging";
 import { loadBoxSamples, syncSamples } from "@/lib/dryer/sample-server";
 import type { BoxSample } from "@/lib/dryer/sample-plan";
 import {
-  autoSend, canCancelShift, checkStart, currentPushMs, DEFAULT_PUSH_MS, kienState, leftInOven, lotKey, startEmptyState, startState, stripYear,
+  autoSend, canCancelShift, checkStart, currentPushMs, DEFAULT_PUSH_MS, isLive, kienState, leftInOven, lotKey, startEmptyState, startState, stripYear,
   type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerLeft, type DryerState,
 } from "@/lib/dryer/pacing";
 
@@ -73,7 +73,9 @@ export type DryerData = {
     kiens: DryerKien[];
     csr: Record<string, string>;
     /** Bọc / pallet / thảm từng kiện của ca đang chạy (kiện đã gửi, bản lưu cũ trên máy: không có thảm) */
-    info: Record<string, { boc: string; pallet: string; tham?: string }>;
+    info: Record<string, { boc: string; pallet: string; tham?: string; chiThi?: string }>;
+    /** Số bành mỗi kiện của ca đang giao nhận được tối đa (36 trừ phần đã ghi chỗ khác), gồm cả kiện đã gửi */
+    full?: Record<string, number>;
     qc: Record<number, BoxQc>;
     gates: DryerGate[];
     sendErrors: Record<string, string>;
@@ -102,6 +104,8 @@ type Ctx = {
   left: DryerLeft[];
   drafts: Map<string, DraftRow>;
   maxPerKien: (k: DryerKien) => number;
+  /** Người được phân công từng ca */
+  staff: Map<string, string>;
 };
 
 class VersionError extends Error {}
@@ -112,7 +116,8 @@ const lotOf = (d: DraftRow, line: DryerLine) => ({
   ...(line === LATEX_LINE && d.ngan_id ? { phan: d.ngan_id } : {}),
 });
 const num = (v: unknown) => Number(v);
-const infoOf = (x: { boc: string | null; pallet: string[] | null; tham?: string | null }) => ({
+const infoOf = (x: { boc: string | null; pallet: string[] | null; tham?: string | null; chi_thi?: string | null }) => ({
+  ...(x.chi_thi ? { chiThi: x.chi_thi } : {}),
   boc: x.boc ?? "", pallet: (x.pallet ?? []).join(", "), ...(x.tham ? { tham: normalizeTham(x.tham) } : {}),
 });
 
@@ -124,6 +129,38 @@ function check<T>(r: { data: T; error: { message: string } | null }): T {
 const asLine = (v: unknown): DryerLine => (v == null ? DRYER_LINE : DRYER_LINES.find((x) => x === v) ?? fail("Dây chuyền không hợp lệ."));
 function fail(message: string): never {
   throw new Error(message);
+}
+
+type SentLot = { txId: string; ma_lo: string; max: number };
+/** Mỗi kiện của ca đang giao (hoặc ca chờ nhập số) nhận được tối đa bao nhiêu bành. `sent` = kiện đã gửi */
+async function loadFull(fid: string, st: DryerState, kiens: DryerKien[], drafts: Map<string, DraftRow>, sent: Map<string, SentLot>, perKien: (k: DryerKien) => number): Promise<Record<string, number>> {
+  const mine = kiens.filter((k) => k.shiftIdx === (st.pend ?? st).shiftIdx && !k.manual && (k.sentAt ? sent.has(k.id) : drafts.has(k.id)));
+  const lots = [...new Set(mine.map((k) => (sent.get(k.id) ?? drafts.get(k.id)!).ma_lo))];
+  if (!lots.length) return {};
+  const db = getSupabaseAdmin();
+  const [tx, dr] = await Promise.all([
+    db.from("lot_transactions").select("id, kien_a, kien_b, kien_c, kien_d, lots!inner(factory_id, ma_lo, loai_csr)").eq("lots.factory_id", fid).in("lots.ma_lo", lots).limit(1000),
+    db.from("product_confirm_drafts").select("id, ma_lo, loai_csr, kien, so_banh").eq("factory_id", fid).in("ma_lo", lots).limit(1000),
+  ]);
+  const txs = check(tx) as unknown as (Row & { lots: { ma_lo: string; loai_csr: string } })[];
+  const others = check(dr) as { id: string; ma_lo: string; loai_csr: string; kien: string; so_banh: number }[];
+  return Object.fromEntries(mine.map((k) => {
+    const own = sent.get(k.id);
+    const used = txs.reduce((n, x) => n + (x.id !== own?.txId && lotKey(x.lots.loai_csr, x.lots.ma_lo) === k.key ? Number(x[`kien_${k.kien.toLowerCase()}`] || 0) : 0), 0)
+      + others.reduce((n, x) => n + (x.id !== k.id && x.kien === k.kien && lotKey(x.loai_csr, x.ma_lo) === k.key ? Number(x.so_banh) : 0), 0);
+    return [k.id, Math.max(k.banh, (own?.max ?? perKien(k)) - used)];
+  }));
+}
+
+/** Người đứng tên các kiện ca trước chuyển sang: người đã bấm nhận ca, chưa nhận thì người được phân công ca đó */
+async function nextOwner(ctx: Ctx): Promise<string | null> {
+  const s = ctx.data.session!;
+  if (!s.st.wait) {
+    const r = check(await getSupabaseAdmin().from("dryer_events").select("actor_id").eq("session_id", s.id).eq("kind", "receive").order("version", { ascending: false }).limit(1));
+    const id = (r as { actor_id: string }[])[0]?.actor_id;
+    if (id) return id;
+  }
+  return ctx.staff.get(s.st.ca) ?? null;
 }
 
 /** Mương đã cán gần đây + mương của các hồ đang sản xuất */
@@ -170,7 +207,13 @@ async function load(fid: string, userId: string, line: DryerLine): Promise<Ctx> 
   const ses = check(sesR) as { id: string; version: number; state: DryerState; ngay_sx: string; opened_at: string } | null;
   const free = (check(freeR) as DraftRow[]).reverse();
   const drafts = new Map<string, DraftRow>();
+  const maxPerKien = (k: DryerKien) => {
+    const d = drafts.get(k.id);
+    if (!d) throw new Error(`Không còn nháp của kiện ${k.lo}-${k.kien}.`);
+    return getLoaiBanhConfig(d.loai_csr, Number(d.loai_banh), grade).max_per_kien;
+  };
   let session: DryerData["session"] = null;
+  let sentLots = new Map<string, SentLot>();
 
   if (ses) {
     const keepFrom = Math.min(ses.state.shiftIdx, ...ses.state.closed.map((s) => s.shiftIdx));
@@ -186,9 +229,9 @@ async function load(fid: string, userId: string, line: DryerLine): Promise<Ctx> 
     for (const d of [...inOven, ...free.filter((x) => ms(x.created_at)! >= since)]) drafts.set(d.id, d);
     const kienRows = check(kR) as Row[];
     const { st, kiens } = ovenKiens(ses.state, kienRows, cfg);
-    const txIds = new Map(kienRows.filter((r) => num(r.shift_idx) === st.shiftIdx && r.transaction_id).map((r) => [String(r.transaction_id), String(r.id)]));
+    const txIds = new Map(kienRows.filter((r) => isLive({ shiftIdx: num(r.shift_idx) }, st) && r.transaction_id).map((r) => [String(r.transaction_id), String(r.id)]));
     const sentTx = txIds.size
-      ? check(await db.from("lot_transactions").select("id, boc, pallet, created_by").in("id", [...txIds.keys()].slice(-200))) as { id: string; boc: string | null; pallet: string[] | null; created_by: string | null }[]
+      ? check(await db.from("lot_transactions").select("id, boc, pallet, created_by, lots!inner(ma_lo, loai_csr, loai_banh)").in("id", [...txIds.keys()].slice(-200))) as unknown as { id: string; boc: string | null; pallet: string[] | null; created_by: string | null; lots: { ma_lo: string; loai_csr: string; loai_banh: number } }[]
       : [];
     if (sentTx.some((x) => x.created_by === userId)) myCas.add(st.ca);
     session = {
@@ -203,6 +246,7 @@ async function load(fid: string, userId: string, line: DryerLine): Promise<Ctx> 
       sendErrors: {},
       samples,
     };
+    sentLots = new Map(sentTx.map((x) => [txIds.get(x.id)!, { txId: x.id, ma_lo: x.lots.ma_lo, max: getLoaiBanhConfig(x.lots.loai_csr, Number(x.lots.loai_banh), grade).max_per_kien }]));
     // Chỉ giữ lô đang có mặt cho gọn; kiện mới vào lò thì attachScanned tra lại lần KT cũ
     const here = new Set(session.kiens.map((k) => k.key));
     st.gated = (st.gated ?? []).filter((key) => here.has(key));
@@ -220,10 +264,12 @@ async function load(fid: string, userId: string, line: DryerLine): Promise<Ctx> 
 
   const left = last?.keep ? leftInOven(last.st, cfg) : [];
   const lastCsr = [...(session?.kiens ?? [])].reverse().map((k) => !k.manual && drafts.get(k.id)?.loai_csr).find(Boolean) || null;
-  const [p, latex] = await Promise.all([
+  const [p, latex, full] = await Promise.all([
     loadLatestProcessParam(db, fid, line, lastCsr),
     line === LATEX_LINE ? loadTroughs(fid, ses && { id: ses.id, shiftIdx: ses.state.shiftIdx }) : undefined,
+    session ? loadFull(fid, session.st, session.kiens, drafts, sentLots, maxPerKien) : undefined,
   ]);
+  if (session) session.full = full;
   return {
     fid,
     line,
@@ -231,11 +277,8 @@ async function load(fid: string, userId: string, line: DryerLine): Promise<Ctx> 
     version: ses?.version ?? 0,
     left,
     drafts,
-    maxPerKien: (k) => {
-      const d = drafts.get(k.id);
-      if (!d) throw new Error(`Không còn nháp của kiện ${k.lo}-${k.kien}.`);
-      return getLoaiBanhConfig(d.loai_csr, Number(d.loai_banh), grade).max_per_kien;
-    },
+    maxPerKien,
+    staff: new Map(asg.flatMap((r) => (r.assigned_user_id ? [[r.ca, r.assigned_user_id] as const] : []))),
     data: {
       line,
       packs: (check(packR) as unknown as { ep: PackInput }[]).map(({ ep }) => ({ boc: ep.boc, bocLo: ep.bocLo, tham: ep.tham, thamLo: ep.thamLo })),
@@ -244,7 +287,11 @@ async function load(fid: string, userId: string, line: DryerLine): Promise<Ctx> 
       access: {
         boss: (check(roleR) as { role: string } | null)?.role === "admin" || !!check(bossR),
         cas: [...myCas].sort(),
-        mine: [...drafts.values()].filter((d) => d.created_by === userId).map((d) => d.id),
+        mine: [
+          ...[...drafts.values()].filter((d) => d.created_by === userId).map((d) => d.id),
+          // Kiện ca trước chuyển sang: trực ca đang chạy đều xoá được
+          ...(session && myCas.has(session.st.ca) ? session.kiens.filter((k) => k.reCa && !k.sentAt).map((k) => k.id) : []),
+        ],
       },
       cfg,
       mode: toDryerMode(p),
@@ -285,7 +332,7 @@ type KienInfo = { banh: number; boc: string; pallet: string[]; nap: string | nul
 async function write(
   ctx: Ctx,
   after: DryerSnapshot,
-  p: Pick<Parameters<typeof buildCommit>[0], "kind" | "clientId" | "clientAt" | "detail" | "qc" | "gates" | "shift" | "close" | "nextNgaySx" | "trough" | "troughDel">,
+  p: Pick<Parameters<typeof buildCommit>[0], "kind" | "clientId" | "clientAt" | "detail" | "qc" | "gates" | "shift" | "close" | "free" | "owner" | "nextNgaySx" | "trough" | "troughDel">,
   edit?: { id: string; info: KienInfo },
 ): Promise<void> {
   const s = ctx.data.session!;
@@ -336,11 +383,14 @@ async function sendReady(ctx: Ctx, at: number): Promise<void> {
 async function attachScanned(ctx: Ctx): Promise<void> {
   const s = ctx.data.session!;
   const known = new Set(s.kiens.map((k) => k.id));
-  const fresh = [...ctx.drafts.values()].filter((d) => !d.dryer_session_id && !d.dryer_manual && d.ca === s.st.ca && !known.has(d.id));
+  /** Ca vừa giao quét bù kiện cuối của mình */
+  const isPend = (d: DraftRow) => !!s.st.pend && d.ca === s.st.pend.ca && (!!s.st.pend.off || d.ca !== s.st.ca) && d.ngay_sx === (s.st.pend.ngaySx ?? s.ngaySx);
+  const fresh = [...ctx.drafts.values()].filter((d) => !d.dryer_session_id && !d.dryer_manual && !known.has(d.id) && (d.ca === s.st.ca || isPend(d)));
   if (!fresh.length) return;
-  const add: DryerKien[] = fresh.map((d) => ({
-    id: d.id, ...lotOf(d, ctx.line), ca: s.st.ca, shiftIdx: s.st.shiftIdx, scanShiftIdx: s.st.shiftIdx,
-  }));
+  const add: DryerKien[] = fresh.map((d) => {
+    const own = isPend(d) ? s.st.pend! : s.st;
+    return { id: d.id, ...lotOf(d, ctx.line), ca: own.ca, shiftIdx: own.shiftIdx, scanShiftIdx: own.shiftIdx };
+  });
   // Lô đã KT thiết bị ở bất kỳ ca / phiên nào trước đây thì không kiểm lại
   const gated = new Set(s.st.gated);
   const ask = [...new Set(add.map((k) => k.key))].filter((key) => !gated.has(key));
@@ -348,7 +398,10 @@ async function attachScanned(ctx: Ctx): Promise<void> {
     ? check(await getSupabaseAdmin().from("dryer_gates").select("lo_key").eq("factory_id", ctx.fid).in("lo_key", ask).limit(1000)) as { lo_key: string }[]
     : [];
   const st = { ...s.st, gated: [...new Set([...gated, ...old.map((g) => g.lo_key)])] };
-  await write(ctx, { st, kiens: [...s.kiens, ...add] }, { kind: "scan", clientId: randomUUID(), clientAt: Date.now() });
+  // Kiện quét bù của ca trước đứng trước mọi kiện của ca đang chạy
+  const old0 = [...s.kiens, ...add];
+  const list = [...old0.filter((k) => k.shiftIdx !== s.st.shiftIdx), ...old0.filter((k) => k.shiftIdx === s.st.shiftIdx)];
+  await write(ctx, { st, kiens: list }, { kind: "scan", clientId: randomUUID(), clientAt: Date.now() });
   for (const d of fresh) {
     d.dryer_session_id = s.id;
     s.csr[d.id] = d.loai_csr;
@@ -495,20 +548,30 @@ export async function runDryerOp(
       const drafts = Object.fromEntries([...ctx.drafts.values()].filter((d) => !d.dryer_session_id)
         .map((d) => [d.id, lotOf(d, ctx.line)]));
       const op = p.op.t === "gate" ? withPack(p.op, ctx.drafts.get(p.op.kienId)) : p.op;
-      const r = applyOp({ st: s.st, kiens: s.kiens }, op, { cfg: ctx.data.cfg, qc: s.qc, gates: s.gates, drafts, troughs: ctx.data.latex?.troughs }, at);
+      const r = applyOp({ st: s.st, kiens: s.kiens }, op, { cfg: ctx.data.cfg, qc: s.qc, gates: s.gates, drafts, full: s.full, troughs: ctx.data.latex?.troughs }, at);
       if (!r.ok) throw new Error(r.error);
-      const nextNgaySx = r.shift ? getFactoryProductionDayISO(new Date(at + NEXT_SHIFT_DAY_LEAD_MS)) : undefined;
+      const pend = s.st.pend;
+      if (r.after.st.pend && !pend) r.after.st = { ...r.after.st, pend: { ...r.after.st.pend, ngaySx: s.ngaySx } };
+      // Ngày SX đổi lúc lò sang ca: giao lò (kiểu mới) hoặc kết thúc ca (kiểu cũ). Nhập số sau đó không đổi ngày của ca đang chạy.
+      const nextNgaySx = op.t === "undo_handover" ? pend?.ngaySx
+        : op.t === "end_shift" || (op.t === "handover" && !op.off) ? getFactoryProductionDayISO(new Date(at + NEXT_SHIFT_DAY_LEAD_MS)) : undefined;
       await write(ctx, r.after, {
-        kind: r.kind as DryerEventKind, clientId: p.clientId, clientAt: at, detail: { ...op },
-        qc: r.qc, gates: r.gates, shift: r.shift, close: r.close, nextNgaySx, trough: r.trough, troughDel: r.troughDel,
+        kind: r.kind as DryerEventKind, clientId: p.clientId, clientAt: at, detail: { ...op, ...(r.close && pend ? { keep: pend.off === "keep" } : {}) },
+        qc: r.qc, gates: r.gates, shift: r.shift, close: r.close, free: r.free, owner: op.t === "count" ? await nextOwner(ctx) : null, nextNgaySx, trough: r.trough, troughDel: r.troughDel,
       });
       if (ctx.data.latex && (r.trough || r.troughDel || r.shift)) {
         ctx.data.latex = await loadTroughs(ctx.fid, r.close ? null : { id: s.id, shiftIdx: s.st.shiftIdx });
       }
       if (r.close) {
         ctx.data.session = null;
-        ctx.data.last = { ca: s.st.closed.at(-1)?.ca ?? s.st.ca, keep: p.op.t === "end_shift" && !!p.op.keep };
+        ctx.data.last = { ca: s.st.closed.at(-1)?.ca ?? s.st.ca, keep: pend ? pend.off === "keep" : p.op.t === "close_wait" || (p.op.t === "end_shift" && !!p.op.keep) };
         return;
+      }
+      // Kiện dở vừa có nháp mới, bành còn nhận được của từng kiện đã đổi ⇒ đọc lại
+      if (op.t === "count" || op.t === "handover" || op.t === "close_wait") {
+        const again = await load(ctx.fid, ctx.userId, ctx.line);
+        Object.assign(ctx, again);
+        return settle(ctx);
       }
       for (const q of r.qc) s.qc[q.box] = q;
       s.gates.push(...r.gates);

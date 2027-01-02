@@ -1,5 +1,6 @@
 "use server";
 
+import { lotKey as dryerLotKey } from "@/lib/dryer/pacing";
 import {
   defaultLotNoteForMaLo,
   makeNguonResolver,
@@ -2350,13 +2351,30 @@ async function runningOvenDay(input: { factoryId: string; dayChuyen: string | nu
   if (!input.dayChuyen) return null;
   const { data } = await getSupabaseAdmin()
     .from("dryer_sessions")
-    .select("ngay_sx, ca:state->>ca")
+    .select("ngay_sx, ca:state->>ca, pend:state->pend")
     .eq("factory_id", input.factoryId)
     .eq("day_chuyen", input.dayChuyen)
     .eq("trang_thai", "dang_chay")
     .maybeSingle();
-  if (!data || data.ca !== input.ca) return null;
-  return Date.parse(input.ngaySx) - Date.parse(data.ngay_sx) === 86_400_000 ? data.ngay_sx : null;
+  if (!data) return null;
+  const late = (ngay: string) => Date.parse(input.ngaySx) - Date.parse(ngay) === 86_400_000;
+  // Ca vừa giao lò quét bù kiện cuối: vẫn thuộc ngày SX của ca đó, kể cả đã qua 05:00
+  const pend = data.pend as { ca: string; ngaySx?: string } | null;
+  if (pend?.ngaySx && pend.ca === input.ca && (data.ca !== input.ca || input.ngaySx === pend.ngaySx)) return input.ngaySx === pend.ngaySx || late(pend.ngaySx) ? pend.ngaySx : null;
+  return data.ca === input.ca && late(data.ngay_sx) ? data.ngay_sx : null;
+}
+
+/** Kiện của ca vừa giao lò, chưa nhập số bành cuối ca ⇒ trả ca đó */
+async function pendingKien(factoryId: string, dayChuyen: string | null, loaiCsr: string, maLo: string, kien: string): Promise<string | null> {
+  if (!dayChuyen) return null;
+  const db = getSupabaseAdmin();
+  const { data } = await db.from("dryer_sessions").select("id, pend:state->pend").eq("factory_id", factoryId).eq("day_chuyen", dayChuyen)
+    .eq("trang_thai", "dang_chay").maybeSingle();
+  const pend = data?.pend as { ca: string; shiftIdx: number } | null | undefined;
+  if (!data || !pend) return null;
+  const { data: rows } = await db.from("dryer_kiens").select("id").eq("session_id", data.id).eq("shift_idx", pend.shiftIdx).is("sent_at", null)
+    .eq("lo_key", dryerLotKey(loaiCsr, maLo)).eq("kien", kien).limit(1);
+  return rows?.length ? pend.ca : null;
 }
 
 function draftScanTime(input: { savedOffline?: boolean; queuedAt?: string | null; ngaySx: string }): Date {
@@ -2400,6 +2418,10 @@ export async function saveDraftKien(input: SaveDraftKienInput): Promise<SaveDraf
 
     // Ca đêm quét sau 05:00 trong khi lò vẫn chạy ca đó ⇒ kiện thuộc ngày SX của ca ở lò, không nhảy sang ngày mới.
     const ovenDay = await runningOvenDay(input);
+    const waiting = await pendingKien(input.factoryId, input.dayChuyen, input.loaiCsr, maLo, input.kien);
+    if (waiting && waiting !== input.ca) {
+      return { success: false, error: `Kiện ${maLo}-${input.kien}: chờ Ca ${waiting} nhập số bành cuối ca. Nhập xong phần còn lại tự sang ca này, không phải quét lại.` };
+    }
     if (ovenDay) input = { ...input, ngaySx: ovenDay };
 
     // Ca đã phê duyệt (khoá) ⇒ chặn ngay khi lưu tạm, không đợi tới lúc "Gửi tất cả" (admin vẫn qua).

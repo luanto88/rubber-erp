@@ -2,6 +2,7 @@
 
 // Dữ liệu phiếu lò sấy (F05 / F06, F13) của 1 dây chuyền trong 1 ngày sản xuất: 1 phiếu gom mọi lần chốt ca theo thứ tự. Chỉ ĐỌC bản chụp lúc kết thúc ca (`dryer_shifts`), không tính lại.
 
+import { followShifts } from "@/lib/dryer/product-follow";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access";
 import { resolveShiftNamesAt } from "@/app/dashboard/product/confirm/shift-names";
@@ -85,12 +86,13 @@ export async function loadDryerSheet(accessToken: string | null, factoryId: stri
   }
 
   const c = toDryerConfig(cfg.data, line);
+  const real = await followShifts(db, factoryId, shifts, c);
   return {
     line,
     factoryName: (fac.data?.name as string) || "",
     factoryKhmer: (fac.data?.ten_khmer as string) || null,
     ngaySx: ngay,
-    shifts: shifts.map((x, i) => {
+    shifts: real.map((x, i) => {
       const own = gates.filter((g) => x.session_id === g.session_id && x.shift_idx === g.shift_idx).map((g) => g.data);
       const same = shifts.filter((o) => o.ca === x.ca).length > 1;
       return {

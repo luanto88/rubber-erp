@@ -3,9 +3,9 @@
  * áp lại đúng hàm này trên dữ liệu mới nhất rồi mới ghi DB — kết quả máy chủ là kết quả đúng.
  */
 import {
-  adjustTime, applyEndShift, canDeleteKien, canGateEarly, canEditQc, baleOf, boxBanh, boxRoom, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop, latestGates,
+  adjustTime, applyEndShift, closeWait, countShift, handOver, justOut, pushOut, undoHandOver, undoPushOut, canDeleteKien, canGateEarly, canEditQc, baleOf, boxBanh, boxRoom, capOf, changeDry, defaultQc, f05Rows, f13Rows, kiensInBox, kienState, lateStop, latestGates,
   markEdited, previousShift, receiveShift, resume, setBoxCap, setBoxKiens, setKienBanh, setPush, setStopReason, stopNow,
-  type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerStopReason, type F05Row, type F13Row,
+  type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerStopReason, type EarlyReason, type HandOver, type F05Row, type F13Row,
 } from "./pacing"
 import type { DryerEventKind, DryerSnapshot } from "./commit"
 import { hangOf, packMissing, type PackInput } from "./pack"
@@ -25,6 +25,18 @@ export type DryerOp =
   | { t: "manual"; id: string; box: number }
   /** `stop` = dừng lò trong lúc chờ ca sau nhận. `nextCa` null = tắt lò; `keep` = đổi ca, mủ còn nằm trong lò (không có = đã ra hết thùng) */
   | { t: "end_shift"; cut: number; banh: number; nextCa: string | null; confirmMissing: boolean; stop?: boolean; keep?: boolean }
+  /** Giao lò tại thùng `cut`; kiện cuối + số bành nhập sau bằng `count` */
+  | ({ t: "handover" } & HandOver)
+  | { t: "undo_handover" }
+  /** Ca sau không nhận lò mà nghỉ luôn: lò thật đã ngưng sau thùng cuối của ca trước. `keep` = mủ còn trong lò (đọc lại từ nhật ký) */
+  | { t: "close_wait"; keep: true }
+  /** Ca vừa giao nhập kiện cuối (`id` null = ca không có kiện nào) + số bành; `ok` = đã xác nhận lệch lớn */
+  | { t: "count"; id: string | null; banh: number; ok?: boolean }
+  /** Lò thật vừa đẩy thùng ra ngay lúc bấm */
+  | { t: "just_out" }
+  /** Cho thùng kế ra trước giờ */
+  | { t: "push_out"; lyDo: EarlyReason; note?: string }
+  | { t: "undo_push"; box: number }
   /** Ca sau vào nhận lò */
   | { t: "receive"; ca: string; halt: "all" | number | null; run: boolean }
   /** Sửa số bành kiện chưa gửi — chỉ máy chủ gọi (đi kèm sửa nháp) */
@@ -47,6 +59,8 @@ export type DryerOpContext = {
   troughs?: DryerTrough[]
   /** Máy chủ nạp: nháp chưa vào lò (cho thao tác `manual`) */
   drafts?: Record<string, Pick<DryerKien, "key" | "lo" | "kien" | "banh" | "loaiBanh" | "phan">>
+  /** Ca đang chờ nhập số: số bành còn nhận được của từng kiện chưa gửi */
+  full?: Record<string, number>
 }
 
 export type DryerOpResult =
@@ -58,6 +72,8 @@ export type DryerOpResult =
       gates: (DryerGate & { id: string })[]
       shift: { shiftIdx: number; ca: string; base: number; to: number; f05: F05Row[]; f13: F13Row[] } | null
       close: boolean
+      /** Tắt lò: kiện quét dư trả về danh sách chưa vào lò (không xoá nháp) */
+      free?: string[]
       trough?: DryerTrough
       troughDel?: string
     }
@@ -65,7 +81,11 @@ export type DryerOpResult =
 
 const no = (error: string): DryerOpResult => ({ ok: false, error })
 /** Việc làm được khi ca sau chưa nhận lò */
-const WHILE_WAITING = new Set<DryerOp["t"]>(["receive", "stop", "stop_reason", "resume", "change_dry"])
+const WHILE_WAITING = new Set<DryerOp["t"]>(["receive", "stop", "stop_reason", "resume", "change_dry", "just_out", "undo_handover", "count", "close_wait"])
+/** Ca vừa giao vẫn KT thiết bị kiện của mình, sửa kết quả kiểm tra thùng của mình được */
+const ofPendCa = (op: DryerOp, s: DryerSnapshot): boolean =>
+  !!s.st.pend && ((op.t === "gate" && s.kiens.some((k) => k.id === op.kienId && k.shiftIdx === s.st.pend!.shiftIdx))
+    || (op.t === "box" && op.box <= s.st.pend.to && op.cap == null && !op.parts))
 
 export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now: number): DryerOpResult {
   const { st, kiens } = s
@@ -73,7 +93,8 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
   const done = (kind: DryerEventKind, after: Partial<DryerSnapshot>, extra: Partial<Extract<DryerOpResult, { ok: true }>> = {}): DryerOpResult =>
     ({ ok: true, kind, after: { st, kiens, ...after }, qc: [], gates: [], shift: null, close: false, ...extra })
 
-  if (st.wait && !WHILE_WAITING.has(op.t)) return no(`Ca ${st.ca} chưa nhận lò.`)
+  if (st.pend?.off && op.t !== "count" && op.t !== "undo_handover" && !ofPendCa(op, s)) return no("Lò đã tắt, chờ nhập kiện cuối và số bành.")
+  if (st.wait && !WHILE_WAITING.has(op.t) && !ofPendCa(op, s)) return no(`Ca ${st.ca} chưa nhận lò.`)
   switch (op.t) {
     case "stop": {
       const r = stopNow(st, now)
@@ -111,7 +132,7 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
       const old = op.fix && i >= 0 ? latestGates(ctx.gates).find((g) => g.key === kiens[i].key && g.shiftIdx === st.shiftIdx) : undefined
       if (op.fix && !old) return no("Lần kiểm này không thuộc ca đang chạy, không sửa được.")
       if (op.gate.ep && packMissing(op.gate.ep)) return no("Chưa nhập đủ số liệu cân ép, bao gói.")
-      if (!old && (i < 0 || (kienState(i, kiens, st, cfg, now) !== "gate" && !canGateEarly(i, kiens, st, cfg, now)))) return no("Kiện này không còn chờ KT thiết bị.")
+      if (!old && (i < 0 || (kienState(i, kiens, st, cfg, now) !== "gate" && !(ofPendCa(op, s) && !kiens[i].gateAt && !kiens[i].sentAt && !kiens[i].manual) && !canGateEarly(i, kiens, st, cfg, now)))) return no("Kiện này không còn chờ KT thiết bị.")
       const k = kiens[i]
       const { ep, ...g } = op.gate
       const data = {
@@ -151,6 +172,37 @@ export function applyOp(s: DryerSnapshot, op: DryerOp, ctx: DryerOpContext, now:
       }
       const r = setBoxKiens(st, list, cfg, op.box, [...parts.filter((p) => p.banh > 0), { id: op.id, banh: take }], now)
       return r.ok ? done("manual", { st: markEdited(r.st, op.box), kiens: r.kiens }) : r
+    }
+    case "handover": {
+      const r = handOver(st, kiens, cfg, { ...op, now })
+      return r.ok ? done("handover", { st: r.st, kiens: r.kiens }) : r
+    }
+    case "undo_handover": {
+      const r = undoHandOver(st, kiens)
+      return r.ok ? done("undo_handover", { st: r.st }) : r
+    }
+    case "count": {
+      const r = countShift(st, kiens, cfg, { id: op.id, banh: op.banh, ok: op.ok, full: ctx.full, now })
+      if (!r.ok) return r
+      const sh = r.st.closed.find((x) => x.shiftIdx === st.pend!.shiftIdx)!
+      const f05 = f05Rows(r.st, r.kiens, cfg, ctx.qc, sh, now)
+      return done(st.pend!.off ? "close" : "count", { st: r.st, kiens: r.kiens }, {
+        close: !!st.pend!.off, free: r.free,
+        shift: { ...sh, f05: ctx.troughs ? f06Rows(f05, ctx.troughs) : f05, f13: f13Rows(ctx.gates.filter((g) => g.shiftIdx === sh.shiftIdx), cfg) },
+      })
+    }
+    case "close_wait": {
+      const r = closeWait(st, kiens, now)
+      return r.ok ? done(r.close ? "close" : "handover", { st: r.st, kiens: r.kiens }, { close: r.close, free: r.free }) : r
+    }
+    case "just_out":
+    case "push_out": {
+      const r = op.t === "just_out" ? justOut(st, kiens, cfg, now) : pushOut(st, kiens, cfg, { lyDo: op.lyDo, note: op.note }, now)
+      return r.ok ? done(op.t, { st: markEdited(r.st, r.box), kiens: r.kiens }) : r
+    }
+    case "undo_push": {
+      const r = undoPushOut(st, kiens, cfg, op.box, now)
+      return r.ok ? done("undo_push", { st: r.st, kiens: r.kiens }) : r
     }
     case "receive": {
       const r = receiveShift(st, kiens, cfg, { ...op, now })

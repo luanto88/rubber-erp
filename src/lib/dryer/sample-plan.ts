@@ -3,7 +3,7 @@
  * Dữ liệu gốc là lô + kiện + số mẫu; số thùng chỉ suy ra: lớp bành của mẫu nằm ở thùng nào (`locateSample`).
  * Đổi quy định lấy mẫu: sửa `FIRST` / `LAYERS` ở đây VÀ CHECK `qm_rows_mau_dung_kien` trong SQL (20261287).
  */
-import { allocate, exitedCount, exitAt, lotKey, stripYear, type DryerConfig, type DryerKien, type DryerState } from "./pacing"
+import { allocate, exitedCount, isLive, exitAt, lotKey, stripYear, type DryerConfig, type DryerKien, type DryerState } from "./pacing"
 
 export type SampleKien = DryerKien["kien"]
 export const SAMPLE_KIENS: SampleKien[] = ["A", "B", "C", "D"]
@@ -75,9 +75,9 @@ export type LiveOven = { id: string; st: DryerState; kiens: DryerKien[] }
 export function liveParts(s: LiveOven, cfg: DryerConfig, key: string, kien: SampleKien, now: number): KienPart[] {
   const { st, kiens } = s
   const ex = exitedCount(st, now)
-  return allocate(kiens, st, cfg).flatMap((sl, i) => (kiens[i].key === key && kiens[i].kien === kien && kiens[i].shiftIdx === st.shiftIdx ? sl : []))
+  return allocate(kiens, st, cfg).flatMap((sl, i) => (kiens[i].key === key && kiens[i].kien === kien && isLive(kiens[i], st) ? sl : []))
     .sort((a, b) => a.box - b.box)
-    .map((x) => ({ sessionId: s.id, box: x.box, so: x.box - st.base, ca: st.ca, ra: x.box <= ex ? exitAt(st, x.box, now) : null, banh: x.banh, closed: false }))
+    .map((x) => ({ sessionId: s.id, box: x.box, ...(st.pend && x.box <= st.pend.to ? { so: x.box - st.pend.base, ca: st.pend.ca } : { so: x.box - st.base, ca: st.ca }), ra: x.box <= ex ? exitAt(st, x.box, now) : null, banh: x.banh, closed: false }))
 }
 
 /** Lô cách kiện quét cuối quá mức này thì không suy nối tiếp được */
@@ -96,7 +96,7 @@ function seriesOf(key: string, kien: SampleKien) {
 export function forecastKien(s: LiveOven, cfg: DryerConfig, key: string, kien: SampleKien, banh: number, banhMoiKien: number, now: number): KienPart[] {
   const { st } = s
   if (banh <= 0) return []
-  const mine = s.kiens.filter((k) => k.shiftIdx === st.shiftIdx && !k.manual)
+  const mine = s.kiens.filter((k) => isLive(k, st) && !k.manual)
   const last = mine[mine.length - 1]
   const held = Object.values(st.pins).flat().some((p) => p.due === `${key}|${kien}` || p.due?.startsWith(`${key}|${kien}|`))
   const fake = (k: string, letter: SampleKien, n: number, i: number): DryerKien => ({

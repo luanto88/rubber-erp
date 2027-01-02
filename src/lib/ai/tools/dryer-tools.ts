@@ -5,7 +5,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { DRYER_LINE, LATEX_LINE, type DryerLine } from "@/lib/dryer/config"
 import { dayTotals, kienQueue } from "@/lib/dryer/live"
 import { readDryerLive } from "@/lib/dryer/live-server"
-import { allocate, boxLabel, currentDryMs, currentShift, exitAt, exitedCount, pendingGates, stripYear, type DryerStop } from "@/lib/dryer/pacing"
+import { isLive, allocate, boxLabel, currentDryMs, currentShift, exitAt, exitedCount, pendingGates, stripYear, type DryerStop } from "@/lib/dryer/pacing"
 import { dayChuyenForCsr } from "@/lib/product-lot-config"
 import type { AssistantCardItem } from "@/lib/ai/doc-assistant-types"
 import { sanitizeStr, type AssistantActorContext, type ToolExecutionOutput } from "./shared"
@@ -116,7 +116,7 @@ async function findLot(fid: string, line: DryerLine, lo: string, kien: string, {
     const red = new Set(pendingGates(kiens, st))
     allocate(kiens, st, cfg).forEach((sl, i) => {
       const k = kiens[i]
-      if (k.shiftIdx !== st.shiftIdx || k.lo.toLowerCase() !== lo || (kien && k.kien !== kien)) return
+      if (!isLive(k, st) || k.lo.toLowerCase() !== lo || (kien && k.kien !== kien)) return
       const last = sl[sl.length - 1]?.box
       const outAll = last != null && last <= ex
       seen.add(k.kien)
