@@ -10,13 +10,8 @@ import { dayChuyenForCsr, getBocsForLoaiCSR, getLoaiBanhConfig } from "@/lib/pro
 import { mergeWithLegacy, normalizeTham, resolvePalletOptions, resolveThamOptions } from "@/lib/product-packaging";
 import { NapSelect } from "@/app/dashboard/product/_components/nap-select";
 import { ReasonConfirmBanner } from "@/app/dashboard/product/_components/reason-confirm-banner";
-import {
-  editShiftHistoryEntry,
-  loadActiveNgansForFactory,
-  type ActiveNganOption,
-  type EditShiftHistoryResult,
-  type ShiftHistoryEntry,
-} from "@/app/dashboard/product/confirm/actions";
+import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
+import type { ActiveNganOption, EditShiftHistoryResult, ShiftHistoryEntry } from "@/app/dashboard/product/confirm/actions";
 import { palletLabel, tUnit, type Lang } from "@/app/dashboard/product/confirm/i18n";
 import { usePackaging } from "@/app/dashboard/product/confirm/use-packaging";
 import { useGradeConfig } from "@/app/dashboard/product/confirm/use-grade";
@@ -40,7 +35,7 @@ export type EntryEditInput = {
 
 /** Lưu form sửa kiện đã gửi. Máy chủ tự kiểm quyền (editShiftHistoryEntry). */
 export async function saveEntryEdit(factoryId: string, entry: ShiftHistoryEntry, input: EntryEditInput): Promise<EditShiftHistoryResult> {
-  return editShiftHistoryEntry({
+  return scanApi.editShiftHistoryEntry({
     transactionId: entry.transactionId,
     factoryId,
     accessToken: (await getFreshAuthSession())?.access_token ?? null,
@@ -119,7 +114,7 @@ export function EditEntryModal({
   );
   useEffect(() => {
     let alive = true;
-    loadActiveNgansForFactory(factoryId)
+    scanApi.loadActiveNgansForFactory(factoryId)
       .then((list) => {
         if (!alive) return;
         setNganOptions((prev) => {

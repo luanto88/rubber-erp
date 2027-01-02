@@ -131,6 +131,7 @@ export type KienLookupNganChange = {
 };
 
 export type KienLookupDraft = {
+  tham?: string | null;
   id: string;
   kien: string;
   so_banh: number;
@@ -211,6 +212,18 @@ function kienWeight(config: { max_per_kien: number; loai_banh: number }) {
 }
 
 export function computeKienLookup(
+  src: KienLookupSource | null | undefined,
+  maLoRaw: string,
+  kien: KienLetter,
+  ctx: KienLookupContext,
+): ConfirmKienLookup {
+  const r = lookupKien(src, maLoRaw, kien, ctx);
+  // Thảm chọn theo từng kiện, đây chỉ là gợi ý: cùng kiện → kiện vừa quét gần nhất của lô → lô → dự đoán
+  const drafts = (src?.drafts ?? []).filter((d) => d.tham);
+  return { ...r, tham: (drafts.findLast((d) => d.kien === kien) ?? drafts.at(-1))?.tham ?? r.tham };
+}
+
+function lookupKien(
   src: KienLookupSource | null | undefined,
   maLoRaw: string,
   kien: KienLetter,

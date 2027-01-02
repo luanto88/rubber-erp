@@ -604,6 +604,8 @@ export type DryerKienDetail = KienInfo & {
 };
 
 type TxRow = {
+  /** Thiếu / null = giao dịch cũ, đọc theo lô */
+  tham?: string | null;
   id: string; lot_id: string; so_banh: number; ca: string; ngay_nhap: string; boc: string | null; pallet: string[] | null; chi_thi: string | null;
   nap: unknown; ghi_chu_quet: string | null; created_by: string | null; ngan_id: string | null;
   lots: { factory_id: string; ma_lo: string; loai_csr: string; day_chuyen: string | null; boc: string | null; tham: string | null; trang_thai: string | null };
@@ -647,7 +649,7 @@ async function readKien(fid: string, userId: string, isAdmin: boolean, id: strin
   const k = check(kR) as { kien: string; transaction_id: string | null } | null;
   const x = k?.transaction_id
     ? check(await db.from("lot_transactions")
-      .select("id, lot_id, so_banh, ca, ngay_nhap, boc, pallet, chi_thi, nap, ghi_chu_quet, created_by, ngan_id, lots!inner(factory_id, ma_lo, loai_csr, day_chuyen, boc, tham, trang_thai)")
+      .select("*, lots!inner(factory_id, ma_lo, loai_csr, day_chuyen, boc, tham, trang_thai)")
       .eq("id", k.transaction_id).eq("lots.factory_id", fid).maybeSingle()) as unknown as TxRow | null
     : null;
   if (!k || !x) throw new Error("Không còn kiện này ở lò.");
@@ -666,7 +668,7 @@ async function readKien(fid: string, userId: string, isAdmin: boolean, id: strin
           : x.created_by !== userId ? ONLY_SCANNER
             : (check(closed) as unknown[]).length ? "Ca đã kết thúc — Giám đốc / Phó giám đốc nhà máy hoặc quản trị viên mới sửa được." : null,
     banh, boc: x.boc ?? x.lots.boc ?? "", pallet: x.pallet ?? [], nap: parseNapMap(x.nap)[k.kien.toLowerCase() as "a"] ?? null,
-    chiThi: x.chi_thi ?? "", tham: x.lots.tham ?? "", ghiChuQuet: x.ghi_chu_quet ?? "",
+    chiThi: x.chi_thi ?? "", tham: x.tham ?? x.lots.tham ?? "", ghiChuQuet: x.ghi_chu_quet ?? "",
   };
 }
 

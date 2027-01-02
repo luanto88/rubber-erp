@@ -340,7 +340,7 @@ async function resolveKienForSingleCsr(
   };
   let draftQuery = supabase
     .from("product_confirm_drafts")
-    .select("id, kien, so_banh, boc, pallet, created_by, loai_csr, loai_banh, ngan_id, created_at")
+    .select("id,kien,so_banh,boc,pallet,created_by,loai_csr,loai_banh,ngan_id,created_at,tham")
     .eq("factory_id", factoryId)
     .eq("ma_lo", maLo);
 
@@ -1074,6 +1074,7 @@ type ShiftTxRow = {
   chi_thi: string | null;
   nap?: unknown;
   ghi_chu_quet?: string | null;
+  tham?: string | null;
   ngan_id: string | null;
   created_at: string | null;
   /** Giờ quét kiện; kiện qua lò sấy = giờ thùng cuối của kiện ra lò */
@@ -1111,7 +1112,7 @@ async function loadShiftTransactions(factoryId: string, ngaySx: string, ca: stri
   let { data, error } = await supabase
     .from("lot_transactions")
     .select(
-      "id,lot_id,ca,ngay_nhap,kien_a,kien_b,kien_c,kien_d,so_banh,so_kg,boc,pallet,chi_thi,nap,ghi_chu_quet,ngan_id,created_at,quet_luc,created_by,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,tham,factory_id)",
+      "*,lots!inner(ma_lo,loai_csr,loai_banh,trang_thai,day_chuyen,boc,pallet,chi_thi,tham,factory_id)",
     )
     .eq("lots.factory_id", factoryId)
     .eq("ngay_nhap", ngaySx)
@@ -1506,7 +1507,7 @@ export async function loadShiftHistory(
         chiThi: row.chi_thi ?? lotInfo?.chi_thi ?? null,
         nap: parseNapMap(row.nap),
         ghiChuQuet: row.ghi_chu_quet ?? null,
-        tham: lotInfo?.tham ?? null,
+        tham: row.tham ?? lotInfo?.tham ?? null,
         loaiCsr: lotInfo?.loai_csr || "",
         loaiBanh: Number(lotInfo?.loai_banh) || 35,
         dayChuyen: lotInfo?.day_chuyen ?? null,
@@ -3220,7 +3221,7 @@ export async function loadConfirmOfflinePack(
     const draftRows = await fetchAllPaginated<DraftRow>((from, to) =>
       supabase
         .from("product_confirm_drafts")
-        .select("id,ma_lo,kien,so_banh,boc,pallet,created_by,loai_csr,loai_banh,ngan_id,nap,created_at")
+        .select("*")
         .eq("factory_id", factoryId)
         .order("created_at", { ascending: true })
         .order("id", { ascending: true })

@@ -56,6 +56,7 @@ type LotTx = {
   pallet: string[] | null
   chi_thi: string | null
   nap?: unknown
+  tham?: string | null
   created_at: string | null
 }
 
@@ -84,6 +85,16 @@ type LotRow = {
   ghi_chu: string | null
   ghi_chu_quet?: string | null
   lot_transactions: LotTx[] | null
+}
+
+/** Thảm chọn theo từng kiện; giao dịch cũ không ghi ⇒ theo lô. Nhiều loại ⇒ "Cũ A, B / Mới C" */
+function thamText(lot: LotRow): string {
+  const by = new Map<string, Set<string>>()
+  for (const t of lot.lot_transactions || []) {
+    const ten = t.tham || lot.tham || "—"
+    for (const k of ["a", "b", "c", "d"] as const) if (Number(t[`kien_${k}`]) > 0) by.set(ten, (by.get(ten) ?? new Set()).add(k.toUpperCase()))
+  }
+  return by.size > 1 ? [...by].map(([ten, kien]) => `${ten} ${[...kien].sort().join(", ")}`).join(" / ") : [...by.keys()][0] ?? lot.tham ?? ""
 }
 
 type QcRow = { ngay_kn: string | null; pkn: number | null; dat_hang: string | null; trang_thai: string | null; lan: number | null; samples: Record<string, unknown> | null }
@@ -161,7 +172,7 @@ export default function ProductLotDetailPage() {
       let { data, error } = await supabase
         .from("lots")
         .select(
-          "id, factory_id, ma_lo, ngay_sx, ngay_ht, ca, ngan_id, day_chuyen, loai_csr, loai_banh, boc, tham, pallet, chi_thi, kien_a, kien_b, kien_c, kien_d, tong_banh, tong_kg, trang_thai, ghi_chu, ghi_chu_quet, lot_transactions(id, ngan_id, ca, ngay_nhap, kien_a, kien_b, kien_c, kien_d, so_banh, so_kg, boc, pallet, chi_thi, nap, ghi_chu_quet, created_at)",
+          "id, factory_id, ma_lo, ngay_sx, ngay_ht, ca, ngan_id, day_chuyen, loai_csr, loai_banh, boc, tham, pallet, chi_thi, kien_a, kien_b, kien_c, kien_d, tong_banh, tong_kg, trang_thai, ghi_chu, ghi_chu_quet, lot_transactions(*)",
         )
         .eq("factory_id", fid)
         .eq("id", lotId)
@@ -294,7 +305,7 @@ export default function ProductLotDetailPage() {
       loai_csr: lot.loai_csr || "",
       loai_banh: num(lot.loai_banh),
       boc: lot.boc || "",
-      tham: lot.tham || "",
+      tham: thamText(lot),
       pallet: palletText(lot.pallet),
       chi_thi: lot.chi_thi || "",
       ngay_sx: lot.ngay_sx,
@@ -537,7 +548,7 @@ export default function ProductLotDetailPage() {
                 <MetaRow label="Loại CSR" value={lot.loai_csr || "—"} />
                 <MetaRow label="Loại bành" value={`${num(lot.loai_banh)} kg`} />
                 <MetaRow label="Bọc" value={lot.boc || "—"} />
-                <MetaRow label="Thảm" value={lot.tham || "—"} />
+                <MetaRow label="Thảm" value={thamText(lot) || "—"} />
                 <MetaRow label="Pallet" value={palletText(lot.pallet) || "—"} />
                 {lotNap && <MetaRow label="Nắp" value={lotNap} />}
                 <MetaRow label="Ca" value={lot.ca ? `Ca ${lot.ca}` : "—"} />
