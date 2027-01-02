@@ -8,7 +8,7 @@ import { LEGACY_LABEL, legacyExportsNotInReal, loadLegacyMovements } from "@/lib
 import { addDaysISO } from "@/lib/date-utils"
 import { loadDispatchEntriesWithResolvedRows, toISODate } from "@/lib/dispatch-entry-rows"
 import { makeNguonResolver, type LotSuffixRow } from "@/lib/lot-source"
-import { banhToKg, dayChuyenForCsr } from "@/lib/product-lot-config"
+import { banhToKg, dayChuyenOfLot } from "@/lib/product-lot-config"
 import { loadGradeConfig } from "@/lib/product-grade-client"
 import { loadNormItems, loadNormMeterReadings, loadNormMeters, loadNormVersionDetail, loadNormVersions } from "./client"
 import { loadMovementDocumentInfo, movementNoteText } from "@/app/dashboard/inventory/_components/inventory-data"
@@ -139,7 +139,7 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
     const kg = Number(r.so_kg) || 0
     if (!csr || kg <= 0) continue
     const nguon = nguonOf(lot?.suffix)
-    tp.push({ ngay: r.ngay_nhap.slice(0, 10), dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon, kg, group: normGroupOf({ kyHieu: lot?.ghi_chu, nguon }) })
+    tp.push({ ngay: r.ngay_nhap.slice(0, 10), dayChuyen: dayChuyenOfLot(lot, grade), csr, nguon, kg, group: normGroupOf({ kyHieu: lot?.ghi_chu, nguon }) })
   }
   // Lô mồ côi (không giao dịch): lots.tong_kg tại ngày hoàn thành / ngày SX (mirror F12 + loadStorageLots).
   const candLots = await fetchAllPaginated<LotLite>((a, b) =>
@@ -168,7 +168,7 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
       const d = (l.ngay_ht || l.ngay_sx || "").slice(0, 10)
       if (!csr || !d) continue
       const nguon = nguonOf(l.suffix)
-      tp.push({ ngay: d, dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon, kg: Number(l.tong_kg) || 0, group: normGroupOf({ kyHieu: l.ghi_chu, nguon }) })
+      tp.push({ ngay: d, dayChuyen: dayChuyenOfLot(l, grade), csr, nguon, kg: Number(l.tong_kg) || 0, group: normGroupOf({ kyHieu: l.ghi_chu, nguon }) })
     }
   }
 
@@ -218,7 +218,7 @@ export async function loadReconcile(factoryId: string, f: ReconcileFilters): Pro
       const csr = (l?.loai_csr || "").trim()
       if (!l || !csr) continue
       const nguon = nguonOf(l.suffix)
-      thayBoc.push({ ngay: x.ngay, dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon, kg: banhToKg(x.bales, Number(l.loai_banh) || 0), group: normGroupOf({ kyHieu: l.ghi_chu, nguon }) })
+      thayBoc.push({ ngay: x.ngay, dayChuyen: dayChuyenOfLot(l, grade), csr, nguon, kg: banhToKg(x.bales, Number(l.loai_banh) || 0), group: normGroupOf({ kyHieu: l.ghi_chu, nguon }) })
     }
   }
 

@@ -8,7 +8,7 @@
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { loadGradeConfigServer } from "@/lib/product-grade-server"
-import { dayChuyenForCsr } from "@/lib/product-lot-config"
+import { dayChuyenForCsr, dayChuyenOfLot } from "@/lib/product-lot-config"
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access"
 import {
   isEmptyOpenSection,
@@ -237,7 +237,7 @@ export async function loadLotShiftStaff(accessToken: string | null, factoryId: s
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (sb as any)
         .from("lot_transactions")
-        .select("*, lots!inner(factory_id, loai_csr)")
+        .select("*, lots!inner(factory_id, loai_csr, ma_lo)")
         .eq("lots.factory_id", factoryId)
         .in("ngay_nhap", ngays)
         .in("ca", cas)
@@ -245,7 +245,7 @@ export async function loadLotShiftStaff(accessToken: string | null, factoryId: s
         .range(from, to),
     )
     for (const t of dayTxs) {
-      if (!t.ngay_nhap || !t.lots?.loai_csr || dayChuyenForCsr(t.lots.loai_csr, grade) !== dayChuyen) continue
+      if (!t.ngay_nhap || !t.lots?.loai_csr || dayChuyenOfLot(t.lots, grade) !== dayChuyen) continue
       const at = t.quet_luc || t.created_at
       if (!at) continue
       const key = `${t.ngay_nhap}|${(t.ca || "").trim()}`

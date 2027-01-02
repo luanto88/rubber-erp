@@ -22,6 +22,8 @@ import { StatusBadge } from "@/app/dashboard/_components/doc-ui/status-badge";
 import { ListState } from "@/app/dashboard/_components/doc-ui/list-state";
 import { ExpandableRow, ExpandHeaderCell } from "@/app/dashboard/_components/doc-ui/expandable-row";
 import { IconAction, IconActionGroup } from "@/app/dashboard/_components/doc-ui/icon-action";
+import { NlPanel } from "@/app/dashboard/product/predict/_components/nl-panel";
+import { isNgoaiLe } from "@/lib/ngoai-le";
 import { TransferPanel } from "@/app/dashboard/product/predict/_components/transfer-panel";
 import { supabase } from "@/lib/supabase";
 import { storageUnitLabel } from "@/lib/storage-status";
@@ -40,7 +42,7 @@ import {
 } from "@/lib/product-lot-config";
 import { DEFAULT_PACKAGING, defaultTham, resolveThamOptions, type PackagingConfig } from "@/lib/product-packaging";
 import { loadPackagingConfig } from "@/lib/product-packaging-client";
-import { resolveFactoryPrefix, type GradeConfig } from "@/lib/product-grade";
+import { NGOAI_LE_CSR, resolveFactoryPrefix, type GradeConfig } from "@/lib/product-grade";
 import { loadGradeConfig } from "@/lib/product-grade-client";
 import { resolveTankSuffix, type SuffixWithCert } from "@/lib/lot-source";
 import {
@@ -240,6 +242,7 @@ export default function ProductPredictPage() {
   const [factoryPrefix, setFactoryPrefix] = useState<"CSR" | "SVR">("CSR");
 
   const [tab, setTab] = useState<"create" | "transfer" | "history">("create");
+  const [nl, setNl] = useState(false);
   const [ngans, setNgans] = useState<PredictAvailableNgan[]>([]);
   // Thứ tự trong mảng = thứ tự người dùng bấm chọn (FilterMultiSelect luôn append vào cuối)
   const [selectedNganIds, setSelectedNganIds] = useState<string[]>([]);
@@ -384,7 +387,7 @@ export default function ProductPredictPage() {
     [selectedNgans],
   );
   const csrOptions = useMemo(
-    () => getLoaiCSRByDayChuyen(dayChuyen, factoryPrefix, grade),
+    () => getLoaiCSRByDayChuyen(dayChuyen, factoryPrefix, grade).filter((c) => !isNgoaiLe(c)),
     [dayChuyen, factoryPrefix, grade],
   );
   const banhOptions = useMemo(() => (loaiCsr ? getLoaiBanhOptions(loaiCsr, grade) : []), [loaiCsr, grade]);
@@ -969,9 +972,9 @@ export default function ProductPredictPage() {
           }
           return;
         }
-        const nganId = lot[key];
+        const nganId = lot[key] ?? (isNgoaiLe(lot.loai_csr) ? "" : null);
         const assigningBatchId = lot[batchKey];
-        if (!nganId || !assigningBatchId || !targetBatchIds.has(assigningBatchId)) return;
+        if (nganId === null || !assigningBatchId || !targetBatchIds.has(assigningBatchId)) return;
         rawItems.push({
           factoryId,
           maLo: lot.ma_lo,
@@ -989,10 +992,10 @@ export default function ProductPredictPage() {
     // Tính % lũy kế TOÀN CỤC theo từng ngăn (xếp toàn bộ kiện thật + dự kiến của ngăn theo thứ tự
     // sản xuất year/num/suffix/A→D rồi cộng dồn từ 0) — đảm bảo in lại đợt trước (hoặc sau khi
     // sửa lô / chuyển ngăn) không bao giờ cộng nhầm các lô đứng sau của ngăn vào % của kiện trước.
-    const fillLookup = await loadNganLabelFillLookup(token, factoryId, rawItems.map((i) => i.nganId));
+    const fillLookup = await loadNganLabelFillLookup(token, factoryId, rawItems.map((i) => i.nganId).filter(Boolean));
     rawItems.forEach((item) => {
       const info = fillLookup[item.nganId];
-      item.nganMa = info?.ma_ngan;
+      item.nganMa = item.nganId ? info?.ma_ngan : `Nhiều ${unitLabel.toLowerCase()}`;
       item.nganTen = info?.ten_ngan;
       item.nganFillPercent = info?.pctByMaLoKien[`${item.maLo}|${item.kien}`];
     });
@@ -1368,6 +1371,29 @@ export default function ProductPredictPage() {
               </div>
             </div>
           ) : (
+            <div className="space-y-4">
+              <SegmentedTabs
+                value={nl ? "nl" : "ngan"}
+                onChange={(k) => setNl(k === "nl")}
+                items={[{ key: "ngan", label: `Lô theo ${unitLabel.toLowerCase()}` }, { key: "nl", label: "Lô ngoại lệ (NL)" }]}
+                ariaLabel="Loại lô dự kiến"
+              />
+              {nl && factoryId ? (
+                <NlPanel
+                  key={lineFilter}
+                  factoryId={factoryId}
+                  line={lineFilter}
+                  packaging={packaging}
+                  suffixes={suffixOptions}
+                  years={yearOptions}
+                  year={currentYear2()}
+                  token={withFreshTok}
+                  onCreated={(id) => {
+                    setCreatedBatchIds([id]);
+                    void loadHistory(factoryId);
+                  }}
+                />
+              ) : (
             <div className="lg:grid lg:grid-cols-[65fr_35fr] lg:items-start lg:gap-5">
               {/* Cột trái (PC) / trên cùng (mobile): chọn ngăn + thông số lô */}
               <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
@@ -1818,6 +1844,8 @@ export default function ProductPredictPage() {
                 )}
               </div>
             </div>
+              )}
+            </div>
           )}
         </>
       )}
@@ -2029,7 +2057,7 @@ export default function ProductPredictPage() {
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-600">Loại CSR</label>
               <FilterMultiSelect
-                options={[...new Set([...csrOptions, ...lineBatches.map((b) => b.loai_csr)])]}
+                options={[...new Set([...csrOptions, NGOAI_LE_CSR, ...lineBatches.map((b) => b.loai_csr)])]}
                 selected={histCsr}
                 onChange={setHistCsr}
                 placeholder="Tất cả"
@@ -2188,7 +2216,7 @@ export default function ProductPredictPage() {
                                       const ma = nid ? nganMaOf(nid) : null;
                                       return (
                                         <td key={letter} className={`text-center text-xs ${mine ? "font-bold text-slate-800" : "text-slate-400"}`}>
-                                          {ma || ((lot.unassignable_kien || []).map((x) => x.toUpperCase()).includes(letter) ? "Đã có" : "—")}
+                                          {ma || (isNgoaiLe(lot.loai_csr) ? "Lấy ở thùng" : (lot.unassignable_kien || []).map((x) => x.toUpperCase()).includes(letter) ? "Đã có" : "—")}
                                         </td>
                                       );
                                     })}
@@ -2201,7 +2229,7 @@ export default function ProductPredictPage() {
                                     </td>
                                     <td className="text-right">
                                       <div className="flex justify-end gap-2">
-                                        {canManage && lot.trang_thai !== "Hủy" && (
+                                        {canManage && lot.trang_thai !== "Hủy" && !isNgoaiLe(lot.loai_csr) && (
                                           <button onClick={() => void openEditLot(lot)} className="text-xs font-bold text-mod-800 hover:underline">
                                             Sửa
                                           </button>
@@ -2224,7 +2252,7 @@ export default function ProductPredictPage() {
                     >
                       <td className="whitespace-nowrap text-xs">{fmtDateTime(batch.created_at)}</td>
                       <td>
-                        <div className="font-mono font-bold">{batch.ngans?.ma_ngan || "—"}</div>
+                        <div className="font-mono font-bold">{batch.ngans?.ma_ngan || (isNgoaiLe(batch.loai_csr) ? `Nhiều ${unitLabel.toLowerCase()}` : "—")}</div>
                         {batch.closes_ngan && <div className="text-[11px] text-slate-500">đã đóng dự kiến</div>}
                       </td>
                       <td>
@@ -2387,7 +2415,7 @@ export default function ProductPredictPage() {
         >
           <div className="space-y-4">
             <p className="text-sm text-slate-600">
-              Xóa đợt dự đoán <span className="font-mono font-bold">{deleteConfirmBatch.ngans?.ma_ngan || "—"} — {deleteConfirmBatch.loai_csr}/{deleteConfirmBatch.loai_banh}</span> tạo lúc{" "}
+              Xóa đợt dự đoán <span className="font-mono font-bold">{deleteConfirmBatch.ngans?.ma_ngan || "Ngoại lệ"} — {deleteConfirmBatch.loai_csr}/{deleteConfirmBatch.loai_banh}</span> tạo lúc{" "}
               {new Date(deleteConfirmBatch.created_at).toLocaleString("vi-VN")}? Chỉ xóa được khi chưa có lô nào trong đợt được dùng thực tế.
             </p>
             {deleteError && <div className="rounded-lg bg-red-50 p-2 text-sm font-bold text-red-600">{deleteError}</div>}

@@ -9,7 +9,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import { mintSignedUrlForPath } from "@/lib/secure-file-url"
 import { fetchAllPaginated } from "@/lib/supabase-helpers"
 import { loadGradeConfigServer } from "@/lib/product-grade-server"
-import { dayChuyenForCsr } from "@/lib/product-lot-config"
+import { dayChuyenForCsr, dayChuyenOfLot } from "@/lib/product-lot-config"
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access"
 import { registerGeneratedRecord } from "@/lib/iso/generated-records"
 import {
@@ -117,7 +117,7 @@ async function hasScanAfter(factoryId: string, ngay: string, dayChuyen: string, 
   type Row = { id: string; lots: { day_chuyen: string | null; loai_csr: string | null } | null }
   const { data, error } = await getSupabaseAdmin()
     .from("lot_transactions")
-    .select("id, lots!inner(factory_id, day_chuyen, loai_csr)")
+    .select("id, lots!inner(factory_id, day_chuyen, loai_csr, ma_lo)")
     .eq("lots.factory_id", factoryId)
     .eq("ngay_nhap", ngay)
     .eq("ca", ca)
@@ -127,7 +127,7 @@ async function hasScanAfter(factoryId: string, ngay: string, dayChuyen: string, 
   const rows = (data || []) as unknown as Row[]
   if (rows.length === 0) return false
   const grade = await loadGradeConfigServer(factoryId)
-  return rows.some((r) => (r.lots?.day_chuyen || (r.lots?.loai_csr ? dayChuyenForCsr(r.lots.loai_csr, grade) : "")) === dayChuyen)
+  return rows.some((r) => !!r.lots && dayChuyenOfLot(r.lots, grade) === dayChuyen)
 }
 
 type ApprovalCtx = {
@@ -514,7 +514,7 @@ export async function loadF01Model(accessToken: string | null, factoryId: string
     created_at: string | null
     /** Giờ quét thật (migration 20261213); thiếu cột / NULL ⇒ dùng created_at. */
     quet_luc?: string | null
-    lots: { loai_csr: string | null; loai_banh: number | null } | null
+    lots: { loai_csr: string | null; loai_banh: number | null; ma_lo: string | null } | null
   }
   const txs = (await fetchAllPaginated<TxRow>((from, to) =>
     // lots!inner là quan hệ nhiều-1 ⇒ trả 1 object (kiểu sinh sẵn của supabase-js báo mảng).
@@ -522,12 +522,12 @@ export async function loadF01Model(accessToken: string | null, factoryId: string
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (sb as any)
       .from("lot_transactions")
-      .select("*, lots!inner(factory_id, loai_csr, loai_banh)")
+      .select("*, lots!inner(factory_id, loai_csr, loai_banh, ma_lo)")
       .eq("lots.factory_id", factoryId)
       .eq("ngay_nhap", ngay)
       .order("id", { ascending: true })
       .range(from, to),
-  )).filter((t) => t.lots?.loai_csr && dayChuyenForCsr(t.lots.loai_csr, grade) === dayChuyen)
+  )).filter((t) => t.lots?.loai_csr && dayChuyenOfLot(t.lots, grade) === dayChuyen)
 
   const chiThi = Array.from(new Set(txs.map((t) => (t.chi_thi || "").trim()).filter(Boolean))).join("; ")
   let ngan = ""

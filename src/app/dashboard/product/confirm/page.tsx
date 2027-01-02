@@ -111,6 +111,7 @@ import { DailyReportInputForm } from "@/app/dashboard/product/confirm/daily-repo
 import type { DailyReportInputs } from "@/app/dashboard/product/confirm/daily-report-pdf";
 import { loadStoredLang, storeLang, t, tUnit, palletLabel, LANG_OPTIONS, type Lang } from "@/app/dashboard/product/confirm/i18n";
 import { banhToKg, dayChuyenForCsr, effectiveBaleKg } from "@/lib/product-lot-config";
+import { isNgoaiLe } from "@/lib/ngoai-le";
 
 const LAST_CA_STORAGE_KEY = "product_confirm_last_ca";
 
@@ -336,7 +337,7 @@ export default function ConfirmKienProductionPage() {
   /** Lượt đọc lò mới nhất: số liệu của lượt cũ về muộn thì bỏ */
   const briefSeq = useRef(0);
   const [staffLine, setStaffLine] = useState<string | null>(null);
-  const dryerScanRef = useRef<{ line: DryerLine; ca: string; box?: number; like?: { boc: string; pallet: string; chiThi?: string } } | null>(null);
+  const dryerScanRef = useRef<{ line: DryerLine; ca: string; box?: number; like?: { boc: string; pallet: string; chiThi?: string; nganId?: string } } | null>(null);
   /** Hub chỉ hiện 1 dây chuyền: theo tab ở Thành phẩm (`?dc=`), không cho đổi. Vào thẳng không có `?dc=` (trang chủ, quét tem) mới hiện 2 lựa chọn,
    * chọn sẵn: dây chuyền trong hồ sơ Nhân sự → lần chọn trước trên máy → Mủ tạp */
   const lineParam = searchParams.get("dc");
@@ -977,6 +978,10 @@ export default function ConfirmKienProductionPage() {
           setLookupError(tt("dryerWrongLine", { lo: `${maLo} · ${result.loaiCsr}`, khac: name(scanLine !== LATEX_LINE), nay: name(scanLine === LATEX_LINE) }));
           return;
         }
+        if (isNgoaiLe(result.loaiCsr) && !dryerScanRef.current?.box) {
+          setLookupError(tt("nlAtOven"));
+          return;
+        }
         // Quét tem ở Hub ra dây chuyền nào thì Hub theo dây chuyền đó
         if (!scanLine && result.loaiCsr) pickLine(ovenLine(result.dayChuyen || dayChuyenForCsr(result.loaiCsr, grade)));
         setLookup(result);
@@ -998,7 +1003,9 @@ export default function ConfirmKienProductionPage() {
           setCaPicked(false);
           if (forDryer) setCa(forDryer.ca);
           // Kiện cuối ca quét bù: chưa có thì lấy theo kiện trước, trực ca chỉ nhập số bành
-          const like = forDryer?.like;
+          const like = forDryer?.box && !isNgoaiLe(result.loaiCsr) ? undefined : forDryer?.like;
+          // Lô ngoại lệ không gắn ngăn: lấy ngăn của kiện chính trong thùng
+          if (!result.nganId && like?.nganId) setManualNganId(like.nganId);
           setBoc(result.existingLotBoc || result.boc || like?.boc || "");
           setTham(normalizeTham(result.tham) || defaultTham(packaging, result.dayChuyen, result.loaiCsr));
           setPallet(result.pallet?.length ? result.pallet : like?.pallet.split(", ").filter(Boolean) ?? []);

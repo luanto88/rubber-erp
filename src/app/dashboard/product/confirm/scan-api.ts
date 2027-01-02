@@ -15,7 +15,7 @@ export type ScanFns = Pick<Actions,
   | "saveDraftKien" | "updateDraftKien" | "deleteDraft" | "editShiftHistoryEntry" | "deleteShiftHistoryEntry"> &
   Pick<DryerActions,
   | "syncDryer" | "runDryerOp" | "startDryer" | "cancelDryer" | "loadDryerKien" | "saveDryerKien" | "deleteLooseDraft"
-  | "sendLooseDraft" | "loadDryerBrief">;
+  | "sendLooseDraft" | "loadDryerBrief" | "loadNlKiens" | "addNlBanh">;
 
 async function call(fn: string, args: unknown[]): Promise<unknown> {
   const token = (await getFreshAuthSession())?.access_token ?? "";

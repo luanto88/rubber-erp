@@ -2,6 +2,7 @@
 // Từ GĐ2 (2026-11-08) đọc cấu hình nhà máy `product_grade_types` qua tham số `cfg` (product-grade.ts);
 // không truyền `cfg` ⇒ đúng quy tắc hard-code cũ. Hàm SQL product_grade_lo_tron() phải khớp logic này.
 
+import { nlLineOf } from "@/lib/ngoai-le"
 import { DEFAULT_PACKAGING, resolveBocOptions, type PackagingConfig } from "@/lib/product-packaging"
 import {
   banhToKg,
@@ -49,6 +50,14 @@ export function dayChuyenForCsr(loaiCsr: string, cfg?: GradeConfig | null): stri
   if (fromCfg) return fromCfg
   const suffix = String(loaiCsr || "").replace(/\s+/g, "").toUpperCase().replace(/^(CSR|SVR)/, "")
   return MU_NUOC_CSR_SUFFIX.includes(suffix) ? "Mủ nước" : "Mủ tạp"
+}
+
+/** Dây chuyền của 1 lô: theo lô → đuôi NLT / NLN của lô ngoại lệ → chủng loại */
+export function dayChuyenOfLot(
+  lot: { day_chuyen?: string | null; ma_lo?: string | null; suffix?: string | null; loai_csr?: string | null } | null | undefined,
+  cfg?: GradeConfig | null,
+): string {
+  return (lot?.day_chuyen || "").trim() || nlLineOf(lot?.ma_lo) || nlLineOf(lot?.suffix) || dayChuyenForCsr(lot?.loai_csr || "", cfg)
 }
 
 /** Đệm số lô 1 chữ số thành 2 chữ số (1..9 → "01".."09"; 10+ giữ nguyên). */

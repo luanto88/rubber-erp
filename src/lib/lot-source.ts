@@ -2,6 +2,8 @@
 // Quy tắc giữ nguyên như F12 (daily-report-actions.ts): suffixes.nguon NT/CS = Công ty, M/TM = Thu mua, GC* = Gia công,
 // TL = Thanh lý; thiếu nguon thì thử chính mã hậu tố, rồi tên hậu tố.
 
+import { nlBaseSuffix, nlLineOf } from "@/lib/ngoai-le";
+
 export type LotSuffixRow = { code: string | null; nguon: string | null; name: string | null };
 
 /** Ký hiệu kỹ thuật (ghi chú lô) chuẩn của lô thu mua — khớp danh mục `required_notes` và quy ước Sản lượng/Kho NL. */
@@ -22,17 +24,17 @@ export function makeNguonResolver(suffixes: LotSuffixRow[]) {
   const byCode = new Map<string, LotSuffixRow>();
   for (const s of suffixes) if (s.code) byCode.set(s.code.trim().toLowerCase(), s);
   return (suffix: string | null | undefined): string => {
-    const code = (suffix || "").trim().toLowerCase();
+    const code = nlBaseSuffix(suffix).toLowerCase();
     if (!code) return "Công ty";
     const s = byCode.get(code);
     return nguonLabelFromCode(s?.nguon || "") || nguonLabelFromCode(code) || s?.name?.trim() || code;
   };
 }
 
-/** Hậu tố của mã lô "54m/26" → "m"; "12/26" → "". Không khớp mẫu → "". */
+/** Hậu tố nguồn của mã lô "54m/26", "01mNLT/27" → "m"; "12/26" → "". Không khớp mẫu → "". */
 export function suffixOfMaLo(maLo: string | null | undefined): string {
   const m = String(maLo || "").trim().match(/^\d+([^/\d][^/]*)?\/\d+$/);
-  return (m?.[1] || "").trim().toLowerCase();
+  return nlBaseSuffix(m?.[1]).toLowerCase();
 }
 
 export function isThuMuaSuffix(suffix: string | null | undefined, suffixes: LotSuffixRow[]): boolean {
@@ -56,6 +58,8 @@ export function resolveAutoOriginCode(input: {
   maLo?: string | null;
   suffixes?: LotSuffixRow[];
 }): string {
+  // Lô ngoại lệ gom bành của nhiều ngăn / hồ ⇒ nguồn chỉ theo hậu tố
+  if (nlLineOf(input.maLo)) input = { maLo: input.maLo, suffixes: input.suffixes };
   const fromTank = String(input.tankNguonGoc || "").trim();
   if (fromTank) {
     const u = fromTank.toUpperCase();

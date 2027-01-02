@@ -11,7 +11,7 @@ import { loadAdjustmentDocumentIds } from "@/lib/inventory-adjustment"
 import { legacyExportsNotInReal, loadLegacyMovements } from "@/lib/inventory-legacy"
 import { loadDispatchEntriesWithResolvedRows, toISODate } from "@/lib/dispatch-entry-rows"
 import { makeNguonResolver, type LotSuffixRow } from "@/lib/lot-source"
-import { banhToKg, dayChuyenForCsr } from "@/lib/product-lot-config"
+import { banhToKg, dayChuyenOfLot } from "@/lib/product-lot-config"
 import { loadGradeConfigWith } from "@/lib/product-grade"
 import {
   computeReconciliation,
@@ -1301,7 +1301,7 @@ async function loadNormsReconcileServer(
     const csr = (lot?.loai_csr || "").trim()
     const kg = Number(r.so_kg) || 0
     if (!csr || kg <= 0) continue
-    tp.push({ ngay: r.ngay_nhap.slice(0, 10), dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon: nguonOf(lot?.suffix), kg })
+    tp.push({ ngay: r.ngay_nhap.slice(0, 10), dayChuyen: dayChuyenOfLot(lot, grade), csr, nguon: nguonOf(lot?.suffix), kg })
   }
 
   if (candLots.length) {
@@ -1316,7 +1316,7 @@ async function loadNormsReconcileServer(
       const csr = (l.loai_csr || "").trim()
       const d = (l.ngay_ht || l.ngay_sx || "").slice(0, 10)
       if (!csr || !d) continue
-      tp.push({ ngay: d, dayChuyen: dayChuyenForCsr(csr, grade), csr, nguon: nguonOf(l.suffix), kg: Number(l.tong_kg) || 0 })
+      tp.push({ ngay: d, dayChuyen: dayChuyenOfLot(l, grade), csr, nguon: nguonOf(l.suffix), kg: Number(l.tong_kg) || 0 })
     }
   }
 
@@ -1434,7 +1434,7 @@ async function loadNormsReconcileServer(
       if (!l || !csr) continue
       thayBoc.push({
         ngay: x.ngay,
-        dayChuyen: dayChuyenForCsr(csr, grade),
+        dayChuyen: dayChuyenOfLot(l, grade),
         csr,
         nguon: nguonOf(l.suffix),
         kg: banhToKg(x.bales, Number(l.loai_banh) || 0),
