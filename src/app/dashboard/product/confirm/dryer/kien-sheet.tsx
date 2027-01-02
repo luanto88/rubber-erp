@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Boxes, Hash, Layers, Lock, Package, Pencil, Save, User, Warehouse } from "lucide-react";
+import { Boxes, Hash, Layers, Lock, Package, Pencil, Save, User, Warehouse, Wrench } from "lucide-react";
+import type { DryerLine } from "@/lib/dryer/config";
 import { palletNeedsNap, napOptions } from "@/lib/pallet-nap";
 import { getBocsForLoaiCSR } from "@/lib/product-lot-config";
 import { mergeWithLegacy, normalizeTham, resolvePalletOptions, resolveThamOptions } from "@/lib/product-packaging";
@@ -14,15 +15,15 @@ import { usePackaging } from "@/app/dashboard/product/confirm/use-packaging";
 import { usePalletComponents } from "@/app/dashboard/product/confirm/use-pallet-components";
 import s from "./dryer.module.css";
 
-const LINE = "Mủ tạp";
-
 type Props = {
-  factoryId: string; id: string; lang: Lang; t: DryerText; online: boolean;
+  factoryId: string; line: DryerLine; id: string; lang: Lang; t: DryerText; online: boolean;
   load: Dryer["loadKien"]; save: Dryer["saveKien"]; onClose: () => void; onSaved: () => void;
+  /** Lô đã KT thiết bị trong ca này: mở lại để sửa */
+  onGate?: () => void;
 };
 
 /** Xem / sửa bành, bọc, pallet… của 1 kiện ngay trên màn lò. */
-export function KienSheet({ factoryId, id, lang, t, online, load, save, onClose, onSaved }: Props) {
+export function KienSheet({ factoryId, line, id, lang, t, online, load, save, onClose, onSaved, onGate }: Props) {
   const [old, setOld] = useState<DryerKienDetail | null>(null);
   const [k, setK] = useState<DryerKienDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +82,7 @@ export function KienSheet({ factoryId, id, lang, t, online, load, save, onClose,
       <Label icon={Layers}>{t("boc")}</Label>
       <select className={s.field} value={k.boc} disabled={ro} onChange={(e) => set({ boc: e.target.value })}>
         {!k.boc && <option value="">—</option>}
-        {mergeWithLegacy(getBocsForLoaiCSR(LINE, k.csr, pack), k.boc).map((x) => <option key={x} value={x}>{x}</option>)}
+        {mergeWithLegacy(getBocsForLoaiCSR(line, k.csr, pack), k.boc).map((x) => <option key={x} value={x}>{x}</option>)}
       </select>
       <Label icon={Boxes}>{t("pallet")}</Label>
       <div className={s.pchips}>
@@ -104,12 +105,13 @@ export function KienSheet({ factoryId, id, lang, t, online, load, save, onClose,
         <div><Label icon={Layers}>{t("tham")}</Label>
           <select className={s.field} value={k.tham} disabled={ro} onChange={(e) => set({ tham: e.target.value })}>
             {!k.tham && <option value="">—</option>}
-            {mergeWithLegacy(resolveThamOptions(pack, LINE, k.csr), k.tham).map((x) => <option key={x} value={x}>{x}</option>)}
+            {mergeWithLegacy(resolveThamOptions(pack, line, k.csr), k.tham).map((x) => <option key={x} value={x}>{x}</option>)}
           </select></div>
       </div>
       <div className={s.hint}>{t("bocHint")}</div>
       <Label icon={Pencil}>{t("note")}</Label>
       <input className={s.field} value={k.ghiChuQuet} maxLength={240} disabled={ro} onChange={(e) => set({ ghiChuQuet: e.target.value })} />
+      {onGate && <button type="button" className={s.link} onClick={onGate}><Wrench size={14} style={{ display: "inline", marginRight: 6 }} />{t("gateEdit")}</button>}
       <div className={s.meta}><span><Warehouse size={13} /> {k.nganTen}</span><span><User size={13} /> {k.by}</span></div>
     </Sheet>
   );

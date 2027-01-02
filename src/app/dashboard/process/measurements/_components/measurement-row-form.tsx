@@ -58,14 +58,13 @@ export function MeasurementRowForm({
   onChange, onRemove, onPickImage, onOcrImagesAuto, onZoomImage,
 }: Props) {
   const tem = row.tem ?? null
-  // Mủ tạp chờ kiện vào lò: chưa có số thùng là đúng, không bắt nhập
+  // Chờ kiện vào lò: chưa có số thùng là đúng, không bắt nhập
   const missing = !tem ? [] : [
     !row.ca_sx && "ca",
     isMatTap && !row.ngan_id && "ngăn",
-    !isMatTap && !row.thung && "thùng",
     !row.chi_tieu.length && "chỉ tiêu",
   ].filter((x): x is string => !!x)
-  const [editing, setEditing] = useState(() => missing.length > 0 || (isMatTap && tem?.nguon === "tay"))
+  const [editing, setEditing] = useState(() => missing.length > 0 || tem?.nguon === "tay")
   const [menu, setMenu] = useState(false)
 
   const spots = tem ? samplesOfKien(tem.kien, tem.perKien) : []
@@ -78,7 +77,7 @@ export function MeasurementRowForm({
   const toggleCT = (ct: string) =>
     onChange({ chi_tieu: row.chi_tieu.includes(ct) ? row.chi_tieu.filter((c) => c !== ct) : [...row.chi_tieu, ct] })
 
-  const boxNote = !tem || !isMatTap ? null
+  const boxNote = !tem ? null
     : tem.nguon === "that" ? (box && !box.ra ? "Thật, chưa ra lò" : "Thật")
     : tem.nguon === "tay" ? `Sửa tay${tem.thungThat && tem.thungThat !== row.thung ? `, theo lò là ${tem.thungThat}` : ""}`
     : row.thung ? "Dự kiến" : "Chờ kiện vào lò"

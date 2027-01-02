@@ -147,7 +147,7 @@ export const MODULE_KM_TRANSLATIONS: Record<string, ModuleKmCopy> = {
     label: "ផលិតផលសម្រេច",
     group: "ផលិតកម្ម & វេចខ្ចប់",
     description: "បញ្ចូលឡូត៍ ស្កេនបញ្ជាក់ និងរបាយការណ៍ F09/F11/F12",
-    quickActions: { "Quét xác nhận": "ស្កេនបញ្ជាក់", "In nhãn lô": "បោះពុម្ពស្លាកឡូត៍" },
+    quickActions: { "Quét xác nhận": "ស្កេនបញ្ជាក់", "In nhãn lô": "បោះពុម្ពស្លាកឡូត៍", "Lò Mủ tạp": "ឡជ័រកក", "Lò Mủ nước": "ឡជ័រទឹក" },
   },
   "/dashboard/warehouse": {
     label: "ឃ្លាំងផលិតផល",

@@ -10,7 +10,7 @@ import { mintSignedUrlForPath } from "@/lib/secure-file-url"
 import { assertProductAccess } from "@/app/dashboard/product/confirm/report-access"
 import { computeApprovalKey, loadApprovalSourceState } from "@/lib/approval-snapshots/source"
 import { registerGeneratedRecord } from "@/lib/iso/generated-records"
-import { DRYER_SHEET_LINE, parseDryerSheetId } from "@/lib/dryer/sheet-doc"
+import { DRYER_SHEETS, dryerFormOfKind, parseDryerSheetId } from "@/lib/dryer/sheet-doc"
 import {
   APPROVAL_SNAPSHOT_BUCKET as BUCKET,
   APPROVAL_SNAPSHOT_TABLE as TABLE,
@@ -32,7 +32,7 @@ function assertSource(loai: ApprovalSnapshotKind, nguonId: string) {
   const ok =
     loai === "output_day" || loai === "latex_f04"
       ? /^\d{4}-\d{2}-\d{2}$/.test(nguonId)
-      : loai === "dryer_f05" || loai === "dryer_f13"
+      : dryerFormOfKind(loai)
         ? parseDryerSheetId(nguonId)?.oldCa === null
         : UUID_RE.test(nguonId)
   if (!ok) throw new Error("Mã phiếu không hợp lệ.")
@@ -185,14 +185,15 @@ export async function finalizeApprovalSnapshot(
     })
     .select("id, file_name, created_at, created_by, sha256, verify_token, approval_key")
     .single()
-  if (error?.code === "23514") throw new Error("chưa bật lưu bản cứng cho loại phiếu này (cần chạy migration 20261282)")
+  if (error?.code === "23514") throw new Error("chưa bật lưu bản cứng cho loại phiếu này (cần chạy migration 20261292)")
   if (error || !row) throw new Error(error?.message || "Không ghi được bản cứng.")
-  // Phiếu F04 / F05 / F13: tự đẩy sang "Phiếu hệ thống" trong Thực hiện hồ sơ ISO (bản mới thay bản cũ cùng ngày).
+  // Phiếu F04 và các phiếu lò sấy: tự đẩy sang "Phiếu hệ thống" trong Thực hiện hồ sơ ISO (bản mới thay bản cũ cùng ngày).
+  const form = dryerFormOfKind(loai)
   const iso =
     loai === "latex_f04"
       ? ({ modun: "storage", loai: "F04", dayChuyen: "Mủ nước" } as const)
-      : loai === "dryer_f05" || loai === "dryer_f13"
-        ? ({ modun: "product", loai: loai === "dryer_f05" ? "F05" : "F13", dayChuyen: DRYER_SHEET_LINE } as const)
+      : form
+        ? ({ modun: "product", loai: DRYER_SHEETS[form].loai, dayChuyen: DRYER_SHEETS[form].line } as const)
         : null
   if (iso && src.ngay) {
     const lastEv = src.events[src.events.length - 1]

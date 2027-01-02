@@ -27,11 +27,9 @@ import {
   Package,
   Pencil,
   Plus,
-  Power,
   Save,
   ScanLine,
   Scissors,
-  Send,
   Sun,
   Tag,
   Trash2,
@@ -55,6 +53,7 @@ import { getBocsForLoaiCSR, getLoaiBanhConfig, getLoaiBanhOptions, getLoaiCSRByD
 import { mergeWithLegacy, resolvePalletOptions } from "@/lib/product-packaging";
 import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
 import type { DryerTask } from "@/app/dashboard/product/confirm/dryer/dryer-view";
+import { DRYER_LINE, LATEX_LINE, type DryerLine } from "@/lib/dryer/config";
 import { ovenBrief, type OvenBrief, type OvenItem } from "@/lib/dryer/live";
 import { usePackaging } from "@/app/dashboard/product/confirm/use-packaging";
 import { useGradeConfig } from "@/app/dashboard/product/confirm/use-grade";
@@ -78,13 +77,13 @@ import {
 import { PACK_STALE_MS, useOfflineQueue } from "@/app/dashboard/product/confirm/use-offline-queue";
 import { NetworkStatusBar } from "@/app/dashboard/product/confirm/network-status-bar";
 import { OfflineQueueCard } from "@/app/dashboard/product/confirm/offline-queue-card";
+import { LineTabs } from "@/app/dashboard/_components/doc-ui/line-tabs";
 import { LatexTankStrip } from "@/app/dashboard/product/confirm/latex-tank-strip";
 import { buildProductLabelLookupPath, KIEN_LETTERS, parseScannedQr, type KienLetter } from "@/lib/product-label";
 import {
   deleteDraft,
   deleteShiftHistoryEntry,
   saveDraftKien,
-  submitConfirmDraftBatch,
   updateDraftKien,
   type ActiveNganOption,
   type ConfirmDraftRow,
@@ -114,7 +113,6 @@ import {
 import { DailyReportInputForm } from "@/app/dashboard/product/confirm/daily-report-input-form";
 import type { DailyReportInputs } from "@/app/dashboard/product/confirm/daily-report-pdf";
 import { loadStoredLang, storeLang, t, tUnit, palletLabel, LANG_OPTIONS, type Lang } from "@/app/dashboard/product/confirm/i18n";
-import { KpiLinkPrompt } from "@/app/dashboard/_components/kpi-link-prompt";
 import { banhToKg, dayChuyenForCsr, effectiveBaleKg } from "@/lib/product-lot-config";
 
 const LAST_CA_STORAGE_KEY = "product_confirm_last_ca";
@@ -139,6 +137,21 @@ function loadStoredCa(): string | null {
     return stored && (CA_STORAGE_VALUES as readonly string[]).includes(stored) ? stored : null;
   } catch {
     return null;
+  }
+}
+const LAST_LINE_STORAGE_KEY = "product_confirm_last_line";
+function loadStoredLine(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_LINE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+function storeLine(line: string) {
+  try {
+    window.localStorage.setItem(LAST_LINE_STORAGE_KEY, line);
+  } catch {
+    /* bỏ qua — chỉ là gợi ý dây chuyền */
   }
 }
 function storeCa(ca: string) {
@@ -168,6 +181,12 @@ const highlightFieldClass =
   "w-full rounded-xl border-2 border-emerald-300 bg-emerald-50/50 px-3.5 py-3 text-[15.4px] font-semibold text-slate-800 outline-none transition-colors focus:border-emerald-500 focus:bg-white";
 const highlightFieldClassAmber =
   "w-full rounded-xl border-2 border-amber-400 bg-amber-50 px-3.5 py-3 text-[15.4px] font-semibold text-slate-800 outline-none transition-colors focus:border-amber-500 focus:bg-white";
+
+type Briefs = Record<DryerLine, OvenBrief | null>;
+const OVENS: DryerLine[] = [DRYER_LINE, LATEX_LINE];
+const NO_BRIEFS: Briefs = { [DRYER_LINE]: null, [LATEX_LINE]: null };
+const otherLine = (line: DryerLine): DryerLine => (line === LATEX_LINE ? DRYER_LINE : LATEX_LINE);
+const ovenLine = (dc: string | null | undefined): DryerLine => (dc === LATEX_LINE ? LATEX_LINE : DRYER_LINE);
 
 type ViewMode = "hub" | "scanning" | "form" | "dryer";
 
@@ -276,7 +295,6 @@ export default function ConfirmKienProductionPage() {
   const [editingQueueItem, setEditingQueueItem] = useState<ConfirmQueueItem | null>(null);
 
   // "Gắn bản ghi tại chỗ" — gợi ý gắn lô vừa gửi vào công việc KPI đang mở hôm nay
-  const [kpiPrompt, setKpiPrompt] = useState<null | { recordId: string; recordLabel: string }>(null);
 
   const [chucVu, setChucVu] = useState<string | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -308,24 +326,37 @@ export default function ConfirmKienProductionPage() {
   const getDefaultCa = useCallback((): string => assignedCa || loadStoredCa() || "A", [assignedCa]);
 
   const [view, setView] = useState<ViewMode>("hub");
-  // Lò sấy (Mủ tạp): màn lò mở rồi thì giữ nguyên phía sau màn quét / form Lưu tạm; `dryerScanRef` = đang quét cho lò
+  // Lò sấy (mỗi dây chuyền 1 lò, 1 màn riêng): màn lò mở rồi thì giữ nguyên phía sau màn quét / form Lưu tạm; `dryerScanRef` = đang quét cho lò
   // (`box` = bành lô khác vào thùng đó) ⇒ lưu xong quay lại lò.
   const [dryerOpen, setDryerOpen] = useState(false);
   const [dryerTask, setDryerTask] = useState<DryerTask | null>(null);
-  const [dryerBrief, setDryerBrief] = useState<OvenBrief | null>(null);
+  const [dryerLine, setDryerLine] = useState<DryerLine>(DRYER_LINE);
+  const [briefs, setBriefs] = useState<Briefs>(NO_BRIEFS);
   /** Kiện đang được đưa vào lò; lỗi lần đưa gần nhất; tăng `ovenRetry` = thử lại */
   const [ovenJoining, setOvenJoining] = useState<string[]>([]);
   const [ovenError, setOvenError] = useState<string | null>(null);
   const [ovenRetry, setOvenRetry] = useState(0);
   /** Lượt đọc lò mới nhất: số liệu của lượt cũ về muộn thì bỏ */
   const briefSeq = useRef(0);
-  const [latexOnly, setLatexOnly] = useState(false);
   const [staffLine, setStaffLine] = useState<string | null>(null);
-  const dryerScanRef = useRef<{ ca: string; box?: number } | null>(null);
-  /** Ca đang chạy ở lò — mốc mặc định của Hub, trừ người chuyên Mủ nước */
-  const ovenShift = latexOnly ? null : dryerBrief;
-  const openDryer = (task: DryerTask | null = null) => {
-    setDryerTask(task);
+  const dryerScanRef = useRef<{ line: DryerLine; ca: string; box?: number; like?: { boc: string; pallet: string; chiThi?: string } } | null>(null);
+  /** Hub chỉ hiện 1 dây chuyền: theo tab ở Thành phẩm (`?dc=`), không cho đổi. Vào thẳng không có `?dc=` (trang chủ, quét tem) mới hiện 2 lựa chọn,
+   * chọn sẵn: dây chuyền trong hồ sơ Nhân sự → lần chọn trước trên máy → Mủ tạp */
+  const lineParam = searchParams.get("dc");
+  const lineFixed = !!lineParam || searchParams.get("view") === "dryer";
+  const [pickedLine, setPickedLine] = useState<DryerLine | null>(() => (lineParam ? ovenLine(lineParam) : null));
+  const [storedLine, setStoredLine] = useState<string | null>(null);
+  useEffect(() => setStoredLine(loadStoredLine()), []);
+  const hubLine: DryerLine = pickedLine ?? ovenLine(staffLine ?? storedLine);
+  const pickLine = useCallback((line: DryerLine) => {
+    setPickedLine(line);
+    storeLine(line);
+  }, []);
+  const ovenShift = briefs[hubLine];
+  const openDryer = (line: DryerLine) => {
+    pickLine(line);
+    setDryerLine(line);
+    setDryerTask(null);
     setDryerOpen(true);
     setView("dryer");
   };
@@ -338,7 +369,7 @@ export default function ConfirmKienProductionPage() {
   // xác nhận rõ ràng) -> "preview" (PDF đã dựng xong, chờ người dùng Chia sẻ/Tải/Hoàn tất).
   // Kết thúc ca CHỈ xuất Phiếu báo thành phẩm (F09) — Báo cáo ngày F11+F12 là việc của văn phòng,
   // làm ở nút riêng trong Hub / module Thành phẩm (tách 2026-09-27).
-  const [endShiftPhase, setEndShiftPhase] = useState<"confirm" | "pendingDrafts" | "warning" | "preview">(
+  const [endShiftPhase, setEndShiftPhase] = useState<"confirm" | "warning" | "preview">(
     "confirm",
   );
   const [endShiftIncomplete, setEndShiftIncomplete] = useState<LotCompletenessWarning[]>([]);
@@ -488,14 +519,8 @@ export default function ConfirmKienProductionPage() {
 
   // Khối "Đang chờ gửi" trong Hub — danh sách nháp CHƯA gửi của user hiện tại + "Gửi tất cả".
   const [pendingDrafts, setPendingDrafts] = useState<ConfirmDraftRow[]>([]);
-  // Mủ nước gửi / chốt ca ở Hub; Mủ tạp do lò sấy gửi
-  const latexDrafts = useMemo(() => pendingDrafts.filter((d) => draftLineOf(d) !== "Mủ tạp"), [pendingDrafts]);
-  const ovenDrafts = useMemo(() => pendingDrafts.filter((d) => draftLineOf(d) === "Mủ tạp"), [pendingDrafts]);
-  const [pendingDraftsLoading, setPendingDraftsLoading] = useState(false);
   const [pendingDraftsError, setPendingDraftsError] = useState<string | null>(null);
   const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null);
-  const [submittingBatch, setSubmittingBatch] = useState(false);
-  const [submitBatchError, setSubmitBatchError] = useState<string | null>(null);
   // Sửa 1 nháp CHƯA gửi (mục 4b rule 06-module-production.md) — chỉ áp dụng cho nhóm hiển thị
   // đúng 1 draft gốc (groupPendingDrafts có thể gộp nhiều kiện vào 1 dòng hiển thị; sửa nhiều
   // kiện cùng lúc không có ý nghĩa 1 form đơn, nên chỉ cho sửa khi nhóm không bị gộp).
@@ -525,7 +550,10 @@ export default function ConfirmKienProductionPage() {
   // Khoá (ngày|ca) của kết quả đang giữ — chỉ hiện cảnh báo khi khớp lựa chọn hiện tại (đổi ngày ⇒ ẩn ngay).
   const [attCheckedKey, setAttCheckedKey] = useState<string | null>(null);
   const attKey = `${historyNgay}|${historyCa}`;
-  const history = useMemo(() => (historyKey === attKey ? historyRows : []), [historyKey, attKey, historyRows]);
+  const history = useMemo(
+    () => (historyKey === attKey ? historyRows.filter((h) => ovenLine(h.dayChuyen || dayChuyenForCsr(h.loaiCsr, grade)) === hubLine) : []),
+    [historyKey, attKey, historyRows, hubLine, grade],
+  );
   useEffect(() => {
     if (!factoryId || !isOnline || !historyNgay || !historyCa) {
       setAttStatus(null);
@@ -546,18 +574,19 @@ export default function ConfirmKienProductionPage() {
     if ((view !== "hub" && view !== "form") || !factoryId || !isOnline) return;
     const seq = ++briefSeq.current;
     void (async () => {
-      const brief = await scanApi.loadDryerBrief((await getFreshAuthSession())?.access_token ?? null, factoryId).catch(() => null);
+      const token = (await getFreshAuthSession())?.access_token ?? null;
+      const [tap, nuoc] = await Promise.all(OVENS.map((line) => scanApi.loadDryerBrief(token, factoryId, line).catch(() => null)));
       if (seq !== briefSeq.current) return;
-      setDryerBrief(brief?.running ?? null);
-      if (brief) {
-        setLatexOnly(brief.latexOnly);
-        setStaffLine(brief.staffLine);
-      }
+      setBriefs({ [DRYER_LINE]: tap?.running ?? null, [LATEX_LINE]: nuoc?.running ?? null });
+      const me = tap ?? nuoc;
+      if (me) setStaffLine(me.staffLine);
     })();
     const seqRef = briefSeq;
     return () => { if (seq === seqRef.current) seqRef.current++; };
   }, [view, factoryId, isOnline, attTick]);
-  const attendanceMissingNow = isOnline && attCheckedKey === attKey && !!attStatus?.applies && !attStatus.taken;
+  // Mỗi dây chuyền 1 phiếu điểm danh; máy chủ cũng kiểm theo dây chuyền của kiện lúc Lưu tạm
+  const attendanceMissingNow = isOnline && attCheckedKey === attKey && !!attStatus?.applies && !attStatus.dayChuyens.includes(hubLine);
+  const hubOff = !!attStatus?.offDayChuyens?.includes(hubLine);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   // Mục 2: sửa 1 dòng lịch sử đã gửi (thay vì phải xóa rồi quét lại)
@@ -570,8 +599,6 @@ export default function ConfirmKienProductionPage() {
   const [reportGenerating, setReportGenerating] = useState<"shift" | "daily" | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
   const [reportPreview, setReportPreview] = useState<ShiftReportBundle | null>(null);
-  /** F09 tách dây chuyền: ngày có cả 2 ⇒ danh sách để chọn. */
-  const [reportLineChoice, setReportLineChoice] = useState<string[] | null>(null);
   const [dailyPreview, setDailyPreview] = useState<DailyReportBundle | null>(null);
   const [reportDraft, setReportDraft] = useState<DailyReportDraft | null>(null);
 
@@ -656,7 +683,7 @@ export default function ConfirmKienProductionPage() {
         setKien(kienValue);
         setView("form");
       } else if (searchParams.get("view") === "dryer") {
-        openDryer(); // nút Điều khiển ở màn xem lò
+        openDryer(ovenLine(searchParams.get("dc"))); // nút Điều khiển ở màn xem lò
       } else {
         setView("hub");
       }
@@ -682,8 +709,8 @@ export default function ConfirmKienProductionPage() {
   // Ca trên form: biết ca muộn hơn lúc mở form (quét thẳng từ tem) thì điền lại, trừ khi đã tự chọn.
   useEffect(() => {
     if (caPicked || !lookup || dryerScanRef.current) return;
-    setCa(lookup.dayChuyen === "Mủ nước" ? getDefaultCa() : dryerBrief?.ca ?? getDefaultCa());
-  }, [caPicked, lookup, dryerBrief, getDefaultCa]);
+    setCa(briefs[ovenLine(lookup.dayChuyen || dayChuyenForCsr(lookup.loaiCsr || ""))]?.ca ?? getDefaultCa());
+  }, [caPicked, lookup, briefs, getDefaultCa]);
   useEffect(() => {
     setRecentNotes(loadRecentNotes(currentUser?.id || ""));
   }, [currentUser?.id]);
@@ -784,15 +811,12 @@ export default function ConfirmKienProductionPage() {
       return;
     }
     const seq = ++draftsSeqRef.current;
-    setPendingDraftsLoading(true);
     setPendingDraftsError(null);
     try {
       const rows = await scanApi.loadDrafts((await getFreshAuthSession())?.access_token ?? null, factoryId);
       if (seq === draftsSeqRef.current) setPendingDrafts(rows);
     } catch (err) {
       if (seq === draftsSeqRef.current) setPendingDraftsError(err instanceof Error ? err.message : "Lỗi không xác định");
-    } finally {
-      if (seq === draftsSeqRef.current) setPendingDraftsLoading(false);
     }
   }, [factoryId, currentUser, isOnline, tt]);
 
@@ -946,11 +970,15 @@ export default function ConfirmKienProductionPage() {
           fromPack = true;
         }
         if (!alive) return;
-        // Quét cho lò sấy Mủ tạp mà ra tem Mủ nước ⇒ báo ngay, không cho lưu
-        if (dryerScanRef.current && result.loaiCsr && (result.dayChuyen || dayChuyenForCsr(result.loaiCsr, grade)) !== "Mủ tạp") {
-          setLookupError(tt("dryerWrongLine", { lo: `${maLo} · ${result.loaiCsr}` }));
+        // Quét cho lò này mà ra tem của dây chuyền kia ⇒ báo ngay, không cho lưu
+        const scanLine = dryerScanRef.current?.line;
+        if (scanLine && result.loaiCsr && ovenLine(result.dayChuyen || dayChuyenForCsr(result.loaiCsr, grade)) !== scanLine) {
+          const name = (nuoc: boolean) => tt(nuoc ? "lineMuNuoc" : "lineMuTap");
+          setLookupError(tt("dryerWrongLine", { lo: `${maLo} · ${result.loaiCsr}`, khac: name(scanLine !== LATEX_LINE), nay: name(scanLine === LATEX_LINE) }));
           return;
         }
+        // Quét tem ở Hub ra dây chuyền nào thì Hub theo dây chuyền đó
+        if (!scanLine && result.loaiCsr) pickLine(ovenLine(result.dayChuyen || dayChuyenForCsr(result.loaiCsr, grade)));
         setLookup(result);
         setLookupFromPack(fromPack);
         if (
@@ -969,10 +997,12 @@ export default function ConfirmKienProductionPage() {
           setNgaySx(getDefaultNgaySx(new Date()));
           setCaPicked(false);
           if (forDryer) setCa(forDryer.ca);
-          setBoc(result.existingLotBoc || result.boc || "");
-          setPallet(result.pallet || []);
+          // Kiện cuối ca quét bù: chưa có thì lấy theo kiện trước, trực ca chỉ nhập số bành
+          const like = forDryer?.like;
+          setBoc(result.existingLotBoc || result.boc || like?.boc || "");
+          setPallet(result.pallet?.length ? result.pallet : like?.pallet.split(", ").filter(Boolean) ?? []);
           setNap("");
-          setChiThi(result.chiThi || "");
+          setChiThi(result.chiThi || like?.chiThi || "");
           // Mã nguồn gốc tự động điền theo hồ/ngăn hoặc hậu tố (chỉ đọc trên màn quét).
           const resolvedOrigin =
             result.autoOriginCode !== undefined
@@ -1225,7 +1255,7 @@ export default function ConfirmKienProductionPage() {
 
       const finishSaved = (message: string) => {
         const forDryer = dryerScanRef.current;
-        const savedId = draftKeyRef.current;
+        const savedId = entriesToSave[0]?.id;
         if (forDryer) {
           const key = crypto.randomUUID();
           setDryerTask(forDryer.box && savedId ? { key, t: "manual", id: savedId, box: forDryer.box } : { key, t: "sync" });
@@ -1457,76 +1487,54 @@ export default function ConfirmKienProductionPage() {
     }
   };
 
-  // "Gửi tất cả" — validate + ghi atomic toàn bộ nháp qua submitConfirmDraftBatch. All-or-nothing:
-  // 1 nháp lỗi thì hiện đúng 1 message lỗi, giữ nguyên toàn bộ danh sách nháp để sửa/xóa rồi thử lại.
-  const handleSubmitAllDrafts = async () => {
-    if (!factoryId || !currentUser || latexDrafts.length === 0) return;
-    if (!navigator.onLine || offline.queue.length > 0) return;
-    setSubmittingBatch(true);
-    setSubmitBatchError(null);
-    try {
-      const result = await submitConfirmDraftBatch(
-        (await getFreshAuthSession())?.access_token ?? null,
-        factoryId,
-        latexDrafts.map((d) => d.id),
-      );
-      if (!result.success) {
-        setSubmitBatchError(result.error);
-        return;
-      }
-      const moved = result.nganChanges.map((c) => `${c.maLo} ${c.kien}${c.fromMa ? ` (từ ${c.fromMa})` : ""}`);
-      setToast({
-        message: moved.length > 0
-          ? `${tt("submitAllSuccess", { count: result.count })} · Đã ghi theo ngăn kế hoạch mới: ${moved.join(", ")}`
-          : tt("submitAllSuccess", { count: result.count }),
-        variant: "success",
-      });
-      if (result.touchedLots.length > 0) {
-        const first = result.touchedLots[0];
-        const extra = result.touchedLots.length > 1 ? ` (+${result.touchedLots.length - 1} lô khác)` : "";
-        setKpiPrompt({ recordId: first.lotId, recordLabel: `Lô thành phẩm ${first.maLo}${extra}` });
-      }
-      await Promise.all([refreshPendingDrafts(), refreshHistory()]);
-    } catch (err) {
-      setSubmitBatchError(err instanceof Error ? err.message : "Lỗi không xác định khi gửi nháp.");
-    } finally {
-      setSubmittingBatch(false);
-    }
+  const hubDrafts = pendingDrafts.filter((d) => ovenLine(draftLineOf(d)) === hubLine);
+  /** Kiện chờ của dây chuyền kia: hiện số trên nút chuyển, để không bị quên */
+  const otherDrafts = pendingDrafts.length - hubDrafts.length;
+  const switchHubLine = (line: DryerLine) => {
+    pickLine(line);
+    setHistoryPicked(false); // ngày, ca chạy theo lò của dây chuyền vừa chọn
+    resetReportState();
   };
-
-  // Ca đang xem có làm Mủ nước không — chỉ khi đó Hub mới cần "Gửi tất cả" và "Kết thúc ca"
-  const latexShift = staffLine !== "Mủ tạp" && (staffLine === "Mủ nước" || (attCheckedKey === attKey && !!attStatus?.dayChuyens?.includes("Mủ nước")));
-  const latexWork = latexShift || latexDrafts.length > 0 || history.some((h) => (h.dayChuyen || dayChuyenForCsr(h.loaiCsr)) === "Mủ nước");
+  const lineName = (line: DryerLine) => tt(line === LATEX_LINE ? "lineMuNuoc" : "lineMuTap");
 
   // Lò đang chạy đúng ca của kiện vừa Lưu tạm ⇒ đưa vào lò ngay, không cần ai đang mở màn Lò sấy. Mỗi kiện thử 1 lần.
   const ovenTriedRef = useRef(new Set<string>());
   useEffect(() => {
-    if (view !== "hub" || !factoryId || !isOnline || !dryerBrief) return;
+    if (view !== "hub" || !factoryId || !isOnline) return;
     const tried = ovenTriedRef.current;
-    const fresh = ovenDrafts.filter((d) => d.ca === dryerBrief.ca && !tried.has(d.id));
+    const lineOf = (d: ConfirmDraftRow) => ovenLine(draftLineOf(d));
+    const fresh = pendingDrafts.filter((d) => briefs[lineOf(d)]?.ca === d.ca && !tried.has(d.id));
     if (!fresh.length) return;
     fresh.forEach((d) => tried.add(d.id));
     const ids = fresh.map((d) => d.id);
     void (async () => {
       setOvenJoining(ids);
+      const joined: OvenItem[] = [];
+      let error: string | null = null;
+      let done = false;
+      for (const line of new Set(fresh.map(lineOf))) {
+        try {
+          const r = await scanApi.syncDryer((await getFreshAuthSession())?.access_token ?? null, factoryId, line);
+          if (!r.ok) throw new Error(r.error);
+          briefSeq.current++; // số liệu vừa đồng bộ mới hơn mọi lượt đọc đang chờ
+          const brief = r.data.session && ovenBrief(r.data.session, r.data.cfg);
+          setBriefs((cur) => ({ ...cur, [line]: brief }));
+          joined.push(...(brief?.kiens.filter((k) => ids.includes(k.id)) ?? []));
+          done = true;
+        } catch (e) {
+          fresh.forEach((d) => lineOf(d) === line && tried.delete(d.id));
+          error = e instanceof Error ? e.message : "Không tới được máy chủ.";
+        }
+      }
+      setOvenError(error);
+      if (joined.length) setToast({ message: joinedText(joined, tt), variant: "success" });
       try {
-        const r = await scanApi.syncDryer((await getFreshAuthSession())?.access_token ?? null, factoryId);
-        if (!r.ok) throw new Error(r.error);
-        briefSeq.current++; // số liệu vừa đồng bộ mới hơn mọi lượt đọc đang chờ
-        const brief = r.data.session && ovenBrief(r.data.session, r.data.cfg);
-        setDryerBrief(brief);
-        setOvenError(null);
-        const joined = brief?.kiens.filter((k) => ids.includes(k.id)) ?? [];
-        if (joined.length) setToast({ message: joinedText(joined, tt), variant: "success" });
-        await refreshPendingDrafts();
-      } catch (e) {
-        ids.forEach((id) => tried.delete(id));
-        setOvenError(e instanceof Error ? e.message : "Không tới được máy chủ.");
+        if (done) await refreshPendingDrafts();
       } finally {
         setOvenJoining((cur) => (cur === ids ? [] : cur));
       }
     })();
-  }, [view, factoryId, isOnline, dryerBrief, ovenDrafts, ovenRetry, refreshPendingDrafts, tt]);
+  }, [view, factoryId, isOnline, briefs, pendingDrafts, ovenRetry, refreshPendingDrafts, tt]);
 
   const userDisplayName = currentUser?.full_name || currentUser?.username || "";
 
@@ -1584,28 +1592,19 @@ export default function ConfirmKienProductionPage() {
     setReportPreview(null);
     setDailyPreview(null);
     setReportDraft(null);
-    setReportLineChoice(null);
   };
 
-  // 2026-12-12: F09 tách Mủ tạp / Mủ nước. Bấm "Phiếu TP" ⇒ ngày chỉ 1 dây chuyền (hoặc có bản cứng gộp cũ) mở luôn;
-  // có cả 2 ⇒ hiện 2 nút chọn (`reportLineChoice`). Truyền `pickedLine` = mở đúng phiếu dây chuyền đó.
-  const handleGenerateReportNow = async (pickedLine?: string) => {
+  // F09 tách Mủ tạp / Mủ nước: "Phiếu TP" mở phiếu của dây chuyền Hub đang hiện (bản cứng gộp cũ thì dùng chung cho cả 2).
+  const handleGenerateReportNow = async () => {
     if (!factoryId) return;
     resetReportState();
     setReportGenerating("shift");
     try {
-      let line = pickedLine || "";
+      const info = await loadShiftReportLines(factoryId, historyNgay);
+      const line = info.legacy ? info.lines[0] : info.lines.find((x) => x === hubLine);
       if (!line) {
-        const info = await loadShiftReportLines(factoryId, historyNgay);
-        if (info.lines.length === 0) {
-          setReportError(tt("endShiftNoData"));
-          return;
-        }
-        if (info.lines.length > 1 && !info.legacy) {
-          setReportLineChoice(info.lines);
-          return;
-        }
-        line = info.lines[0];
+        setReportError(tt("endShiftNoData"));
+        return;
       }
       // GĐ7b: ngày đã khóa đủ ca → bản cứng (report-bundle.ts).
       const bundle = await openShiftReport(factoryId, historyNgay, line);
@@ -1657,10 +1656,8 @@ export default function ConfirmKienProductionPage() {
     }
   };
 
-  // Mục 3 + 7: "Kết thúc ca" giờ có 4 giai đoạn — xem khai báo endShiftPhase ở trên. Bước 1 (bấm
-  // "Xác nhận" lần đầu) kiểm tra còn nháp CHƯA gửi trước, rồi mới tới lô dở dang thiếu kiện, trước
-  // khi cho phép xuất phiếu.
-  const openEndShiftModal = (line = "Mủ nước") => {
+  // Ca chốt ở màn lò; hộp này kiểm lô dở dang thiếu kiện rồi ra phiếu F09.
+  const openEndShiftModal = (line: DryerLine) => {
     setEndShiftPhase("confirm");
     setEndShiftIncomplete([]);
     setEndShiftLine(line);
@@ -1698,9 +1695,7 @@ export default function ConfirmKienProductionPage() {
     }
   };
 
-  // Tiếp tục luồng Kết thúc ca SAU KHI đã xử lý xong phần nháp (gửi hết hoặc người dùng chủ động bỏ
-  // qua) — kiểm tra lô dở dang thiếu kiện như cũ rồi mới xuất phiếu.
-  const continueEndShiftAfterDrafts = async (line: string, ngay = historyNgay, caEnd = historyCa) => {
+  const continueEndShift = async (line: string, ngay = historyNgay, caEnd = historyCa) => {
     if (!factoryId) return;
     setEndShiftGenerating(true);
     setEndShiftError(null);
@@ -1719,7 +1714,7 @@ export default function ConfirmKienProductionPage() {
     }
   };
 
-  // Còn kiện trên máy chưa đồng bộ (hoặc đang mất mạng) ⇒ khoá cứng "Gửi tất cả" và "Kết thúc ca"
+  // Còn kiện trên máy chưa đồng bộ (hoặc đang mất mạng) ⇒ chưa ra phiếu F09
   // (đã chốt 2026-10-31) — phiếu F09 không được thiếu kiện còn nằm trên máy.
   const sendBlockedReason = !isOnline
     ? tt("blockedOffline")
@@ -1737,46 +1732,7 @@ export default function ConfirmKienProductionPage() {
       router.push("/dashboard/product");
       return;
     }
-    // Mục "Kết thúc ca nên cảnh báo còn nháp chưa gửi": dùng lại state pendingDrafts đã được Hub
-    // tự tải (view vẫn là "hub" trong lúc modal này mở) — nếu còn nháp, chặn lại ở giai đoạn riêng
-    // trước khi kiểm tra lô dở dang, để tránh xuất phiếu thiếu dữ liệu do quên gửi.
-    // Mủ tạp: kiện do lò gửi, kiện còn chờ thuộc ca khác nên không hỏi.
-    const line = endShiftLine ?? "Mủ nước";
-    if (line === "Mủ nước" && latexDrafts.length > 0) {
-      setEndShiftPhase("pendingDrafts");
-      return;
-    }
-    await continueEndShiftAfterDrafts(line);
-  };
-
-  // "Gửi nháp ngay" từ giai đoạn cảnh báo còn nháp — gửi xong mới tiếp tục kiểm tra lô dở dang.
-  const handleEndShiftSendDraftsAndContinue = async () => {
-    if (!factoryId || !currentUser) return;
-    setEndShiftGenerating(true);
-    setEndShiftError(null);
-    try {
-      const result = await submitConfirmDraftBatch(
-        (await getFreshAuthSession())?.access_token ?? null,
-        factoryId,
-        latexDrafts.map((d) => d.id),
-      );
-      if (!result.success) {
-        setEndShiftError(result.error);
-        setEndShiftGenerating(false);
-        return;
-      }
-      await Promise.all([refreshPendingDrafts(), refreshHistory()]);
-      await continueEndShiftAfterDrafts("Mủ nước");
-    } catch (err) {
-      setEndShiftError(err instanceof Error ? err.message : tt("endShiftReportError"));
-      setEndShiftGenerating(false);
-    }
-  };
-
-  // "Bỏ qua, vẫn kết thúc ca" từ giai đoạn cảnh báo còn nháp — không gửi nháp, tiếp tục như bình
-  // thường (dữ liệu trong các nháp bị bỏ qua này sẽ KHÔNG có trong phiếu vì chưa từng ghi vào DB).
-  const handleEndShiftIgnoreDraftsAndContinue = async () => {
-    await continueEndShiftAfterDrafts("Mủ nước");
+    await continueEndShift(endShiftLine ?? DRYER_LINE);
   };
 
   const handleFinishEndShift = () => {
@@ -1817,7 +1773,9 @@ export default function ConfirmKienProductionPage() {
 
       {dryerOpen && factoryId && currentUser && (
         <DryerView
+          key={dryerLine}
           factoryId={factoryId}
+          line={dryerLine}
           userId={currentUser.id}
           userName={userDisplayName}
           isAdmin={isAdmin}
@@ -1831,21 +1789,21 @@ export default function ConfirmKienProductionPage() {
             setView("hub");
           }}
           onScan={(target) => {
-            dryerScanRef.current = target;
+            dryerScanRef.current = { ...target, line: dryerLine };
             setScanError(null);
             setView("scanning");
           }}
           onShiftEnded={({ ca: endedCa, ngaySx: endedNgay }) => {
             // Chốt xong ở lò ⇒ về Hub, mở luôn phần phiếu F09 của đúng ca vừa đóng
             setDryerOpen(false);
-            setDryerBrief(null);
+            setBriefs((cur) => ({ ...cur, [dryerLine]: null }));
             setHistoryPicked(true);
             setHistoryNgay(endedNgay);
             setHistoryCa(endedCa);
             setView("hub");
             // Đã xác nhận ở màn lò ⇒ không hỏi lại, kiểm lô dở dang rồi ra phiếu luôn
-            openEndShiftModal("Mủ tạp");
-            if (!sendBlockedReason) void continueEndShiftAfterDrafts("Mủ tạp", endedNgay, endedCa);
+            openEndShiftModal(dryerLine);
+            if (!sendBlockedReason) void continueEndShift(dryerLine, endedNgay, endedCa);
           }}
         />
       )}
@@ -1996,10 +1954,34 @@ export default function ConfirmKienProductionPage() {
                 </div>
               </div>
             )}
+            {view === "hub" && (lineFixed || hasPermission(currentUser, "product.view")) && (
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <span className={`text-lg font-extrabold ${hubLine === LATEX_LINE ? "text-teal-800" : "text-emerald-800"}`}>{lineFixed && tt(hubLine === LATEX_LINE ? "lineMuNuoc" : "lineMuTap")}</span>
+                {hasPermission(currentUser, "product.view") && (
+                  <button
+                    type="button"
+                    disabled={!isOnline}
+                    onClick={() => router.push(`/dashboard/product?dc=${encodeURIComponent(hubLine)}`)}
+                    className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white pl-2.5 pr-4 text-[15px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    <ChevronLeft size={19} className="shrink-0" /> {tt("veThanhPham")}
+                  </button>
+                )}
+              </div>
+            )}
+            {view === "hub" && !lineFixed && (
+              <LineTabs
+                value={hubLine}
+                onChange={(line) => switchHubLine(ovenLine(line))}
+                labels={{ "Mủ tạp": tt("lineMuTap"), "Mủ nước": tt("lineMuNuoc") }}
+                counts={otherDrafts > 0 ? { [otherLine(hubLine)]: otherDrafts } : undefined}
+                className="mb-3"
+              />
+            )}
             {view === "hub" &&
               factoryId &&
               isOnline &&
-              latexShift && (
+              hubLine === LATEX_LINE && (
               <div className="mb-3"><LatexTankStrip factoryId={factoryId} user={currentUser} /></div>
             )}
             {view === "hub" ? (
@@ -2016,19 +1998,13 @@ export default function ConfirmKienProductionPage() {
                 shiftLock={historyKey === attKey ? shiftLock : null}
                 attendanceMissing={
                   attendanceMissingNow
-                    ? tt((attStatus?.offDayChuyens || []).length > 0 ? "caDaBaoNghi" : "chuaDiemDanhCa", {
-                        ca: caLabel(historyCa),
+                    ? tt(hubOff ? "caDaBaoNghi" : "chuaDiemDanhCa", {
+                        ca: `${caLabel(historyCa)} · ${lineName(hubLine)}`,
                         ngay: historyNgay.split("-").reverse().join("/"),
                       })
                     : null
                 }
-                attendanceHref={`/dashboard/attendance/shift?ngay=${historyNgay}&ca=${encodeURIComponent(historyCa)}${
-                  (attStatus?.offDayChuyens || []).length === 1
-                    ? `&dc=${encodeURIComponent((attStatus?.offDayChuyens || [])[0])}`
-                    : (attStatus?.dayChuyens || []).length === 1
-                      ? `&dc=${encodeURIComponent((attStatus?.dayChuyens || [])[0])}`
-                      : ""
-                }&from=product`}
+                attendanceHref={`/dashboard/attendance/shift?ngay=${historyNgay}&ca=${encodeURIComponent(historyCa)}&dc=${encodeURIComponent(hubLine)}&from=product`}
                 deleteConfirmId={deleteConfirmId}
                 deletingId={deletingId}
                 onAskDelete={setDeleteConfirmId}
@@ -2043,51 +2019,39 @@ export default function ConfirmKienProductionPage() {
                 canReportDaily={hasPermission(currentUser, "product.report_daily")}
                 onReportInputsSubmit={(inputs) => void handleReportInputsSubmit(inputs)}
                 onGenerateReport={() => void handleGenerateReportNow()}
-                reportLineChoice={reportLineChoice}
-                onPickReportLine={(dc) => void handleGenerateReportNow(dc)}
                 onGenerateDailyReport={handleGenerateDailyReport}
                 onScan={() => {
                   setScanError(null);
                   setView("scanning");
                 }}
-                onEndShift={latexWork ? () => openEndShiftModal() : null}
-                pendingDrafts={latexDrafts}
-                ovenDrafts={ovenDrafts}
+                ovenDrafts={hubDrafts}
                 ovenJoining={ovenJoining}
-                ovenError={ovenDrafts.length > 0 ? ovenError : null}
+                ovenError={hubDrafts.length > 0 ? ovenError : null}
                 onOvenRetry={() => {
                   setOvenError(null);
                   setOvenRetry((n) => n + 1);
                 }}
-                pendingDraftsLoading={pendingDraftsLoading}
                 pendingDraftsError={pendingDraftsError}
                 deletingDraftId={deletingDraftId}
                 onDeleteDraft={handleDeleteDraft}
                 onEditDraft={openEditDraft}
-                submittingBatch={submittingBatch}
-                submitBatchError={submitBatchError}
-                onSubmitAllDrafts={handleSubmitAllDrafts}
-                factoryId={factoryId}
-                kpiPrompt={kpiPrompt}
-                onKpiPromptDone={() => setKpiPrompt(null)}
-                sendBlockedReason={sendBlockedReason}
                 queueSlot={
                   <>
                   <button
                     type="button"
-                    onClick={() => openDryer()}
-                    className={`mb-3 flex items-center justify-center gap-2 border-orange-300 bg-orange-50 font-extrabold text-orange-900 hover:bg-orange-100 ${
-                      latexOnly ? "ml-auto rounded-full border px-3 py-1.5 text-xs" : "w-full rounded-2xl border-2 py-3.5 text-base"
+                    onClick={() => openDryer(hubLine)}
+                    className={`mb-3 flex min-h-[60px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 px-3 py-2.5 text-[15px] font-bold leading-snug ${
+                      hubLine === LATEX_LINE ? "border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100" : "border-orange-300 bg-orange-50 text-orange-900 hover:bg-orange-100"
                     }`}
                   >
-                    <Flame size={18} /> {tt("dryerButton")}
-                    {dryerBrief && (
+                    <Flame size={18} className="shrink-0" /> {tt(hubLine === LATEX_LINE ? "ovenNuoc" : "ovenTap")}
+                    {ovenShift && (
                       <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-bold text-white">
-                        {tt(dryerBrief.waiting ? "dryerWaitCa" : "dryerRunning", { ca: dryerBrief.ca })}
+                        {tt(ovenShift.waiting ? "dryerWaitCa" : "dryerRunning", { ca: ovenShift.ca })}
                       </span>
                     )}
                   </button>
-                  {!!dryerBrief?.kiens.length && !latexOnly && <OvenKiens items={dryerBrief.kiens} tt={tt} onOpen={() => openDryer()} />}
+                  {!!ovenShift?.kiens.length && <OvenKiens items={ovenShift.kiens} tt={tt} onOpen={() => openDryer(hubLine)} />}
                   {offline.nganNotices.length > 0 && (
                     <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
                       <div className="mb-1 flex items-center justify-between gap-2 font-bold">
@@ -2205,6 +2169,14 @@ export default function ConfirmKienProductionPage() {
                     by: lookup.pendingDraftBy.join(", ") || "—",
                   })}
                 />
+                <button
+                  type="button"
+                  onClick={() => openDryer(ovenLine(lookup.dayChuyen))}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-orange-300 bg-orange-50 py-3.5 text-base font-extrabold text-orange-900 hover:bg-orange-100"
+                >
+                  <Flame size={20} />
+                  {tt("moLo", { lo: tt(ovenLine(lookup.dayChuyen) === LATEX_LINE ? "ovenNuoc" : "ovenTap") })}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -2769,7 +2741,6 @@ export default function ConfirmKienProductionPage() {
           error={endShiftError}
           incomplete={endShiftIncomplete}
           line={endShiftLine}
-          pendingDrafts={latexDrafts}
           reportPreview={endShiftReportPreview}
           onCancel={() => {
             if (endShiftGenerating) return;
@@ -2777,9 +2748,7 @@ export default function ConfirmKienProductionPage() {
             setEndShiftError(null);
           }}
           onConfirm={handleEndShiftFirstConfirm}
-          onSendDraftsAndContinue={handleEndShiftSendDraftsAndContinue}
-          onIgnoreDraftsAndContinue={handleEndShiftIgnoreDraftsAndContinue}
-          onProceedAnyway={() => void proceedGenerateEndShiftReport(endShiftLine ?? "Mủ nước")}
+          onProceedAnyway={() => void proceedGenerateEndShiftReport(endShiftLine ?? DRYER_LINE)}
           onFinish={handleFinishEndShift}
         />
       )}
@@ -3142,28 +3111,16 @@ function HubView({
   canReportDaily,
   onReportInputsSubmit,
   onGenerateReport,
-  reportLineChoice,
-  onPickReportLine,
   onGenerateDailyReport,
   onScan,
-  onEndShift,
-  pendingDrafts,
   ovenDrafts,
   ovenJoining,
   ovenError,
   onOvenRetry,
-  pendingDraftsLoading,
   pendingDraftsError,
   deletingDraftId,
   onDeleteDraft,
   onEditDraft,
-  submittingBatch,
-  submitBatchError,
-  onSubmitAllDrafts,
-  factoryId,
-  kpiPrompt,
-  onKpiPromptDone,
-  sendBlockedReason,
   queueSlot,
   attendanceMissing,
   attendanceHref,
@@ -3172,7 +3129,6 @@ function HubView({
   attendanceMissing: string | null;
   /** Link "Điểm danh ngay" — mở màn điểm danh đúng ngày, Ca/Tổ của người đang quét. */
   attendanceHref: string;
-  sendBlockedReason: string | null;
   queueSlot: React.ReactNode;
   tt: (key: string, vars?: Record<string, string | number>) => string;
   caLabel: (c: string) => string;
@@ -3198,46 +3154,22 @@ function HubView({
   canReportDaily: boolean;
   onReportInputsSubmit: (inputs: DailyReportInputs) => void;
   onGenerateReport: () => void;
-  /** F09 tách dây chuyền — ngày có cả 2 dây chuyền ⇒ hiện nút chọn. */
-  reportLineChoice: string[] | null;
-  onPickReportLine: (dayChuyen: string) => void;
   onGenerateDailyReport: () => void;
   onScan: () => void;
-  /** null = ca này không làm Mủ nước: ẩn "Đang chờ gửi" + "Kết thúc ca" (Mủ tạp làm ở màn Lò sấy) */
-  onEndShift: (() => void) | null;
-  /** Nháp Mủ nước */
-  pendingDrafts: ConfirmDraftRow[];
-  /** Nháp Mủ tạp chưa vào lò */
+  /** Nháp chưa vào lò */
   ovenDrafts: ConfirmDraftRow[];
-  /** Nháp Mủ tạp đang được đưa vào lò */
+  /** Nháp đang được đưa vào lò */
   ovenJoining: string[];
   ovenError: string | null;
   onOvenRetry: () => void;
-  pendingDraftsLoading: boolean;
   pendingDraftsError: string | null;
   deletingDraftId: string | null;
   onDeleteDraft: (draftIds: string[]) => void;
   onEditDraft: (draft: ConfirmDraftRow) => void;
-  submittingBatch: boolean;
-  submitBatchError: string | null;
-  onSubmitAllDrafts: () => void;
-  factoryId: string | null;
-  kpiPrompt: { recordId: string; recordLabel: string } | null;
-  onKpiPromptDone: () => void;
 }) {
   const draftRows = { tt, deletingDraftId, onDeleteDraft, onEditDraft };
   return (
     <div className="space-y-4">
-      {kpiPrompt && (
-        <KpiLinkPrompt
-          factoryId={factoryId}
-          moduleCode="product:create"
-          recordId={kpiPrompt.recordId}
-          recordLabel={kpiPrompt.recordLabel}
-          recordUrl="/dashboard/product"
-          onDone={onKpiPromptDone}
-        />
-      )}
       {attendanceMissing ? (
         // A2 (chốt 2026-11-26): phải điểm danh Ca trước khi quét thành phẩm (không ngoại lệ; mất mạng thì không chặn).
         <div className="flex flex-col gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 sm:flex-row sm:items-center">
@@ -3278,50 +3210,7 @@ function HubView({
         </section>
       )}
 
-      {!onEndShift && pendingDraftsError && <p className="text-center text-xs font-semibold text-red-600">{pendingDraftsError}</p>}
-      {onEndShift && <section
-        aria-label={tt("pendingDraftsTitle", { count: pendingDrafts.length })}
-        className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 shadow-sm"
-      >
-        <div className="mb-3 flex items-center gap-2" title={tt("pendingDraftsTitle", { count: pendingDrafts.length })}>
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
-            <Inbox size={16} />
-          </span>
-          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-            {tt("pendingChip", { count: pendingDrafts.length })}
-          </span>
-        </div>
-
-        {pendingDraftsLoading ? (
-          <p className="py-3 text-center text-xs text-amber-700">{tt("dangTai")}</p>
-        ) : pendingDraftsError ? (
-          <p className="py-2 text-center text-xs font-semibold text-red-600">{pendingDraftsError}</p>
-        ) : pendingDrafts.length === 0 ? (
-          <p className="py-3 text-center text-xs text-amber-700">{tt("noPendingDrafts")}</p>
-        ) : (
-          <DraftRows drafts={pendingDrafts} {...draftRows} />
-        )}
-
-        {submitBatchError && (
-          <div className="mt-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-600">
-            {submitBatchError}
-          </div>
-        )}
-
-        <button
-          type="button"
-          disabled={pendingDrafts.length === 0 || submittingBatch || !!sendBlockedReason}
-          onClick={onSubmitAllDrafts}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-amber-600 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-        >
-          {submittingBatch ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
-          {submittingBatch ? tt("submittingAllDrafts") : tt("submitAllDrafts", { count: pendingDrafts.length })}
-        </button>
-        {sendBlockedReason && pendingDrafts.length > 0 && (
-          <p className="mt-1.5 text-center text-[11px] font-semibold text-amber-800">{sendBlockedReason}</p>
-        )}
-      </section>}
-
+      {pendingDraftsError && <p className="text-center text-xs font-semibold text-red-600">{pendingDraftsError}</p>}
       <section aria-label={tt("sessionLogTitle")} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-3 flex items-center gap-2" title={tt("sessionLogTitle")}>
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
@@ -3489,29 +3378,6 @@ function HubView({
             </button>
           )}
         </div>
-        {reportLineChoice && reportLineChoice.length > 1 && (
-          <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
-            <p className="mb-1.5 text-center text-[11px] font-semibold text-slate-500">{tt("chooseReportLine")}</p>
-            <div className="grid grid-cols-2 gap-2">
-              {reportLineChoice.map((dc) => (
-                <button
-                  key={dc}
-                  type="button"
-                  disabled={reportGenerating !== null}
-                  onClick={() => onPickReportLine(dc)}
-                  className={HUB_SECONDARY_BTN}
-                >
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
-                    <FileDown size={15} />
-                  </span>
-                  <span className="min-w-0 leading-tight">
-                    F09 · {dc === "Mủ nước" ? tt("lineMuNuoc") : dc === "Mủ tạp" ? tt("lineMuTap") : dc}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
         <p className="mt-1.5 text-center text-[11px] text-slate-400" title={tt("reportCoversWholeDayHint")}>
           {tt("reportHintShort")}
         </p>
@@ -3538,20 +3404,6 @@ function HubView({
         )}
       </section>
 
-      {onEndShift && <div className="border-t border-dashed border-slate-300 pt-4">
-        <button
-          type="button"
-          disabled={!!sendBlockedReason}
-          onClick={onEndShift}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-300 bg-rose-50 py-3.5 text-base font-extrabold text-rose-700 transition-all hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
-        >
-          <Power size={18} />
-          {tt("endShift")}
-        </button>
-        {sendBlockedReason && (
-          <p className="mt-1.5 text-center text-[11px] font-semibold text-slate-500">{sendBlockedReason}</p>
-        )}
-      </div>}
     </div>
   );
 }
@@ -3566,27 +3418,21 @@ function EndShiftConfirmModal({
   error,
   incomplete,
   line,
-  pendingDrafts,
   reportPreview,
   onCancel,
   onConfirm,
-  onSendDraftsAndContinue,
-  onIgnoreDraftsAndContinue,
   onProceedAnyway,
   onFinish,
 }: {
   tt: (key: string, vars?: Record<string, string | number>) => string;
-  phase: "confirm" | "pendingDrafts" | "warning" | "preview";
+  phase: "confirm" | "warning" | "preview";
   generating: boolean;
   error: string | null;
   incomplete: LotCompletenessWarning[];
   line: string | null;
-  pendingDrafts: ConfirmDraftRow[];
   reportPreview: ShiftReportBundle | null;
   onCancel: () => void;
   onConfirm: () => void;
-  onSendDraftsAndContinue: () => void;
-  onIgnoreDraftsAndContinue: () => void;
   onProceedAnyway: () => void;
   onFinish: () => void;
 }) {
@@ -3620,59 +3466,6 @@ function EndShiftConfirmModal({
                 {generating && <Loader2 size={16} className="animate-spin" />}
                 {generating ? tt("endShiftGenerating") : tt("confirmAction")}
               </button>
-            </div>
-          </>
-        )}
-
-        {phase === "pendingDrafts" && (
-          <>
-            <div className="flex items-start gap-2">
-              <Inbox size={20} className="mt-0.5 shrink-0 text-amber-500" />
-              <h3 className="text-base font-extrabold text-slate-800">
-                {tt("pendingDraftsBlockingTitle", { count: pendingDrafts.length })}
-              </h3>
-            </div>
-            <p className="mt-2 text-sm text-slate-500">{tt("pendingDraftsBlockingBody")}</p>
-            <div className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-xl border border-amber-200 bg-amber-50 p-2.5">
-              {pendingDrafts.map((d) => (
-                <div key={d.id} className="text-xs font-semibold text-amber-800">
-                  {d.maLo} — {tt("kienLabel")} {d.kien} ({d.soBanh} bành)
-                </div>
-              ))}
-            </div>
-            {error && (
-              <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-600">
-                {error}
-              </div>
-            )}
-            <div className="mt-5 flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={onSendDraftsAndContinue}
-                disabled={generating}
-                className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-70"
-              >
-                {generating && <Loader2 size={16} className="animate-spin" />}
-                {generating ? tt("endShiftGenerating") : tt("sendDraftsNow")}
-              </button>
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={onCancel}
-                  disabled={generating}
-                  className="flex-1 rounded-xl border border-slate-300 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {tt("cancel")}
-                </button>
-                <button
-                  type="button"
-                  onClick={onIgnoreDraftsAndContinue}
-                  disabled={generating}
-                  className="flex-1 rounded-xl border border-red-300 py-2.5 text-sm font-bold text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {tt("endShiftIgnorePending")}
-                </button>
-              </div>
             </div>
           </>
         )}

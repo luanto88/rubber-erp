@@ -20,12 +20,16 @@ const MA_TAI_LIEU: Partial<Record<ApprovalSnapshotKind, string>> = {
   latex_f04: "NMCB-QT01-F04",
   dryer_f05: DRYER_DOC_CODE.F05,
   dryer_f13: DRYER_DOC_CODE.F13,
+  dryer_f06: DRYER_DOC_CODE.F06,
+  dryer_f13_mn: DRYER_DOC_CODE.F13,
+  dryer_f07: DRYER_DOC_CODE.F07,
+  dryer_f07_mn: DRYER_DOC_CODE.F07,
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export type SnapshotVerifyResponse = {
-  loai: "F09" | "F01" | "F02" | "dispatch" | "output_day" | "export_order" | "inventory_receipt" | "inventory_issue" | "inventory_transfer" | "latex_f04" | "dryer_f05" | "dryer_f13"
+  loai: "F09" | "F01" | "F02" | ApprovalSnapshotKind
   tenPhieu: string
   maTaiLieu: string
   nhaMay: string

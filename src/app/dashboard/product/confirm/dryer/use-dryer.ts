@@ -4,10 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getFreshAuthSession } from "@/lib/auth";
 import { applyOp, type DryerOp } from "@/lib/dryer/ops";
 import { kienState } from "@/lib/dryer/pacing";
+import { nextTrough } from "@/lib/dryer/trough";
+import { DRYER_LINE, type DryerLine } from "@/lib/dryer/config";
 import { loadOps, loadSnap, putOp, removeOp, saveSnap, type PendingOp } from "@/lib/dryer/queue-store";
 import { scanApi } from "@/app/dashboard/product/confirm/scan-api";
-import type { DryerData, DryerResult, saveDryerKien as SaveDryerKien } from "@/app/dashboard/product/confirm/dryer-actions";
+import type { DryerData, DryerResult, StartDryerInput, saveDryerKien as SaveDryerKien } from "@/app/dashboard/product/confirm/dryer-actions";
 
+/** Giao ca, nhập số, chốt ca cần mạng: màn hình chỉ đổi khi máy chủ đã ghi, không giữ trên máy gửi sau */
+const ONLINE = new Set<DryerOp["t"]>(["end_shift", "handover", "undo_handover", "count", "close_wait"]);
 const POLL_MS = 20_000;
 const SAMPLE_WAIT_MS = 2_000;
 const RETRY_MS = 5_000;
@@ -23,20 +27,25 @@ const token = async () => (await getFreshAuthSession())?.access_token ?? null;
 type Session = DryerData["session"];
 
 /** Trạng thái đang hiện = bản máy chủ + các thao tác chưa gửi xong. */
-function project(data: DryerData | null, pending: PendingOp[]): Session {
-  if (!data?.session) return null;
+function project(data: DryerData | null, pending: PendingOp[]): { session: Session; latex: DryerData["latex"] } {
+  let latex = data?.latex;
+  if (!data?.session) return { session: null, latex };
   let cur = data.session;
   for (const p of pending) {
-    // Kết thúc ca / tắt lò chỉ hiện khi máy chủ đã chốt
-    if (p.sessionId !== cur.id || p.op.t === "end_shift") continue;
-    const r = applyOp({ st: cur.st, kiens: cur.kiens }, p.op, { cfg: data.cfg, qc: cur.qc, gates: cur.gates }, p.clientAt);
+    if (p.sessionId !== cur.id || ONLINE.has(p.op.t)) continue;
+    const r = applyOp({ st: cur.st, kiens: cur.kiens }, p.op, { cfg: data.cfg, qc: cur.qc, gates: cur.gates, troughs: latex?.troughs }, p.clientAt);
     if (!r.ok) continue; // máy chủ sẽ báo lý do
+    if (latex && (r.trough || r.troughDel)) {
+      const id = r.trough?.id ?? r.troughDel;
+      const troughs = [...latex.troughs.filter((x) => x.id !== id), ...(r.trough ? [r.trough] : [])].sort((a, b) => a.at - b.at);
+      latex = { ...latex, troughs, next: nextTrough(latex.tanks, troughs) };
+    }
     cur = {
       ...cur, st: r.after.st, kiens: r.after.kiens, gates: [...cur.gates, ...r.gates],
       qc: { ...cur.qc, ...Object.fromEntries(r.qc.map((q) => [q.box, q])) },
     };
   }
-  return cur;
+  return { session: cur, latex };
 }
 
 export type RunResult = { ok: true; sent: boolean } | { ok: false; error: string };
@@ -45,8 +54,9 @@ export type RunResult = { ok: true; sent: boolean } | { ok: false; error: string
  * Trạng thái lò trên điện thoại = bản máy chủ + các thao tác chưa gửi xong (áp tạm bằng cùng engine). Mất mạng vẫn bấm
  * được; có mạng lại thì gửi lần lượt theo đúng giờ đã bấm. `hidden` = đang ở màn quét / form ⇒ ngừng tự đồng bộ.
  */
-export function useDryer(factoryId: string, userId: string, hidden: boolean) {
-  const owner = `${factoryId}:${userId}`;
+export function useDryer(factoryId: string, userId: string, line: DryerLine, hidden: boolean) {
+  // Mỗi lò 1 hàng đợi mất mạng riêng; Mủ tạp giữ khoá cũ để thao tác đang chờ trên máy không bị bỏ
+  const owner = `${factoryId}:${userId}${line === DRYER_LINE ? "" : `:${line}`}`;
   const [data, setData] = useState<DryerData | null>(null);
   const [pending, setPending] = useState<PendingOp[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -104,9 +114,9 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
     clearTimeout(sampleTimer.current);
     if (!dataRef.current?.session?.samples?.length) return;
     sampleTimer.current = setTimeout(() => {
-      if (alive.current && !pendingRef.current.length) void serial(() => call(async () => syncDryer(await token(), factoryId)));
+      if (alive.current && !pendingRef.current.length) void serial(() => call(async () => syncDryer(await token(), factoryId, line)));
     }, SAMPLE_WAIT_MS);
-  }, [call, factoryId, serial]);
+  }, [call, factoryId, line, serial]);
   useEffect(() => () => clearTimeout(sampleTimer.current), []);
 
   /** Gửi lần lượt các thao tác đang chờ. Trả lỗi nghiệp vụ theo id thao tác. */
@@ -114,7 +124,7 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
     const failed: Record<string, string> = {};
     while (pendingRef.current.length) {
       const x = pendingRef.current[0];
-      const r = await call(async () => runDryerOp(await token(), factoryId, { sessionId: x.sessionId, shiftIdx: x.shiftIdx, clientId: x.id, clientAt: x.clientAt, op: x.op }));
+      const r = await call(async () => runDryerOp(await token(), factoryId, { sessionId: x.sessionId, shiftIdx: x.shiftIdx, clientId: x.id, clientAt: x.clientAt, op: x.op }, line));
       if (!r) break; // mất mạng: giữ nguyên hàng đợi
       if (!r.ok) {
         setError(r.error);
@@ -126,7 +136,7 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
       refreshSamples();
     }
     return failed;
-  }), [call, factoryId, refreshSamples, serial, setQueue]);
+  }), [call, factoryId, line, refreshSamples, serial, setQueue]);
 
   const sync = useCallback(async () => {
     if (pendingRef.current.length) {
@@ -134,10 +144,10 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
       return;
     }
     await serial(async () => {
-      const r = await call(async () => syncDryer(await token(), factoryId));
+      const r = await call(async () => syncDryer(await token(), factoryId, line));
       if (r) setError(r.ok ? null : r.error);
     });
-  }, [call, factoryId, flush, serial]);
+  }, [call, factoryId, flush, line, serial]);
 
   useEffect(() => {
     alive.current = true;
@@ -199,7 +209,7 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
     return () => clearTimeout(h);
   }, [stale, data]);
 
-  const session = useMemo(() => project(data, pending), [data, pending]);
+  const { session, latex } = useMemo(() => project(data, pending), [data, pending]);
 
   // Kiện vừa đủ điều kiện ⇒ nhờ máy chủ gửi ngay, không đợi vòng 20 giây
   const readyKey = useMemo(
@@ -214,51 +224,50 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
   const run = useCallback(async (op: DryerOp): Promise<RunResult> => {
     // Đọc thẳng bản mới nhất: 2 thao tác nối nhau (lý do dừng → chạy tiếp) không chờ màn hình vẽ lại
     const cur = dataRef.current;
-    const session = project(cur, pendingRef.current);
+    const { session, latex } = project(cur, pendingRef.current);
     if (!session || !cur) return { ok: false, error: "Lò chưa chạy." };
     const at = clock();
     if (op.t !== "manual") { // lô khác vừa quét: chỉ máy chủ có nháp
-      const r = applyOp({ st: session.st, kiens: session.kiens }, op, { cfg: cur.cfg, qc: session.qc, gates: session.gates }, at);
+      const r = applyOp({ st: session.st, kiens: session.kiens }, op, { cfg: cur.cfg, qc: session.qc, gates: session.gates, troughs: latex?.troughs, full: session.full }, at);
       if (!r.ok) return r;
     }
     const item: PendingOp = { id: crypto.randomUUID(), owner, sessionId: session.id, shiftIdx: session.st.shiftIdx, clientAt: at, op };
     setError(null);
     setQueue([...pendingRef.current, item]);
-    // Kết thúc ca / tắt lò phải có mạng (chốt F05, mở F09 ngay sau đó) ⇒ không giữ lại gửi sau
-    const online = op.t === "end_shift";
+    const online = ONLINE.has(op.t);
     if (!online) await putOp(item);
     const error = (await flush())[item.id];
     if (error) return { ok: false, error };
     const sent = !pendingRef.current.some((p) => p.id === item.id);
     if (!sent && online) {
       setQueue(pendingRef.current.filter((p) => p.id !== item.id));
-      return { ok: false, error: "Chưa chốt được ca — cần có mạng, thử lại." };
+      return { ok: false, error: "Mất mạng — giao ca và nhập số cần có mạng, thử lại. Lò trên máy vẫn đếm." };
     }
     return { ok: true, sent };
   }, [clock, flush, owner, setQueue]);
 
-  const start = useCallback(async (p: { ca: string; empty: boolean; prevCa: string; at: number }): Promise<string | null> => {
-    const r = await serial(() => call(async () => startDryer(await token(), factoryId, { ...p, clientId: crypto.randomUUID(), clientAt: clock() })));
+  const start = useCallback(async (p: StartDryerInput): Promise<string | null> => {
+    const r = await serial(() => call(async () => startDryer(await token(), factoryId, { ...p, clientId: crypto.randomUUID(), clientAt: clock() }, line)));
     if (!r) return "Mất mạng — bắt đầu lò cần có mạng.";
     return r.ok ? null : r.error;
-  }, [call, clock, factoryId, serial]);
+  }, [call, clock, factoryId, line, serial]);
 
   /** Huỷ ca bật nhầm. Trả câu lỗi hoặc null. */
   const cancel = useCallback(async (sessionId: string): Promise<string | null> => {
     await flush();
     if (pendingRef.current.length) return "Mất mạng — huỷ ca cần có mạng.";
-    const r = await serial(() => call(async () => cancelDryer(await token(), factoryId, { sessionId, clientId: crypto.randomUUID(), clientAt: clock() })));
+    const r = await serial(() => call(async () => cancelDryer(await token(), factoryId, { sessionId, clientId: crypto.randomUUID(), clientAt: clock() }, line)));
     if (!r) return "Mất mạng — huỷ ca cần có mạng.";
     return r.ok ? null : r.error;
-  }, [call, clock, factoryId, flush, serial]);
+  }, [call, clock, factoryId, flush, line, serial]);
 
   /** Kiện chưa vào lò: xoá / gửi thẳng. Trả câu lỗi hoặc null. */
   const loose = useCallback(async (act: "delete" | "send", id: string): Promise<string | null> => {
     const fn = act === "delete" ? deleteLooseDraft : sendLooseDraft;
-    const r = await serial(() => call(async () => fn(await token(), factoryId, id)));
+    const r = await serial(() => call(async () => fn(await token(), factoryId, id, line)));
     if (!r) return "Mất mạng — thử lại khi có mạng.";
     return r.ok ? null : r.error;
-  }, [call, factoryId, serial]);
+  }, [call, factoryId, line, serial]);
 
   const loadKien = useCallback(async (id: string) => {
     try {
@@ -271,13 +280,13 @@ export function useDryer(factoryId: string, userId: string, hidden: boolean) {
   /** Sửa thông tin kiện. Trả câu lỗi hoặc null. */
   const saveKien = useCallback(async (p: Omit<Parameters<typeof SaveDryerKien>[2], "clientId" | "clientAt">): Promise<string | null> => {
     await flush();
-    const r = await serial(() => call(async () => saveDryerKien(await token(), factoryId, { ...p, clientId: crypto.randomUUID(), clientAt: clock() })));
+    const r = await serial(() => call(async () => saveDryerKien(await token(), factoryId, { ...p, clientId: crypto.randomUUID(), clientAt: clock() }, line)));
     if (!r) return "Mất mạng — thử lại khi có mạng.";
     refreshSamples();
     return r.ok ? null : r.error;
-  }, [call, clock, factoryId, flush, refreshSamples, serial]);
+  }, [call, clock, factoryId, flush, line, refreshSamples, serial]);
 
-  return { loadKien, saveKien, data, stale, session, now, clock, pending: pending.length, connected, error, clearError: useCallback(() => setError(null), []), run, start, cancel, sync, loose };
+  return { loadKien, saveKien, data, stale, session, latex, now, clock, pending: pending.length, connected, error, clearError: useCallback(() => setError(null), []), run, start, cancel, sync, loose };
 }
 
 export type Dryer = ReturnType<typeof useDryer>;

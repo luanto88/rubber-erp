@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRightLeft, FileText, History, Lock, Printer, ScanLine, Trash2, Unlock } from "lucide-react";
 import {
   forceRefreshAuthSession,
@@ -231,6 +232,8 @@ function lotYearOptions(): Array<{ value: string; label: string }> {
 const TARGET_FILL_RATIO = 1.02;
 
 export default function ProductPredictPage() {
+  // Mở từ tab dây chuyền ở Thành phẩm (`?dc=`) thì theo đúng tab đó, không cho đổi. Vào thẳng (trang chủ) mới hiện 2 lựa chọn.
+  const lineParam = useSearchParams().get("dc");
   const [loading, setLoading] = useState(true);
   const [factoryId, setFactoryId] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
@@ -241,7 +244,7 @@ export default function ProductPredictPage() {
   // Thứ tự trong mảng = thứ tự người dùng bấm chọn (FilterMultiSelect luôn append vào cuối)
   const [selectedNganIds, setSelectedNganIds] = useState<string[]>([]);
   // Dây chuyền chọn TRƯỚC; danh sách ngăn / hồ lọc theo dây chuyền (thay việc đoán theo ngăn đầu tiên)
-  const [lineFilter, setLineFilter] = useState<"Mủ tạp" | "Mủ nước">("Mủ tạp");
+  const [lineFilter, setLineFilter] = useState<"Mủ tạp" | "Mủ nước">(lineParam === "Mủ nước" ? "Mủ nước" : "Mủ tạp");
   const [loaiCsr, setLoaiCsr] = useState("");
   const [loaiBanh, setLoaiBanh] = useState(35);
   const [boc, setBoc] = useState("");
@@ -1249,6 +1252,24 @@ export default function ProductPredictPage() {
     return <div className="p-12 text-center text-slate-400">Đang tải...</div>;
   }
 
+  const modeTabs = (
+    <SegmentedTabs
+      value={tab}
+      onChange={(k) => {
+        setTab(k);
+        if (k === "create") setCarryRefreshTick((t) => t + 1);
+      }}
+      items={[
+        { key: "create", label: "Tạo dự đoán", icon: ScanLine },
+        ...(canManage
+          ? [{ key: "transfer" as const, label: isLatexLine ? "Chuyển hồ dự kiến" : "Chuyển ngăn dự kiến", icon: ArrowRightLeft }]
+          : []),
+        { key: "history", label: "Lịch sử dự đoán", icon: History },
+      ]}
+      ariaLabel="Chức năng dự đoán"
+    />
+  );
+
   return (
     <div className={`mx-auto min-w-0 max-w-7xl overflow-x-clip space-y-4 px-3 py-4 sm:px-4 sm:py-6 ${moduleThemeClass("forest")}`}>
       <PageHeaderBanner
@@ -1258,7 +1279,7 @@ export default function ProductPredictPage() {
         subtitle="Chọn ngăn sẽ sản xuất, hệ thống đề xuất dãy số lô và in nhãn QR theo kiện. Ngăn thực tế không đủ ⇒ chuyển dải kiện dự kiến sang ngăn khác."
         action={
           <Link
-            href="/dashboard/product"
+            href={`/dashboard/product?dc=${encodeURIComponent(lineFilter)}`}
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/40 bg-white/15 px-3 py-2 text-sm font-bold text-white hover:bg-white/25"
           >
             <ArrowLeft size={15} /> Thành phẩm
@@ -1266,41 +1287,32 @@ export default function ProductPredictPage() {
         }
       />
 
-      <LineTabs
-        className=""
-        value={lineFilter}
-        onChange={(dc) => {
-          setLineFilter(dc);
-          setBatches([]);
-          setBatchesHasMore(false);
-          setSelectedNganIds([]);
-          setLoaiCsr("");
-          setBoc("");
-          setSuffix(null);
-          setHistNgans([]);
-          setHistCsr([]);
-          setClosedLoaiNl([]);
-          setClosedGhiChu([]);
-          setExpandedBatchId(null);
-        }}
-        trailing={
-          <SegmentedTabs
-            value={tab}
-            onChange={(k) => {
-              setTab(k);
-              if (k === "create") setCarryRefreshTick((t) => t + 1);
-            }}
-            items={[
-              { key: "create", label: "Tạo dự đoán", icon: ScanLine },
-              ...(canManage
-                ? [{ key: "transfer" as const, label: isLatexLine ? "Chuyển hồ dự kiến" : "Chuyển ngăn dự kiến", icon: ArrowRightLeft }]
-                : []),
-              { key: "history", label: "Lịch sử dự đoán", icon: History },
-            ]}
-            ariaLabel="Chức năng dự đoán"
-          />
-        }
-      />
+      {lineParam ? (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <span className={`text-lg font-extrabold ${isLatexLine ? "text-teal-800" : "text-emerald-800"}`}>{lineFilter}</span>
+          {modeTabs}
+        </div>
+      ) : (
+        <LineTabs
+          className=""
+          value={lineFilter}
+          onChange={(dc) => {
+            setLineFilter(dc);
+            setBatches([]);
+            setBatchesHasMore(false);
+            setSelectedNganIds([]);
+            setLoaiCsr("");
+            setBoc("");
+            setSuffix(null);
+            setHistNgans([]);
+            setHistCsr([]);
+            setClosedLoaiNl([]);
+            setClosedGhiChu([]);
+            setExpandedBatchId(null);
+          }}
+          trailing={modeTabs}
+        />
+      )}
 
       {tab === "create" && (
         <>

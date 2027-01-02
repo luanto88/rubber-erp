@@ -205,6 +205,8 @@ export default function AttendanceShiftPage() {
   /** "Gửi chấm công & quay lại quét": gửi xong thì về màn quét. */
   const returnAfterSubmitRef = useRef(false)
   const [fromProduct, setFromProduct] = useState(false)
+  /** Quay lại màn quét đúng dây chuyền đã mở từ đó */
+  const [scanHref, setScanHref] = useState("/dashboard/product/confirm")
   const fromProductRef = useRef(false)
   const [confirmingStaff, setConfirmingStaff] = useState(false)
 
@@ -319,6 +321,7 @@ export default function AttendanceShiftPage() {
         if (pDc && (ATTENDANCE_DAY_CHUYEN as readonly string[]).includes(pDc)) urlDcRef.current = pDc
         if (params.get("from") === "product") {
           fromProductRef.current = true
+          if (pDc) setScanHref(`/dashboard/product/confirm?dc=${encodeURIComponent(pDc)}`)
           setFromProduct(true)
         }
         if (qr) {
@@ -871,7 +874,7 @@ export default function AttendanceShiftPage() {
     setConfirmingStaff(true)
     try {
       const ok = await doSave()
-      if (ok) window.location.href = "/dashboard/product/confirm"
+      if (ok) window.location.href = scanHref
     } finally {
       setConfirmingStaff(false)
     }
@@ -1032,7 +1035,7 @@ export default function AttendanceShiftPage() {
       if (rpcErr) throw rpcErr
       setReviewOpen(false)
       if (returnAfterSubmitRef.current) {
-        window.location.href = "/dashboard/product/confirm"
+        window.location.href = scanHref
         return
       }
       await loadSection(section.id)
@@ -2389,7 +2392,7 @@ export default function AttendanceShiftPage() {
           <div className="space-y-2 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm">
             <span className="block font-semibold text-brand-800">{T("tuManQuetGoiY")}</span>
             <div className="flex flex-wrap gap-2">
-              <a href="/dashboard/product/confirm" className="flex items-center justify-center rounded-lg border border-brand-300 bg-white px-3 py-2 text-xs font-bold text-brand-700">
+              <a href={scanHref} className="flex items-center justify-center rounded-lg border border-brand-300 bg-white px-3 py-2 text-xs font-bold text-brand-700">
                 {T("quayLaiQuet")}
               </a>
               {section && editable ? (

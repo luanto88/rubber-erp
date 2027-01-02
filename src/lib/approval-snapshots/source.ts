@@ -3,7 +3,11 @@
 import { createHash } from "crypto"
 import { getSupabaseAdmin } from "@/lib/supabase-admin"
 import type { ApprovalEvent, ApprovalSnapshotKind } from "@/lib/approval-snapshots/types"
-import { parseDryerSheetId } from "@/lib/dryer/sheet-doc"
+import { f07Rows } from "@/lib/dryer/pack"
+import type { F05Row, F13Row } from "@/lib/dryer/pacing"
+import { toDryerConfig } from "@/lib/dryer/config"
+import { followShifts } from "@/lib/dryer/product-follow"
+import { DRYER_SHEETS, dryerFormOfKind, isLatexTwin, parseDryerSheetId } from "@/lib/dryer/sheet-doc"
 
 export type ApprovalSourceState = {
   /** Phiếu tồn tại và thuộc nhà máy. */
@@ -152,21 +156,26 @@ export async function loadApprovalSourceState(
     }
   }
 
-  // Phiếu lò sấy: 1 phiếu / ngày SX gom mọi ca. Duyệt = mọi ca đã chốt ở lò trong ngày đều được phê duyệt ở Thành phẩm và lò không
+  // Phiếu lò sấy: 1 phiếu / dây chuyền / ngày SX gom mọi ca. Duyệt = mọi ca đã chốt ở lò trong ngày đều được phê duyệt ở Thành phẩm và lò không
   // còn chạy ca nào của ngày đó; dấu duyệt = lần phê duyệt sau cùng.
-  if (loai === "dryer_f05" || loai === "dryer_f13") {
+  const form = dryerFormOfKind(loai)
+  if (form) {
+    const sheet = DRYER_SHEETS[form]
     const id = parseDryerSheetId(nguonId)
     if (!id) return EMPTY
-    const [shifts, locks, open] = await Promise.all([
-      sb.from("dryer_shifts").select("id, ca, f05, f13").eq("factory_id", factoryId).eq("day_chuyen", "Mủ tạp")
+    const [shifts, locks, open, cfg] = await Promise.all([
+      sb.from("dryer_shifts").select("id, session_id, shift_idx, ca, f05, f13").eq("factory_id", factoryId).eq("day_chuyen", sheet.line)
         .eq("ngay_sx", id.ngay).order("closed_at").order("id"),
       sb.from("product_shift_locks").select("ca, locked_by, locked_at").eq("factory_id", factoryId)
         .eq("ngay_sx", id.ngay).eq("is_active", true).order("locked_at"),
-      sb.from("dryer_sessions").select("id").eq("factory_id", factoryId).eq("day_chuyen", "Mủ tạp")
-        .eq("trang_thai", "dang_chay").eq("ngay_sx", id.ngay).limit(1),
+      sb.from("dryer_sessions").select("id").eq("factory_id", factoryId).eq("day_chuyen", sheet.line)
+        .eq("trang_thai", "dang_chay").or(`ngay_sx.eq.${id.ngay},state->pend->>ngaySx.eq.${id.ngay}`).limit(1),
+      sb.from("dryer_line_configs").select("*").eq("factory_id", factoryId).eq("day_chuyen", sheet.line).maybeSingle(),
     ])
-    for (const r of [shifts, locks, open]) if (r.error) throw new Error(r.error.message)
+    for (const r of [shifts, locks, open, cfg]) if (r.error) throw new Error(r.error.message)
     if (!shifts.data?.length) return EMPTY
+    // Ngày trước khi có mục cân ép ⇒ không có phiếu F07
+    if (sheet.loai === "F07" && !shifts.data.some((x) => f07Rows(x.f13 as F13Row[]).length)) return EMPTY
     const cas = new Set(shifts.data.map((x) => x.ca as string))
     const own = (locks.data ?? []).filter((l) => cas.has(l.ca as string))
     const last = own[own.length - 1]
@@ -178,9 +187,14 @@ export async function loadApprovalSourceState(
       events: eligible
         ? [{ kind: "duyet", ten: (await profileName(last.locked_by as string)) || "Người duyệt", luc: last.locked_at as string }]
         : [],
-      maPhieu: `${loai === "dryer_f05" ? "F05" : "F13"}-${d}${m}${y.slice(-2)}`,
+      maPhieu: `${sheet.loai}${isLatexTwin(form) ? "MN" : ""}-${d}${m}${y.slice(-2)}`,
       ngay: id.ngay,
-      version: fingerprint([shifts.data, own]),
+      // Số bành sửa ở Thành phẩm sau chốt làm phiếu đổi theo ⇒ cũng phải ra bản cứng mới
+      version: fingerprint([
+        (await followShifts(sb, factoryId, shifts.data as { id: string; session_id: string; shift_idx: number; ca: string; f05: F05Row[]; f13: F13Row[] }[], toDryerConfig(cfg.data, sheet.line)))
+          .map(({ id, ca, f05, f13 }) => ({ id, ca, f05, f13 })),
+        own,
+      ]),
     }
   }
 

@@ -3,11 +3,11 @@
  * Vị trí trên dải lô tính theo thùng: thùng #k chiếm đoạn [k − 1, k].
  */
 import {
-  allocate, boxLabel, caPhaOf, capOf, currentShift, defaultQc, dueKien, exitAt, exitedCount, f05Rows, inAt, kgPerTray, kiensInBox, manualAdjust,
+  allocate, isLive, boxLabel, boxFill, caPhaOf, currentShift, defaultQc, dueKien, exitAt, exitedCount, f05Rows, inAt, kiensInBox, manualAdjust,
   pendingGates, qcBad, reweighOff, type BoxQc, type DryerConfig, type DryerGate, type DryerKien, type DryerState, type DryerStop, type F05Row,
 } from "./pacing"
 import type { BoxSample } from "./sample-plan"
-import { banhToTan } from "@/lib/product-grade"
+import { banhToTan, effectiveBaleKg } from "@/lib/product-grade"
 
 export type LiveSession = {
   id: string
@@ -59,9 +59,10 @@ export function liveBoxes(s: LiveSession, cfg: DryerConfig, from: number, to: nu
     })
     const row = box <= st.lockTo && !parts.length ? old.get(box) : undefined
     if (row) for (const l of row.lots) parts.push({ kind: "kien", key: l.key, ...splitName(l.lo), banh: l.banh })
+    const fill = boxFill(box, kiens, st, cfg)
     out.push({
-      box, label: boxLabel(st, box), cap: row?.banhThung ?? capOf(st, cfg, box), parts, gate: redBox.has(box),
-      bad: row ? !!(row.catLoi || row.klLoi || row.canLech) : qcBad(s.qc[box] ?? defaultQc(box, cfg), cfg),
+      box, label: boxLabel(st, box), cap: row?.banhThung ?? fill.banh, parts, gate: redBox.has(box),
+      bad: row ? !!(row.catLoi || row.klLoi || row.canLech) : qcBad(s.qc[box] ?? defaultQc(box, cfg, fill.loai), cfg, fill.loai),
     })
   }
   return out
@@ -108,7 +109,7 @@ export function kienQueue(s: LiveSession, cfg: DryerConfig, now: number): QueueR
     const k = kiens[i]
     const total = sl.reduce((n, x) => n + x.banh, 0)
     const last = sl[sl.length - 1]?.box ?? 0
-    if (k.sentAt || k.shiftIdx !== st.shiftIdx || (last <= ex && !red.has(i))) return []
+    if (k.sentAt || !isLive(k, st) || (last <= ex && !red.has(i))) return []
     return [{
       id: k.id, name: `${k.lo}·${k.kien}`, red: red.has(i), done: sl.reduce((n, x) => n + (x.box <= ex ? x.banh : 0), 0) / k.banh,
       exit: total >= k.banh ? exitAt(st, last, now) : NaN,
@@ -125,7 +126,7 @@ export function ovenBrief(s: { ngaySx: string; st: DryerState; kiens: DryerKien[
   const { st, kiens } = s
   const items = allocate(kiens, st, cfg).flatMap((sl, i): OvenItem[] => {
     const k = kiens[i]
-    if (k.sentAt || k.shiftIdx !== st.shiftIdx || !sl.length) return []
+    if (k.sentAt || !isLive(k, st) || !sl.length) return []
     const last = sl[sl.length - 1].box
     const exit = sl.reduce((n, x) => n + x.banh, 0) >= k.banh ? exitAt(st, last) : Infinity
     return [{ id: k.id, name: `${k.lo}·${k.kien}`, banh: k.banh, from: boxLabel(st, sl[0].box), to: boxLabel(st, last), exit: Number.isFinite(exit) ? exit : null }]
@@ -135,23 +136,33 @@ export function ovenBrief(s: { ngaySx: string; st: DryerState; kiens: DryerKien[
 
 export type LiveDay = {
   ngaySx: string; banh: number; stops: DryerStop[]
+  /** Chênh khối lượng (kg) của các ca đã chốt so với tính hết theo loại bành mặc định */
+  lechKg?: number
   /** Các ca đã chốt trong ngày */
   shifts?: { ca: string; thung: number; banh: number }[]
 }
 
+/** Bành khác loại mặc định nặng hơn (+) / nhẹ hơn (−) bao nhiêu kg */
+export const rowsLechKg = (rows: Pick<F05Row, "banh" | "kg">[], cfg: DryerConfig): number =>
+  rows.reduce((n, r) => n + (r.kg == null ? 0 : r.kg - r.banh * effectiveBaleKg(cfg.loaiBanh)), 0)
+
 /** Cộng ca đang chạy vào các ca đã chốt trong ngày sản xuất */
 export function dayTotals(day: LiveDay, s: LiveSession | null, cfg: DryerConfig, now: number) {
   let banh = day.banh
+  let lechKg = day.lechKg ?? 0
   const stops = new Map(day.stops.map((x) => [x.from, x]))
   if (s) {
     const { st } = s
-    banh += f05Rows(st, s.kiens, cfg, s.qc, currentShift(st, now), now).reduce((n, r) => n + r.banh, 0)
+    const wait = st.closed.find((x) => x.shiftIdx === st.pend?.shiftIdx)
+    const rows = [...(wait ? f05Rows(st, s.kiens, cfg, s.qc, wait, now) : []), ...f05Rows(st, s.kiens, cfg, s.qc, currentShift(st, now), now)]
+    banh += rows.reduce((n, r) => n + r.banh, 0)
+    lechKg += rowsLechKg(rows, cfg)
     // Lần ngưng của ca trước: chỉ lấy giờ chạy lại mới nhất (chốt ca lúc lò đang dừng)
     const since = st.closed.length ? exitAt(st, st.base, now) : -Infinity
     for (const x of st.stops) if (x.from >= since || stops.has(x.from)) stops.set(x.from, x)
   }
   const list = [...stops.values()].sort((a, b) => a.from - b.from)
-  return { banh, tan: banhToTan(banh, cfg.loaiBanh), stops: list, stopMs: list.reduce((n, x) => n + Math.max(0, (x.to ?? now) - x.from), 0) }
+  return { banh, tan: banhToTan(banh, cfg.loaiBanh) + lechKg / 1000, stops: list, stopMs: list.reduce((n, x) => n + Math.max(0, (x.to ?? now) - x.from), 0) }
 }
 
 export type BoxDetail = {
@@ -170,12 +181,13 @@ export function boxDetail(s: LiveSession, cfg: DryerConfig, b: LiveBox, now: num
   const { st } = s
   const row = b.box <= st.lockTo ? s.prev.find((r) => r.box === b.box) : undefined
   const out = b.box <= exitedCount(st, now)
-  const q = s.qc[b.box] ?? defaultQc(b.box, cfg)
+  const fill = boxFill(b.box, s.kiens, st, cfg)
+  const q = s.qc[b.box] ?? defaultQc(b.box, cfg, fill.loai)
   const ra = row?.ra ?? exitAt(st, b.box, now)
   const seen = new Map<string, { lo: string; gate: DryerGate | null }>()
   for (const p of b.parts) if (p.kind === "kien" && (p.red || s.gates[p.key])) seen.set(p.key, { lo: p.lo, gate: s.gates[p.key] ?? null })
   return {
-    kgVi: row?.kgVi ?? kgPerTray(cfg, b.cap),
+    kgVi: row?.kgVi ?? fill.kgVi,
     vao: row?.vao ?? inAt(st, cfg, b.box, now),
     ra,
     caPha: caPhaOf(st, cfg, b.box),
@@ -184,7 +196,7 @@ export function boxDetail(s: LiveSession, cfg: DryerConfig, b: LiveBox, now: num
     qc: !out ? null : row
       ? { cutBad: row.catLoi, kg: row.canLai, kgBad: row.canLech, kgAuto: row.canDienSan, metal: row.klMau, metalN: row.klLoi }
       : {
-        cutBad: q.cut ? 0 : q.cutN, kg: q.kg, kgBad: reweighOff(q.kg, cfg), kgAuto: !q.kgManual,
+        cutBad: q.cut ? 0 : q.cutN, kg: q.kg, kgBad: reweighOff(q.kg, cfg, fill.loai), kgAuto: !q.kgManual,
         metal: [!q.fe && "Fe", !q.nonfe && "Non-Fe", !q.sus && "SUS"].filter((x): x is string => !!x), metalN: q.metN,
       },
     gates: [...seen.values()],

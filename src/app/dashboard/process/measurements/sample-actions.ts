@@ -5,7 +5,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { assertProductAccess, resolveProductActor } from "@/app/dashboard/product/confirm/report-access";
 import { resolveKienForConfirm } from "@/app/dashboard/product/confirm/actions";
 import { bareCsr } from "@/lib/process-latest";
-import { DRYER_LINE } from "@/lib/dryer/config";
+import { DRYER_LINE, LATEX_LINE } from "@/lib/dryer/config";
 import { exitedCount, lotKey, stripYear } from "@/lib/dryer/pacing";
 import { samplesOfKien, type SampleKien } from "@/lib/dryer/sample-plan";
 import { findSampleBox, loadOvenFacts, syncSamples, type BoxChange } from "@/lib/dryer/sample-server";
@@ -15,7 +15,7 @@ export type MeasuredSample = { mau: number; po: number | null; mo: number | null
 export type SampleKienInfo = {
   loKey: string; maLo: string; lo: string; kien: SampleKien; csr: string; dayChuyen: string; perKien: number | null;
   ngan: { id: string; ma_ngan: string; ten_ngan: string; ngay_bd: string } | null;
-  /** Thùng theo số mẫu; Mủ nước / không suy được ⇒ không có */
+  /** Thùng theo số mẫu; không suy được ⇒ không có */
   boxes: Record<number, SampleBoxInfo>;
   measured: MeasuredSample[];
 };
@@ -33,11 +33,10 @@ export async function lookupSampleKien(token: string | null, factoryId: string, 
     if (k.status === "not_found" || !k.loaiCsr || !k.dayChuyen) return { ok: false, error: `Không tìm thấy lô ${p.maLo} trong hệ thống.` };
     const db = getSupabaseAdmin();
     const loKey = lotKey(k.loaiCsr, k.maLo);
-    const inOven = k.dayChuyen === DRYER_LINE && !!k.maxPerKien;
     const [nganR, oldR, facts] = await Promise.all([
       k.nganId ? db.from("ngans").select("id, ma_ngan, ten_ngan, ngay_bd").eq("factory_id", factoryId).eq("id", k.nganId).maybeSingle() : null,
       db.from("quick_measurement_rows").select("mau_so, ket_qua").eq("factory_id", factoryId).eq("lo_key", loKey).order("do_luc").limit(200),
-      inOven ? loadOvenFacts(db, factoryId, [loKey]) : null,
+      k.maxPerKien ? loadOvenFacts(db, factoryId, [loKey], k.dayChuyen === LATEX_LINE ? LATEX_LINE : DRYER_LINE) : null,
     ]);
     if (oldR.error) throw new Error(/lo_key/.test(oldR.error.message) ? "Chưa bật quét tem — cần chạy migration 20261287." : oldR.error.message);
     const boxes: SampleKienInfo["boxes"] = {};

@@ -4,9 +4,10 @@
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { loadLatestProcessParam } from "@/lib/process-latest";
 import { getFactoryProductionDayISO } from "@/lib/date-utils";
-import { DRYER_LINE, msOf, ovenKiens, toBoxQcs, toDryerConfig, toDryerMode, type DryerMode } from "@/lib/dryer/config";
+import { DRYER_LINE, msOf, ovenKiens, toBoxQcs, toDryerConfig, toDryerMode, type DryerLine, type DryerMode } from "@/lib/dryer/config";
 import { loadBoxSamples } from "@/lib/dryer/sample-server";
-import type { LiveDay, LiveSession } from "@/lib/dryer/live";
+import { followShifts } from "@/lib/dryer/product-follow";
+import { rowsLechKg, type LiveDay, type LiveSession } from "@/lib/dryer/live";
 import type { DryerConfig, DryerGate, DryerState, DryerStop, F05Row } from "@/lib/dryer/pacing";
 
 export type DryerLive = { serverNow: number; cfg: DryerConfig; mode: DryerMode; session: LiveSession | null; day: LiveDay };
@@ -18,23 +19,23 @@ function check<T>(r: { data: T; error: { message: string } | null }): T {
   return r.data;
 }
 
-/** Trạng thái lò Mủ tạp ngay lúc này */
-export async function readDryerLive(fid: string): Promise<DryerLive> {
+/** Trạng thái lò của 1 dây chuyền ngay lúc này */
+export async function readDryerLive(fid: string, line: DryerLine = DRYER_LINE): Promise<DryerLive> {
   const db = getSupabaseAdmin();
   const [cfgR, sesR] = await Promise.all([
-    db.from("dryer_line_configs").select("*").eq("factory_id", fid).eq("day_chuyen", DRYER_LINE).maybeSingle(),
-    db.from("dryer_sessions").select("id, state, ngay_sx").eq("factory_id", fid).eq("day_chuyen", DRYER_LINE).eq("trang_thai", "dang_chay").maybeSingle(),
+    db.from("dryer_line_configs").select("*").eq("factory_id", fid).eq("day_chuyen", line).maybeSingle(),
+    db.from("dryer_sessions").select("id, state, ngay_sx").eq("factory_id", fid).eq("day_chuyen", line).eq("trang_thai", "dang_chay").maybeSingle(),
   ]);
-  const cfg = toDryerConfig(check(cfgR) as Row | null);
+  const cfg = toDryerConfig(check(cfgR) as Row | null, line);
   const ses = check(sesR) as { id: string; state: DryerState; ngay_sx: string } | null;
   const ngaySx = ses?.ngay_sx ?? getFactoryProductionDayISO(new Date());
 
   const [dayR, open] = await Promise.all([
-    db.from("dryer_shifts").select("ca, f05, closed_at").eq("factory_id", fid).eq("day_chuyen", DRYER_LINE).eq("ngay_sx", ngaySx).order("closed_at").limit(20),
+    db.from("dryer_shifts").select("session_id, shift_idx, ca, f05, closed_at").eq("factory_id", fid).eq("day_chuyen", line).eq("ngay_sx", ngaySx).order("closed_at").limit(20),
     ses ? readSession(fid, ses, cfg) : null,
   ]);
-  const shifts = check(dayR) as { ca: string; f05: F05Row[]; closed_at: string }[];
-  const p = await loadLatestProcessParam(db, fid, DRYER_LINE, open?.csr ?? null);
+  const shifts = await followShifts(db, fid, check(dayR) as { session_id: string; shift_idx: number; ca: string; f05: F05Row[]; closed_at: string }[], cfg);
+  const p = await loadLatestProcessParam(db, fid, line, open?.csr ?? null);
 
   return {
     serverNow: Date.now(),
@@ -44,6 +45,7 @@ export async function readDryerLive(fid: string): Promise<DryerLive> {
     day: {
       ngaySx,
       banh: shifts.flatMap((x) => x.f05).reduce((n, r) => n + r.banh, 0),
+      lechKg: rowsLechKg(shifts.flatMap((x) => x.f05), cfg),
       // Chốt ca lúc lò đang dừng ⇒ bản chụp chưa có giờ chạy lại: tính tới lúc chốt
       shifts: shifts.map((x) => ({ ca: x.ca, thung: x.f05.length, banh: x.f05.reduce((n, r) => n + r.banh, 0) })),
       stops: [...new Map(shifts.flatMap((x) => x.f05.flatMap((r) => r.stops.map((v): [number, DryerStop] => [v.from, { ...v, to: v.to ?? msOf(x.closed_at) }])))).values()],

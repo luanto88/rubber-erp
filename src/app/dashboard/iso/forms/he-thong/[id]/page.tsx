@@ -89,7 +89,7 @@ export default function GeneratedRecordDetailPage() {
   const r = detail.row
   const ngay = formatIsoDayVN(r.ngay)
   const download = async () => {
-    const res = await openSecureFile(`/api/iso/generated-records/${r.id}/file-url?download=1`)
+    const res = await openSecureFile(`/api/iso/generated-records/${r.id}/file-url?download=1`, { notify: false })
     if (!res.ok) {
       setToast(res.error)
       window.setTimeout(() => setToast(null), 3500)

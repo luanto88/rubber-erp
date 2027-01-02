@@ -317,6 +317,7 @@ export function LatexF14ReportTab({ factoryId, currentUser, from, to }: Props) {
   const openSnapshotFile = async (snapId: string, download = false) => {
     const res = await openSecureFile(
       `/api/storage/f14/snapshots/${snapId}/file-url${download ? "?download=1" : ""}`,
+      { notify: false },
     )
     if (!res.ok) setToast({ ok: false, text: res.error })
   }

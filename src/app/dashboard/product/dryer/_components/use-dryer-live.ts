@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getFreshAuthSession } from "@/lib/auth";
 import { loadDryerLive } from "@/app/dashboard/product/dryer/live-actions";
+import type { DryerLine } from "@/lib/dryer/config";
 import type { DryerLive } from "@/lib/dryer/live-server";
 
 const POLL_MS = 10_000;
@@ -10,7 +11,7 @@ const POLL_MS = 10_000;
 const STALE_MS = 35_000;
 
 /** Đọc trạng thái lò 10 giây 1 lần (ngừng khi ẩn tab); giữa 2 lần, giờ máy chủ tự chạy tiếp trên máy. */
-export function useDryerLive(factoryId: string) {
+export function useDryerLive(factoryId: string, line: DryerLine) {
   const [data, setData] = useState<DryerLive | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -25,7 +26,7 @@ export function useDryerLive(factoryId: string) {
     busy.current = true;
     const t0 = Date.now();
     try {
-      const r = await loadDryerLive((await getFreshAuthSession())?.access_token ?? null, factoryId);
+      const r = await loadDryerLive((await getFreshAuthSession())?.access_token ?? null, factoryId, line);
       if (!alive.current) return;
       setError(r.ok ? null : r.error);
       if (!r.ok) return;
@@ -39,7 +40,7 @@ export function useDryerLive(factoryId: string) {
     } finally {
       busy.current = false;
     }
-  }, [clock, factoryId]);
+  }, [clock, factoryId, line]);
 
   useEffect(() => {
     alive.current = true;

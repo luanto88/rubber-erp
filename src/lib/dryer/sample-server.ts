@@ -1,6 +1,6 @@
 // Mẫu nóng ↔ lò, phần đọc / ghi DB (chỉ máy chủ, KHÔNG phải server action). Quy tắc suy thùng ở sample-plan.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { DRYER_LINE, isDeletedKien, msOf, ovenKiens, toDryerConfig } from "@/lib/dryer/config";
+import { DRYER_LINE, isDeletedKien, LATEX_LINE, msOf, ovenKiens, toDryerConfig, type DryerLine } from "@/lib/dryer/config";
 import type { DryerConfig, DryerState, F05Row } from "@/lib/dryer/pacing";
 import { forecastKien, liveParts, locateSample, type BoxSample, type KienPart, type LiveOven, type SampleBox, type SampleKien } from "@/lib/dryer/sample-plan";
 import { getLoaiBanhConfig } from "@/lib/product-lot-config";
@@ -21,18 +21,18 @@ function check<T>(r: { data: T; error: { message: string } | null }): T {
 const chunks = <T,>(xs: T[]): T[][] => Array.from({ length: Math.ceil(xs.length / CHUNK) }, (_, i) => xs.slice(i * CHUNK, (i + 1) * CHUNK));
 const id2 = (key: string, kien: string) => `${key}|${kien}`;
 
-export type OvenFacts = { cfg: DryerConfig; oven: LiveOven | null; closed: Map<string, KienPart[]> };
+export type OvenFacts = { cfg: DryerConfig; oven: LiveOven | null; closed: Map<string, KienPart[]>; /** Loại bành của các lô đã từng vào lò */ loai: Map<string, number> };
 
 /** Lò đang chạy + các phần đã chốt (F05) của mọi kiện thuộc các lô `keys` */
-export async function loadOvenFacts(db: SupabaseClient, fid: string, keys: string[]): Promise<OvenFacts> {
+export async function loadOvenFacts(db: SupabaseClient, fid: string, keys: string[], line: DryerLine = DRYER_LINE): Promise<OvenFacts> {
   const [cfgR, sesR, ...kR] = await Promise.all([
-    db.from("dryer_line_configs").select("*").eq("factory_id", fid).eq("day_chuyen", DRYER_LINE).maybeSingle(),
-    db.from("dryer_sessions").select("id, state").eq("factory_id", fid).eq("day_chuyen", DRYER_LINE).eq("trang_thai", "dang_chay").maybeSingle(),
-    ...chunks(keys).map((x) => db.from("dryer_kiens").select("session_id, shift_idx, lo_key, kien, sent_at, transaction_id").eq("factory_id", fid).in("lo_key", x).limit(1000)),
+    db.from("dryer_line_configs").select("*").eq("factory_id", fid).eq("day_chuyen", line).maybeSingle(),
+    db.from("dryer_sessions").select("id, state").eq("factory_id", fid).eq("day_chuyen", line).eq("trang_thai", "dang_chay").maybeSingle(),
+    ...chunks(keys).map((x) => db.from("dryer_kiens").select("session_id, shift_idx, lo_key, kien, sent_at, transaction_id, loai_banh").eq("factory_id", fid).in("lo_key", x).limit(1000)),
   ]);
-  const cfg = toDryerConfig(check(cfgR) as Row | null);
+  const cfg = toDryerConfig(check(cfgR) as Row | null, line);
   const ses = check(sesR) as { id: string; state: DryerState } | null;
-  const seen = kR.flatMap((r) => check(r) as { session_id: string; shift_idx: number; lo_key: string; kien: string; sent_at: string | null; transaction_id: string | null }[]);
+  const seen = kR.flatMap((r) => check(r) as { session_id: string; shift_idx: number; lo_key: string; kien: string; sent_at: string | null; transaction_id: string | null; loai_banh: number | null }[]);
   // Kiện đã xoá ở Thành phẩm vẫn còn trong F05 đã chốt, nhưng không còn là kiện thật
   const keyOf = (x: (typeof seen)[number]) => `${x.session_id}:${x.shift_idx}:${id2(x.lo_key, x.kien)}`;
   const alive = new Set(seen.filter((x) => !isDeletedKien(x)).map(keyOf));
@@ -59,7 +59,7 @@ export async function loadOvenFacts(db: SupabaseClient, fid: string, keys: strin
     }
   }
   const oven = ses && { id: ses.id, ...ovenKiens(ses.state, check(liveR!) as Row[], cfg) };
-  return { cfg, oven, closed };
+  return { cfg, oven, closed, loai: new Map(seen.flatMap((x) => (x.loai_banh == null ? [] : [[x.lo_key, Number(x.loai_banh)] as const]))) };
 }
 
 /** Thùng của 1 mẫu. `du_kien` = kiện chưa quét ở lò. */
@@ -76,9 +76,10 @@ export function findSampleBox(
   return at && { nguon: "du_kien", at };
 }
 
-export async function perKienOf(fid: string): Promise<(key: string, cfg: DryerConfig) => number> {
+export async function perKienOf(fid: string): Promise<(key: string, f: OvenFacts) => number> {
   const grade = await loadGradeConfigServer(fid);
-  return (key, cfg) => getLoaiBanhConfig(key.split("|")[0].toUpperCase(), cfg.loaiBanh, grade).max_per_kien;
+  // Lô chưa vào lò: coi như cùng loại bành với kiện quét cuối
+  return (key, f) => getLoaiBanhConfig(key.split("|")[0].toUpperCase(), f.loai.get(key) ?? f.oven?.kiens.at(-1)?.loaiBanh ?? f.cfg.loaiBanh, grade).max_per_kien;
 }
 
 type SyncRow = {
@@ -98,14 +99,20 @@ export async function syncSamples(db: SupabaseClient, fid: string, opt: { sheetI
   q = opt.sheetId ? q.eq("sheet_id", opt.sheetId) : q.eq("thung_chot", false).gte("do_luc", new Date(Date.now() - SYNC_DAYS * DAY).toISOString());
   const force = new Set(opt.useReal);
   const rows = (check(await q.order("do_luc", { ascending: false }).limit(500)) as SyncRow[])
-    .filter((r) => (!r.thung_chot || force.has(r.id)) && /^(csr|svr)?(10|20)\|/.test(r.lo_key)); // chỉ Mủ tạp có lò realtime
+    .filter((r) => !r.thung_chot || force.has(r.id));
   if (!rows.length) return [];
-  const [facts, perKien] = await Promise.all([loadOvenFacts(db, fid, [...new Set(rows.map((r) => r.lo_key))]), perKienOf(fid)]);
+  const lineOf = (key: string): DryerLine => (/^(csr|svr)?(10|20)\|/.test(key) ? DRYER_LINE : LATEX_LINE);
+  const load = (line: DryerLine) => {
+    const keys = [...new Set(rows.map((r) => r.lo_key))].filter((k) => lineOf(k) === line);
+    return keys.length ? loadOvenFacts(db, fid, keys, line) : null;
+  };
+  const [tap, nuoc, perKien] = await Promise.all([load(DRYER_LINE), load(LATEX_LINE), perKienOf(fid)]);
   const now = Date.now();
   const out: BoxChange[] = [];
   await Promise.all(rows.map(async (r) => {
+    const facts = (lineOf(r.lo_key) === DRYER_LINE ? tap : nuoc)!;
     const x = findSampleBox(facts, {
-      key: r.lo_key, kien: r.kien, mau: r.mau_so, perKien: perKien(r.lo_key, facts.cfg), forecast: now - (msOf(r.do_luc) ?? 0) < FORECAST_MS,
+      key: r.lo_key, kien: r.kien, mau: r.mau_so, perKien: perKien(r.lo_key, facts), forecast: now - (msOf(r.do_luc) ?? 0) < FORECAST_MS,
     }, now);
     // Chưa suy được: giữ số đang có, chỉ gỡ khi trước đó là thùng thật (vd huỷ ca, kiện về lại danh sách chưa vào lò)
     if (!x && r.thung_nguon !== "that") return;

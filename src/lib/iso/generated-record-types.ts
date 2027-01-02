@@ -5,9 +5,9 @@ import { SYSTEM_REPORTS } from "@/lib/system-report-sign/registry"
 import { F01_DOC_CODE } from "@/lib/attendance/f01-model"
 import { F04_DOC_CODE, F04_TITLE } from "@/lib/latex/f04-model"
 import { F14_DOC_CODE, F14_TITLE } from "@/lib/latex/f14-model"
-import { DRYER_DOC_CODE, DRYER_DOC_NAME, dryerSheetPath } from "@/lib/dryer/sheet-doc"
+import { DRYER_DOC_CODE, DRYER_DOC_NAME, dryerFormOfRecord, dryerSheetPath } from "@/lib/dryer/sheet-doc"
 
-export type GeneratedRecordLoai = "F09" | "F11" | "F12" | "F01" | "F02" | "F04" | "F14" | "F05" | "F13"
+export type GeneratedRecordLoai = "F09" | "F11" | "F12" | "F01" | "F02" | "F04" | "F14" | "F05" | "F06" | "F07" | "F13"
 export type GeneratedRecordModun = "product" | "attendance" | "storage"
 export type GeneratedRecordStatus = "chua_gui_ky" | "cho_ky" | "tra_ve" | "da_phe_duyet" | "het_hieu_luc"
 
@@ -59,7 +59,7 @@ export function generatedDocCode(loai: GeneratedRecordLoai): string {
   if (loai === "F09") return F09_DOC_CODE
   if (loai === "F04") return F04_DOC_CODE
   if (loai === "F14") return F14_DOC_CODE
-  if (loai === "F05" || loai === "F13") return DRYER_DOC_CODE[loai]
+  if (loai === "F05" || loai === "F06" || loai === "F07" || loai === "F13") return DRYER_DOC_CODE[loai]
   if (loai === "F11") return SYSTEM_REPORTS.product_f11.maTaiLieu
   if (loai === "F12") return SYSTEM_REPORTS.product_f12.maTaiLieu
   return F01_DOC_CODE[loai].split(" ")[0]
@@ -69,14 +69,14 @@ export function generatedDocName(loai: GeneratedRecordLoai): string {
   if (loai === "F09") return F09_TITLE
   if (loai === "F04") return F04_TITLE
   if (loai === "F14") return F14_TITLE
-  if (loai === "F05" || loai === "F13") return DRYER_DOC_NAME[loai]
+  if (loai === "F05" || loai === "F06" || loai === "F07" || loai === "F13") return DRYER_DOC_NAME[loai]
   if (loai === "F11") return SYSTEM_REPORTS.product_f11.tenPhieu
   if (loai === "F12") return SYSTEM_REPORTS.product_f12.tenPhieu
   return loai === "F01" ? "Thống kê sản xuất Mủ tạp (TKSXMT)" : "Thống kê sản xuất Mủ nước (TKSXMN)"
 }
 
 /** Loại phiếu có nhiều bản trong 1 ngày ⇒ tên phải kèm dây chuyền / ca. */
-const LINE_IN_NAME: GeneratedRecordLoai[] = ["F01", "F02", "F05", "F13"]
+const LINE_IN_NAME: GeneratedRecordLoai[] = ["F01", "F02", "F05", "F06", "F07", "F13"]
 
 /** Phòng ban = tiền tố mã tài liệu (NMCB-QT01-F11 ⇒ NMCB). */
 export function phongBanOfCode(ma: string): string | null {
@@ -126,7 +126,8 @@ export function generatedSourceHref(r: Pick<GeneratedRecordRow, "modun" | "loai"
     return `/dashboard/storage/f04/${r.ngay}`
   }
   if (r.modun === "product") {
-    if (r.loai === "F05" || r.loai === "F13") return dryerSheetPath(r.ngay, r.loai)
+    const form = dryerFormOfRecord(r.loai, r.day_chuyen)
+    if (form) return dryerSheetPath(r.ngay, form)
     const tab = r.loai === "F09" ? "" : `?tab=${r.loai}`
     return `/dashboard/product/day/${r.ngay}${tab}`
   }

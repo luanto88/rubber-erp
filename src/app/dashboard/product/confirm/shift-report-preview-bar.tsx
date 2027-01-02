@@ -29,6 +29,7 @@ function PreviewBarShell({
   shareLabel,
   shareTitle,
   onDownload,
+  downloadLabel,
   downloadTitle,
 }: {
   hint: string;
@@ -38,30 +39,30 @@ function PreviewBarShell({
   shareLabel: string;
   shareTitle: string;
   onDownload: () => void;
+  downloadLabel: string;
   downloadTitle: string;
 }) {
   return (
     <div className="space-y-1.5">
-    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-      <span className="text-xs font-semibold text-emerald-700">{hint}</span>
-      <div className="ml-auto flex items-center gap-2">
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
+      <span className="block text-xs font-semibold text-emerald-700">{hint}</span>
+      <div className="mt-2.5 grid grid-cols-2 gap-2">
         <button
           type="button"
           disabled={sharing}
           onClick={onShare}
           title={shareTitle}
-          className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-emerald-600 bg-emerald-600 px-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
         >
-          {sharing ? <Loader2 size={13} className="animate-spin" /> : <Share2 size={13} />} {shareLabel}
+          {sharing ? <Loader2 size={16} className="shrink-0 animate-spin" /> : <Share2 size={16} className="shrink-0" />} {shareLabel}
         </button>
         <button
           type="button"
           onClick={onDownload}
           title={downloadTitle}
-          aria-label={downloadTitle}
-          className="flex items-center rounded-lg border border-emerald-300 bg-white p-1.5 text-emerald-700 hover:bg-emerald-100"
+          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-2 text-sm font-bold text-emerald-700 hover:bg-emerald-100"
         >
-          <FileDown size={15} />
+          <FileDown size={16} className="shrink-0" /> {downloadLabel}
         </button>
       </div>
     </div>
@@ -103,6 +104,7 @@ export function ShiftReportPreviewBar({
       shareLabel="Chia sẻ ảnh"
       shareTitle="Chia sẻ Phiếu báo thành phẩm (ảnh)"
       onDownload={() => downloadShiftReportPdfDoc(doc, fileName)}
+      downloadLabel="Tải PDF"
       downloadTitle="Tải PDF Phiếu báo thành phẩm"
     />
   );

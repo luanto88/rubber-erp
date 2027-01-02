@@ -23,6 +23,7 @@ import {
   FileOutput,
   FilePlus2,
   FileText,
+  Flame,
   FlaskConical,
   GripVertical,
   Layers,
@@ -387,6 +388,9 @@ export const ERP_MODULES: ModuleDef[] = [
     quickActions: [
       { label: "Quét xác nhận", path: "/dashboard/product/confirm", icon: QrCode, anyPermissions: ["product.confirm_scan", "product.create"] },
       { label: "In nhãn lô", path: "/dashboard/product/predict", anyPermissions: ["product.predict_view"] },
+      // Màn xem lò, xem được là ai có product.view; nút Điều khiển trong đó cần product.confirm_scan
+      { label: "Lò Mủ tạp", path: "/dashboard/product/dryer", icon: Flame, anyPermissions: ["product.view"] },
+      { label: "Lò Mủ nước", path: `/dashboard/product/dryer?dc=${encodeURIComponent("Mủ nước")}`, icon: Flame, anyPermissions: ["product.view"] },
     ],
   },
   {

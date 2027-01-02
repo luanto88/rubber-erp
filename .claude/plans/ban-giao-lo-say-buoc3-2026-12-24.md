@@ -519,6 +519,69 @@ Mẫu trống F05 / F13 (PDF, chừa chỗ QR, chân trang "<mã> (Lần ban hà
 Kế tiếp: Phần 4 Mủ nước (đã trả lời: lò riêng chạy song song, 18 thùng, 28 hộc, bành/thùng 35 = 14, 33,33 = 15, 20 = 24, bề dày chỉ máy cán số 3: 7,5–10,5 mm).
 Biểu mẫu ISO F05 / F13 đang hiệu lực (03-01/8/2026) khác phiếu trong app ⇒ cần soát xét lại.
 
+## 3r. Phần 4 Mủ nước (nhánh `feature/lo-say-mu-nuoc`, ĐÃ CODE 4a → 4e, CHƯA push, chờ test Preview) + dọn 29/12
+Kế hoạch đã duyệt: `C:\Users\Software\.claude\plans\vi-c-ti-p-theo-s-wise-cascade-of-8ace9ffd-d8c4-44af-a765-bb6546195c51.md` (quyết định, file phải sửa, thứ tự 4a → 4e).
+- **Dọn 29/12**: XONG 2026-12-29, người dùng đã chạy SQL, `--verify` đạt 12/12. Sao lưu: `../rubber-erp-backups/dryer-test-2026-12-29-…json`.
+- **4a Engine** xong (0541db0): sức chứa thùng theo phần chiếm chỗ của từng loại bành (`capByBale`), kiện tách 2 hồ (`phan`), thùng ⇒ mương
+  (`src/lib/dryer/trough.ts`). Kiểm: `scripts/check-dryer-latex.mjs` + 3 bộ cũ. Mủ tạp khớp bản cũ khi so ngẫu nhiên.
+- **Ảnh mẫu** `ui-prototypes/dryer-latex/` đã trả lời: mỗi lò 1 màn RIÊNG, KHÔNG tab chuyển Mủ tạp | Mủ nước (vào từ 2 nút ở Hub). F06 khổ ngang.
+- **Dung sai cân** (tài liệu người dùng gửi): bành 35 và 33,33 kg ±20 g, bành 20 kg ±10 g (`tolByBale`). **Để ráo**: tối thiểu 1t = thời gian ra lò 1 thùng
+  của chế độ đang chạy (vd 125-123-10 phút ⇒ 10 phút, tự đổi theo chế độ), tối đa 60 phút (`raoRange`). Cột `rao_min` trong DB không dùng.
+- **4b** migration `20261291_dryer_latex.sql` ĐÃ CHẠY 2026-12-29. Server action lò nhận thêm tham số dây chuyền (thiếu = Mủ tạp). Khoá sửa kiện sau Kết thúc ca xét theo
+  dây chuyền. Mọi `CREATE OR REPLACE dryer_commit / dryer_edit_kien / shift_update_lot_transaction_info` về sau chép từ 20261291.
+- **4c** ĐÃ CODE: `DryerView` nhận `line`, hàng đợi mất mạng riêng từng lò (Mủ tạp giữ khoá cũ), tấm Cán mương (`TroughSheet`), thùng lẫn loại bành, MC3. Hub 2 nút lò (lò của
+  người đang dùng đứng trước), bỏ hẳn "Gửi tất cả" + "Kết thúc ca" + lời nhắc gắn việc KPI đi kèm nút gửi; kiện Mủ nước Lưu tạm tự vào lò đang chạy đúng ca. Admin nhập bù bằng "Gửi thẳng" ở lò.
+- **4d** ĐÃ CODE: `src/lib/dryer/sheet-doc.ts` `DRYER_SHEETS` là bảng DUY NHẤT nối phiếu ↔ dây chuyền ↔ loại bản cứng ↔ loại ISO (F05, F13 Mủ tạp; F06, F13MN Mủ nước).
+  Trang ngày `?tab=F06` | `?tab=F13MN`. F06 không có cột Dò kim loại ⇒ lỗi dò ghi ở Ghi chú.
+- **4e** ĐÃ CODE: màn xem `/dashboard/product/dryer?dc=Mủ nước` (nút theo tab ở Thành phẩm), mẫu nóng Mủ nước suy thùng như Mủ tạp, trợ lý AI có tham số `day_chuyen`.
+- Đã kiểm: 4 bộ `check-dryer-*`, tsc, eslint, PGlite migration; giao diện 360 px Việt / Khmer và 1366 px bằng component thật với máy chủ giả. CHƯA chạy với DB thật, CHƯA quét camera.
+
+### Test tay Phần 4 (Preview dùng chung DB thật ⇒ thử xong phải dọn)
+Chuẩn bị: 1 hồ Mủ nước "Đang sản xuất" có số mương, dự đoán 2 lô (1 lô bành 35 kg, 1 lô bành 20 kg), điểm danh Ca.
+
+| # | Thao tác | Kết quả mong đợi |
+|---|---|---|
+| 1 | Mở màn quét | 2 nút "Lò Mủ tạp", "Lò Mủ nước"; không còn "Gửi tất cả", "Kết thúc ca" |
+| 2 | Quét 1 kiện Mủ nước, Lưu tạm khi lò chưa chạy | Nằm ở "kiện chờ lò sấy" |
+| 3 | Lò Mủ nước → Chạy lò | Màn ghi "Lò Mủ nước", đúng chế độ sấy Mủ nước; kiện vào lò, bành 35 kg = 14 bành/thùng |
+| 4 | Đang chạy Mủ tạp, mở lại | Lò Mủ tạp không đổi ca, thùng, đồng hồ |
+| 5 | "Cán mương" → chọn mương, mủ đông, MC3, để ráo → Lưu | Thanh "Đang cán" đổi; để ráo thấp nhất = phút/thùng đang chạy, cao nhất 60 |
+| 6 | Sửa rồi xoá 1 mương đã cán | Đổi đúng; giờ cán ở phiếu Hồ (Kho nguyên liệu) đổi theo |
+| 7 | Quét tiếp lô bành 20 kg | Thùng giao nhau ghi "8 × 35 kg + 10 × 20 kg"; các thùng sau 24 bành |
+| 8 | KT thiết bị lô mới | Có MC3 (điền sẵn từ mương), không có MC2 / MC5; cân 20,00 ±0,01 |
+| 9 | Quét tem Mủ tạp từ lò Mủ nước | Báo sai dây chuyền, không cho lưu |
+| 10 | Tắt mạng, ghi mương, bật mạng | Giữ trên máy rồi tự gửi |
+| 11 | Kiện ra lò | Tự vào Thành phẩm, giờ = giờ ra lò, đúng hồ |
+| 12 | Kết thúc ca, ca sau nhận, quét lại kiện vắt | Kiện chia đúng bành cho 2 ca; ra phiếu F09 Mủ nước |
+| 13 | Thành phẩm → trang ngày | Có F06 và F13 Mủ nước, tách khỏi F05 / F13 Mủ tạp |
+| 14 | Phê duyệt ca | F06, F13 có dấu duyệt, vào Phiếu hệ thống ISO; F13 Mủ tạp cùng ngày không bị hết hiệu lực |
+| 15 | Thành phẩm tab Mủ nước → "Lò Mủ nước" | Màn xem 18 thùng |
+| 16 | Đo nhanh: quét tem kiện Mủ nước | Tự điền số thùng |
+| 17 | Chuyển KM, đi lại bước 3, 5, 7, 8 | Không tràn ngang |
+
+## 3s. Phiếu F07 "Sổ theo dõi cân ép bao gói" cả 2 lò + sửa nút tải (2026-12-30, 20261292 ĐÃ CHẠY, chờ test Preview)
+Người dùng chốt: gộp vào nút KT thiết bị, 2 tab, thiếu thì không lưu được; số lô bọc / thảm gợi ý lô gần nhất; chiều cao điền sẵn ngẫu nhiên 17–20 cm; dài × ngang theo khuôn 67 × 33.
+- Quy tắc thuần `src/lib/dryer/pack.ts`. Số liệu nằm trong `DryerGate.ep` (cột `dryer_gates.data`), chụp vào `dryer_shifts.f13[].ep` lúc chốt ca ⇒ F07 lọc từ F13, KHÔNG đổi RPC.
+- Bành 20 kg: chiều cao điền sẵn 11–13 cm (người dùng xác nhận 2026-12-30). Nhiệt độ trước ép: bắt buộc, điền sẵn số lần trước, quá 50° (Mủ tạp) / 45° (Mủ nước) báo đỏ, vẫn lưu được.
+- Chiều cao: số trực ca chỉnh in nghiêng, số điền sẵn in đứng, chân phiếu ghi rõ (như số cân lại ở F05). Lệch quá 17 ±0,5 (bành 20 kg: 11 ±0,5) vẫn lưu được, tô đỏ ở màn nhập và trên phiếu.
+- Phiếu bỏ cột "Thùng chứa" (loại pallet đã có ở F09, F11), thêm dài × ngang. Thảm Cũ in "C", số lô mặc định "Tận dụng". Kho chưa quản lý số lô bọc / thảm ⇒ lần đầu phải gõ tay.
+- Sửa số đã lưu: chạm kiện của lô → "Sửa KT thiết bị" (tới khi kết thúc ca; ghi thêm 1 dòng `fix`, `latestGates` lấy dòng sau cùng).
+- 2 phiếu riêng theo dây chuyền: `F07`, `F07MN`. Ngày trước khi có mục này không hiện tab F07.
+- Nút tải (`secure-file-open.ts`): tải ngay tại trang thay vì mở tab mới sau khi chờ máy chủ (trình duyệt dễ chặn); lỗi trước đây bị nuốt im lặng nay hiện thông báo.
+
+### Test tay
+| # | Việc | Kết quả mong đợi |
+|---|---|---|
+| 0 | Chạy `20261292_dryer_f07.sql` trong Supabase SQL Editor | Câu kiểm cuối file ra 2 |
+| 1 | Kiện đầu lô ra lò → Kiểm tra | Tab 1 Thiết bị, nút "Tiếp: Cân ép, bao gói" |
+| 2 | Sang tab 2, để trống số lô bọc | Nút Lưu mờ, báo "Chưa nhập số lô bọc." |
+| 3 | Nhập đủ → Lưu; kiểm lô kế cùng loại bọc | Số lô bọc, lô thảm, nhiệt độ tự điền; số cũ hơn hiện thành ô chạm |
+| 4 | Chạm kiện của lô vừa kiểm → Sửa KT thiết bị → đổi số lô → Lưu | Phiếu chỉ có 1 dòng của lô, đúng số mới |
+| 5 | Kết thúc ca → trang ngày → tab "F07 Cân ép" | Đủ cột; chiều cao đã chỉnh in nghiêng |
+| 6 | Phê duyệt đủ ca → mở lại F07 | Có dấu duyệt; có trong Phiếu hệ thống ISO |
+| 7 | Làm lại 1–5 ở lò Mủ nước | Phiếu ghi "Dây chuyền: Mủ nước", bành 20 kg cao 11–13 |
+| 8 | Kho ISO → F07 → Tải về | File tải xuống ngay; không có quyền thì hiện lý do |
+
 ## 4. Còn lại — kế hoạch đã duyệt: `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md`
 **Gộp `main` 2026-12-29:** người dùng test Preview đạt 13 mục 3n, Vercel Functions đều ở SIN1. Trước khi gộp đã rà lại máy chủ lò, route quét, hàng đợi mất mạng, bản cứng / ISO, quyền: không thấy lỗi.
 Supabase dùng CHUNG cho localhost / Preview / production ⇒ 20261280 → 20261286 đã có sẵn trên production. Lúc gộp: lò đang tắt, 0 nháp Mủ tạp.
@@ -534,12 +597,22 @@ Thứ tự tiếp: test 3o + 3p trên production → Phần 4 Mủ nước (cầ
 Còn: người dùng soát biểu mẫu F05, F13; duyệt chữ Khmer (máy dịch); màn Cài đặt cho `dryer_line_configs` (số thùng 28–30); cột Tình trạng NL / cốm;
 RPC `submit_confirm_draft_batch` chưa tự kiểm ngày SX lùi (mới chặn ở server action).
 
+### 3t. Sửa sau test Preview 30/12 (không migration)
+- Màn quét chỉ hiện 1 dây chuyền (`hubLine`): lò, kiện đang sấy, kiện chờ, đã gửi, dải hồ, điểm danh, phiếu F09. Tự chọn theo hồ sơ Nhân sự → lần chọn trước trên máy → Mủ tạp; quét tem dây chuyền nào thì
+  màn tự sang dây chuyền đó. Số trên nút dây chuyền kia = kiện còn chờ ở đó.
+- Kết thúc ca lỗi "window.open is not a function": trình duyệt trong Zalo / Telegram không có `window.open`. `openShiftReportPdfInNewTab` nay trả false thay vì ném lỗi.
+- Chạy lò: 2 mốc riêng "Lò bắt đầu chạy" và "Thùng #01 ra lò" (= bắt đầu + 1 lượt, sửa được; lò trống = đi hết lò, chỉ xem). Lưu `DryerState.startedAt`. Mủ nước ghi luôn mương cán đầu: lò trống thì giờ
+  cán + để ráo = giờ #01 vào lò; còn mủ thì mương đầu vào từ thùng #19 (lúc #01 ra).
+- Nhiệt độ trước ép điền sẵn: Mủ tạp 45–50°, Mủ nước 38–45° (`defaultNhiet`, cố định theo lô); trực ca chỉnh thì `nhietNhap`, F07 in nghiêng.
+- Trang chủ, thẻ Thành phẩm: 2 nút Lò Mủ tạp / Lò Mủ nước (màn xem lò, quyền `product.view`).
+
+Test tay: (1) màn quét chuyển Mủ tạp / Mủ nước, không lẫn số liệu; (2) kết thúc ca Mủ nước ra phiếu F09, không báo lỗi; (3) Chạy lò Mủ tạp còn mủ, sửa "Lò bắt đầu chạy" lùi 10 phút ⇒ giờ #01 lùi theo;
+(4) Chạy lò Mủ nước lò trống, sửa giờ cán ⇒ giờ #01 vào và ra đổi theo, chạy xong mương đã được ghi; (5) KT thiết bị thấy nhiệt độ điền sẵn đúng khoảng.
+
 ## 5. Prompt mở đầu phiên sau
-> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3q, 4), `.claude/plans/ke-hoach-lo-say-tiep-2026-12-25.md` (Phần 4), rule 06 mục 4.37.
-> Phần sửa sau production + bành 33,33 đã ở `main`, migration tới 20261290 đã chạy. Lỗi gặp trên production: [không / kèm ảnh].
-> Việc 1: sửa lỗi production nếu có.
-> Việc 2: dọn số liệu lò thử ngày 29/12: liệt kê cho tôi xem, sao lưu, tôi đồng ý mới xoá.
-> Việc 3: Phần 4 Mủ nước, trình kế hoạch trước (câu trả lời ở cuối mục 3q).
+> Đọc `.claude/plans/ban-giao-lo-say-buoc3-2026-12-24.md` (mục 3r), rule 06 mục 4.37, rule 32.
+> Phần 4 Mủ nước đã code đủ 4a → 4e, migration 20261291 đã chạy. Kết quả test Preview theo bảng mục 3r và 3s (F07, chạy 20261292 trước): [ghi số bước đạt / lỗi].
+> Sửa lỗi nếu có, rồi gộp `main`, dọn số liệu thử.
 > Không `npm run build`. Không stage: verify-rls-lockdown, output-converter-view, output-import, 20261278, CLAUDE.md, ban-giao-man-quet-dot2-3, cung_cap_dl, previews.
 
 ## 6. Hướng dẫn test bản mẫu (trên điện thoại)

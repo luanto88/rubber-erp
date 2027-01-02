@@ -2803,7 +2803,7 @@ export default function IsoFormInstancePage() {
     // Vá bảo mật 2026-09-20: `fileUrl` giờ chỉ là URL public CŨ lưu trong DB, không còn tải
     // được trực tiếp khi bucket private — mint Signed URL qua route riêng (server tự set
     // Content-Disposition theo tiêu đề hồ sơ), rồi mở URL đó thay vì tự fetch/blob.
-    const result = await openSecureFile(`/api/iso/forms/${instanceId}/file-url?download=1`)
+    const result = await openSecureFile(`/api/iso/forms/${instanceId}/file-url?download=1`, { notify: false })
     if (!result.ok) setUploadError(result.error)
   }
 

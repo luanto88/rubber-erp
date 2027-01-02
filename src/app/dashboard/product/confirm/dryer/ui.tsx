@@ -17,6 +17,8 @@ export const dur = (ms: number) => {
   return `${Math.floor(sec / 60)}:${p2(sec % 60)}`;
 };
 export const dec = (v: number, d = 2) => v.toFixed(d).replace(".", ",");
+/** Số bành: 14 · 14,5 */
+export const dec1 = (v: number) => String(Math.round(v * 100) / 100).replace(".", ",");
 export const minutes = (ms: number) => String(Math.round((ms / 60_000) * 100) / 100).replace(".", ",");
 
 const STOP_ICON: Record<string, LucideIcon> = { hu_may: Wrench, mat_dien: Zap, cho_nl: PackageOpen, cho_ca: Hourglass, doi_ca: RefreshCw, khac: Ellipsis };

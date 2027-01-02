@@ -1871,7 +1871,7 @@ export default function MaintenanceRecordFormPage({ params }: { params: Promise<
   const signedFileEndpoint = `/api/maintenance/records/${effectiveId}/file-url`
   const openSignedFile = async (download: boolean) => {
     // Xem: `?view=1` → mở qua route app để trình xem PDF lưu ra "Biên bản {mã}.pdf" (không phải "v4.pdf").
-    const r = await openSecureFile(`${signedFileEndpoint}?${download ? "download=1" : "view=1"}`)
+    const r = await openSecureFile(`${signedFileEndpoint}?${download ? "download=1" : "view=1"}`, { notify: false })
     if (!r.ok) setSaveError(r.error)
   }
 
